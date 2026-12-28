@@ -32,6 +32,9 @@ BASE_FEATURE(kLensOverlayTranslateLanguages, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kLensOverlayContextualSearchbox, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kLensOverlayHideContextualSearchbox,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kLensOverlaySuggestionsMigration,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -80,9 +83,6 @@ BASE_FEATURE(kLensSearchNotFoundOnPageToast,
              "kLensSearchNotFoundOnPageToast",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kLensSearchAimM3, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kLensSearchAimM3EnUs, base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kLensSearchReinvocationAffordance,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -93,9 +93,6 @@ BASE_FEATURE(kLensOverlayTextSelectionContextMenuEntrypoint,
 BASE_FEATURE(kLensOverlayForceEmptyCsbQuery, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kLensAimSuggestions, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kLensAimSuggestionsGradientBackground,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kLensVideoCitations, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -458,28 +455,6 @@ const base::FeatureParam<base::TimeDelta>
     kLensOverlayEduActionChipShowDebounceInterval{
         &kLensOverlayEduActionChip, "lens-action-chip-show-debounce-interval",
         base::Seconds(1)};
-
-constexpr base::FeatureParam<bool> kOpenAimInSidePanel{
-    &kLensSearchAimM3, "open-aim-in-side-panel", true};
-
-constexpr base::FeatureParam<bool> kAimSearchboxEnabled{
-    &kLensSearchAimM3, "aim-searchbox-enabled", true};
-
-constexpr base::FeatureParam<bool> kSidePanelGhostLoaderDisabledForAim{
-    &kLensSearchAimM3, "side-panel-ghost-loader-disabled-for-aim", true};
-
-constexpr base::FeatureParam<bool> kContextualizeOnFocus{
-    &kLensSearchAimM3, "contextualize-on-focus", true};
-
-constexpr base::FeatureParam<bool> kCloseOverlayOnAimTransition{
-    &kLensSearchAimM3, "close-overlay-on-aim-transition", true};
-
-constexpr base::FeatureParam<bool> kEnableFloatingGForHeader{
-    &kLensSearchAimM3, "enable-floating-g-for-header", false};
-
-constexpr base::FeatureParam<bool> kEnableClientSideHeader{
-    &kLensSearchAimM3, "enable-client-side-header", true};
-
 
 constexpr base::FeatureParam<bool>
     kLensOverlayTextSelectionContextMenuEntrypointContextualize{
@@ -912,31 +887,10 @@ bool ShowContextualSearchboxZeroPrefixSuggest() {
   return kShowContextualSearchboxZeroPrefixSuggest.Get();
 }
 
-bool ShouldShowAimInSidePanel() {
-  return kOpenAimInSidePanel.Get();
-}
-
-bool GetAimSearchboxEnabled() {
-  return kAimSearchboxEnabled.Get();
-}
-
-bool GetSidePanelGhostLoaderDisabledForAim() {
-  return kSidePanelGhostLoaderDisabledForAim.Get();
-}
-
-bool GetShouldComposeboxContextualizeOnFocus() {
-  return kContextualizeOnFocus.Get();
-}
-
 bool GetAimSuggestionsEnabled() {
   return base::FeatureList::IsEnabled(kLensAimSuggestions) &&
          kLensAimSuggestionsType.Get() !=
              LensAimSuggestionsType::kNone;
-}
-
-bool GetAimSuggestionsGradientBackgroundEnabled() {
-  return GetAimSuggestionsEnabled() &&
-         base::FeatureList::IsEnabled(kLensAimSuggestionsGradientBackground);
 }
 
 LensAimSuggestionsType GetLensAimSuggestionsType() {
@@ -956,18 +910,6 @@ bool IsLensAimTypeAheadSuggestionsEnabled() {
 
 bool ClearVsintWhenNoRegionSelection() {
   return GetAimSuggestionsEnabled() && kClearVsintWhenNoRegionSelection.Get();
-}
-
-bool ShouldCloseOverlayOnAimTransition() {
-  return kCloseOverlayOnAimTransition.Get();
-}
-
-bool GetEnableFloatingGForHeader() {
-  return kEnableFloatingGForHeader.Get();
-}
-
-bool GetEnableClientSideHeader() {
-  return kEnableClientSideHeader.Get();
 }
 
 bool GetEnableLensButtonInSearchbox() {
@@ -1071,6 +1013,10 @@ bool IsLensOverlayTextSelectionContextMenuEntrypointContextualized() {
 
 bool IsLensOverlayForceEmptyCsbQueryEnabled() {
   return base::FeatureList::IsEnabled(kLensOverlayForceEmptyCsbQuery);
+}
+
+bool IsLensOverlayHideContextualSearchboxEnabled() {
+  return base::FeatureList::IsEnabled(kLensOverlayHideContextualSearchbox);
 }
 
 bool IsLensVideoCitationsEnabled() {

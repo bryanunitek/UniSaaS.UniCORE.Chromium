@@ -21,14 +21,19 @@ std::vector<tabs::TabHandle> ToyTabStripModelAdapter::GetTabs() const {
 
 tabs_api::types::TabStates ToyTabStripModelAdapter::GetTabStates(
     tabs::TabHandle handle) const {
+  const bool active = tab_strip_->GetToyTabFor(handle)->active;
   return {
-      .is_active = tab_strip_->GetToyTabFor(handle)->active,
+      .is_active = active,
       .is_selected = tab_strip_->GetToyTabFor(handle)->selected,
   };
 }
 
 const ui::ColorProvider& ToyTabStripModelAdapter::GetColorProvider() const {
   return color_provider_;
+}
+
+float ToyTabStripModelAdapter::GetDeviceScaleFactor() const {
+  return 1.0f;
 }
 
 void ToyTabStripModelAdapter::CloseTab(size_t idx) {

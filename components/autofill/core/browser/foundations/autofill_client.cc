@@ -14,6 +14,7 @@
 
 #include "base/containers/flat_set.h"
 #include "base/containers/span.h"
+#include "base/functional/callback_helpers.h"
 #include "base/i18n/rtl.h"
 #include "base/notimplemented.h"
 #include "build/build_config.h"
@@ -341,6 +342,10 @@ bool AutofillClient::IsTabInActorMode() const {
   return false;
 }
 
+bool AutofillClient::IsActorTaskActive() const {
+  return false;
+}
+
 ActorAutofillManager* AutofillClient::GetActorAutofillManager() {
   return nullptr;
 }
@@ -502,10 +507,11 @@ void AutofillClient::ShowEmailVerificationErrorToast() {
   NOTIMPLEMENTED();
 }
 
-void AutofillClient::ShowGmailOtpOptInBubble(
+base::OnceClosure AutofillClient::ShowGmailOtpOptInBubble(
     const std::u16string& account_email,
     base::OnceCallback<void(GmailOtpOptInResult)> callback) {
   NOTIMPLEMENTED();
+  return base::NullCallback();
 }
 
 OtpFieldDetector* AutofillClient::GetOtpFieldDetector() {
@@ -517,10 +523,6 @@ OtpCoordinator* AutofillClient::GetOtpCoordinator() {
 }
 
 OtpMetricsTracker* AutofillClient::GetOtpMetricsTracker() {
-  return nullptr;
-}
-
-FormPredictionsTracker* AutofillClient::GetFormPredictionsTracker() {
   return nullptr;
 }
 

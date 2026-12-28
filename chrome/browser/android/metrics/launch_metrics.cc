@@ -25,12 +25,12 @@ namespace metrics {
 
 enum class HomeScreenLaunchType { STANDALONE = 0, SHORTCUT = 1, COUNT = 2 };
 
-static void JNI_LaunchMetrics_RecordLaunch(JNIEnv* env,
-                                           bool is_shortcut,
-                                           const std::string& jurl,
-                                           int source,
-                                           int display_mode,
-                                           JavaRef<jobject> jweb_contents) {
+static void JNI_LaunchMetrics_RecordLaunch(
+    bool is_shortcut,
+    const std::string& jurl,
+    int source,
+    int display_mode,
+    JavaRef<JWebContents> jweb_contents) {
   // Interpolate the legacy ADD_TO_HOMESCREEN source into standalone/shortcut.
   // Unfortunately, we cannot concretely determine whether a standalone add to
   // homescreen source means a full PWA (with service worker) or a site that has
@@ -83,7 +83,6 @@ static void JNI_LaunchMetrics_RecordLaunch(JNIEnv* env,
 }
 
 static void JNI_LaunchMetrics_RecordHomePageLaunchMetrics(
-    JNIEnv* env,
     bool show_home_button,
     bool homepage_is_ntp) {
   PrefMetricsService::RecordHomePageLaunchMetrics(show_home_button,

@@ -16,6 +16,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
+import android.content.ClipDescription;
 import android.os.Handler;
 import android.view.KeyCharacterMap;
 import android.view.View;
@@ -335,7 +336,7 @@ public class ThreadedInputConnectionTest {
         mConnection.updateStateOnUiThread("ello", 0, 0, -1, -1, true, false);
         RobolectricUtil.runAllBackgroundAndUi();
 
-        // Assert: No more update extracted text updates sent to ImeAdapter.
+        // Assert: No more extracted text updates sent to ImeAdapter.
         mInOrder.verify(mImeAdapter, never())
                 .updateExtractedText(anyInt(), any(ExtractedText.class));
         mInOrder.verify(mImeAdapter).updateSelection(0, 0, -1, -1);
@@ -370,8 +371,8 @@ public class ThreadedInputConnectionTest {
         mInOrder.verify(mImeAdapter).updateExtractedText(anyInt(), any(ExtractedText.class));
         mInOrder.verify(mImeAdapter).updateSelection(1, 1, 3, 4);
 
-        // Act: Force a connection reset Instead of calling ImeAdapter#onCreateInputConnection()
-        // To stop monitoring extracted text changes.
+        // Act: Force a connection reset instead of calling ImeAdapter#onCreateInputConnection()
+        // to stop monitoring extracted text changes.
         mConnection.resetOnUiThread();
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -379,7 +380,7 @@ public class ThreadedInputConnectionTest {
         mConnection.updateStateOnUiThread("ello", 0, 0, -1, -1, true, false);
         RobolectricUtil.runAllBackgroundAndUi();
 
-        // Assert: No more update extracted text updates sent to ImeAdapter.
+        // Assert: No more extracted text updates sent to ImeAdapter.
         mInOrder.verify(mImeAdapter, never())
                 .updateExtractedText(anyInt(), any(ExtractedText.class));
         mInOrder.verify(mImeAdapter).updateSelection(0, 0, -1, -1);
@@ -420,6 +421,21 @@ public class ThreadedInputConnectionTest {
 
         // Now clear the focused frame and reset again.
         when(mImeAdapter.getFocusedFrameId()).thenReturn(null);
+        mConnection.resetOnUiThread();
+
+        assertFalse(mConnection.commitContent(mInputContentInfo, 0, null));
+    }
+
+    @Test
+    @Feature({"TextInput"})
+    @EnableFeatures(ContentFeatures.ANDROID_MEDIA_INSERTION)
+    public void testCommitContent_RejectsUnsupportedMimeType() {
+        GlobalRenderFrameHostId frameId = new GlobalRenderFrameHostId(1, 2);
+        when(mImeAdapter.getFocusedFrameId()).thenReturn(frameId);
+        when(mImeAdapter.getSupportedMimeTypes())
+                .thenReturn(new String[] {"image/png", "image/jpeg", "image/gif", "image/webp"});
+        when(mInputContentInfo.getDescription())
+                .thenReturn(new ClipDescription("image", new String[] {"image/heif"}));
         mConnection.resetOnUiThread();
 
         assertFalse(mConnection.commitContent(mInputContentInfo, 0, null));

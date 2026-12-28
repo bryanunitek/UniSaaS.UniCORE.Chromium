@@ -6,7 +6,9 @@
 #define COMPONENTS_REMOTE_COCOA_APP_SHIM_IMMERSIVE_MODE_CONTROLLER_COCOA_H_
 
 #import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
 
+#include <memory>
 #include <optional>
 
 #include "base/scoped_observation.h"
@@ -32,6 +34,12 @@ class ImmersiveModeControllerCocoa;
   base::WeakPtr<remote_cocoa::ImmersiveModeControllerCocoa>
       _immersive_mode_controller;
 }
+- (instancetype)initWithController:
+    (base::WeakPtr<remote_cocoa::ImmersiveModeControllerCocoa>)
+        immersiveModeController NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil
+                         bundle:(NSBundle*)nibBundleOrNil NS_UNAVAILABLE;
+- (instancetype)initWithCoder:(NSCoder*)coder NS_UNAVAILABLE;
 @end
 
 namespace gfx {
@@ -39,6 +47,8 @@ class Rect;
 }
 
 namespace remote_cocoa {
+
+class ImmersiveModeTabbedControllerCocoa;
 
 // TODO(mek): This should not be exported and used outside of remote_cocoa. So
 // figure out how to restructure code so callers outside of remote_cocoa can
@@ -61,12 +71,17 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
   // Must be called once and only once after construction. Prevents the side-
   // effects of adding a toolbar accessory from accessing partially constructed
   // objects.
-  virtual void Init();
+  void Init();
   bool is_initialized() { return initialized_; }
 
-  virtual void FullscreenTransitionCompleted();
-  virtual void OnTopViewBoundsChanged(const gfx::Rect& bounds);
-  virtual void UpdateToolbarVisibility(
+  // Attaches or detaches the tab hosting overlay window while immersive
+  // fullscreen is active. Passing `nil` detaches any active tab titlebar
+  // without tearing down the base overlay controller.
+  void SetTabWindow(NativeWidgetMacOverlayNSWindow* tab_window);
+
+  void FullscreenTransitionCompleted();
+  void OnTopViewBoundsChanged(const gfx::Rect& bounds);
+  void UpdateToolbarVisibility(
       std::optional<mojom::ToolbarVisibilityStyle> style);
 
   // Reveal top chrome leaving it visible until all outstanding calls to
@@ -102,17 +117,18 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
 
   // Called when a child window is added to the observed windows.
   // `ObserveChildWindows` controls which windows are being observed.
-  virtual void OnChildWindowAdded(NSWindow* child);
+  void OnChildWindowAdded(NSWindow* child);
 
   // Called when a child window is removed from the observed windows.
-  virtual void OnChildWindowRemoved(NSWindow* child);
+  void OnChildWindowRemoved(NSWindow* child);
 
   // Called when a child window of the observed windows becomes or resigns key.
   // Only windows that keep the toolbar revealed while key take or release a
   // reveal lock here.
   void OnChildWindowKeyChanged(NSWindow* child);
 
-  // Start observing child windows of `window`.
+  // Establishes reveal locks for any existing observable child windows of
+  // `window` and starts observing future child window changes.
   void ObserveChildWindows(NSWindow* window);
 
   // Stop observing child windows of `window`.
@@ -122,7 +138,7 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
   // OnChildWindowRemoved events, otherwise return false.
   // Called for browser window children that survive the transition to
   // fullscreen.
-  virtual bool ShouldObserveChildWindow(NSWindow* child);
+  bool ShouldObserveChildWindow(NSWindow* child) const;
 
   NSWindow* browser_window();
   NativeWidgetMacOverlayNSWindow* overlay_window();
@@ -132,12 +148,13 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
   // a different window.
   void ImmersiveModeViewWillMoveToWindow(NSWindow* window);
 
-  // Returns true if immersive fullscreen is being used.
-  virtual bool IsTabbed();
+  // Returns true if a tab overlay titlebar is currently attached.
+  bool IsTabbed() const;
   bool IsContentFullscreen();
 
-  // Reanchors the overlay window with its anchor view.
-  virtual void Reanchor();
+  // Reanchors the overlay window (and tab window if attached) with their anchor
+  // views.
+  void Reanchor();
 
   ImmersiveModeTitlebarViewController*
   immersive_mode_titlebar_view_controller_for_testing() {
@@ -157,6 +174,8 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
   void LayoutWindowWithAnchorView(NSWindow* window, NSView* anchor_view);
 
  private:
+  friend class ImmersiveModeTabbedControllerCocoa;
+
   // Get offscreen y origin. Used for moving overlay windows offscreen.
   double GetOffscreenYOrigin();
 
@@ -203,6 +222,9 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
       immersive_mode_titlebar_view_controller_;
 
   ImmersiveModeMapper* __strong immersive_mode_mapper_;
+
+  // Optional controller for the horizontal tab strip in the titlebar.
+  std::unique_ptr<ImmersiveModeTabbedControllerCocoa> tab_controller_;
 
   // Keeps track of which windows have received titlebar and reveal locks.
   std::set<NSWindow*> window_lock_received_;

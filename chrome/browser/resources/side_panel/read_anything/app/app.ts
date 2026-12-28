@@ -14,6 +14,7 @@ import '../read_aloud/language_toast.js';
 import {ColorChangeUpdater} from '//resources/cr_components/color_change_listener/colors_css_updater.js';
 import {WebUiListenerMixinLit} from '//resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {assert, assertNotReachedCase} from '//resources/js/assert.js';
+import {loadTimeData} from '//resources/js/load_time_data.js';
 import {isRTL} from '//resources/js/util.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
@@ -205,6 +206,12 @@ export class AppElement extends AppElementBase implements SpeechListener,
   // Coalesces text location updates (e.g. from many image decodes) to at most
   // one per animation frame.
   private textLocationsAnimationFrameHandle_: number|null = null;
+  // Records a UMA sample when printing starts from the immersive overlay.
+  private onBeforePrint_ = () => {
+    if (this.isImmersiveMode()) {
+      this.logger_.logImmersivePrintInitiated();
+    }
+  };
 
   // Current user settings, mirrored from the browser proxies by
   // syncSettings_() and passed down to the toolbar.
@@ -257,6 +264,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
     setTimeout(() => this.visualBrowserProxy_.shouldShowUi(), 0);
     this.styleUpdater_.setMaxLineWidth();
     window.addEventListener('resize', this.onWindowResize_.bind(this));
+    window.addEventListener('beforeprint', this.onBeforePrint_);
     this.$.containerScroller.addEventListener('mousemove', mouseEvent => {
       this.lineFocusController_.onMouseMove(mouseEvent.clientY);
     });
@@ -349,6 +357,8 @@ export class AppElement extends AppElementBase implements SpeechListener,
         });
     this.visualBrowserProxy_.onWebUiOwnerReceived.addListener(
         this.onWebUiOwnerReceived_.bind(this));
+    this.visualBrowserProxy_.onTabTitleChanged.addListener(
+        this.updateDocumentTitle_.bind(this));
     this.visualBrowserProxy_.restoreSettingsFromPrefs.addListener(
         this.restoreSettingsFromPrefs_.bind(this));
     this.audioBrowserProxy_.languageChanged.addListener(
@@ -371,6 +381,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
     this.aiPlaybackController_.removeListener(this);
     this.cancelRenderedTextBlocksAnimationFrame_();
     this.cancelTextLocationsAnimationFrame_();
+    window.removeEventListener('beforeprint', this.onBeforePrint_);
   }
 
   override updated(changedProperties: PropertyValues<this>) {
@@ -577,6 +588,13 @@ export class AppElement extends AppElementBase implements SpeechListener,
       this.aiPlaybackController_.closeFeedbackDialog(
           /*isUserInitiated=*/ false);
     }
+  }
+
+  private updateDocumentTitle_() {
+    const tabTitle = this.visualBrowserProxy_.getTabTitle();
+    document.title = tabTitle ?
+        loadTimeData.getStringF('readAnythingPageTitle', tabTitle) :
+        loadTimeData.getString('readAnythingTabTitle');
   }
 
   protected onLanguageMenuOpen_() {

@@ -889,6 +889,94 @@ GraphBuilderOrt::ValidateInsertedTensorByteLength(
   return base::ok();
 }
 
+base::expected<void, mojom::ErrorPtr> GraphBuilderOrt::ValidateLogicalNotInputs(
+    base::span<const OperandId> input_ids,
+    std::string_view label) const {
+  if (!ep_workarounds_.logical_not_constant_input_unsupported) {
+    return base::ok();
+  }
+  if (DependsOnGraphInput(input_ids)) {
+    return base::ok();
+  }
+  return base::unexpected(mojom::Error::New(
+      mojom::Error::Code::kNotSupportedError,
+      ErrorWithLabel(label,
+                     "Unsupported logicalNot or notEqual with inputs computed "
+                     "only from constants.")));
+}
+
+base::expected<void, mojom::ErrorPtr>
+GraphBuilderOrt::ValidateConstantOnlyOpInputs(
+    const mojom::Operation& operation) const {
+  if (!ep_workarounds_.constant_only_ops_unsupported) {
+    return base::ok();
+  }
+
+  std::vector<OperandId> input_ids;
+  std::string_view label;
+  switch (operation.which()) {
+    case mojom::Operation::Tag::kConv2d: {
+      const mojom::Conv2d& conv2d = *operation.get_conv2d();
+      input_ids = {conv2d.input_operand_id, conv2d.filter_operand_id};
+      if (conv2d.bias_operand_id) {
+        input_ids.push_back(*conv2d.bias_operand_id);
+      }
+      label = conv2d.label;
+      break;
+    }
+    case mojom::Operation::Tag::kElementWiseBinary: {
+      const mojom::ElementWiseBinary& binary =
+          *operation.get_element_wise_binary();
+      if (binary.kind != mojom::ElementWiseBinary::Kind::kPow ||
+          GetOperand(binary.lhs_operand_id).descriptor.shape() ==
+              GetOperand(binary.output_operand_id).descriptor.shape()) {
+        return base::ok();
+      }
+      input_ids = {binary.lhs_operand_id, binary.rhs_operand_id};
+      label = binary.label;
+      break;
+    }
+    case mojom::Operation::Tag::kPool2d: {
+      const mojom::Pool2d& pool2d = *operation.get_pool2d();
+      input_ids = {pool2d.input_operand_id};
+      label = pool2d.label;
+      break;
+    }
+    case mojom::Operation::Tag::kReduce: {
+      const mojom::Reduce& reduce = *operation.get_reduce();
+      input_ids = {reduce.input_operand_id};
+      label = reduce.label;
+      break;
+    }
+    default:
+      return base::ok();
+  }
+
+  if (DependsOnGraphInput(input_ids)) {
+    return base::ok();
+  }
+  return base::unexpected(mojom::Error::New(
+      mojom::Error::Code::kNotSupportedError,
+      ErrorWithLabel(label,
+                     "Unsupported inputs computed only from constants.")));
+}
+
+bool GraphBuilderOrt::DependsOnGraphInput(
+    base::span<const OperandId> input_ids) const {
+  for (OperandId input_id : input_ids) {
+    // The output of a logical operation may only exist as its bool tensor so
+    // far, because the cast back to uint8 is emitted lazily.
+    const auto it = bool_tensors_.find(input_id);
+    const std::string name = it != bool_tensors_.end()
+                                 ? it->second.name
+                                 : GetRawOperandName(input_id);
+    if (model_editor_.DependsOnGraphInput(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string GraphBuilderOrt::ShiftNegativeIndices(
     base::cstring_view indices,
     base::cstring_view zero,
@@ -1337,6 +1425,28 @@ base::expected<void, mojom::ErrorPtr> GraphBuilderOrt::AddConv2dOperation(
           pads[3], output_size[1]);
       std::array<int64_t, 2> output_padding = {output_padding_height,
                                                output_padding_width};
+
+      // TODO(crbug.com/595266734): Remove once the OpenVINO NPU compiler fix
+      // ships.
+      if (ep_workarounds_
+              .conv_transpose2d_padding_beyond_filter_extent_unsupported) {
+        for (size_t i = 0; i < 2; ++i) {
+          // The effective filter size is validated by
+          // `ValidateAndCalculateConvTranspose2dOutputSizes()`.
+          const int64_t filter_extent =
+              ((base::CheckedNumeric<int64_t>(filter_size[i]) - 1) *
+               dilations[i])
+                  .ValueOrDie();
+          if (pads[i] > filter_extent ||
+              pads[i + 2] > filter_extent + output_padding[i]) {
+            return base::unexpected(mojom::Error::New(
+                mojom::Error::Code::kNotSupportedError,
+                ErrorWithLabel(conv2d.label,
+                               "Unsupported convTranspose2d with padding "
+                               "larger than the filter extent.")));
+          }
+        }
+      }
 
       attributes.push_back(
           model_editor_.CreateAttribute(kAttrOutputPadding, output_padding));
@@ -3374,6 +3484,7 @@ GraphBuilderOrt::BuildModel() {
   constant_operands_.clear();
 
   for (const mojom::OperationPtr& operation : graph_info_->operations) {
+    RETURN_IF_ERROR(ValidateConstantOnlyOpInputs(*operation));
     const DataTypeLimits& data_type_limits =
         context_properties_.data_type_limits;
     switch (operation->which()) {
@@ -3420,11 +3531,28 @@ GraphBuilderOrt::BuildModel() {
         break;
       }
       case mojom::Operation::Tag::kElementWiseBinary: {
-        AddElementWiseBinaryOperation(*operation->get_element_wise_binary());
+        const mojom::ElementWiseBinary& element_wise_binary =
+            *operation->get_element_wise_binary();
+        if (element_wise_binary.kind ==
+            mojom::ElementWiseBinary::Kind::kNotEqual) {
+          RETURN_IF_ERROR(ValidateLogicalNotInputs(
+              std::array{element_wise_binary.lhs_operand_id,
+                         element_wise_binary.rhs_operand_id},
+              element_wise_binary.label));
+        }
+        AddElementWiseBinaryOperation(element_wise_binary);
         break;
       }
       case mojom::Operation::Tag::kElementWiseUnary: {
-        AddElementWiseUnaryOperation(*operation->get_element_wise_unary());
+        const mojom::ElementWiseUnary& element_wise_unary =
+            *operation->get_element_wise_unary();
+        if (element_wise_unary.kind ==
+            mojom::ElementWiseUnary::Kind::kLogicalNot) {
+          RETURN_IF_ERROR(ValidateLogicalNotInputs(
+              std::array{element_wise_unary.input_operand_id},
+              element_wise_unary.label));
+        }
+        AddElementWiseUnaryOperation(element_wise_unary);
         break;
       }
       case mojom::Operation::Tag::kExpand: {

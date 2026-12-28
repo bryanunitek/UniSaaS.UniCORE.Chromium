@@ -46,6 +46,7 @@ class CppFeatures::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr CppFeatures::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -56,36 +57,36 @@ class CppFeatures::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr CppFeatures::ParseTableT_ CppFeatures::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto CppFeatures::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 4,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_._has_bits_),
       0, // no _extensions_
       4, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967280,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       4,  // num_field_entries
-      2,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .pb.CppFeatures.RepeatedType repeated_type = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {32, 3, 2,
         PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_.repeated_type_)}},
       // optional bool legacy_closed_enum = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(CppFeatures, _impl_.legacy_closed_enum_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_.legacy_closed_enum_)}},
       // optional .pb.CppFeatures.StringType string_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {16, 0, 3,
         PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_.string_type_)}},
       // optional bool enum_name_uses_string_view = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(CppFeatures, _impl_.enum_name_uses_string_view_), 2>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 2, 0,
         PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_.enum_name_uses_string_view_)}},
     }}, {{
@@ -101,11 +102,19 @@ constexpr CppFeatures::ParseTableT_ CppFeatures::_Internal::GenerateParseTable(c
       {PROTOBUF_FIELD_OFFSET(CppFeatures, _impl_.repeated_type_), _Internal::kHasBitsOffset + 3, 1, (0 | ::_fl::kFcOptional | ::_fl::kEnumRange)},
     }},
     {{
-        {0, 3},
-        {0, 2},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kCppFeatures_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<CppFeatures>();
+}  // namespace
+constexpr CppFeatures::ParseTableT_ CppFeatures::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kCppFeatures_globals_table_data_.header, class_data}, {{
+      {0, 3},
+      {0, 2},
+    }}
   };
 }
 
@@ -244,14 +253,14 @@ PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fproto
     file_level_service_descriptors_google_2fprotobuf_2fcpp_5ffeatures_2eproto,
 };
 namespace pb {
-[[nodiscard]] const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
+const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
 CppFeatures_StringType_descriptor() {
   ::google::protobuf::internal::AssignDescriptors(&descriptor_table_google_2fprotobuf_2fcpp_5ffeatures_2eproto);
   return file_level_enum_descriptors_google_2fprotobuf_2fcpp_5ffeatures_2eproto[0];
 }
 PROTOBUF_CONSTINIT const uint32_t CppFeatures_StringType_internal_data_[] = {
     262144u, 0u, };
-[[nodiscard]] const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
+const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
 CppFeatures_RepeatedType_descriptor() {
   ::google::protobuf::internal::AssignDescriptors(&descriptor_table_google_2fprotobuf_2fcpp_5ffeatures_2eproto);
   return file_level_enum_descriptors_google_2fprotobuf_2fcpp_5ffeatures_2eproto[1];

@@ -11,6 +11,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/uuid.h"
+#include "chrome/browser/contextual_tasks/jni_headers/ContextualTasksBridge_shared_jni.h"
 #include "components/lens/lens_overlay_invocation_source.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
@@ -38,7 +39,7 @@ class ContextualTasksBridge {
  public:
   DECLARE_USER_DATA(ContextualTasksBridge);
 
-  ContextualTasksBridge(jni_zero::JavaRef<jobject> obj,
+  ContextualTasksBridge(jni_zero::JavaRef<JContextualTasksBridge> obj,
                         BrowserWindowInterface* window,
                         Profile* profile);
   ~ContextualTasksBridge();
@@ -95,6 +96,10 @@ class ContextualTasksBridge {
   void NotifyShowUndoSnackbar();
   void NotifyOpenFeedbackUi(const GURL& page_url);
 
+  // Shows the Android Page Info dialog for `web_contents`. No-op if null; does
+  // not retain `web_contents`.
+  void ShowPageInfo(content::WebContents* web_contents);
+
  private:
   // Factory to emulate browser_window_features.cc's functionality for browser-
   // scoped feature on Android. Once there is an implementation of
@@ -122,7 +127,7 @@ class ContextualTasksBridge {
   // The interface to interact with the bottom sheet ContextualTasks panel.
   std::unique_ptr<ContextualTasksPanelController> controller_;
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaGlobalRef<JContextualTasksBridge> java_obj_;
 
   // Handles the registration and discovery of this bridge via the window's
   // UnownedUserDataHost.

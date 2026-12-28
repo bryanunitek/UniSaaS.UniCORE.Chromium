@@ -8,9 +8,11 @@
 #include <memory>
 #include <string>
 
+#include "base/callback_jni/Callback_shared_jni.h"
 #include "base/containers/flat_set.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "chrome/browser/glic/android/jni_headers/GlicActorLoginBridge_shared_jni.h"
 #include "components/password_manager/core/browser/ui/actor_login_permission.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -31,19 +33,21 @@ class GlicActorLoginBridge {
   GlicActorLoginBridge(const GlicActorLoginBridge&) = delete;
   GlicActorLoginBridge& operator=(const GlicActorLoginBridge&) = delete;
 
-  void GetAllPermissions(jni_zero::JavaRef<jobject> jcallback);
+  void GetAllPermissions(
+      jni_zero::JavaRef<JCallback<JList<JActorLoginPermission>>> jcallback);
 
   void RevokePermission(const std::string& signon_realm,
                         const std::string& username,
-                        jni_zero::JavaRef<jobject> jcallback);
+                        jni_zero::JavaRef<JCallback<JBoolean>> jcallback);
 
  private:
   void OnGetAllPermissionsComplete(
-      jni_zero::ScopedJavaGlobalRef<jobject> jcallback,
+      jni_zero::ScopedJavaGlobalRef<JCallback<JList<JActorLoginPermission>>>
+          jcallback,
       base::flat_set<password_manager::ActorLoginPermission> permissions);
 
   void OnRevokePermissionComplete(
-      jni_zero::ScopedJavaGlobalRef<jobject> jcallback,
+      jni_zero::ScopedJavaGlobalRef<JCallback<JBoolean>> jcallback,
       bool success);
 
   raw_ptr<Profile> profile_ = nullptr;

@@ -59,19 +59,20 @@ base::trace_event::MemoryAllocatorDump* CreateMemoryDump(
 namespace ui {
 
 // static
-ResourceManager* ResourceManager::FromJavaObject(JNIEnv* env,
-                                                 JavaRef<jobject> jobj) {
+ResourceManager* ResourceManager::FromJavaObject(
+    JNIEnv* env,
+    JavaRef<JResourceManager> jobj) {
   if (jobj.is_null()) {
     return nullptr;
   }
-  return Java_ResourceManager_getNativePtr(env, jobj);
+  return jobj->getNativePtr(env);
 }
 
 ResourceManagerImpl::ResourceManagerImpl(gfx::NativeWindow native_window) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   java_obj_.Reset(
-      env, Java_ResourceManager_create(env, native_window->GetJavaObject(),
-                                       jni_zero::MakeRaw(this)));
+      env, ResourceManagerJni::create(env, native_window->GetJavaObject(),
+                                      jni_zero::MakeRaw(this)));
   CHECK(!java_obj_.is_null(), base::NotFatalUntil::M163);
   base::trace_event::MemoryDumpManager::GetInstance()->RegisterDumpProvider(
       this, "android::ResourceManagerImpl",
@@ -81,7 +82,7 @@ ResourceManagerImpl::ResourceManagerImpl(gfx::NativeWindow native_window) {
 ResourceManagerImpl::~ResourceManagerImpl() {
   base::trace_event::MemoryDumpManager::GetInstance()->UnregisterDumpProvider(
       this);
-  Java_ResourceManager_destroy(jni_zero::AttachCurrentThread(), java_obj_);
+  java_obj_->destroy(jni_zero::AttachCurrentThread());
 }
 
 void ResourceManagerImpl::Init(cc::UIResourceManager* ui_resource_manager) {
@@ -90,8 +91,9 @@ void ResourceManagerImpl::Init(cc::UIResourceManager* ui_resource_manager) {
   ui_resource_manager_ = ui_resource_manager;
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> ResourceManagerImpl::GetJavaObject() {
-  return jni_zero::ScopedJavaLocalRef<jobject>(java_obj_);
+jni_zero::ScopedJavaLocalRef<JResourceManager>
+ResourceManagerImpl::GetJavaObject() {
+  return jni_zero::ScopedJavaLocalRef<JResourceManager>(java_obj_);
 }
 
 Resource* ResourceManagerImpl::GetResource(AndroidResourceType res_type,
@@ -215,7 +217,7 @@ void ResourceManagerImpl::ReleaseStaticResource(int res_id) {
   tinted_resources_to_keep_.erase(res_id);
 }
 
-void ResourceManagerImpl::ClearTintedResourceCache(JNIEnv* env) {
+void ResourceManagerImpl::ClearTintedResourceCache() {
   tinted_resources_to_keep_.clear();
   tinted_resources_.clear();
 }
@@ -233,8 +235,7 @@ void ResourceManagerImpl::PreloadResource(AndroidResourceType res_type,
   PreloadResourceFromJava(res_type, res_id);
 }
 
-void ResourceManagerImpl::OnResourceReady(JNIEnv* env,
-                                          int32_t res_type,
+void ResourceManagerImpl::OnResourceReady(int32_t res_type,
                                           int32_t res_id,
                                           SkBitmap bitmap,
                                           int32_t width,
@@ -256,14 +257,11 @@ void ResourceManagerImpl::OnResourceReady(JNIEnv* env,
       gfx::Size(width, height));
 }
 
-void ResourceManagerImpl::RemoveResource(JNIEnv* env,
-                                         int32_t res_type,
-                                         int32_t res_id) {
+void ResourceManagerImpl::RemoveResource(int32_t res_type, int32_t res_id) {
   resources_[res_type].erase(res_id);
 }
 
-void ResourceManagerImpl::AssertResourceExists(JNIEnv* env,
-                                               int32_t res_type,
+void ResourceManagerImpl::AssertResourceExists(int32_t res_type,
                                                int32_t res_id) {
   if (!resources_[res_type].contains(res_id)) {
     if (base::FeatureList::IsEnabled(
@@ -303,8 +301,7 @@ void ResourceManagerImpl::PreloadResourceFromJava(AndroidResourceType res_type,
   TRACE_EVENT2("ui", "ResourceManagerImpl::PreloadResourceFromJava",
                "resource_type", res_type,
                "resource_id", res_id);
-  Java_ResourceManager_preloadResource(jni_zero::AttachCurrentThread(),
-                                       java_obj_, res_type, res_id);
+  java_obj_->preloadResource(jni_zero::AttachCurrentThread(), res_type, res_id);
 }
 
 void ResourceManagerImpl::RequestResourceFromJava(AndroidResourceType res_type,
@@ -312,8 +309,8 @@ void ResourceManagerImpl::RequestResourceFromJava(AndroidResourceType res_type,
   TRACE_EVENT2("ui", "ResourceManagerImpl::RequestResourceFromJava",
                "resource_type", res_type,
                "resource_id", res_id);
-  Java_ResourceManager_resourceRequested(jni_zero::AttachCurrentThread(),
-                                         java_obj_, res_type, res_id);
+  java_obj_->resourceRequested(jni_zero::AttachCurrentThread(), res_type,
+                               res_id);
 }
 
 }  // namespace ui

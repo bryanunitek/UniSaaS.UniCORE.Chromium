@@ -14,7 +14,7 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_delegate.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_ui_state.h"
-#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/views/chrome_views_test_base.h"
@@ -272,9 +272,8 @@ class ToolbarGlicActorTaskIconLegacyIconsTest
     : public ToolbarGlicActorTaskIconTest {
  public:
   ToolbarGlicActorTaskIconLegacyIconsTest()
-      : ToolbarGlicActorTaskIconTest(
-            {features::kGlicActivityHub},
-            {features::kRoundedIcons, features::kDesktopGlowUp}) {}
+      : ToolbarGlicActorTaskIconTest({features::kGlicActivityHub},
+                                     {features::kRoundedIcons}) {}
 };
 
 TEST_F(ToolbarGlicActorTaskIconLegacyIconsTest,

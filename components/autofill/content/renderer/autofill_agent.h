@@ -206,10 +206,8 @@ class AutofillAgent : public content::RenderFrameObserver,
 
   // mojom::AutofillAgent:
   void ScrollFieldIntoView(FieldRendererId field_id) override;
-  void TriggerFormExtraction(bool force) override;
-  void TriggerFormExtractionWithResponse(
-      bool force,
-      base::OnceCallback<void(bool)> callback) override;
+  void TriggerFormExtraction(bool force,
+                             base::OnceCallback<void(bool)> callback) override;
   void ApplyFieldsAction(mojom::FormActionType action_type,
                          mojom::ActionPersistence action_persistence,
                          const std::vector<FormFieldData::FillData>& fields,
@@ -218,7 +216,8 @@ class AutofillAgent : public content::RenderFrameObserver,
   void ApplyFieldAction(mojom::FieldActionType action_type,
                         mojom::ActionPersistence action_persistence,
                         FieldRendererId field_id,
-                        const std::u16string& value) override;
+                        const std::u16string& value,
+                        bool is_sensitive) override;
   void ExtractFormWithField(
       FieldRendererId field_id,
       base::OnceCallback<void(const std::optional<FormData>&)> callback)
@@ -441,7 +440,8 @@ class AutofillAgent : public content::RenderFrameObserver,
   // Set `element` to display the given `value`.
   void DoFillFieldWithValue(std::u16string_view value,
                             blink::WebFormControlElement& element,
-                            blink::WebAutofillState autofill_state);
+                            blink::WebAutofillState autofill_state,
+                            blink::IsSensitiveAutofillValue is_sensitive);
 
   // Notifies the AutofillDriver in the browser process of new and/or removed
   // forms, modulo throttling.
@@ -612,8 +612,6 @@ class AutofillAgent : public content::RenderFrameObserver,
   FrameBoundOneShotTimer process_forms_after_dynamic_change_timer_{
       *unsafe_render_frame(), blink::TaskType::kInternalAutofill};
   FrameBoundOneShotTimer process_forms_form_extraction_timer_{
-      *unsafe_render_frame(), blink::TaskType::kInternalAutofill};
-  FrameBoundOneShotTimer process_forms_form_extraction_with_response_timer_{
       *unsafe_render_frame(), blink::TaskType::kInternalAutofill};
   FrameBoundOneShotTimer hide_popup_on_scroll_timer_{
       *unsafe_render_frame(), blink::TaskType::kInternalUserInteraction};

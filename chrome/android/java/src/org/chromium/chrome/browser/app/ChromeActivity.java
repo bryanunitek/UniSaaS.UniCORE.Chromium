@@ -891,10 +891,10 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                         mBlockingDrawForAppRestart = false;
                     };
 
-            // If onStart was called before postLayoutInflation (because inflation was done in a
-            // background thread) then make sure to call the relevant methods belatedly.
+            // If onStart() ran before layout inflation finished on a background thread, trigger a
+            // redraw of the composited view now that CompositorViewHolder is ready.
             if (mStarted) {
-                compositorViewHolder.onStart();
+                compositorViewHolder.requestRender();
             }
         }
     }
@@ -1942,7 +1942,7 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                             });
         }
         CompositorViewHolder compositorViewHolder = mCompositorViewHolderSupplier.get();
-        if (compositorViewHolder != null) compositorViewHolder.onStart();
+        if (compositorViewHolder != null) compositorViewHolder.requestRender();
 
         mStarted = true;
     }
@@ -1951,17 +1951,6 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
     public void onResume() {
         incrementCounter(ChromePreferenceKeys.UMA_ON_RESUME_COUNTER);
         super.onResume();
-    }
-
-    @Override
-    public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
-        // Update WindowAndroid state first so code triggered by super.onTopResumedActivityChanged()
-        // can get the correct states from WindowAndroid.
-        WindowAndroid windowAndroid = getWindowAndroid();
-        if (windowAndroid != null) {
-            windowAndroid.onActivityTopResumedChanged(isTopResumedActivity);
-        }
-        super.onTopResumedActivityChanged(isTopResumedActivity);
     }
 
     /**
@@ -1982,8 +1971,6 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
 
         // We want to refresh partner browser provider every onStart().
         mPartnerBrowserRefreshNeeded = true;
-        CompositorViewHolder compositorViewHolder = mCompositorViewHolderSupplier.get();
-        if (compositorViewHolder != null) compositorViewHolder.onStop();
 
         // If postInflationStartup hasn't been called yet (because inflation was done asynchronously
         // and has not yet completed), it no longer needs to do the belated onStart code since we
@@ -2392,10 +2379,22 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (UiAndroidFeatureList.sAndroidUnifiedKeyboardShortcuts.isEnabled()) {
-            if (BrowserShortcutManager.shouldIgnoreKeyEvent(event)) {
-                return false;
-            }
+        boolean unifiedShortcutsEnabled =
+                UiAndroidFeatureList.sAndroidUnifiedKeyboardShortcuts.isEnabled();
+        if (unifiedShortcutsEnabled && BrowserShortcutManager.shouldIgnoreKeyEvent(event)) {
+            return false;
+        }
+        // When ContentView is not focused (e.g. on NTP or native pages), key events bypass
+        // WebContents's PreHandleKeyboardEvent pipeline. Forward Escape to ExclusiveAccessManager
+        // before browser shortcuts so pressing or long-pressing Esc still exits exclusive access
+        // modes (matching preHandleKeyboardEvent priority).
+        if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE
+                && (ChromeFeatureList.sAndroidZoomImmersive.isEnabled() || unifiedShortcutsEnabled)
+                && !(getCurrentFocus() instanceof ContentView)
+                && preHandleEscapeKeyEvent(event)) {
+            return true;
+        }
+        if (unifiedShortcutsEnabled) {
             int keyCode = event.getKeyCode();
             boolean isSystemKey =
                     keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_MENU;
@@ -2408,19 +2407,6 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
             }
         } else if (mAcceleratorManager != null && mAcceleratorManager.processKeyEvent(event)) {
             return true;
-        }
-        // When ContentView is not focused (e.g. on NTP or native pages), key events bypass
-        // WebContents's PreHandleKeyboardEvent pipeline. Forward Escape to ExclusiveAccessManager
-        // so long-pressing Esc still exits immersive mode.
-        if (ChromeFeatureList.sAndroidZoomImmersive.isEnabled()
-                && !(getCurrentFocus() instanceof ContentView)
-                && mRootUiCoordinator != null) {
-            ExclusiveAccessManager exclusiveAccessManager =
-                    mRootUiCoordinator.getExclusiveAccessManager();
-            if (exclusiveAccessManager != null
-                    && exclusiveAccessManager.preHandleEscapeKeyEvent(event)) {
-                return true;
-            }
         }
         return super.dispatchKeyEvent(event);
     }
@@ -2439,11 +2425,16 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
 
     @Override
     public @KeyEventPreHandleResult int preHandleKeyboardEvent(KeyEvent event) {
-        if (!ChromeFeatureList.isEnabled(ChromeFeatureList.UNIVERSAL_KEYBOARD_HANDLING)) {
+        if (!didFinishNativeInitialization()) {
             return KeyEventPreHandleResult.NOT_HANDLED;
         }
 
-        if (!didFinishNativeInitialization()) {
+        if (UiAndroidFeatureList.sAndroidUnifiedKeyboardShortcuts.isEnabled()
+                && preHandleEscapeKeyEvent(event)) {
+            return KeyEventPreHandleResult.HANDLED;
+        }
+
+        if (!ChromeFeatureList.isEnabled(ChromeFeatureList.UNIVERSAL_KEYBOARD_HANDLING)) {
             return KeyEventPreHandleResult.NOT_HANDLED;
         }
 
@@ -2474,6 +2465,16 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
         return Boolean.TRUE.equals(dispatchResult)
                 ? KeyEventPreHandleResult.HANDLED
                 : KeyEventPreHandleResult.NOT_HANDLED;
+    }
+
+    private boolean preHandleEscapeKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_ESCAPE || mRootUiCoordinator == null) {
+            return false;
+        }
+        ExclusiveAccessManager exclusiveAccessManager =
+                mRootUiCoordinator.getExclusiveAccessManager();
+        return exclusiveAccessManager != null
+                && exclusiveAccessManager.preHandleEscapeKeyEvent(event);
     }
 
     @Override
@@ -3530,7 +3531,7 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
 
         if (id == R.id.open_home_page) {
             String homePageUrl =
-                    HomepageManager.getInstance()
+                    HomepageManager.getForProfile(currentTab.getProfile())
                             .getHomepageGurl(currentTab.isIncognito())
                             .getSpec();
             currentTab.loadUrl(new LoadUrlParams(homePageUrl, PageTransition.HOME_PAGE));

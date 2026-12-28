@@ -43,6 +43,7 @@
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
+#include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
@@ -289,6 +290,28 @@ void SwitchToTabInBrowser(TabSearchPageHandler* handler,
   handler->SwitchToTab(std::move(switch_info), base::DoNothing());
 }
 
+// Deterministically marks `browser`'s widget and `BrowserActiveStateManager`
+// inactive regardless of async window-manager activation.
+void DeactivateBrowserWidget(BrowserWindowInterface* browser) {
+  views::Widget* const widget = views::Widget::GetWidgetForNativeWindow(
+      browser->GetWindow()->GetNativeWindow());
+  ASSERT_TRUE(widget);
+  browser->GetWindow()->Deactivate();
+  if (browser->IsActive()) {
+    // On platforms where `BrowserView::Show()` marks
+    // `BrowserActiveStateManager` active synchronously before async OS
+    // activation arrives, `Widget::IsTreeActive()` may already be false,
+    // making a single `OnNativeWidgetActivationChanged(/*active=*/false)` a
+    // no-op. Prime native activation first when needed so `IsTreeActive()`
+    // transitions from true to false and notifies `DidBecomeInactive()`.
+    if (!widget->IsTreeActive()) {
+      widget->OnNativeWidgetActivationChanged(/*active=*/true);
+    }
+    widget->OnNativeWidgetActivationChanged(/*active=*/false);
+  }
+  ASSERT_FALSE(browser->IsActive());
+}
+
 class TabSearchPageHandlerTest : public InProcessBrowserTest,
                                  public testing::WithParamInterface<bool> {
  public:
@@ -389,6 +412,13 @@ class TabSearchPageHandlerTest : public InProcessBrowserTest,
   void ClearSetupExpectations() {
     page_.receiver_.FlushForTesting();
     testing::Mock::VerifyAndClearExpectations(&page_);
+  }
+
+  // Default favicons are refreshed whenever a window's activation changes,
+  // which can happen asynchronously at any point in a test. Allows the
+  // resulting TabUpdated() calls.
+  void AllowFaviconUpdates() {
+    EXPECT_CALL(page_, TabUpdated(_)).Times(testing::AnyNumber());
   }
 
   content::TestWebUI* web_ui() { return &web_ui_; }
@@ -520,7 +550,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest, GetTabs) {
   ClearSetupExpectations();
 
   EXPECT_CALL(page_, TabsChanged(_)).Times(1);
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  AllowFaviconUpdates();
   EXPECT_CALL(page_, TabsRemoved(_)).Times(0);
   handler()->mock_debounce_timer()->Fire();
 
@@ -599,7 +629,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
 
   ClearSetupExpectations();
 
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  AllowFaviconUpdates();
   EXPECT_CALL(page_, TabsRemoved(_)).Times(0);
 
   base::TimeTicks tab1_ticks;
@@ -1027,9 +1057,9 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
   TabStripModel* tab_strip_model = browser1()->tab_strip_model();
   tab_groups::TabGroupId group = tab_strip_model->AddToNewGroup({0});
   FireTimer();
+  HideWebContents();
   ClearSetupExpectations();
   ASSERT_FALSE(IsTimerRunning());
-  HideWebContents();
 
   sessions::TabRestoreService* tab_restore_service =
       TabRestoreServiceFactory::GetForProfile(profile1());
@@ -1150,6 +1180,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest, TabsChanged) {
 IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
                        EventsDoNotPropagatedWhenWebUIIsHidden) {
   HideWebContents();
+  ClearSetupExpectations();
   EXPECT_CALL(page_, TabsChanged(_)).Times(0);
   EXPECT_CALL(page_, TabUpdated(_)).Times(0);
   EXPECT_CALL(page_, TabsRemoved(_)).Times(0);
@@ -1174,7 +1205,14 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
 IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest, TabsNotChanged) {
   ClearSetupExpectations();
   EXPECT_CALL(page_, TabsChanged(_)).Times(1);
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  AllowFaviconUpdates();
+  EXPECT_CALL(page_, TabUpdated(Truly([&](const auto& info) {
+                const tabs::TabInterface* const tab =
+                    tabs::TabHandle(info->tab->tab_id).Get();
+                return tab && tab->GetBrowserWindowInterface()->GetProfile() !=
+                                  profile1();
+              })))
+      .Times(0);
   FireTimer();  // Will call TabsChanged().
   ASSERT_FALSE(IsTimerRunning());
   AddTabWithTitle(browser3(), tab_url1_,
@@ -1518,7 +1556,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
   ClearSetupExpectations();
 
   EXPECT_CALL(page_, TabsRemoved(_)).Times(1);
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  AllowFaviconUpdates();
 
   const int tab_id =
       browser1()->tab_strip_model()->GetTabAtIndex(0)->GetHandle().raw_value();
@@ -1612,7 +1650,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest, RecentlyClosedTabInFuture) {
   ClearSetupExpectations();
 
   EXPECT_CALL(page_, TabsRemoved(_)).Times(1);
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  AllowFaviconUpdates();
 
   int tab_id =
       browser1()->tab_strip_model()->GetTabAtIndex(0)->GetHandle().raw_value();
@@ -1668,7 +1706,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest, ReplaceActiveSplitTab) {
 
   ClearSetupExpectations();
 
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  AllowFaviconUpdates();
   EXPECT_CALL(page_, TabsRemoved(_)).Times(1);
 
   // Invalid, already-split, and cross-window replacement tabs should be
@@ -2346,7 +2384,12 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
   events.push_back(tabs_api::mojom::TabsEvent::NewDataChangedEvent(
       tabs_api::mojom::OnDataChangedEvent::NewTab(std::move(tab_change))));
 
-  EXPECT_CALL(page_, TabUpdated(_)).Times(0);
+  const int32_t detached_tab_id = detached_tab->GetHandle().raw_value();
+  AllowFaviconUpdates();
+  EXPECT_CALL(page_, TabUpdated(Truly([detached_tab_id](const auto& info) {
+                return info->tab->tab_id == detached_tab_id;
+              })))
+      .Times(0);
   handler()->OnTabEvents(events);
   page_.receiver_.FlushForTesting();
 }
@@ -2405,12 +2448,7 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
   AddTabWithTitle(browser2(), tab_url2_, kTabName2);
   AddTabWithTitle(browser2(), tab_url3_, kTabName3);
 
-  views::Widget* const browser2_widget =
-      views::Widget::GetWidgetForNativeWindow(
-          browser2()->GetWindow()->GetNativeWindow());
-  ASSERT_TRUE(browser2_widget);
-  browser2_widget->OnNativeWidgetActivationChanged(/*active=*/false);
-  ASSERT_FALSE(browser2()->IsActive());
+  ASSERT_NO_FATAL_FAILURE(DeactivateBrowserWidget(browser2()));
 
   const tabs::TabHandle target_handle =
       browser2()->tab_strip_model()->GetTabAtIndex(0)->GetHandle();
@@ -2832,12 +2870,7 @@ IN_PROC_BROWSER_TEST_P(
   AddTabWithTitle(browser2(), tab_url2_, kTabName2);
   AddTabWithTitle(browser2(), tab_url3_, kTabName3);
 
-  views::Widget* const browser2_widget =
-      views::Widget::GetWidgetForNativeWindow(
-          browser2()->GetWindow()->GetNativeWindow());
-  ASSERT_TRUE(browser2_widget);
-  browser2_widget->OnNativeWidgetActivationChanged(/*active=*/false);
-  ASSERT_FALSE(browser2()->IsActive());
+  ASSERT_NO_FATAL_FAILURE(DeactivateBrowserWidget(browser2()));
 
   TabSearchCujEventCounter counter(browser1());
   bool destroyed_in_callback = false;
@@ -2880,6 +2913,41 @@ IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
   EXPECT_EQ(1, counter.no_action_count());
   histogram_tester.ExpectUniqueSample("Tabs.TabSearch.CloseAction2",
                                       TabSearchCloseAction::kNoAction, 1);
+}
+
+IN_PROC_BROWSER_TEST_P(TabSearchPageHandlerTest,
+                       GetProfileDataHandlesMissingTabAlertController) {
+  AddTabWithTitle(browser1(), tab_url1_, kTabName1);
+  tabs::TabInterface* const tab =
+      browser1()->tab_strip_model()->GetTabAtIndex(0);
+  ASSERT_TRUE(tab);
+  ASSERT_TRUE(tab->GetTabFeatures());
+
+  // Simulate TabAlertController already being destroyed while the tab is still
+  // accessible (as happens during TabStripModel::RemoveTabFromIndexImpl()).
+  tab->GetTabFeatures()->SetTabAlertControllerForTesting(nullptr);
+  ASSERT_EQ(tabs::TabAlertController::From(tab), nullptr);
+
+  base::test::TestFuture<tab_search::mojom::ProfileDataPtr> future;
+  handler()->GetProfileData(future.GetCallback());
+  tab_search::mojom::ProfileDataPtr profile_data = future.Take();
+  ASSERT_TRUE(profile_data);
+
+  tab_search::mojom::Window* host_window = nullptr;
+  for (const auto& window : profile_data->windows) {
+    if (window->is_host_window) {
+      host_window = window.get();
+      break;
+    }
+  }
+  ASSERT_TRUE(host_window);
+  const int32_t expected_tab_id = tab->GetHandle().raw_value();
+  auto it = std::ranges::find_if(host_window->tabs,
+                                 [expected_tab_id](const auto& entry) {
+                                   return entry->tab_id == expected_tab_id;
+                                 });
+  ASSERT_NE(it, host_window->tabs.end());
+  EXPECT_TRUE((*it)->alert_states.empty());
 }
 
 }  // namespace

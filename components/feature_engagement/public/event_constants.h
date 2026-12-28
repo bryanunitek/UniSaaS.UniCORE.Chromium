@@ -73,6 +73,10 @@ extern const char kGlicOnboardingCompleted[];
 // The user invoked Dictation on a field, starting a session.
 extern const char kDictationInvoked[];
 
+// A qualifying safety-related action occurred for the Desktop-to-iOS Safety
+// promo.
+extern const char kIOSSafetyPromoDesktopConditionsMet[];
+
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
 
@@ -124,9 +128,6 @@ extern const char kPriceNotificationsUsed[];
 
 // The user has been shown a default browser promo.
 extern const char kDefaultBrowserPromoShown[];
-
-// The user tapped Remind Me Later on a default browser promo.
-extern const char kDefaultBrowserPromoRemindMeLater[];
 
 // The non-modal default browser promo from omnibox paste was triggered.
 extern const char kNonModalDefaultBrowserPromoUrlPasteTrigger[];

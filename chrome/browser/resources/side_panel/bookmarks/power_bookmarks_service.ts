@@ -4,16 +4,15 @@
 
 // This file contains business logic for power bookmarks side panel content.
 
-import type {BookmarkProductInfo} from '//resources/cr_components/commerce/shared.mojom-webui.js';
-import {PageImageServiceBrowserProxy} from '//resources/cr_components/page_image_service/browser_proxy.js';
-import {ClientId as PageImageServiceClientId} from '//resources/cr_components/page_image_service/page_image_service.mojom-webui.js';
-import {loadTimeData} from '//resources/js/load_time_data.js';
-import type {Url} from '//resources/mojo/url/mojom/url.mojom-webui.js';
-import {assert} from 'chrome://resources/js/assert.js';
-
-import type {BookmarksTreeNode} from './bookmarks.mojom-webui.js';
-import type {BookmarksApiProxy} from './bookmarks_api_proxy.js';
-import {BookmarksApiProxyImpl} from './bookmarks_api_proxy.js';
+import type {BookmarksApiProxy} from 'chrome/browser/resources/side_panel/bookmarks/bookmarks_api_proxy.js';
+import {BookmarksApiProxyImpl} from 'chrome/browser/resources/side_panel/bookmarks/bookmarks_api_proxy.js';
+import type {BookmarksTreeNode} from 'chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom-webui.js';
+import type {BookmarkProductInfo} from 'ui/webui/resources/cr_components/commerce/shared.mojom-webui.js';
+import {PageImageServiceBrowserProxy} from 'ui/webui/resources/cr_components/page_image_service/browser_proxy.js';
+import {ClientId as PageImageServiceClientId} from 'ui/webui/resources/cr_components/page_image_service/page_image_service.mojom-webui.js';
+import {assert} from 'ui/webui/resources/js/assert.js';
+import {loadTimeData} from 'ui/webui/resources/js/load_time_data.js';
+import type {Url} from 'url/mojom/url.mojom-webui.js';
 
 // This corresponds to the max number of concurrent ImageService requests
 // before further requests get dropped. Further requests up to 600 should be
@@ -31,7 +30,7 @@ export interface PowerBookmarksDelegate {
   setCurrentUrl(url: string|undefined): void;
   setImageUrl(bookmark: BookmarksTreeNode, url: string): void;
   onBookmarksLoaded(): void;
-  onBookmarkChanged(id: string): void;
+  onBookmarkChanged(id: string, urlChanged: boolean): void;
   onBookmarkAdded(bookmark: BookmarksTreeNode, parent: BookmarksTreeNode): void;
   onBookmarkMoved(
       bookmark: BookmarksTreeNode, oldParent: BookmarksTreeNode,
@@ -402,6 +401,7 @@ export class PowerBookmarksService {
     if (deepCopyBookmark.url && newUrl) {
       deepCopyBookmark.url = newUrl;
     }
+    const urlChanged = bookmark.url !== deepCopyBookmark.url;
     const parent = this.findBookmarkWithId(bookmark.parentId);
     if (parent) {
       const index =
@@ -414,8 +414,12 @@ export class PowerBookmarksService {
         this.folders_[index] = deepCopyBookmark;
       }
     }
-    this.findBookmarkImageUrls_(deepCopyBookmark, false, true);
-    this.delegate_.onBookmarkChanged(id);
+    // Notify the delegate before refreshing the image so stale product
+    // metadata is cleared before `getProductImageUrl()` is queried.
+    this.delegate_.onBookmarkChanged(id, urlChanged);
+    if (urlChanged) {
+      this.findBookmarkImageUrls_(deepCopyBookmark, false, true);
+    }
   }
 
   private onBookmarkNodeAdded_(addedNode: BookmarksTreeNode): void {

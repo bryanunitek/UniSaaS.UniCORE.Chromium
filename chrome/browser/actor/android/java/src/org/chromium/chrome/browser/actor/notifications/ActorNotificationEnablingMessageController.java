@@ -14,6 +14,9 @@ import org.chromium.base.UnownedUserDataKey;
 import org.chromium.base.lifetime.Destroyable;
 import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
+import org.chromium.base.supplier.NonNullObservableSupplier;
+import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.ActorMetrics;
@@ -54,14 +57,26 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
     private static final UnownedUserDataKey<ActorNotificationEnablingMessageController> KEY =
             new UnownedUserDataKey<>();
 
+    /** Observer for opt-in message events tied to an Actor task. */
+    public interface Observer {
+        /**
+         * Called when the user grants notification permission from the message enqueued for {@code
+         * taskId}.
+         */
+        void onPermissionGrantedForTask(@ActorTaskId int taskId);
+    }
+
     private final Activity mActivity;
     private final WindowAndroid mWindowAndroid;
     private final MonotonicObservableSupplier<Profile> mProfileSupplier;
     private final MessageDispatcher mMessageDispatcher;
+    private final SettableNonNullObservableSupplier<Boolean> mMessageFullyVisibleSupplier =
+            ObservableSuppliers.createNonNull(false);
 
     private @Nullable PropertyModel mActiveMessageModel;
     private @ActorTaskId int mActiveMessageTaskId = ActorTaskId.INVALID_TASK_ID;
     private boolean mHasRecordedImpression;
+    private @Nullable Observer mObserver;
 
     /**
      * Constructs a controller for the Actor notification enabling message.
@@ -97,9 +112,27 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
         KEY.attachToHost(window.getUnownedUserDataHost(), controller);
     }
 
+    /**
+     * Returns whether the message is fully visible, so UI it would overlap can step aside. Becomes
+     * false when the message is hidden again or removed for any reason.
+     */
+    public NonNullObservableSupplier<Boolean> getMessageFullyVisibleSupplier() {
+        return mMessageFullyVisibleSupplier;
+    }
+
     /** Detaches {@code controller} from any {@link WindowAndroid} hosts. */
     public static void detach(ActorNotificationEnablingMessageController controller) {
         KEY.detachFromAllHosts(controller);
+    }
+
+    /** Sets the {@link Observer} for task-tied message events, replacing any previous one. */
+    public void setObserver(Observer observer) {
+        mObserver = observer;
+    }
+
+    /** Clears the {@link Observer} if it is {@code observer}, leaving a newer one in place. */
+    public void removeObserver(Observer observer) {
+        if (mObserver == observer) mObserver = null;
     }
 
     /**
@@ -149,11 +182,13 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
         PropertyModel model = mActiveMessageModel;
         mActiveMessageModel = null;
         mActiveMessageTaskId = ActorTaskId.INVALID_TASK_ID;
+        mMessageFullyVisibleSupplier.set(false);
         mMessageDispatcher.dismissMessage(model, dismissReason);
     }
 
     @Override
     public void destroy() {
+        mObserver = null;
         detach(this);
         dismissActiveMessage(DismissReason.ACTIVITY_DESTROYED);
     }
@@ -246,9 +281,6 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
                         .with(
                                 MessageBannerProperties.ICON_RESOURCE_ID,
                                 R.drawable.ic_spark_blue_24dp)
-                        .with(
-                                MessageBannerProperties.ICON_TINT_COLOR,
-                                MessageBannerProperties.TINT_NONE)
                         .with(MessageBannerProperties.ON_PRIMARY_ACTION, this::onPrimaryAction)
                         .build();
         model.set(
@@ -259,9 +291,9 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
     }
 
     private void onFullyVisible(PropertyModel model, boolean visible) {
-        if (!visible || mHasRecordedImpression || mActiveMessageModel != model) {
-            return;
-        }
+        if (mActiveMessageModel != model) return;
+        mMessageFullyVisibleSupplier.set(visible);
+        if (!visible || mHasRecordedImpression) return;
         mHasRecordedImpression = true;
         SharedPreferencesManager prefs = ChromeSharedPreferences.getInstance();
         prefs.incrementInt(ChromePreferenceKeys.ACTOR_NOTIFICATION_OPT_IN_MESSAGE_IMPRESSION_COUNT);
@@ -274,9 +306,12 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
         if (!mWindowAndroid.isDestroyed()) {
             // NOTIFICATION_PERMISSION_REQUEST_COUNT is intentionally not incremented because it
             // tracks Chrome's startup promo budget; Actor tracks its own impression count.
+            // The message is dismissed before the prompt returns, so its task is captured here.
+            @ActorTaskId int taskId = mActiveMessageTaskId;
             mWindowAndroid.requestPermissions(
                     new String[] {Manifest.permission.POST_NOTIFICATIONS},
-                    ActorNotificationEnablingMessageController::onPermissionRequestResult);
+                    (permissions, grantResults) ->
+                            onPermissionRequestResult(taskId, permissions, grantResults));
         }
         return PrimaryActionClickBehavior.DISMISS_IMMEDIATELY;
     }
@@ -285,10 +320,12 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
         if (mActiveMessageModel == model) {
             mActiveMessageModel = null;
             mActiveMessageTaskId = ActorTaskId.INVALID_TASK_ID;
+            mMessageFullyVisibleSupplier.set(false);
         }
     }
 
-    private static void onPermissionRequestResult(String[] permissions, int[] grantResults) {
+    private void onPermissionRequestResult(
+            @ActorTaskId int taskId, String[] permissions, int[] grantResults) {
         if (permissions.length != 1
                 || grantResults.length != 1
                 || !Manifest.permission.POST_NOTIFICATIONS.equals(permissions[0])) {
@@ -300,5 +337,8 @@ public class ActorNotificationEnablingMessageController implements Destroyable {
         NotificationProxyUtils.setNotificationEnabled(isGranted);
         NotificationPermissionChangeNotifier.notifyAppNotificationPermissionChanged(isGranted);
         ActorMetrics.recordNotificationOptInPermissionPromptResult(isGranted);
+        if (isGranted && taskId != ActorTaskId.INVALID_TASK_ID && mObserver != null) {
+            mObserver.onPermissionGrantedForTask(taskId);
+        }
     }
 }

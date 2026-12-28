@@ -3,24 +3,32 @@
 // found in the LICENSE file.
 
 //! ISO/IEC 23003-3 (MPEG-D USAC / xHE-AAC) configuration and AudioPreRoll
-//! inspection for tracking in-band configuration updates.
+//! inspection for validating xHE-AAC bitstreams and tracking in-band
+//! configuration updates.
 //!
-//! TODO(crbug.com/594097835): Currently only used by AudioToolboxAudioDecoder
-//! for in-band USAC AudioPreRoll configuration updates (see also
-//! crbug.com/596877252); remove if that workaround is no longer needed.
+//! TODO(crbug.com/594097835): Used by AudioToolboxAudioDecoder,
+//! MediaFoundationAudioDecoder, and MediaCodecAudioDecoder for USAC
+//! configuration validation and in-band AudioPreRoll updates (see also
+//! crbug.com/596877252, crbug.com/593622758, and crbug.com/595797848); remove
+//! if those workarounds are no longer needed.
 
 chromium::import! {
     "//media/formats:safe_mpeg_audio_parsers";
 }
 
+pub mod uni_drc_config;
+
 use safe_mpeg_audio_parsers::bit_reader::SimpleBitReader;
 
 const AUDIO_OBJECT_TYPE_ESCAPE: u8 = 31;
 const AUDIO_OBJECT_TYPE_USAC: u8 = 42;
-const MAX_CORE_SBR_FRAME_LENGTH_INDEX: usize = 4;
 const MAX_USAC_CHANNELS: usize = 64;
 const MAX_USAC_ELEMENTS: usize = 64;
 const MPEG4_SAMPLING_RATE_COUNT: usize = 13;
+
+// ISO/IEC 23003-3 Table 70: output frame length indexed by
+// `coreSbrFrameLengthIndex`.
+const USAC_OUTPUT_FRAME_LENGTHS: [u16; 5] = [768, 1024, 2048, 2048, 4096];
 
 // ISO/IEC 23003-3 Table 69: usacSamplingFrequencyTable.
 // Entries 0..13 also correspond to the 4-bit MPEG-4 samplingFrequencyIndex.
@@ -213,6 +221,8 @@ fn parse_usac_element(
     reader: &mut SimpleBitReader<'_>,
     element_index: usize,
     has_sbr: bool,
+    usac_frame_size: u16,
+    seen_uni_drc: &mut bool,
 ) -> Option<bool> {
     const USAC_ELEMENT_SCE: usize = 0;
     const USAC_ELEMENT_CPE: usize = 1;
@@ -220,6 +230,7 @@ fn parse_usac_element(
     const USAC_ELEMENT_EXT: usize = 3;
     const EXT_ELEMENT_FILL: u32 = 0;
     const EXT_ELEMENT_AUDIO_PREROLL: u32 = 3;
+    const EXT_ELEMENT_UNI_DRC: u32 = 4;
 
     match reader.read_bits(2)? {
         USAC_ELEMENT_SCE => {
@@ -268,7 +279,24 @@ fn parse_usac_element(
             if ext_config_length > reader.bits_available() / 8 {
                 return None;
             }
-            reader.skip_bits(ext_config_length.checked_mul(8)?)?;
+            if ext_type == EXT_ELEMENT_UNI_DRC {
+                if *seen_uni_drc {
+                    return None;
+                }
+                *seen_uni_drc = true;
+                if ext_config_length > 0 {
+                    let drc_config = read_bytes(reader, ext_config_length)?;
+                    if !uni_drc_config::validate_uni_drc_config(
+                        &drc_config,
+                        has_sbr,
+                        usac_frame_size,
+                    ) {
+                        return None;
+                    }
+                }
+            } else {
+                reader.skip_bits(ext_config_length.checked_mul(8)?)?;
+            }
             Some(is_audio_preroll)
         }
         _ => None,
@@ -289,9 +317,7 @@ fn parse_usac_config_prefix(reader: &mut SimpleBitReader<'_>) -> Option<(ffi::Us
     }
 
     let core_sbr_frame_length_index = reader.read_bits(3)?;
-    if core_sbr_frame_length_index > MAX_CORE_SBR_FRAME_LENGTH_INDEX {
-        return None;
-    }
+    let &usac_frame_size = USAC_OUTPUT_FRAME_LENGTHS.get(core_sbr_frame_length_index)?;
     let has_sbr = core_sbr_frame_length_index >= 2;
 
     let channel_config_index = reader.read_bits(5)? as u8;
@@ -314,8 +340,9 @@ fn parse_usac_config_prefix(reader: &mut SimpleBitReader<'_>) -> Option<(ffi::Us
         return None;
     }
     let mut has_audio_preroll = false;
+    let mut seen_uni_drc = false;
     for i in 0..=num_elements_minus_1 {
-        if parse_usac_element(reader, i, has_sbr)? {
+        if parse_usac_element(reader, i, has_sbr, usac_frame_size, &mut seen_uni_drc)? {
             has_audio_preroll = true;
         }
     }

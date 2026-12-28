@@ -220,6 +220,7 @@
 #include "third_party/blink/renderer/core/html/forms/html_options_collection.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_submit_button_behavior.h"
+#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/html/html_anchor_element.h"
 #include "third_party/blink/renderer/core/html/html_area_element.h"
 #include "third_party/blink/renderer/core/html/html_body_element.h"
@@ -4022,15 +4023,19 @@ void Element::AttributeChanged(const AttributeModificationParams& params) {
     }
     if (params.reason == AttributeModificationReason::kDirectly &&
         AdjustedFocusedElementInTreeScope() == this) {
-      // The attribute change may cause supportsFocus() to return false
-      // for the element which had focus.
-      //
-      // TODO(tkent): We should avoid updating style.  We'd like to check only
-      // DOM-level focusability here.
-      GetDocument().UpdateStyleAndLayoutTreeForElement(
-          this, DocumentUpdateReason::kFocus);
-      if (!IsFocusable() && !GetFocusableArea()) {
-        blur();
+      if (RuntimeEnabledFeatures::AsyncFocusFixupEnabled()) {
+        GetDocument().ScheduleFocusFixupCheck();
+      } else {
+        // The attribute change may cause supportsFocus() to return false
+        // for the element which had focus.
+        //
+        // TODO(tkent): We should avoid updating style.  We'd like to check
+        // only DOM-level focusability here.
+        GetDocument().UpdateStyleAndLayoutTreeForElement(
+            this, DocumentUpdateReason::kFocus);
+        if (!IsFocusable() && !GetFocusableArea()) {
+          blur();
+        }
       }
     }
   } else if (name == html_names::kSlotAttr) {
@@ -5936,7 +5941,11 @@ const ComputedStyle* Element::PropagateInheritedProperties() {
   DCHECK(parent_style);
   const ComputedStyle* style = GetComputedStyle();
   if (!style || style->Animations() || style->Transitions() ||
-      style->HasVariableReference() || style->HasVariableDeclaration()) {
+      style->HasVariableDeclaration()) {
+    return nullptr;
+  }
+  if (style->HasVariableReference() &&
+      !parent_style->InheritedVariablesEqual(*style)) {
     return nullptr;
   }
   if (style->InsideLink() != EInsideLink::kNotInsideLink) {
@@ -6412,15 +6421,6 @@ StyleRecalcChange Element::RecalcOwnStyle(
                         "old_style must be non-null";
     CHECK(new_style) << "Modifying style of an existing LayoutObject - "
                         "new_style must be non-null";
-    if (layout_object->IsText() &&
-        IsA<LayoutTextCombine>(layout_object->Parent())) [[unlikely]] {
-      // Adjust style for <br> and <wbr> in combined text.
-      // See http://crbug.com/1228058
-      ComputedStyleBuilder adjust_builder(*new_style);
-      StyleAdjuster::AdjustStyleForCombinedText(adjust_builder);
-      new_style = adjust_builder.TakeStyle();
-      CHECK(new_style);
-    }
     // kEqual means that the computed style didn't change, but there are
     // additional flags in ComputedStyle which may have changed. For instance,
     // the AffectedBy* flags. We don't need to go through the visual
@@ -6443,6 +6443,14 @@ StyleRecalcChange Element::RecalcOwnStyle(
     }
 
     const ComputedStyle* layout_style = new_style;
+    if (layout_object->IsText() &&
+        IsA<LayoutTextCombine>(layout_object->Parent())) [[unlikely]] {
+      // Use adjusted style for <br> and <wbr> in combined text.
+      // See http://crbug.com/1228058
+      layout_style = LayoutTextCombine::CreateStyleForTextCombine(
+          GetDocument(), *layout_style);
+      CHECK(layout_style);
+    }
     if (auto* pseudo_element = DynamicTo<PseudoElement>(this)) {
       if (const ComputedStyle* adjusted_style =
               pseudo_element->AdjustedLayoutStyle(
@@ -9900,18 +9908,14 @@ void Element::SetHasBeenHeuristicCustomPasswordCSS() {
   }
 
   EnsureRareData().SetHasBeenHeuristicCustomPasswordCSS();
-  UpdatePasswordTracking();
+  UpdateSensitiveElementTracking();
 }
 
-bool Element::ShouldTrackPassword() const {
-  return IsNativeOrHeuristicPassword();
-}
-
-bool Element::IsNativeOrHeuristicPassword() const {
+bool Element::ShouldRedactSensitiveContent() const {
   return HasBeenHeuristicCustomPasswordCSS();
 }
 
-void Element::UpdatePasswordTracking() {
+void Element::UpdateSensitiveElementTracking() {
   if (!RuntimeEnabledFeatures::AIPageContentTrackedElementsPasswordEnabled()) {
     return;
   }
@@ -9922,7 +9926,12 @@ void Element::UpdatePasswordTracking() {
   const TrackedElementSubRect* tracked_element =
       GetTrackedElementSubRect(tracking_feature);
 
-  const bool should_track = ShouldTrackPassword();
+  bool should_track = ShouldRedactSensitiveContent();
+  if (const auto* text_control = DynamicTo<TextControlElement>(this)) {
+    // Don't track empty text controls for screenshot redaction (e.g., an empty
+    // <input type="password"> on a login form must remain visible).
+    should_track = should_track && !text_control->Value().empty();
+  }
   if (should_track && !tracked_element) {
     SetTrackedElementSubRect(
         tracking_feature,

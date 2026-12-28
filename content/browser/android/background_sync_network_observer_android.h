@@ -8,6 +8,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "content/browser/background_sync/background_sync_network_observer.h"
+#include "content/public/android/content_jni_headers/BackgroundSyncNetworkObserver_shared_jni.h"
 #include "content/public/browser/browser_thread.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -53,7 +54,7 @@ class BackgroundSyncNetworkObserverAndroid
     // connection type changes. This updates the current connection type seen by
     // this class and calls the |network_changed_callback| provided to the
     // constructor with the new connection type.
-    void NotifyConnectionTypeChanged(JNIEnv* env, int32_t new_connection_type);
+    void NotifyConnectionTypeChanged(int32_t new_connection_type);
 
    private:
     friend class base::RefCounted<
@@ -67,7 +68,7 @@ class BackgroundSyncNetworkObserverAndroid
     // This callback is run whenever the connection type changes.
     base::RepeatingCallback<void(net::NetworkChangeNotifier::ConnectionType)>
         callback_;
-    jni_zero::ScopedJavaGlobalRef<jobject> j_observer_;
+    jni_zero::ScopedJavaGlobalRef<JBackgroundSyncNetworkObserver> j_observer_;
   };
 
  private:

@@ -22,9 +22,11 @@
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/models/image_model.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/context_menu_controller.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/flex_layout_view.h"
+#include "ui/views/view_targeter_delegate.h"
 
 class HorizontalTabClosingHelper;
 class TabGroup;
@@ -45,6 +47,7 @@ class Label;
 class TabGroupHeaderView : public views::FlexLayoutView,
                            public views::ContextMenuController,
                            public views::FocusChangeListener,
+                           public views::ViewTargeterDelegate,
                            public HoverCardAnchorTarget {
   METADATA_HEADER(TabGroupHeaderView, views::FlexLayoutView)
 
@@ -82,6 +85,14 @@ class TabGroupHeaderView : public views::FlexLayoutView,
     virtual bool ShouldUseFocusedHeaderStyle() const = 0;
     virtual bool IsUnfocusButtonFocused() const = 0;
     virtual bool CanShowEditorBubbleButton() const = 0;
+    // Returns whether the containing browser frame is condensed (e.g.,
+    // maximized or fullscreen); see `BrowserFrameView::IsFrameCondensed()`.
+    virtual bool IsFrameCondensed() const = 0;
+    // Returns the horizontal hit-test margin on the leading side of this header
+    // (in DIPs), matching `TabGroupStyle::GetHeaderHorizontalHitMargin()` when
+    // no Unfocus button is laid out ahead of it, or the laid-out gap between
+    // the Unfocus button and this header when one is.
+    virtual int GetLeadingHitMargin() const = 0;
     virtual HorizontalTabClosingHelper* GetTabClosingHelper() const = 0;
   };
 
@@ -123,6 +134,10 @@ class TabGroupHeaderView : public views::FlexLayoutView,
       const gfx::Point& point,
       ui::mojom::MenuSourceType source_type) override;
 
+  // views::ViewTargeterDelegate:
+  bool DoesIntersectRect(const views::View* target,
+                         const gfx::Rect& rect) const override;
+
   // HoverCardAnchorTarget:
   bool NeedsToShowThumbnail() const override;
   bool IsValidHoverCardTarget() const override;
@@ -151,6 +166,8 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   }
 
  private:
+  class HeaderHighlightPathGenerator;
+
   void UpdateEditorBubbleButtonVisibility(
       std::optional<bool> hovered = std::nullopt);
   void OnBubbleOpened();
@@ -163,9 +180,11 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   gfx::Insets ApplyTitleVisualCenteringOffset(gfx::Insets insets) const;
   gfx::Insets GetTargetHeaderInsets() const;
   gfx::Insets GetHeaderInsets() const;
+  gfx::RoundedCornersF GetCornerRadii() const;
   // Whether the delegate's group is an ephemeral (non-group focus) group.
   bool IsEphemeralGroup() const;
   void UpdateBackground();
+  void UpdateFocusRing();
 
   SkColor GetBackgroundColor() const;
   SkColor GetForegroundColor() const;
@@ -177,6 +196,7 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   tab_groups::TabGroupVisualData tab_group_visual_data_;
   ui::ImageModel agent_icon_;
   TabGroupFocusAnimationState focus_animation_state_;
+  gfx::RoundedCornersF focus_ring_corner_radii_;
 
   // The leading icon displayed in the tab group header for agent-owned groups.
   const raw_ptr<views::ImageView> sync_icon_ = nullptr;

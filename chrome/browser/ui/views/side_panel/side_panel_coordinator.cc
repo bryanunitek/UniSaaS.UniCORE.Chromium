@@ -40,8 +40,19 @@
 #include "components/feature_engagement/public/event_constants.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/view.h"
 #include "ui/views/view_tracker.h"
+#include "ui/views/widget/widget.h"
+
+namespace {
+
+bool IsSidePanelWidgetActive(const SidePanel* side_panel) {
+  const views::Widget* widget = side_panel ? side_panel->GetWidget() : nullptr;
+  return widget && widget->IsActive();
+}
+
+}  // namespace
 
 SidePanelCoordinator::SidePanelCoordinator(BrowserWindowInterface* browser)
     : SidePanelUIBase(browser),
@@ -230,7 +241,7 @@ void SidePanelCoordinator::Close(SidePanelEntryHideReason reason,
   views::FocusManager* focus_manager =
       side_panel ? side_panel->GetFocusManager() : nullptr;
   const bool restore_focus_to_contents =
-      focus_manager &&
+      IsSidePanelWidgetActive(side_panel) && focus_manager &&
       side_panel->Contains(focus_manager->GetStoredFocusView());
   CloseInternal(reason, suppress_animations, /*notify_will_hide=*/true,
                 restore_focus_to_contents);
@@ -242,8 +253,15 @@ void SidePanelCoordinator::CloseInternal(SidePanelEntryHideReason reason,
                                          bool restore_focus_to_contents) {
   AssertReentrancyAllowed();
   SidePanel* const side_panel = GetSidePanel();
-  if (!IsSidePanelShowing() ||
-      (!suppress_animations && side_panel->IsClosing())) {
+  if (!IsSidePanelShowing()) {
+    return;
+  }
+
+  // Cancel any pending replacement load so it cannot reopen the panel during a
+  // close animation or stay stuck after cached views are cleared.
+  waiter()->ResetLoadingEntryIfNecessary();
+
+  if (!suppress_animations && side_panel->IsClosing()) {
     return;
   }
 
@@ -272,7 +290,7 @@ void SidePanelCoordinator::CloseInternal(SidePanelEntryHideReason reason,
     zoom_helper_.UpdateZoomCommands();
   }
 
-  if (restore_focus_to_contents &&
+  if (restore_focus_to_contents && IsSidePanelWidgetActive(side_panel) &&
       (!IsSidePanelShowing() || side_panel->IsClosing())) {
     tabs::TabInterface* active_tab = browser_->GetActiveTabInterface();
     if (active_tab && active_tab->GetContents()) {
@@ -520,6 +538,7 @@ void SidePanelCoordinator::OnViewVisibilityChanged(views::View* observed_view,
     contextual_registry->ResetActiveEntry();
   }
   SidePanelRegistry::From(browser())->ResetActiveEntry();
+  waiter()->ResetLoadingEntryIfNecessary();
   ClearCachedEntryViews();
 
   auto* content_wrapper = side_panel->GetContentParentView();
@@ -565,8 +584,16 @@ bool SidePanelCoordinator::NotifyEntryWillHide(
   if (views::FocusManager* focus_manager = side_panel->GetFocusManager();
       focus_manager &&
       side_panel->Contains(focus_manager->GetStoredFocusView())) {
-    focus_manager->ClearFocus();
-    cleared_focus = true;
+    if (IsSidePanelWidgetActive(side_panel)) {
+      focus_manager->ClearFocus();
+      cleared_focus = true;
+    } else if (side_panel->Contains(focus_manager->GetFocusedView())) {
+      // Avoid `ClearNativeFocus()` (`::SetFocus()` on Windows) while inactive;
+      // `SetFocusedView(nullptr)` also clears stored focus.
+      focus_manager->SetFocusedView(nullptr);
+    } else {
+      focus_manager->SetStoredFocusView(nullptr);
+    }
   }
   entry->OnEntryWillHide(reason);
   return cleared_focus;

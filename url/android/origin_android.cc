@@ -34,27 +34,25 @@ jni_zero::ScopedJavaLocalRef<JOrigin> Origin::ToJavaObject(JNIEnv* env) const {
 
 // static
 Origin Origin::FromJavaObject(JNIEnv* env,
-                              jni_zero::JavaRef<jobject> java_origin) {
+                              jni_zero::JavaRef<JOrigin> java_origin) {
   Origin ret;
-  java_origin.As<JOrigin>()->assignNativeOrigin(
-      env, reinterpret_cast<int64_t>(&ret));
+  java_origin->assignNativeOrigin(env, reinterpret_cast<int64_t>(&ret));
   return ret;
 }
 
-static jni_zero::ScopedJavaLocalRef<jobject> JNI_Origin_CreateOpaque(
+static jni_zero::ScopedJavaLocalRef<JOrigin> JNI_Origin_CreateOpaque(
     JNIEnv* env) {
   return Origin().ToJavaObject(env);
 }
 
-static jni_zero::ScopedJavaLocalRef<jobject> JNI_Origin_CreateFromGURL(
+static jni_zero::ScopedJavaLocalRef<JOrigin> JNI_Origin_CreateFromGURL(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_gurl) {
+    jni_zero::JavaRef<JGURL> j_gurl) {
   return Origin::Create(GURLAndroid::ToNativeGURL(env, j_gurl))
       .ToJavaObject(env);
 }
 
-static void JNI_Origin_AssignNativeOrigin(JNIEnv* env,
-                                          const std::string& scheme,
+static void JNI_Origin_AssignNativeOrigin(const std::string& scheme,
                                           const std::string& host,
                                           int16_t port,
                                           bool is_opaque,

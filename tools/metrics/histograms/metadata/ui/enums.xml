@@ -261,7 +261,7 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="Render Process Gone Before Browser Presentation"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/waap/waap_utils.h:InitialWebUISurfaceSyncResult) -->
+<!-- LINT.ThenChange(//chrome/browser/ui/initial_webui/initial_webui_utils.h:InitialWebUISurfaceSyncResult) -->
 
 <!-- LINT.IfChange(InitialWebUIView) -->
 
@@ -270,7 +270,7 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="ReloadButton"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/waap/waap_ui_metrics_service.cc:InitialWebUIView) -->
+<!-- LINT.ThenChange(//chrome/browser/ui/initial_webui/initial_webui_metrics_service.cc:InitialWebUIView) -->
 
 <!-- LINT.IfChange(PinInfoBarUserInteraction) -->
 
@@ -294,7 +294,7 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(
-  //chrome/browser/ui/waap/waap_ui_metrics_recorder.h:ReloadButtonInputType,
+  //chrome/browser/ui/initial_webui/initial_webui_metrics_recorder.h:ReloadButtonInputType,
   //chrome/browser/resources/webui_toolbar/metrics_recorder.ts:ReloadButtonInputType
 ) -->
 
@@ -652,6 +652,25 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/Snackbar.java:SnackbarIdentifier) -->
 
+<!-- LINT.IfChange(TouchMousePromotionOutcome) -->
+
+<enum name="TouchMousePromotionOutcome">
+  <summary>
+    Outcome of the Windows touch-to-mouse promotion attempt performed by
+    HWNDMessageHandler::RunMoveLoop() before sending SC_MOVE.
+  </summary>
+  <int value="0" label="Already promoted"/>
+  <int value="1" label="No active touch pointer"/>
+  <int value="2" label="Skipped (feature disabled)"/>
+  <int value="3" label="Promoted after flush"/>
+  <int value="4" label="Not promoted after flush"/>
+  <int value="5" label="Aborted: pointer ended"/>
+  <int value="6" label="Aborted: canceled, quit, or competing loop"/>
+  <int value="7" label="Aborted: window destroyed"/>
+</enum>
+
+<!-- LINT.ThenChange(//ui/views/win/touch_move_loop_promoter.h:TouchMousePromotionOutcome) -->
+
 <!-- LINT.IfChange(UiaElementLocationOutcome) -->
 
 <enum name="UiaElementLocationOutcome">
@@ -672,17 +691,39 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/default_browser/win/settings_row_locator_win.h:UiaElementLocationOutcome) -->
 
-<!-- LINT.IfChange(WebUIContentsPrerenderTakeResult) -->
+<!-- LINT.IfChange(WebUIContentsPrerenderTakeResult2) -->
 
-<enum name="WebUIContentsPrerenderTakeResult">
+<enum name="WebUIContentsPrerenderTakeResult2">
   <int value="0" label="Adopted"/>
-  <int value="1" label="No spare"/>
-  <int value="2" label="Dropped: stale"/>
-  <int value="3" label="Dropped: renderer gone"/>
-  <int value="4" label="Dropped: already painted"/>
+  <int value="1" label="Dropped: stale"/>
+  <int value="2" label="Dropped: renderer gone"/>
+  <int value="3" label="Dropped: already painted"/>
+  <int value="4" label="No spare: not scheduled"/>
+  <int value="5" label="No spare: reset"/>
+  <int value="6" label="No spare: refill waiting for paint"/>
+  <int value="7" label="No spare: refill waiting for delay"/>
+  <int value="8" label="No spare: refill queued"/>
+  <int value="9" label="No spare: skipped due to memory pressure"/>
+  <int value="10" label="No spare: evicted due to memory pressure"/>
+  <int value="11" label="No spare: CreateSpare returned null"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/webui/top_chrome/webui_contents_prerenderer.h:WebUIContentsPrerenderTakeResult) -->
+<!-- LINT.ThenChange(//chrome/browser/ui/webui/top_chrome/webui_contents_prerenderer.h:WebUIContentsPrerenderTakeResult2) -->
+
+<!-- LINT.IfChange(WebUIJankMonitorInterruptResult) -->
+
+<enum name="WebUIJankMonitorInterruptResult">
+  <int value="0" label="Stack captured"/>
+  <int value="1" label="No active monitor"/>
+  <int value="2" label="No active task"/>
+  <int value="3" label="Callback task suppressed"/>
+  <int value="4" label="Already captured for task"/>
+  <int value="5" label="Task below threshold"/>
+  <int value="6" label="Not in V8 context"/>
+  <int value="7" label="Empty stack trace"/>
+</enum>
+
+<!-- LINT.ThenChange(//content/renderer/webui_jank_monitor.h:WebUIJankMonitorInterruptResult) -->
 
 <enum name="WebUIPreloadReason">
   <int value="0" label="BrowserWarmup"/>
@@ -1187,7 +1228,7 @@ chromium-metrics-reviews@google.com.
   <int value="985294599" label="chrome://webrtc-logs/"/>
   <int value="1002389801" label="chrome://floating-workspace/"/>
   <int value="1007720460" label="(Obsolete) chrome://tab-group-home/"/>
-  <int value="1010453084" label="chrome-untrusted://data-sharing/"/>
+  <int value="1010453084" label="(Obsolete) chrome-untrusted://data-sharing/"/>
   <int value="1015167335" label="chrome://lens/"/>
   <int value="1044107189" label="chrome://sample-system-web-app/"/>
   <int value="1050328415" label="chrome://diagnostics/"/>
@@ -1440,6 +1481,9 @@ chromium-metrics-reviews@google.com.
   <int value="129" label="Search in settings"/>
   <int value="130" label="Show passkey unlock"/>
   <int value="131" label="Other device tabs sync history"/>
+  <int value="132" label="Other device tabs manage visibility"/>
+  <int value="133" label="Other device tabs sign in on phone"/>
+  <int value="134" label="Show other device tabs"/>
 </enum>
 
 <!-- LINT.ThenChange(/chrome/browser/ui/toolbar/app_menu_model.h:AppMenuAction) -->

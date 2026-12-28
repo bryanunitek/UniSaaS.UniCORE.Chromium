@@ -296,7 +296,7 @@ ScopedHeadlessActorSurface ActorKeyedService::CreateHeadlessActorSurface() {
   CHECK(surface_registry_);
   const ActorSurfaceHandle actor_surface_handle =
       surface_registry_
-          ->CreateHeadlessWebContents(base::PassKey<ActorKeyedService>())
+          ->CreateHeadlessActorSurface(base::PassKey<ActorKeyedService>())
           ->GetHandle();
   return ScopedHeadlessActorSurface(
       base::PassKey<ActorKeyedService>(), actor_surface_handle,
@@ -407,6 +407,38 @@ tabs::TabInterface* ActorKeyedService::PromoteHeadlessActorSurface(
     }
   }
   return tab_handle.Get();
+}
+
+bool ActorKeyedService::HasTaskOwnedHeadlessSurface(
+    TaskId task_id,
+    ActorSurfaceHandle actor_surface_handle) const {
+  if (!surface_registry_ || actor_surface_handle.is_null()) {
+    return false;
+  }
+  auto it = task_headless_surfaces_.find(task_id);
+  if (it == task_headless_surfaces_.end() ||
+      it->second.actor_surface_handle() != actor_surface_handle) {
+    return false;
+  }
+  ActorSurface* surface = surface_registry_->Get(actor_surface_handle);
+  return surface && !surface->IsTab();
+}
+
+tabs::TabInterface* ActorKeyedService::PromoteHeadlessActorSurfaceForTask(
+    TaskId task_id,
+    BrowserWindowInterface& window) {
+  auto it = task_headless_surfaces_.find(task_id);
+  if (it == task_headless_surfaces_.end()) {
+    return nullptr;
+  }
+  auto surface_entry = task_headless_surfaces_.extract(it);
+  base::WeakPtr<ActorKeyedService> weak_this = weak_ptr_factory_.GetWeakPtr();
+  tabs::TabInterface* tab =
+      PromoteHeadlessActorSurface(surface_entry.mapped(), window);
+  if (weak_this && !surface_entry.mapped().actor_surface_handle().is_null()) {
+    task_headless_surfaces_.insert(std::move(surface_entry));
+  }
+  return tab;
 }
 
 std::optional<ScopedHeadlessActorSurface>
@@ -843,13 +875,11 @@ TaskId ActorKeyedService::CreateTaskImpl(
     AssignAgentContainerConfig(*actor_task, *options.agent_container_config);
   }
 
+  ActorTask& task = *(active_tasks_[task_id] = std::move(actor_task));
   if (!initial_actor_surface.is_null()) {
-    actor_task->AddActorSurface(initial_actor_surface,
-                                /*stop_task_on_detach=*/true,
-                                base::DoNothing());
+    task.AddActorSurface(initial_actor_surface,
+                         /*stop_task_on_detach=*/true, base::DoNothing());
   }
-
-  active_tasks_[task_id] = std::move(actor_task);
 
 #if !BUILDFLAG(IS_ANDROID)
   ui_state_manager->LazyInitTabTracker();

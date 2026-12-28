@@ -16,12 +16,14 @@ void TabStripEventRecorder::StopNotificationAndStartRecording() {
 }
 
 void TabStripEventRecorder::PlayRecordingsAndStartNotification() {
-  std::vector<Event> events;
-  while (HasRecordedEvents()) {
-    events.push_back(std::move(recorded_.front()));
-    recorded_.pop();
+  if (HasRecordedEvents()) {
+    std::vector<Event> events;
+    while (HasRecordedEvents()) {
+      events.push_back(std::move(recorded_.front()));
+      recorded_.pop();
+    }
+    Notify(events);
   }
-  Notify(events);
   mode_ = Mode::kPassthrough;
 }
 
@@ -52,8 +54,15 @@ void TabStripEventRecorder::Handle(Event event) {
 }
 
 void TabStripEventRecorder::Handle(std::vector<Event> events) {
-  for (auto& event : events) {
-    Handle(std::move(event));
+  if (events.empty()) {
+    return;
+  }
+  if (mode_ == Mode::kPassthrough) {
+    Notify(events);
+  } else {
+    for (auto& event : events) {
+      recorded_.push(std::move(event));
+    }
   }
 }
 

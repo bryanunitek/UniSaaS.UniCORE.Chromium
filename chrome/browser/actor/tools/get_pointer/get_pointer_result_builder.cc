@@ -9,11 +9,11 @@
 
 #include <cmath>
 #include <optional>
+#include <ranges>
 #include <utility>
 #include <vector>
 
 #include "base/check.h"
-#include "base/containers/adapters.h"
 #include "base/containers/span.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/strcat.h"
@@ -22,6 +22,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/actor/tool_result_data.h"
+#include "chrome/browser/actor/tools/get_pointer/get_pointer_tool_request.h"
 #include "chrome/browser/actor/tools/get_pointer/get_pointer_tool_result.h"
 #include "chrome/browser/actor/tools/get_pointer/pointer_context.h"
 #include "chrome/browser/actor/tools/get_pointer/pointer_crop_geometry.h"
@@ -116,7 +117,8 @@ std::vector<const ContentNode*> FindNodeRange(
     if (is_in_range) {
       range.push_back(node);
     }
-    for (const ContentNode& child : base::Reversed(node->children_nodes())) {
+    for (const ContentNode& child :
+         std::views::reverse(node->children_nodes())) {
       stack.emplace_back(&child, depth + 1);
     }
   }
@@ -287,7 +289,7 @@ ToolResult BuildGetPointerResult(const PointerContext& context,
   // not a number, so those are left out too.
   std::vector<const PointerLocation*> shown;
   std::vector<gfx::PointF> points;
-  for (const PointerLocation& location : base::Reversed(locations)) {
+  for (const PointerLocation& location : std::views::reverse(locations)) {
     if (gfx::RectF(gfx::SizeF(viewport)).Contains(location.point)) {
       shown.push_back(&location);
       points.push_back(location.point);

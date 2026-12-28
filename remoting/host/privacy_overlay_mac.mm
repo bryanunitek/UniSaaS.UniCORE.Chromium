@@ -6,6 +6,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include "base/apple/scoped_cftyperef.h"
 #include "base/auto_reset.h"
 #include "base/check.h"
+#include "base/check_is_test.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -107,6 +109,41 @@ constexpr int kMouseJitterThresholdPt = 2;
 // input stops.
 constexpr base::TimeDelta kAutoHideTimeout = base::Seconds(10);
 
+// Bounded delay from the first remote pointer pass-through before restoring
+// visibility and click targeting on an ordered-in Disconnect button when
+// auto-hide is disabled or VoiceOver is running (not extended by subsequent
+// remote pass-throughs).
+constexpr base::TimeDelta kClickTargetingRestoreDelay = base::Milliseconds(500);
+
+// Quiet period a snapped-back Disconnect button must remain at its expected
+// origin before resetting consecutive reposition attempts, ensuring
+// out-of-process window managers reacting asynchronously over AX / Mach IPC
+// within 1 s still exhaust `kMaxRepositionAttempts` (any slower external mover
+// is bounded to at most one snap-back per second).
+constexpr base::TimeDelta kRepositionSettleDelay = base::Seconds(1);
+
+// Marker stored in `kCGEventSourceUserData` of re-posted remote pointer events
+// so a copy that is routed back to the Disconnect button is dropped instead of
+// being re-posted again.
+constexpr int64_t kRepostedRemotePointerEventMarker = 0x4352445041535354;
+
+remoting::PrivacyOverlayMac::RemotePointerEventReposter&
+GetRemotePointerEventReposterStorage() {
+  static base::NoDestructor<
+      remoting::PrivacyOverlayMac::RemotePointerEventReposter>
+      reposter;
+  return *reposter;
+}
+
+void RepostRemotePointerEvent(base::apple::ScopedCFTypeRef<CGEventRef> event) {
+  if (const auto& reposter = GetRemotePointerEventReposterStorage()) {
+    CHECK_IS_TEST();
+    reposter.Run(event.get());
+    return;
+  }
+  CGEventPost(kCGSessionEventTap, event.get());
+}
+
 remoting::PrivacyOverlayMac::ScreenFramesProvider&
 GetScreenFramesProviderStorage() {
   static base::NoDestructor<remoting::PrivacyOverlayMac::ScreenFramesProvider>
@@ -127,6 +164,83 @@ GetMouseLocationProviderStorage() {
   static base::NoDestructor<remoting::PrivacyOverlayMac::MouseLocationProvider>
       provider;
   return *provider;
+}
+
+remoting::PrivacyOverlayMac::VoiceOverStatusProvider&
+GetVoiceOverStatusProviderStorage() {
+  static base::NoDestructor<
+      remoting::PrivacyOverlayMac::VoiceOverStatusProvider>
+      provider;
+  return *provider;
+}
+
+remoting::PrivacyOverlayMac::AccessibilityAnnouncementObserver&
+GetAccessibilityAnnouncementObserverStorage() {
+  static base::NoDestructor<
+      remoting::PrivacyOverlayMac::AccessibilityAnnouncementObserver>
+      observer;
+  return *observer;
+}
+
+remoting::PrivacyOverlayMac::AccessibilityLayoutChangedObserver&
+GetAccessibilityLayoutChangedObserverStorage() {
+  static base::NoDestructor<
+      remoting::PrivacyOverlayMac::AccessibilityLayoutChangedObserver>
+      observer;
+  return *observer;
+}
+
+// Its address is the context for key-value observation of
+// `-[NSWorkspace isVoiceOverEnabled]`.
+char g_voice_over_observation_context;
+
+struct VoiceOverObservationTargetOverride {
+  NSObject* __strong target = nil;
+};
+
+VoiceOverObservationTargetOverride&
+GetVoiceOverObservationTargetOverrideStorage() {
+  static base::NoDestructor<VoiceOverObservationTargetOverride> storage;
+  return *storage;
+}
+
+NSObject* GetVoiceOverObservationTarget() {
+  if (NSObject* target =
+          GetVoiceOverObservationTargetOverrideStorage().target) {
+    CHECK_IS_TEST();
+    return target;
+  }
+  return NSWorkspace.sharedWorkspace;
+}
+
+bool IsVoiceOverRunning() {
+  if (const auto& provider = GetVoiceOverStatusProviderStorage()) {
+    CHECK_IS_TEST();
+    return provider.Run();
+  }
+  return NSWorkspace.sharedWorkspace.voiceOverEnabled;
+}
+
+void PostAccessibilityAnnouncement(NSString* announcement,
+                                   NSAccessibilityPriorityLevel priority) {
+  if (const auto& observer = GetAccessibilityAnnouncementObserverStorage()) {
+    CHECK_IS_TEST();
+    observer.Run(announcement);
+  }
+  NSAccessibilityPostNotificationWithUserInfo(
+      NSApp, NSAccessibilityAnnouncementRequestedNotification, @{
+        NSAccessibilityAnnouncementKey : announcement,
+        NSAccessibilityPriorityKey : @(priority),
+      });
+}
+
+void PostAccessibilityLayoutChanged(id element) {
+  if (const auto& observer = GetAccessibilityLayoutChangedObserverStorage()) {
+    CHECK_IS_TEST();
+    observer.Run();
+  }
+  NSAccessibilityPostNotification(element,
+                                  NSAccessibilityLayoutChangedNotification);
 }
 
 struct UniversalAccessTestingOverride {
@@ -368,6 +482,10 @@ bool IsRemoteInjectedEvent(NSEvent* event) {
   return source_pid == static_cast<int64_t>(getpid());
 }
 
+bool IsKeyEventType(NSEventType type) {
+  return type == NSEventTypeKeyDown || type == NSEventTypeKeyUp;
+}
+
 // Converts a point in Quartz global display coordinates (`(0, 0)` at top-left
 // of the primary screen, `y` increasing downward) to Cocoa screen coordinates
 // (`(0, 0)` at bottom-left of the primary screen, `y` increasing upward).
@@ -539,6 +657,16 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
   return layout;
 }
 
+std::pair<int, int> RoundedFrameOrigin(NSRect frame) {
+  return {static_cast<int>(std::lround(frame.origin.x)),
+          static_cast<int>(std::lround(frame.origin.y))};
+}
+
+bool IsFrameAtOrigin(NSRect frame, int expected_x, int expected_y) {
+  auto [actual_x, actual_y] = RoundedFrameOrigin(frame);
+  return actual_x == expected_x && actual_y == expected_y;
+}
+
 }  // namespace
 
 // Forwards AppKit/NSWorkspace notifications to `PrivacyOverlayMac`. Every
@@ -552,12 +680,16 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 @interface PrivacyOverlayNotificationObserver : NSObject
 - (instancetype)initWithOverlay:
                     (base::WeakPtr<remoting::PrivacyOverlayMac>)overlay
-                   buttonWindow:(NSWindow*)buttonWindow;
+                   buttonWindow:(NSWindow*)buttonWindow
+    NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
 - (void)invalidate;
 @end
 
 @implementation PrivacyOverlayNotificationObserver {
   base::WeakPtr<remoting::PrivacyOverlayMac> _overlay;
+  NSObject* __strong _voiceOverObservationTarget;
+  BOOL _observingVoiceOver;
 }
 
 - (instancetype)initWithOverlay:
@@ -583,6 +715,12 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
            selector:@selector(onAccessibilityDisplayOptionsChanged:)
                name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
              object:nil];
+    _voiceOverObservationTarget = GetVoiceOverObservationTarget();
+    [_voiceOverObservationTarget addObserver:self
+                                  forKeyPath:@"voiceOverEnabled"
+                                     options:0
+                                     context:&g_voice_over_observation_context];
+    _observingVoiceOver = YES;
   }
   return self;
 }
@@ -590,14 +728,57 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 - (void)dealloc {
   // Defensive safety net (`-invalidate` is idempotent): `EndOverlay()` normally
   // calls `-invalidate` explicitly before releasing this observer, and
-  // `NSNotificationCenter` also auto-unregisters deallocated observers.
+  // `NSNotificationCenter` also auto-unregisters deallocated observers. The
+  // `voiceOverEnabled` key-value observation must be removed explicitly.
   [self invalidate];
 }
 
 - (void)invalidate {
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+  if (_observingVoiceOver) {
+    [_voiceOverObservationTarget
+        removeObserver:self
+            forKeyPath:@"voiceOverEnabled"
+               context:&g_voice_over_observation_context];
+    _observingVoiceOver = NO;
+  }
+  _voiceOverObservationTarget = nil;
   _overlay.reset();
+}
+
+- (void)observeValueForKeyPath:(NSString*)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id>*)change
+                       context:(void*)context {
+  if (context != &g_voice_over_observation_context) {
+    [super observeValueForKeyPath:keyPath
+                         ofObject:object
+                           change:change
+                          context:context];
+    return;
+  }
+  // `_overlay` lives on the main thread; AppKit does not document the thread on
+  // which this change is delivered. In practice `NSWorkspace` posts on the main
+  // thread (making `-invalidate` serialized with delivery); if a change ever
+  // arrives off-main, hop asynchronously via `__weak` self.
+  if (NSThread.isMainThread) {
+    [self onVoiceOverStatusChanged];
+    return;
+  }
+  PrivacyOverlayNotificationObserver* __weak weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf onVoiceOverStatusChanged];
+  });
+}
+
+- (void)onVoiceOverStatusChanged {
+  PrivacyOverlayNotificationObserver* keepAlive NS_VALID_UNTIL_END_OF_SCOPE =
+      self;
+  (void)keepAlive;
+  if (_overlay) {
+    _overlay->OnVoiceOverStatusChanged();
+  }
 }
 
 - (void)onScreenParametersChanged:(NSNotification*)notification {
@@ -727,9 +908,10 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 }
 
 - (void)updateAccessibilityAttributes {
-  NSString* accessibleText =
-      _sharingText.length > 0 ? _sharingText : (_titleText ?: @"");
-  self.accessibilityValue = accessibleText;
+  // Expose the product title as the label and the sharing message as the value
+  // so VoiceOver reads both.
+  self.accessibilityLabel = _titleText ? _titleText : @"";
+  self.accessibilityValue = _sharingText ? _sharingText : @"";
 }
 
 - (BOOL)shouldUseHighContrastColors {
@@ -894,6 +1076,8 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 
 @implementation PrivacyOverlayButtonWindow {
   base::RepeatingClosure _onDisconnect;
+  base::RepeatingCallback<void(base::apple::ScopedCFTypeRef<CGEventRef>)>
+      _onRemotePointerPassThrough;
   CGFloat _appliedTextScale;
   NSSize _naturalButtonSize;
   NSString* __strong _measuredButtonTitle;
@@ -903,10 +1087,13 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 @synthesize buttonView = _buttonView;
 
 - (instancetype)initWithTitle:(NSString*)buttonTitle
-                  windowTitle:(NSString*)windowTitle
-                        isRTL:(BOOL)isRTL
-                    textScale:(CGFloat)textScale
-                 onDisconnect:(base::RepeatingClosure)onDisconnect {
+                   windowTitle:(NSString*)windowTitle
+                         isRTL:(BOOL)isRTL
+                     textScale:(CGFloat)textScale
+                  onDisconnect:(base::RepeatingClosure)onDisconnect
+    onRemotePointerPassThrough:(base::RepeatingCallback<void(
+                                    base::apple::ScopedCFTypeRef<CGEventRef>)>)
+                                   onRemotePointerPassThrough {
   NSRect initialFrame = NSMakeRect(0, 0, kMinButtonWidth + kButtonMargin * 2.0,
                                    kMinButtonHeight + kButtonMargin * 2.0);
   self = [super initWithContentRect:initialFrame
@@ -916,6 +1103,7 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
                               defer:NO];
   if (self) {
     _onDisconnect = std::move(onDisconnect);
+    _onRemotePointerPassThrough = std::move(onRemotePointerPassThrough);
     _appliedTextScale = 0.0;
     _naturalButtonSize = NSZeroSize;
     self.releasedWhenClosed = NO;
@@ -956,7 +1144,8 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 
     NSSize initialSize =
         [self updateFontAndComputeWindowSizeForTextScale:textScale
-                                          maxWindowWidth:0.0];
+                                          maxWindowWidth:0.0
+                                         maxWindowHeight:0.0];
     if (![self applyWindowFrame:NSMakeRect(0, 0, initialSize.width,
                                            initialSize.height)
                    applyCaptureExclusion:NO
@@ -966,9 +1155,9 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
       return nil;
     }
     // Capture exclusion on `button_window_` is best-effort (`sharingType =
-    // NSWindowSharingNone` is still set, and remote clicks are dropped in
-    // `-sendEvent:`): unlike `backdrop_windows_`, failing to apply the CGS
-    // capture-exclude shape on the Disconnect button does not expose local
+    // NSWindowSharingNone` is still set, and remote clicks never activate the
+    // button (`-sendEvent:`): unlike `backdrop_windows_`, failing to apply the
+    // CGS capture-exclude shape on the Disconnect button does not expose local
     // screen contents or block the remote desktop, so keep the session active.
     if (!ApplyCaptureExclusion(self)) {
       LOG(WARNING)
@@ -979,7 +1168,8 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 }
 
 - (NSSize)updateFontAndComputeWindowSizeForTextScale:(CGFloat)textScale
-                                      maxWindowWidth:(CGFloat)maxWindowWidth {
+                                      maxWindowWidth:(CGFloat)maxWindowWidth
+                                     maxWindowHeight:(CGFloat)maxWindowHeight {
   if (!_disconnectButton || !_buttonView) {
     return NSZeroSize;
   }
@@ -993,6 +1183,8 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
       ![_measuredButtonTitle isEqualToString:currentTitle]) {
     _disconnectButton.font =
         [NSFont systemFontOfSize:ScaleFontSize(kBodyFontSize, clampedScale)];
+    // Measure the natural single-line size.
+    [self setDisconnectButtonWraps:NO];
     [_disconnectButton sizeToFit];
     _naturalButtonSize = _disconnectButton.frame.size;
     _appliedTextScale = clampedScale;
@@ -1006,10 +1198,70 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
   CGFloat buttonHeight =
       std::max(minButtonHeight, std::ceil(_naturalButtonSize.height));
   CGFloat windowWidth = buttonWidth + kButtonMargin * 2.0;
-  if (maxWindowWidth > 0.0 && windowWidth > maxWindowWidth) {
+  const BOOL wraps = maxWindowWidth > 0.0 && windowWidth > maxWindowWidth;
+  [self setDisconnectButtonWraps:wraps];
+  if (wraps) {
+    // Wrap the title onto multiple lines instead of truncating it, and grow the
+    // button height to fit the wrapped cell (matching the Windows overlay).
     windowWidth = maxWindowWidth;
+    const CGFloat clampedButtonWidth =
+        std::max<CGFloat>(1.0, windowWidth - kButtonMargin * 2.0);
+    const NSSize wrappedSize = [_disconnectButton.cell
+        cellSizeForBounds:NSMakeRect(0.0, 0.0, clampedButtonWidth,
+                                     CGFLOAT_MAX)];
+    buttonHeight = std::max(buttonHeight, std::ceil(wrappedSize.height));
+
+    // On macOS 13-15, `-[NSButtonCell cellSizeForBounds:]` returns single-line
+    // height for `NSBezelStyleFlexiblePush` even when wrapping is enabled.
+    // Measure the wrapped title text directly and add the button's bezel
+    // padding derived from `titleRectForBounds:` and `_naturalButtonSize`.
+    if (currentTitle.length > 0 && _disconnectButton.font) {
+      NSMutableParagraphStyle* paragraphStyle =
+          [[NSMutableParagraphStyle alloc] init];
+      paragraphStyle.lineBreakMode = NSLineBreakByWordWrapping;
+      paragraphStyle.alignment = NSTextAlignmentCenter;
+      NSDictionary<NSAttributedStringKey, id>* titleAttrs = @{
+        NSFontAttributeName : _disconnectButton.font,
+        NSParagraphStyleAttributeName : paragraphStyle,
+      };
+      const NSSize singleLineTextSize =
+          [currentTitle sizeWithAttributes:titleAttrs];
+      const NSRect titleRect = [_disconnectButton.cell
+          titleRectForBounds:NSMakeRect(0.0, 0.0, clampedButtonWidth, 10000.0)];
+      const CGFloat titleRectHorizontalInset =
+          NSWidth(titleRect) > 0.0
+              ? std::max<CGFloat>(0.0, clampedButtonWidth - NSWidth(titleRect))
+              : 0.0;
+      const CGFloat horizontalBezelPadding =
+          std::max(titleRectHorizontalInset,
+                   std::max<CGFloat>(0.0, std::ceil(_naturalButtonSize.width -
+                                                    singleLineTextSize.width)));
+      const CGFloat verticalBezelPadding = std::max<CGFloat>(
+          0.0,
+          std::ceil(_naturalButtonSize.height - singleLineTextSize.height));
+      const CGFloat availableTextWidth =
+          std::max<CGFloat>(1.0, clampedButtonWidth - horizontalBezelPadding);
+      const CGFloat wrappedTextHeight =
+          MeasureWrappedTextHeight(currentTitle, availableTextWidth, titleAttrs,
+                                   std::ceil(singleLineTextSize.height));
+      buttonHeight =
+          std::max(buttonHeight, wrappedTextHeight + verticalBezelPadding);
+    }
   }
-  return NSMakeSize(windowWidth, buttonHeight + kButtonMargin * 2.0);
+
+  CGFloat windowHeight = buttonHeight + kButtonMargin * 2.0;
+  if (maxWindowHeight > 0.0 && windowHeight > maxWindowHeight) {
+    windowHeight = maxWindowHeight;
+  }
+  return NSMakeSize(windowWidth, windowHeight);
+}
+
+- (void)setDisconnectButtonWraps:(BOOL)wraps {
+  _disconnectButton.usesSingleLineMode = !wraps;
+  _disconnectButton.cell.wraps = wraps;
+  _disconnectButton.cell.truncatesLastVisibleLine = wraps;
+  _disconnectButton.lineBreakMode =
+      wraps ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
 }
 
 - (BOOL)applyWindowFrame:(NSRect)targetFrame
@@ -1028,8 +1280,8 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
   // tighten to `targetFrame.size` afterward (or refresh unconditionally when
   // `forceCaptureExclusionRefresh` is YES). Capture exclusion on
   // `button_window_` is best-effort (`sharingType = NSWindowSharingNone` is
-  // still set, and remote clicks are dropped in `-sendEvent:`), so log a
-  // warning on failure and still apply `targetFrame`.
+  // still set, and remote clicks never activate the button in `-sendEvent:`),
+  // so log a warning on failure and still apply `targetFrame`.
   if (applyCaptureExclusion && sizeChanged) {
     NSSize unionSize =
         NSMakeSize(std::max(NSWidth(oldFrame), NSWidth(targetFrame)),
@@ -1083,13 +1335,52 @@ BackdropRenderLayout ComputeBackdropRenderLayout(NSRect bounds,
 }
 
 - (void)sendEvent:(NSEvent*)event {
-  // Defense-in-depth: ignore mouse/key events synthesized by the CRD host
-  // process (`InputInjectorMac`) if local and remote inputs race while the
-  // Disconnect button window is visible.
+  // Never let mouse/key events synthesized by the CRD host process
+  // (`InputInjectorMac`) activate the Disconnect button. Remote pointer events
+  // are passed through to the window beneath instead of being lost.
   if (IsRemoteInjectedEvent(event)) {
+    if (!IsKeyEventType(event.type)) {
+      [self passThroughRemotePointerEvent:event];
+    }
     return;
   }
   [super sendEvent:event];
+}
+
+- (void)passThroughRemotePointerEvent:(NSEvent*)event {
+  CGEventRef cg_event = event.CGEvent;
+  // The shared cursor has already moved; only button, drag and scroll events
+  // need to be passed through. Ignoring moves here prevents remote cursor
+  // movement from hiding the button or starving click-targeting restoration.
+  if (!cg_event || event.type == NSEventTypeMouseMoved) {
+    return;
+  }
+  if (CGEventGetIntegerValueField(cg_event, kCGEventSourceUserData) ==
+      kRepostedRemotePointerEventMarker) {
+    // A re-posted copy was routed here again; drop it rather than loop, and
+    // leave click targeting unchanged.
+    return;
+  }
+  if (!_onRemotePointerPassThrough) {
+    return;
+  }
+
+  base::apple::ScopedCFTypeRef<CGEventRef> copy(CGEventCreateCopy(cg_event));
+  if (copy) {
+    CGEventSetIntegerValueField(copy.get(), kCGEventSourceUserData,
+                                kRepostedRemotePointerEventMarker);
+    // Clear routing fields stamped for this window so WindowServer hit-tests
+    // the copy again.
+    CGEventSetIntegerValueField(copy.get(), kCGEventTargetUnixProcessID, 0);
+    CGEventSetIntegerValueField(copy.get(), kCGEventTargetProcessSerialNumber,
+                                0);
+    CGEventSetIntegerValueField(copy.get(),
+                                kCGMouseEventWindowUnderMousePointer, 0);
+    CGEventSetIntegerValueField(
+        copy.get(), kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+        0);
+  }
+  _onRemotePointerPassThrough.Run(std::move(copy));
 }
 
 - (void)onDisconnectClicked:(id)sender {
@@ -1140,11 +1431,14 @@ void PrivacyOverlayMac::Start(
     // scroll `ui::EventType`s) and `LocalKeyboardInputMonitorMac` (which taps
     // `kCGEventKeyDown` / `kCGEventKeyUp`) filter out events synthesized by the
     // CRD host process (`kCGEventSourceUnixProcessID == getpid()`), so remote
-    // input will not reveal or hold open the Disconnect button.
-    // TODO(crbug.com/451238243): Have `LocalMouseInputMonitorMac` also invoke
-    // `disconnect_callback` on tap creation failure or mid-session
-    // `kCGEventTapDisabledByUserInput` revocation; currently the `on_error`
-    // fail-open path relies on `LocalKeyboardInputMonitorMac`.
+    // input will not reveal or hold open the Disconnect button. If either
+    // monitor's event tap cannot be created, `on_error`
+    // (`StopAutoHideBehavior`) keeps the Disconnect button visible for the rest
+    // of the session.
+    // TODO(crbug.com/451238243): If host logs show mid-session tap disables
+    // that fail to re-enable in practice, invoke `on_error` for
+    // `StartMonitoring()` callers so the overlay fails open without
+    // disconnecting regular `StartMonitoringForClientSession()` sessions.
     local_input_monitor_->StartMonitoring(
         base::BindRepeating(&PrivacyOverlayMac::OnLocalMouseEvent,
                             weak_factory_.GetWeakPtr()),
@@ -1179,6 +1473,51 @@ PrivacyOverlayMac::SetMouseLocationProviderForTesting(
     MouseLocationProvider provider) {
   return base::AutoReset<MouseLocationProvider>(
       &GetMouseLocationProviderStorage(), std::move(provider));
+}
+
+// static
+base::AutoReset<PrivacyOverlayMac::VoiceOverStatusProvider>
+PrivacyOverlayMac::SetVoiceOverStatusProviderForTesting(
+    VoiceOverStatusProvider provider) {
+  return base::AutoReset<VoiceOverStatusProvider>(
+      &GetVoiceOverStatusProviderStorage(), std::move(provider));
+}
+
+// static
+base::AutoReset<PrivacyOverlayMac::AccessibilityAnnouncementObserver>
+PrivacyOverlayMac::SetAccessibilityAnnouncementObserverForTesting(
+    AccessibilityAnnouncementObserver observer) {
+  return base::AutoReset<AccessibilityAnnouncementObserver>(
+      &GetAccessibilityAnnouncementObserverStorage(), std::move(observer));
+}
+
+// static
+base::AutoReset<PrivacyOverlayMac::AccessibilityLayoutChangedObserver>
+PrivacyOverlayMac::SetAccessibilityLayoutChangedObserverForTesting(
+    AccessibilityLayoutChangedObserver observer) {
+  return base::AutoReset<AccessibilityLayoutChangedObserver>(
+      &GetAccessibilityLayoutChangedObserverStorage(), std::move(observer));
+}
+
+// static
+base::ScopedClosureRunner
+PrivacyOverlayMac::SetVoiceOverObservationTargetForTesting(NSObject* target) {
+  auto& storage = GetVoiceOverObservationTargetOverrideStorage();
+  NSObject* prev_target = storage.target;
+  storage.target = target;
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](NSObject* prev_target) {
+        GetVoiceOverObservationTargetOverrideStorage().target = prev_target;
+      },
+      prev_target));
+}
+
+// static
+base::AutoReset<PrivacyOverlayMac::RemotePointerEventReposter>
+PrivacyOverlayMac::SetRemotePointerEventReposterForTesting(
+    RemotePointerEventReposter reposter) {
+  return base::AutoReset<RemotePointerEventReposter>(
+      &GetRemotePointerEventReposterStorage(), std::move(reposter));
 }
 
 // static
@@ -1265,13 +1604,17 @@ bool PrivacyOverlayMac::BeginOverlay() {
   }
 
   button_window_ = [[PrivacyOverlayButtonWindow alloc]
-      initWithTitle:button_text_
-        windowTitle:product_name_text_
-              isRTL:is_rtl_
-          textScale:cached_text_scale_
-       onDisconnect:base::BindRepeating(
-                        &PrivacyOverlayMac::OnDisconnectButtonClicked,
-                        weak_factory_.GetWeakPtr())];
+                   initWithTitle:button_text_
+                     windowTitle:product_name_text_
+                           isRTL:is_rtl_
+                       textScale:cached_text_scale_
+                    onDisconnect:
+                        base::BindRepeating(
+                            &PrivacyOverlayMac::OnDisconnectButtonClicked,
+                            weak_factory_.GetWeakPtr())
+      onRemotePointerPassThrough:
+          base::BindRepeating(&PrivacyOverlayMac::OnRemotePointerPassThrough,
+                              weak_factory_.GetWeakPtr())];
   if (!button_window_) {
     return false;
   }
@@ -1280,19 +1623,23 @@ bool PrivacyOverlayMac::BeginOverlay() {
   NSPoint initial_cocoa_pos = GetCurrentMouseLocation();
   mouse_position_ = ConvertCocoaPointToQuartz(screen_frames, initial_cocoa_pos);
 
-  PositionDisconnectButton(screen_frames, initial_cocoa_pos,
-                           /*force_capture_exclusion_refresh=*/false);
-  DeactivateDisconnectButton();
-
   notification_observer_ = [[PrivacyOverlayNotificationObserver alloc]
       initWithOverlay:weak_factory_.GetWeakPtr()
          buttonWindow:button_window_];
 
-  NSAccessibilityPostNotificationWithUserInfo(
-      NSApp, NSAccessibilityAnnouncementRequestedNotification, @{
-        NSAccessibilityAnnouncementKey : sharing_with_text_,
-        NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh),
-      });
+  // An ordered-out window is not in the accessibility tree, so keep the
+  // Disconnect button visible while VoiceOver is running.
+  voice_over_running_ = IsVoiceOverRunning();
+  if (voice_over_running_) {
+    ActivateDisconnectButtonWithFrames(screen_frames, initial_cocoa_pos);
+  } else {
+    PositionDisconnectButton(screen_frames, initial_cocoa_pos,
+                             /*force_capture_exclusion_refresh=*/false);
+    DeactivateDisconnectButton();
+  }
+
+  PostAccessibilityAnnouncement(sharing_with_text_,
+                                NSAccessibilityPriorityHigh);
 
   return true;
 }
@@ -1306,6 +1653,8 @@ void PrivacyOverlayMac::EndOverlay() {
   is_ending_ = true;
 
   auto_hide_timer_.Stop();
+  click_targeting_restore_timer_.Stop();
+  reposition_settle_timer_.Stop();
   local_input_monitor_.reset();
   active_button_screen_frame_.reset();
   cached_text_scale_ = kMinTextScaleFactor;
@@ -1423,9 +1772,17 @@ void PrivacyOverlayMac::PositionDisconnectButton(
       (screen_width > kButtonScreenHorizontalMargin * 2.0)
           ? (screen_width - kButtonScreenHorizontalMargin * 2.0)
           : std::max<CGFloat>(1.0, screen_width);
+  // Keep `kVerticalSpacing` above and below the button when the display is tall
+  // enough to fit both margins; otherwise drop the margins so the clamped
+  // button still stays on-screen.
+  const CGFloat vertical_margin =
+      (screen_height > kVerticalSpacing * 2.0) ? kVerticalSpacing : 0.0;
+  CGFloat max_window_height =
+      std::max<CGFloat>(1.0, screen_height - vertical_margin * 2.0);
   NSSize button_size = [button_window_
       updateFontAndComputeWindowSizeForTextScale:cached_text_scale_
-                                  maxWindowWidth:max_window_width];
+                                  maxWindowWidth:max_window_width
+                                 maxWindowHeight:max_window_height];
   if (button_size.width <= 0.0 || button_size.height <= 0.0) {
     LOG(ERROR) << "Invalid Disconnect button window size: " << button_size.width
                << "x" << button_size.height;
@@ -1449,7 +1806,7 @@ void PrivacyOverlayMac::PositionDisconnectButton(
       std::max<CGFloat>((screen_height / 2.0) + kButtonTopOffset,
                         NSMaxY(sharing_rect) + kVerticalSpacing);
   CGFloat max_flipped_button_top = std::max<CGFloat>(
-      kVerticalSpacing, screen_height - button_height - kVerticalSpacing);
+      vertical_margin, screen_height - button_height - vertical_margin);
   CGFloat flipped_button_top =
       std::min(min_flipped_button_top, max_flipped_button_top);
 
@@ -1460,13 +1817,20 @@ void PrivacyOverlayMac::PositionDisconnectButton(
 
   active_button_screen_frame_ = screen_frame;
 
-  // Store expected origin in global Cocoa screen coordinates (matching
-  // `button_window_.frame.origin`, bottom-left origin of primary display)
-  // before `setFrame:` (which synchronously posts `NSWindowDidMoveNotification`
-  // to `OnButtonWindowDidMove()`), then apply both size and centered origin in
-  // a single `setFrame:` call. `button_size` and subviews were already
-  // validated by `updateFontAndComputeWindowSizeForTextScale:maxWindowWidth:`
-  // above.
+  // Reset reposition attempts on deliberate positioning (including hide/reveal
+  // cycles and same-origin reveals where AppKit does not post
+  // `NSWindowDidMoveNotification`; `ActivateDisconnectButtonWithFrames()` skips
+  // `PositionDisconnectButton()` when a visible button stays on the same
+  // display). Store expected origin in global Cocoa screen coordinates
+  // (matching `button_window_.frame.origin`, bottom-left origin of primary
+  // display) before `setFrame:` (which synchronously posts
+  // `NSWindowDidMoveNotification` to `OnButtonWindowDidMove()`), then apply
+  // both size and centered origin in a single `setFrame:` call. `button_size`
+  // and subviews were already validated by
+  // `updateFontAndComputeWindowSizeForTextScale:maxWindowWidth:
+  // maxWindowHeight:` above.
+  reposition_settle_timer_.Stop();
+  ResetRepositionAttempts();
   SetExpectedPosition(static_cast<int>(cocoa_x), static_cast<int>(cocoa_y));
   const BOOL applied = [button_window_
                   applyWindowFrame:NSMakeRect(cocoa_x, cocoa_y, button_width,
@@ -1481,40 +1845,45 @@ void PrivacyOverlayMac::ActivateDisconnectButton(NSPoint cocoa_screen_point) {
   ActivateDisconnectButtonWithFrames(GetScreenFrames(), cocoa_screen_point);
 }
 
-void PrivacyOverlayMac::ActivateDisconnectButtonForQuartzPoint(
+bool PrivacyOverlayMac::ActivateDisconnectButtonForQuartzPoint(
     const webrtc::DesktopVector& quartz_point) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const std::vector<NSRect> screen_frames = GetScreenFrames();
-  ActivateDisconnectButtonWithFrames(
+  return ActivateDisconnectButtonWithFrames(
       screen_frames, ConvertQuartzPointToCocoa(screen_frames, quartz_point));
 }
 
-void PrivacyOverlayMac::ActivateDisconnectButtonWithFrames(
+bool PrivacyOverlayMac::ActivateDisconnectButtonWithFrames(
     const std::vector<NSRect>& screen_frames,
     NSPoint cocoa_screen_point) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // Local input or monitor errors already queued when a disconnect was
   // requested must not reveal the button again.
   if (!button_window_ || is_awaiting_session_teardown()) {
-    return;
+    return false;
   }
 
-  if (auto_hide_enabled_) {
+  if (auto_hide_enabled_ && !voice_over_running_) {
     auto_hide_timer_.Start(
         FROM_HERE, kAutoHideTimeout,
         base::BindOnce(&PrivacyOverlayMac::DeactivateDisconnectButton,
                        weak_factory_.GetWeakPtr()));
   }
 
+  // Local input (or a permanent reveal) reclaims a button that a remote
+  // pointer event made click-through, including when it is already ordered in
+  // on the target display.
+  RestoreButtonClickTargeting();
+
   if (screen_frames.empty()) {
-    return;
+    return false;
   }
 
   if (!is_button_hidden_ && active_button_screen_frame_.has_value()) {
     const NSRect& target_frame = screen_frames[FindScreenIndexForCocoaPoint(
         screen_frames, cocoa_screen_point)];
     if (NSEqualRects(*active_button_screen_frame_, target_frame)) {
-      return;
+      return false;
     }
   }
 
@@ -1524,8 +1893,8 @@ void PrivacyOverlayMac::ActivateDisconnectButtonWithFrames(
   button_window_.ignoresMouseEvents = NO;
   button_window_.alphaValue = 1.0;
   [button_window_ orderFrontRegardless];
-  NSAccessibilityPostNotification(button_window_.disconnectButton,
-                                  NSAccessibilityLayoutChangedNotification);
+  PostAccessibilityLayoutChanged(button_window_.disconnectButton);
+  return true;
 }
 
 void PrivacyOverlayMac::DeactivateDisconnectButton() {
@@ -1535,6 +1904,8 @@ void PrivacyOverlayMac::DeactivateDisconnectButton() {
   }
 
   is_button_hidden_ = true;
+  click_targeting_restore_timer_.Stop();
+  reposition_settle_timer_.Stop();
   button_window_.ignoresMouseEvents = YES;
   button_window_.alphaValue = 0.0;
   [button_window_ orderOut:nil];
@@ -1577,6 +1948,7 @@ void PrivacyOverlayMac::OnScreenParametersChanged() {
     return;
   }
 
+  reposition_settle_timer_.Stop();
   ResetRepositionAttempts();
   if (!UpdateBackdrops()) {
     EndOverlay();
@@ -1585,8 +1957,18 @@ void PrivacyOverlayMac::OnScreenParametersChanged() {
     return;
   }
   const std::vector<NSRect> screen_frames = GetScreenFrames();
+  const NSPoint cocoa_mouse_point =
+      ConvertQuartzPointToCocoa(screen_frames, mouse_position_);
+  if (voice_over_running_ && is_button_hidden_ &&
+      !is_awaiting_session_teardown()) {
+    if (ActivateDisconnectButtonWithFrames(screen_frames, cocoa_mouse_point)) {
+      PostAccessibilityAnnouncement(button_text_,
+                                    NSAccessibilityPriorityMedium);
+    }
+    return;
+  }
   PositionDisconnectButton(
-      screen_frames, ConvertQuartzPointToCocoa(screen_frames, mouse_position_),
+      screen_frames, cocoa_mouse_point,
       /*force_capture_exclusion_refresh=*/!is_button_hidden_);
   if (!is_button_hidden_ && button_window_) {
     [button_window_ orderFrontRegardless];
@@ -1596,9 +1978,17 @@ void PrivacyOverlayMac::OnScreenParametersChanged() {
 void PrivacyOverlayMac::OnButtonWindowDidMove() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (is_ending_ || is_repositioning_button_ || !button_window_ ||
-      !expected_x().has_value() || !expected_y().has_value()) {
+      is_button_hidden_ || !expected_x().has_value() ||
+      !expected_y().has_value()) {
+    // While ordered out, the button is repositioned by
+    // `PositionDisconnectButton()` before it is shown again, so moves of the
+    // hidden window neither snap back nor count towards
+    // `kMaxRepositionAttempts`.
     return;
   }
+
+  // Any subsequent move cancels a pending settle reset from a prior snap-back.
+  reposition_settle_timer_.Stop();
 
   // During display reconfiguration, AppKit may relocate `button_window_` and
   // post `NSWindowDidMoveNotification` before
@@ -1624,12 +2014,51 @@ void PrivacyOverlayMac::OnButtonWindowDidMove() {
     return;
   }
 
-  NSRect frame = button_window_.frame;
-  int actual_x = static_cast<int>(std::lround(frame.origin.x));
-  int actual_y = static_cast<int>(std::lround(frame.origin.y));
+  auto [actual_x, actual_y] = RoundedFrameOrigin(button_window_.frame);
+  if (actual_x == *expected_x() && actual_y == *expected_y()) {
+    // Sub-pixel or external moves resolving to the expected origin must not
+    // immediately clear `consecutive_reposition_attempts_` inside
+    // `ShouldRepositionOnDisplacement()`; keep waiting for the full settle
+    // window instead.
+    if (consecutive_reposition_attempts() > 0) {
+      reposition_settle_timer_.Start(
+          FROM_HERE, kRepositionSettleDelay,
+          base::BindOnce(&PrivacyOverlayMac::OnRepositionSettled,
+                         weak_factory_.GetWeakPtr()));
+    }
+    return;
+  }
   if (ShouldRepositionOnDisplacement(actual_x, actual_y)) {
-    base::AutoReset<bool> repositioning(&is_repositioning_button_, true);
-    [button_window_ setFrameOrigin:expected_origin];
+    {
+      base::AutoReset<bool> repositioning(&is_repositioning_button_, true);
+      [button_window_ setFrameOrigin:expected_origin];
+    }
+    // The nested `NSWindowDidMoveNotification` for this snap-back is ignored
+    // while `is_repositioning_button_` is set. Rather than resetting
+    // `consecutive_reposition_attempts_` immediately (which would defeat the
+    // loop guard against out-of-process window managers reacting asynchronously
+    // over AX / Mach IPC on a later runloop turn), reset only after the window
+    // stays at its expected origin for `kRepositionSettleDelay`.
+    if (!is_ending_ && button_window_ && !is_button_hidden_ &&
+        consecutive_reposition_attempts() > 0 && expected_x().has_value() &&
+        expected_y().has_value() &&
+        IsFrameAtOrigin(button_window_.frame, *expected_x(), *expected_y())) {
+      reposition_settle_timer_.Start(
+          FROM_HERE, kRepositionSettleDelay,
+          base::BindOnce(&PrivacyOverlayMac::OnRepositionSettled,
+                         weak_factory_.GetWeakPtr()));
+    }
+  }
+}
+
+void PrivacyOverlayMac::OnRepositionSettled() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_ending_ || !button_window_ || is_button_hidden_ ||
+      !expected_x().has_value() || !expected_y().has_value()) {
+    return;
+  }
+  if (IsFrameAtOrigin(button_window_.frame, *expected_x(), *expected_y())) {
+    ResetRepositionAttempts();
   }
 }
 
@@ -1644,6 +2073,38 @@ void PrivacyOverlayMac::OnAccessibilityDisplayOptionsChanged() {
   }
   if (button_window_) {
     button_window_.contentView.needsDisplay = YES;
+  }
+}
+
+void PrivacyOverlayMac::OnVoiceOverStatusChanged() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_ending_) {
+    return;
+  }
+
+  const bool voice_over_running = IsVoiceOverRunning();
+  if (voice_over_running == voice_over_running_) {
+    return;
+  }
+  voice_over_running_ = voice_over_running;
+  if (voice_over_running_) {
+    auto_hide_timer_.Stop();
+  }
+
+  // Reveal the button in both cases: while VoiceOver runs it stays ordered in;
+  // once VoiceOver stops, this re-arms auto-hide (when enabled) so the button
+  // hides after `kAutoHideTimeout` as usual.
+  const bool layout_changed_posted =
+      ActivateDisconnectButtonForQuartzPoint(mouse_position_);
+  if (voice_over_running_ && !is_awaiting_session_teardown() &&
+      !is_button_hidden_ && button_window_) {
+    // `ActivateDisconnectButtonWithFrames()` already posts a layout-changed
+    // notification whenever it shows or moves the button; post one here only
+    // when the button was already visible on the target display.
+    if (!layout_changed_posted) {
+      PostAccessibilityLayoutChanged(button_window_.disconnectButton);
+    }
+    PostAccessibilityAnnouncement(button_text_, NSAccessibilityPriorityMedium);
   }
 }
 
@@ -1665,6 +2126,63 @@ void PrivacyOverlayMac::OnDisconnectButtonClicked() {
   DisconnectSessionAndAwaitTeardown(
       kDisconnectClickedReason, base::BindOnce(&PrivacyOverlayMac::EndOverlay,
                                                weak_factory_.GetWeakPtr()));
+}
+
+void PrivacyOverlayMac::OnRemotePointerPassThrough(
+    base::apple::ScopedCFTypeRef<CGEventRef> event_copy) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_ending_ || is_awaiting_session_teardown() || !button_window_) {
+    return;
+  }
+
+  // Make the button click-through before re-posting so WindowServer routes the
+  // re-posted copy and following remote events to the window beneath.
+  button_window_.ignoresMouseEvents = YES;
+
+  if (auto_hide_enabled_ && !voice_over_running_) {
+    // Hide the button while click-through so a visible Stop Sharing button can
+    // never let a local click fall through to the window beneath. The next
+    // local pointer or key input reveals it again.
+    auto_hide_timer_.Stop();
+    DeactivateDisconnectButton();
+  } else {
+    // When auto-hide is disabled (input monitor failed) or VoiceOver is
+    // running, keep the window ordered in (for the accessibility tree) but hide
+    // it visually while click-through, and restore both visibility and click
+    // targeting after a bounded delay. Do not restart an already-running timer
+    // so a continuous burst cannot extend a single restore window indefinitely
+    // (a new event arriving after restoration can arm a new 500 ms window,
+    // mitigated by `RemoteInputFilter` blocking remote input after local
+    // activity).
+    button_window_.alphaValue = 0.0;
+    if (!click_targeting_restore_timer_.IsRunning()) {
+      click_targeting_restore_timer_.Start(
+          FROM_HERE, kClickTargetingRestoreDelay,
+          base::BindOnce(&PrivacyOverlayMac::RestoreButtonClickTargeting,
+                         weak_factory_.GetWeakPtr()));
+    }
+  }
+
+  // Re-post the currently dispatched event synchronously after
+  // `ignoresMouseEvents = YES` (and `orderOut:` in auto-hide mode). Posting
+  // before `-sendEvent:` returns keeps this event ahead of any subsequent
+  // `InputInjectorMac` mouse/drag/up tasks queued on `ui_thread_task_runner_`
+  // (originals already queued in AppKit's native event queue before
+  // `ignoresMouseEvents = YES` are dispatched on later turns and can still
+  // interleave with newly posted remote events), and guarantees no deferred
+  // repost task can outlive `EndOverlay()` or session teardown.
+  if (event_copy) {
+    RepostRemotePointerEvent(std::move(event_copy));
+  }
+}
+
+void PrivacyOverlayMac::RestoreButtonClickTargeting() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  click_targeting_restore_timer_.Stop();
+  if (button_window_ && !is_button_hidden_ && !is_awaiting_session_teardown()) {
+    button_window_.ignoresMouseEvents = NO;
+    button_window_.alphaValue = 1.0;
+  }
 }
 
 // static

@@ -213,9 +213,11 @@
 #include "services/network/public/cpp/network_service_buildflags.h"
 #include "services/network/public/cpp/network_switches.h"
 #include "services/network/public/mojom/network_service.mojom.h"
+#include "services/network/public/mojom/restricted_cookie_manager.mojom-shared.h"
 #include "services/resource_coordinator/public/mojom/memory_instrumentation/memory_instrumentation.mojom.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "services/tracing/public/cpp/trace_startup.h"
+#include "services/viz/privileged/mojom/gl/gpu_client_type.mojom-shared.h"
 #include "services/webnn/webnn_switches.h"
 #include "skia/ext/switches.h"
 #include "storage/browser/quota/quota_manager.h"
@@ -229,6 +231,7 @@
 #include "third_party/blink/public/mojom/blob/file_backed_blob_factory.mojom.h"
 #include "third_party/blink/public/mojom/crash/crash_memory_metrics_reporter.mojom.h"
 #include "third_party/blink/public/mojom/disk_allocator.mojom.h"
+#include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/origin_trials/origin_trials_settings.mojom.h"
 #include "third_party/blink/public/mojom/plugins/plugin_registry.mojom.h"
 #include "third_party/blink/public/public_buildflags.h"
@@ -1535,11 +1538,13 @@ RenderProcessHostImpl::IOThreadHostImpl::IOThreadHostImpl(
     ChildProcessId render_process_id,
     base::WeakPtr<RenderProcessHostImpl> weak_host,
     std::unique_ptr<service_manager::BinderRegistry> binders,
-    mojo::PendingReceiver<mojom::ChildProcessHost> host_receiver)
+    mojo::PendingReceiver<mojom::ChildProcessHost> host_receiver,
+    bool is_off_the_record)
     : render_process_id_(render_process_id),
       weak_host_(std::move(weak_host)),
       binders_(std::move(binders)),
-      receiver_(this, std::move(host_receiver)) {}
+      receiver_(this, std::move(host_receiver)),
+      is_off_the_record_(is_off_the_record) {}
 
 RenderProcessHostImpl::IOThreadHostImpl::~IOThreadHostImpl() = default;
 
@@ -6051,6 +6056,14 @@ void RenderProcessHostImpl::ProcessDied(
     observer.RenderProcessExited(this, info);
 
   within_process_died_observer_ = false;
+
+#if BUILDFLAG(IS_ANDROID)
+  if (!shutdown_requested_ && !fast_shutdown_started_ &&
+      !info.was_killed_intentionally_by_browser && !info.clean_exit &&
+      info.binding_state == base::android::ChildBindingState::WAIVED) {
+    SpareRenderProcessHostManagerImpl::Get().OnUnexpectedWaivedRendererKill();
+  }
+#endif
 
   if (!sent_process_launched_) {
     // Observers who listen for process creation will not get the

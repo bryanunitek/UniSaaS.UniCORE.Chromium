@@ -47,6 +47,7 @@ source_set("new_tab_page") {
     "//chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed:mojo_bindings",
     "//chrome/browser/new_tab_page/prefs",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/tab_list",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/webui/ntp_microsoft_auth:untrusted",
     "//chrome/common:constants",
@@ -55,6 +56,7 @@ source_set("new_tab_page") {
     "//components/search",
     "//components/segmentation_platform/public",
     "//components/sessions",
+    "//components/tab_groups",
     "//components/visited_url_ranking/public",
     "//content/public/browser",
     "//google_apis/calendar",
@@ -163,7 +165,10 @@ source_set("impl") {
   ]
 
   if (is_android) {
-    deps += [ "//chrome/browser/ui/browser_window:create_browser_window" ]
+    deps += [
+      "//chrome/browser/ui/android/tab_model",
+      "//chrome/browser/ui/browser_window:create_browser_window",
+    ]
   } else {
     sources += [
       "chrome_colors/chrome_colors_factory.cc",
@@ -176,7 +181,6 @@ source_set("impl") {
     ]
     deps += [
       "//chrome/browser/bookmarks",
-      "//chrome/browser/collaboration",
       "//chrome/browser/reading_list",
       "//chrome/browser/sessions",
       "//chrome/browser/ui:browser_command_controller",
@@ -187,15 +191,11 @@ source_set("impl") {
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/tabs/saved_tab_groups",
       "//chrome/browser/ui/user_education",
-      "//chrome/browser/ui/views/data_sharing",
       "//chrome/browser/ui/window_metadata",
       "//chrome/browser/user_education",
       "//components/bookmarks/browser",
-      "//components/collaboration/public",
-      "//components/data_sharing/public:group_data",
       "//components/download/public/common:public",
       "//components/reading_list/core",
-      "//components/tab_groups",
     ]
   }
 }
@@ -290,6 +290,7 @@ source_set("unit_tests") {
     "//testing/gmock",
     "//testing/gtest",
     "//ui/base",
+    "//ui/base:test_support",
     "//ui/base/unowned_user_data",
     "//url",
   ]
@@ -312,7 +313,6 @@ source_set("unit_tests") {
     ]
     deps += [
       "//chrome/browser/bookmarks",
-      "//chrome/browser/collaboration",
       "//chrome/browser/reading_list",
       "//chrome/browser/sessions",
       "//chrome/browser/tab_group_sync:factories",
@@ -321,16 +321,12 @@ source_set("unit_tests") {
       "//chrome/browser/ui/tabs:tab_list_bridge",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/tabs:test_support",
-      "//chrome/browser/ui/views/data_sharing",
       "//chrome/browser/ui/views/user_education",
       "//chrome/browser/ui/window_metadata",
       "//chrome/browser/user_education",
       "//chrome/test/user_education:impl",
       "//components/bookmarks/browser",
       "//components/bookmarks/test",
-      "//components/collaboration:test_support",
-      "//components/data_sharing/public:features",
-      "//components/data_sharing/public:group_data",
       "//components/download/public/common:public",
       "//components/download/public/common:test_support",
       "//components/reading_list/core",
@@ -339,7 +335,6 @@ source_set("unit_tests") {
       "//components/sync",
       "//components/tabs:public",
       "//mojo/public/cpp/bindings",
-      "//ui/base:test_support",
     ]
   }
 }

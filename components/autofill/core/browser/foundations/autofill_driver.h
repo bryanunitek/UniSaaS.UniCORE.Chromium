@@ -327,11 +327,13 @@ class AutofillDriver {
   // TODO(crbug.com/466333215): Add RequestRefill().
   //
   // `field_type_map` contains the type predictions of the fields that may be
-  // modified; this parameter can be taken into account to decide which fields
-  // to modify across frames. See FormForest::GetRendererFormsOfBrowserForm()
-  // for the details on Autofill's security policy. Note that this map contains
-  // the types of the fields at filling time and not at undo time, to ensure
-  // consistency.
+  // modified; this parameter is used both to decide which fields to modify
+  // across frames (see FormForest::GetRendererFormsOfBrowserForm() for
+  // Autofill's security policy) and to determine sensitivity tracking for
+  // `FormFieldData::FillData::is_sensitive`. For `kFill`, this map contains
+  // the types of the fields at filling time; for `kUndo`, it contains the
+  // restored `autofilled_type` of previously autofilled fields (if any) so
+  // sensitivity tracking is preserved or cleared accurately.
   //
   // `triggered_origin` is the origin of the field that triggered the filling
   // operation currently being filled or undone.
@@ -351,10 +353,13 @@ class AutofillDriver {
 
   // Tells the renderer to perform actions on the node text.
   // If the `action_type` is kSelectAll, then `value` needs to be empty.
+  // If `is_sensitive` is true, marks the filled field as holding sensitive
+  // browser-filled data.
   virtual void ApplyFieldAction(mojom::FieldActionType action_type,
                                 mojom::ActionPersistence action_persistence,
                                 const FieldGlobalId& field_id,
-                                const std::u16string& value) = 0;
+                                const std::u16string& value,
+                                IsSensitiveValue is_sensitive) = 0;
 
   // Sends the field type predictions of `form` to the renderer.
   virtual void SendTypePredictionsToRenderer(const FormStructure& forms) = 0;

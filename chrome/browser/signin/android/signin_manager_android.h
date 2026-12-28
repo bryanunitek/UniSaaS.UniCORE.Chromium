@@ -11,18 +11,13 @@
 
 #include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
-#include "base/threading/thread_checker.h"
-#include "base/time/time.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_change_registrar.h"
-#include "google_apis/gaia/gaia_id.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace policy {
-class UserCloudPolicyManager;
 class UserPolicySigninService;
 }  // namespace policy
 
@@ -35,6 +30,7 @@ struct CoreAccountId;
 struct CoreAccountInfo;
 class PrefService;
 class Profile;
+class SigninClient;
 
 // TODO(crbug.com/469293318): Merge this enum with DataWipeOption in
 // SigninManager.
@@ -55,9 +51,13 @@ enum class ClearedTypes {
 // is available before sign-in completes.
 class SigninManagerAndroid : public KeyedService {
  public:
-  SigninManagerAndroid(Profile* profile,
-                       signin::IdentityManager* identity_manager,
-                       PrefService* local_state);
+  // All pointer parameters must be non-null and outlive this object.
+  SigninManagerAndroid(
+      Profile* profile,
+      signin::IdentityManager* identity_manager,
+      SigninClient* signin_client,
+      policy::UserPolicySigninService* user_policy_signin_service,
+      PrefService* local_state);
 
   SigninManagerAndroid(const SigninManagerAndroid&) = delete;
   SigninManagerAndroid& operator=(const SigninManagerAndroid&) = delete;
@@ -125,17 +125,6 @@ class SigninManagerAndroid : public KeyedService {
     const std::vector<std::string> user_affiliation_ids;
   };
 
-  // Cached value for a previous execution of IsAccountManaged().
-  struct CachedIsAccountManaged {
-    GaiaId gaia_id;
-    bool is_account_managed;
-    base::Time expiration_time;
-  };
-
-  static bool MatchesCachedIsAccountManagedEntry(
-      const CachedIsAccountManaged& cached_entry,
-      const CoreAccountInfo& account);
-
   using RegisterPolicyWithAccountCallback = base::OnceCallback<void(
       const std::optional<ManagementCredentials>& credentials)>;
 
@@ -159,21 +148,16 @@ class SigninManagerAndroid : public KeyedService {
                        ClearedTypes cleared_types,
                        base::OnceClosure callback);
 
-  const raw_ptr<Profile> profile_ = nullptr;
-
-  const raw_ptr<signin::IdentityManager> identity_manager_ = nullptr;
+  const raw_ref<Profile> profile_;
+  const raw_ref<signin::IdentityManager> identity_manager_;
+  const raw_ref<SigninClient> signin_client_;
+  const raw_ref<policy::UserPolicySigninService> user_policy_signin_service_;
   const raw_ref<PrefService> local_state_;
-  const raw_ptr<policy::UserCloudPolicyManager> user_cloud_policy_manager_ =
-      nullptr;
-  const raw_ptr<policy::UserPolicySigninService> user_policy_signin_service_ =
-      nullptr;
 
   // Java-side SigninManager object.
   jni_zero::ScopedJavaGlobalRef<jobject> java_signin_manager_;
 
   PrefChangeRegistrar local_state_pref_change_registrar_;
-
-  base::ThreadChecker thread_checker_;
 
   base::WeakPtrFactory<SigninManagerAndroid> weak_factory_;
 };

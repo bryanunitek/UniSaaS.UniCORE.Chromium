@@ -10,6 +10,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "components/viz/common/surfaces/tracked_element_rects.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-shared.h"
 #include "third_party/blink/public/web/web_plugin.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_scroll_container.h"
@@ -326,8 +327,8 @@ TEST_F(ElementTest,
   EXPECT_EQ(DocumentLifecycle::kVisualUpdatePending,
             document.Lifecycle().GetState());
 
-  // Requesting the bounding client rect should cause both layout and
-  // compositing inputs clean to be run, and the sticky result shouldn't change.
+  // Requesting the bounding client rect should cause layout to be run, and the
+  // sticky result shouldn't change.
   bounding_client_rect = sticky->GetBoundingClientRect();
   EXPECT_EQ(DocumentLifecycle::kLayoutClean, document.Lifecycle().GetState());
   EXPECT_EQ(0, bounding_client_rect->top());
@@ -367,8 +368,8 @@ TEST_F(ElementTest, OffsetTopAndLeftCorrectForStickyElementsAfterInsertion) {
   EXPECT_EQ(DocumentLifecycle::kVisualUpdatePending,
             document.Lifecycle().GetState());
 
-  // Requesting either offset should cause both layout and compositing inputs
-  // clean to be run, and the sticky result shouldn't change.
+  // Requesting either offset should cause layout to be run, and the sticky
+  // result shouldn't change.
   EXPECT_EQ(scroller->scrollTop(), sticky->OffsetTop());
   EXPECT_EQ(DocumentLifecycle::kLayoutClean, document.Lifecycle().GetState());
 
@@ -378,7 +379,7 @@ TEST_F(ElementTest, OffsetTopAndLeftCorrectForStickyElementsAfterInsertion) {
   EXPECT_EQ(DocumentLifecycle::kVisualUpdatePending,
             document.Lifecycle().GetState());
 
-  // Again requesting an offset should cause layout and compositing to be clean.
+  // Again requesting an offset should cause layout to be clean.
   EXPECT_EQ(scroller->scrollLeft() + 25, sticky->OffsetLeft());
   EXPECT_EQ(DocumentLifecycle::kLayoutClean, document.Lifecycle().GetState());
 }
@@ -417,8 +418,8 @@ TEST_F(ElementTest, BoundsInWidgetCorrectForStickyElementsAfterInsertion) {
   EXPECT_EQ(DocumentLifecycle::kVisualUpdatePending,
             document.Lifecycle().GetState());
 
-  // Requesting the bounds in viewport should cause both layout and compositing
-  // inputs clean to be run, and the sticky result shouldn't change.
+  // Requesting the bounds in viewport should cause layout to be run, and the
+  // sticky result shouldn't change.
   bounds_in_viewport = sticky->BoundsInWidget();
   EXPECT_EQ(DocumentLifecycle::kLayoutClean, document.Lifecycle().GetState());
   EXPECT_EQ(0, bounds_in_viewport.y());
@@ -718,8 +719,7 @@ class ScriptOnDestroyPlugin : public GarbageCollected<ScriptOnDestroyPlugin>,
   bool DestroyCalled() const { return destroy_called_; }
 
  private:
-  raw_ptr<WebPluginContainer, UnprotectedInRelease | DanglingUntriaged>
-      container_;
+  raw_ptr<WebPluginContainer, DanglingUntriaged> container_;
   bool destroy_called_ = false;
 };
 

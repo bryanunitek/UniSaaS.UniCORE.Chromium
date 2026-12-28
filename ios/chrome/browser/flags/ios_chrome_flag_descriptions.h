@@ -34,7 +34,8 @@ inline constexpr char kActorSustainedPageModeName[] =
     "Actor Sustained Page Mode";
 inline constexpr char kActorSustainedPageModeDescription[] =
     "When enabled, uses sustained page mode for tabs controlled by an actor "
-    "task. Requires iOS Actor Tools (kActorTools) to be enabled.";
+    "task. Requires iOS Actor Tools (kActorTools) and Web Sustained Page Mode "
+    "to be enabled.";
 
 inline constexpr char kAiSubscriptionAvatarRingFollowupIosName[] =
     "AiAvatarFollowupRing";
@@ -376,6 +377,12 @@ inline constexpr char kAutofillSaveCardBottomSheetStrikeLimitIosDescription[] =
     "native "
     "save card bottom sheet on iOS from 1 to 3.";
 
+inline constexpr char kAutofillSuggestionPipelineIOSName[] =
+    "Autofill & Password Suggestion Pipeline Architecture";
+inline constexpr char kAutofillSuggestionPipelineIOSDescription[] =
+    "Routes Autofill and Password suggestions through the browser-side "
+    "suggestion pipeline instead of the legacy pull path.";
+
 inline constexpr char kAutofillSupportDateInputName[] =
     "Autofill support for date input";
 inline constexpr char kAutofillSupportDateInputDescription[] =
@@ -570,10 +577,6 @@ inline constexpr char kCredentialProviderPerformanceImprovementsDescription[] =
     "Enables a series of performance improvements for the Credential Provider "
     "Extension.";
 
-inline constexpr char kCrossDeviceSigninName[] = "Cross-Device Sign-in";
-inline constexpr char kCrossDeviceSigninDescription[] =
-    "Guards the logic to start sign-in from a given QR Code.";
-
 inline constexpr char kDataControlsSearchWithName[] =
     "Data Controls enforcement for search context menu item";
 inline constexpr char kDataControlsSearchWithDescription[] =
@@ -595,6 +598,13 @@ inline constexpr char kDataSharingVersioningStatesName[] =
     "Data Sharing Versioning Test Scenarios";
 inline constexpr char kDataSharingVersioningStatesDescription[] =
     "Testing multiple scenarios for versioning.";
+
+inline constexpr char kDefaultAppsDestinationInFREName[] =
+    "Default Apps destination in the FRE";
+inline constexpr char kDefaultAppsDestinationInFREDescription[] =
+    "When enabled, the Default Browser screen in the FRE opens the iOS Default "
+    "Apps settings instead of Chrome's page in the iOS settings. Requires iOS "
+    "18.3 or later.";
 
 inline constexpr char kDefaultBottomOmniboxOnIOSName[] =
     "Default Bottom Omnibox on iOS";
@@ -697,7 +707,9 @@ inline constexpr char kDuoVerticalSidebarPageColorDescription[] =
 inline constexpr char kDynamicAimFulfillmentName[] = "Dynamic AIM Fulfillment";
 inline constexpr char kDynamicAimFulfillmentDescription[] =
     "Routes Composebox queries to the Search results page unless active "
-    "tools, models, or inputs require AI Mode.";
+    "tools, models, or inputs require AI Mode. By default, the server decides "
+    "which inputs may go to the Search results page; the \"Ignores server "
+    "rules\" options use the local inputs instead.";
 
 inline constexpr char kEditPasswordsInSettingsName[] =
     "Edit passwords in settings";
@@ -1010,6 +1022,13 @@ inline constexpr char kGeminiUnaryMigrationName[] = "Gemini Unary Migration";
 inline constexpr char kGeminiUnaryMigrationDescription[] =
     "Enables the unary network migration for Gemini.";
 
+inline constexpr char kGeminiZeroStateAlternativeChipsName[] =
+    "Gemini Zero State Alternative Chips";
+inline constexpr char kGeminiZeroStateAlternativeChipsDescription[] =
+    "When enabled, displays Gemini zero-state suggestion chips in an "
+    "alternative borderless style with a leading arrow icon. Requires 'iOS "
+    "Gemini Bottom Sheet Migration' to be enabled.";
+
 inline constexpr char kGeneralizedGeminiEntryFlowName[] =
     "Generalized Gemini Entry Flow";
 inline constexpr char kGeneralizedGeminiEntryFlowDescription[] =
@@ -1178,11 +1197,6 @@ inline constexpr char kIOSSaveToPhotosSignedOutName[] =
     "Save to Photos Signed Out";
 inline constexpr char kIOSSaveToPhotosSignedOutDescription[] =
     "Enables the Save to Photos feature to signed out users.";
-
-inline constexpr char kIOSSettingsDefaultBrowserPromoV2Name[] =
-    "Settings Default Browser Promo V2";
-inline constexpr char kIOSSettingsDefaultBrowserPromoV2Description[] =
-    "When enabled, shows the Default Browser Promo V2 in Settings.";
 
 inline constexpr char kIOSSoftLockName[] = "Soft Lock on iOS";
 inline constexpr char kIOSSoftLockDescription[] =

@@ -25,6 +25,7 @@
 #include "content/common/content_export.h"
 #include "content/public/browser/prerender_host_id.h"
 #include "content/public/browser/render_frame_host.h"
+#include "net/cookies/cookie_util.h"
 #include "net/http/http_no_vary_search_data.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
 #include "url/gurl.h"
@@ -444,6 +445,11 @@ class CONTENT_EXPORT PrerenderHost {
 
   bool were_headers_received() const { return were_headers_received_; }
 
+  const net::cookie_util::ParsedRequestCookies& request_cookies_for_testing()
+      const {
+    return request_cookies_;
+  }
+
   bool host_reused() const { return host_reused_; }
 
   // Gets the timeout configured for waiting on head.
@@ -706,8 +712,18 @@ class CONTENT_EXPORT PrerenderHost {
   // True if headers were received.
   bool were_headers_received_ = false;
 
+  // The final response URL of the initial prerender navigation, recorded in
+  // `ReadyToCommitNavigation()`.
+  GURL initial_final_response_url_;
+
   // The beacon URL to report when the prerendered page is activated.
   GURL activation_beacon_url_;
+
+  // The cookies sent in the request for the initial prerender navigation.
+  // Populated only when a valid same-origin activation beacon header is present
+  // and `ResolvePrerenderActivationBeacon().feature_state == kEnabled` (empty
+  // otherwise).
+  net::cookie_util::ParsedRequestCookies request_cookies_;
 
   const bool host_reused_ = false;
 

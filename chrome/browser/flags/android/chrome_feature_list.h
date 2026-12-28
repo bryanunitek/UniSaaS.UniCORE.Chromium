@@ -112,7 +112,6 @@ BASE_DECLARE_FEATURE(kAsyncNotificationManagerForDownload);
 BASE_DECLARE_FEATURE(kAutomotiveBackButtonBarStreamline);
 BASE_DECLARE_FEATURE(kAuxiliarySearchHistoryDonation);
 BASE_DECLARE_FEATURE(kAvoidRecreateOnTouchscreenOrColorModeChange);
-BASE_DECLARE_FEATURE(kAvoidTaskTrampolines);
 BASE_DECLARE_FEATURE(kBackGestureReflectsDesktopBehavior);
 BASE_DECLARE_FEATURE(kBlockIntentsWhileLocked);
 BASE_DECLARE_FEATURE(kBookmarkHtmlImportExport);
@@ -127,7 +126,6 @@ BASE_DECLARE_FEATURE(kBottomSheetOnDesktopWindowing);
 BASE_DECLARE_FEATURE(kBrowserControlsEarlyResize);
 BASE_DECLARE_FEATURE(kBrowserControlsHidingToken);
 BASE_DECLARE_FEATURE(kBrowserControlsLockoutDuration);
-BASE_DECLARE_FEATURE(kBrowserControlsPersistsOnCvh);
 BASE_DECLARE_FEATURE(kBrowserControlsSnapOnHeightChange);
 BASE_DECLARE_FEATURE(kCCTAlwaysOpenInBrowser);
 BASE_DECLARE_FEATURE(kCCTBlockTouchesDuringEnterAnimation);
@@ -205,10 +203,10 @@ BASE_DECLARE_FEATURE(kDiscardPageWithCrashedSubframePolicy);
 BASE_DECLARE_FEATURE(kDontPrefetchLibraries);
 BASE_DECLARE_FEATURE(kDownloadToolbarButtonForDesktop);
 BASE_DECLARE_FEATURE(kEdgeToEdgeAutomotive);
+BASE_DECLARE_FEATURE(kEdgeToEdgeCustomTabs);
 BASE_DECLARE_FEATURE(kEdgeToEdgeEverywhereFullRollout);
 BASE_DECLARE_FEATURE(kEdgeToEdgeExtraLogs);
 BASE_DECLARE_FEATURE(kEdgeToEdgeMonitorConfigurations);
-BASE_DECLARE_FEATURE(kEdgeToEdgeTablet);
 BASE_DECLARE_FEATURE(kEdgeToEdgeTopInset);
 BASE_DECLARE_FEATURE(kEdgeToEdgeTopPageColorSampling);
 BASE_DECLARE_FEATURE(kEdgeToEdgeUseBackupNavbarInsets);
@@ -255,6 +253,7 @@ BASE_DECLARE_FEATURE(kLockTopControlsOnLargeTabletsV2);
 BASE_DECLARE_FEATURE(kLongScreenshotsLenientMemoryCheck);
 BASE_DECLARE_FEATURE(kLongScreenshotsNoMemoryCheck);
 BASE_DECLARE_FEATURE(kLongScreenshotsNumViewports);
+BASE_DECLARE_FEATURE(kMatchSideNavbarToBrowserControls);
 BASE_DECLARE_FEATURE(kMayLaunchUrlUsesSeparateStoragePartition);
 BASE_DECLARE_FEATURE(kMediaCaptureDeferBringTabToFront);
 BASE_DECLARE_FEATURE(kMediaCaptureNotificationRefreshMediaTypes);
@@ -308,6 +307,7 @@ BASE_DECLARE_FEATURE(kSettingsIaReorganization);
 BASE_DECLARE_FEATURE(kSettingsInTab);
 BASE_DECLARE_FEATURE(kSettingsInTabDesktop);
 BASE_DECLARE_FEATURE(kSettingsInTabUrlNav);
+BASE_DECLARE_FEATURE(kSettingsNavRail);
 BASE_DECLARE_FEATURE(kSettingsSearchCollapsibleSearchBox);
 BASE_DECLARE_FEATURE(kShareCustomActionsInCCT);
 BASE_DECLARE_FEATURE(kSharingHubLinkToggle);
@@ -333,7 +333,6 @@ BASE_DECLARE_FEATURE(kTabSearchForDesktop);
 BASE_DECLARE_FEATURE(kTabSharingToolbarAndroid);
 BASE_DECLARE_FEATURE(kTabStateAttributesMarkDirtyEagerly);
 BASE_DECLARE_FEATURE(kTabStorageSqlitePrototype);
-BASE_DECLARE_FEATURE(kTabStripLayoutTransitionDebounceFix);
 BASE_DECLARE_FEATURE(kTabStripLinkDragDrop);
 BASE_DECLARE_FEATURE(kTabStripStopSpinnerOnLoadStop);
 BASE_DECLARE_FEATURE(kTabStripSwitchTabOnMouseDown);
@@ -383,7 +382,6 @@ BASE_DECLARE_FEATURE(kUserEducationFramework);
 BASE_DECLARE_FEATURE(kUserEducationInterruptiveCooldownGroup);
 BASE_DECLARE_FEATURE(kVerifyStartupSigninState);
 BASE_DECLARE_FEATURE(kVirtualKeyboardLiveHeightOnceSettled);
-BASE_DECLARE_FEATURE(kVirtualKeyboardResizesContentTransientOvershootFix);
 BASE_DECLARE_FEATURE(kVirtualKeyboardTransientInnerHeightFix);
 // TODO(crbug.com/543076349): When removing this flag, move navigation bar color
 // setup to BaseCustomTabActivity#performPreInflationStartup() and remove the
@@ -412,7 +410,11 @@ BASE_DECLARE_FEATURE_PARAM(bool, kMostVisitedTilesReselectLaxSchemeHost);
 BASE_DECLARE_FEATURE_PARAM(bool, kNtpAuroraChangeButtonColor);
 BASE_DECLARE_FEATURE_PARAM(bool, kTouchToSearchCalloutIph);
 BASE_DECLARE_FEATURE_PARAM(bool, kXplatSyncedSetupThemesObservationOnly);
+BASE_DECLARE_FEATURE_PARAM(
+    bool,
+    kCCTGoogleBottomBarVariantLayoutsGoogleDseCheckEnabled);
 BASE_DECLARE_FEATURE_PARAM(int, kCCTGoogleBottomBarNoVariantHeightDp);
+BASE_DECLARE_FEATURE_PARAM(int, kCCTGoogleBottomBarVariantLayoutsVariantLayout);
 BASE_DECLARE_FEATURE_PARAM(int, kClampAutomotiveScalingMaxScalingPercentage);
 BASE_DECLARE_FEATURE_PARAM(int, kClankStartupLatencyInjectionAmountMs);
 BASE_DECLARE_FEATURE_PARAM(int, kNotificationTrampolineImmediateJobDurationMs);
@@ -422,6 +424,9 @@ BASE_DECLARE_FEATURE_PARAM(int, kNtpAuroraPaddingStyle);
 BASE_DECLARE_FEATURE_PARAM(int, kNtpAuroraV2ActionChips);
 BASE_DECLARE_FEATURE_PARAM(int, kNtpAuroraV2LayoutType);
 BASE_DECLARE_FEATURE_PARAM(int, kStartSurfaceReturnTimeTabletSecs);
+BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCCTGoogleBottomBarVariantLayoutsSingleDeckerHeightDp);
 BASE_DECLARE_FEATURE_PARAM(int,
                            kNotificationTrampolineTimeoutPriorNativeInitMs);
 BASE_DECLARE_FEATURE_PARAM(

@@ -4,6 +4,8 @@
 
 #include "chrome/browser/offline_pages/android/request_coordinator_bridge.h"
 
+#include <stdint.h>
+
 #include <utility>
 
 #include "base/android/callback_android.h"
@@ -29,11 +31,12 @@ namespace android {
 namespace {
 
 void OnGetAllRequestsDone(
-    const ScopedJavaGlobalRef<jobject>& j_callback_obj,
+    const ScopedJavaGlobalRef<JCallback<JArray<JSavePageRequest>>>&
+        j_callback_obj,
     std::vector<std::unique_ptr<SavePageRequest>> all_requests) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobjectArray> j_result_obj =
+  ScopedJavaLocalRef<JArray<JSavePageRequest>> j_result_obj =
       CreateJavaSavePageRequests(env, std::move(all_requests));
   base::android::RunObjectCallbackAndroid(j_callback_obj, j_result_obj);
 }
@@ -52,8 +55,10 @@ UpdateRequestResult ToUpdateRequestResult(ItemActionStatus status) {
   return UpdateRequestResult::STORE_FAILURE;
 }
 
-void OnRemoveRequestsDone(const ScopedJavaGlobalRef<jobject>& j_callback_obj,
-                          const MultipleItemStatuses& removed_request_results) {
+void OnRemoveRequestsDone(
+    const ScopedJavaGlobalRef<
+        JRequestCoordinatorBridge_RequestsRemovedCallback>& j_callback_obj,
+    const MultipleItemStatuses& removed_request_results) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
   std::vector<int> update_request_results;
@@ -66,51 +71,50 @@ void OnRemoveRequestsDone(const ScopedJavaGlobalRef<jobject>& j_callback_obj,
         static_cast<int>(ToUpdateRequestResult(std::get<1>(remove_result))));
   }
 
-  ScopedJavaLocalRef<jlongArray> j_result_ids =
+  ScopedJavaLocalRef<JArray<int64_t>> j_result_ids =
       base::android::ToJavaLongArray(env, update_request_ids);
-  ScopedJavaLocalRef<jintArray> j_result_codes =
+  ScopedJavaLocalRef<JArray<int32_t>> j_result_codes =
       base::android::ToJavaIntArray(env, update_request_results);
 
-  Java_RequestsRemovedCallback_onResult(env, j_callback_obj, j_result_ids,
-                                        j_result_codes);
+  j_callback_obj->onResult(env, j_result_ids, j_result_codes);
 }
 
-void SavePageLaterCallback(const ScopedJavaGlobalRef<jobject>& j_callback_obj,
-                           AddRequestResult value) {
+void SavePageLaterCallback(
+    const ScopedJavaGlobalRef<JCallback<JInteger>>& j_callback_obj,
+    AddRequestResult value) {
   base::android::RunIntCallbackAndroid(j_callback_obj,
                                        static_cast<int32_t>(value));
 }
 
 }  // namespace
 
-ScopedJavaLocalRef<jobjectArray> CreateJavaSavePageRequests(
+ScopedJavaLocalRef<JArray<JSavePageRequest>> CreateJavaSavePageRequests(
     JNIEnv* env,
     const std::vector<std::unique_ptr<SavePageRequest>>& requests) {
   ScopedJavaLocalRef<jclass> save_page_request_clazz = jni_zero::GetClass(
       env, "org/chromium/chrome/browser/offlinepages/SavePageRequest");
-  jobjectArray joa = env->NewObjectArray(
-      requests.size(), save_page_request_clazz.obj(), nullptr);
-  base::android::CheckException(env);
+  ScopedJavaLocalRef<JArray<JSavePageRequest>> joa =
+      jni_zero::NewArray<JSavePageRequest>(env, requests.size(),
+                                           save_page_request_clazz.obj());
 
   for (size_t i = 0; i < requests.size(); ++i) {
     const SavePageRequest& request = *(requests[i]);
-    ScopedJavaLocalRef<jobject> j_save_page_request =
-        Java_SavePageRequest_create(
+    ScopedJavaLocalRef<JSavePageRequest> j_save_page_request =
+        SavePageRequestJni::create(
             env, static_cast<int>(request.request_state()),
             request.request_id(), request.url().spec(),
             request.client_id().name_space, request.client_id().id,
             request.request_origin(),
             static_cast<int>(request.auto_fetch_notification_state()));
-    env->SetObjectArrayElement(joa, i, j_save_page_request.obj());
+    joa.Set(env, i, j_save_page_request);
   }
 
-  return jni_zero::AdoptRef(env, joa);
+  return joa;
 }
 
 static JNI_EXPORT void JNI_RequestCoordinatorBridge_SavePageLater(
-    JNIEnv* env,
     Profile* profile,
-    JavaRef<jobject> j_callback_obj,
+    JavaRef<JCallback<JInteger>> j_callback_obj,
     const std::string& url_spec,
     const std::string& namespace_str,
     const std::string& client_id_str,
@@ -127,7 +131,7 @@ static JNI_EXPORT void JNI_RequestCoordinatorBridge_SavePageLater(
 
   if (!coordinator) {
     // Callback with null to signal that results are unavailable.
-    base::android::RunObjectCallbackAndroid(j_callback_obj, JavaRef<jobject>());
+    base::android::RunObjectCallbackAndroid(j_callback_obj, nullptr);
     return;
   }
 
@@ -140,23 +144,23 @@ static JNI_EXPORT void JNI_RequestCoordinatorBridge_SavePageLater(
   params.request_origin = origin;
 
   coordinator->SavePageLater(
-      params, base::BindOnce(&SavePageLaterCallback,
-                             ScopedJavaGlobalRef<jobject>(j_callback_obj)));
+      params,
+      base::BindOnce(&SavePageLaterCallback,
+                     ScopedJavaGlobalRef<JCallback<JInteger>>(j_callback_obj)));
 }
 
 static JNI_EXPORT void JNI_RequestCoordinatorBridge_GetRequestsInQueue(
-    JNIEnv* env,
     Profile* profile,
-    JavaRef<jobject> j_callback_obj) {
-  ScopedJavaGlobalRef<jobject> j_callback_ref(j_callback_obj);
+    JavaRef<JCallback<JArray<JSavePageRequest>>> j_callback_obj) {
+  ScopedJavaGlobalRef<JCallback<JArray<JSavePageRequest>>> j_callback_ref(
+      j_callback_obj);
 
   RequestCoordinator* coordinator =
       offline_pages::RequestCoordinatorFactory::GetForBrowserContext(profile);
 
   if (!coordinator) {
     // Callback with null to signal that results are unavailable.
-    const JavaRef<jobject> empty_result(nullptr);
-    base::android::RunObjectCallbackAndroid(j_callback_obj, empty_result);
+    base::android::RunObjectCallbackAndroid(j_callback_obj, nullptr);
     return;
   }
 
@@ -167,20 +171,22 @@ static JNI_EXPORT void JNI_RequestCoordinatorBridge_GetRequestsInQueue(
 static JNI_EXPORT void JNI_RequestCoordinatorBridge_RemoveRequestsFromQueue(
     JNIEnv* env,
     Profile* profile,
-    JavaRef<jlongArray> j_request_ids_array,
-    JavaRef<jobject> j_callback_obj) {
+    JavaRef<JArray<int64_t>> j_request_ids_array,
+    JavaRef<JRequestCoordinatorBridge_RequestsRemovedCallback> j_callback_obj) {
   std::vector<int64_t> request_ids;
   base::android::JavaLongArrayToInt64Vector(env, j_request_ids_array,
                                             &request_ids);
-  ScopedJavaGlobalRef<jobject> j_callback_ref(j_callback_obj);
+  ScopedJavaGlobalRef<JRequestCoordinatorBridge_RequestsRemovedCallback>
+      j_callback_ref(j_callback_obj);
 
   RequestCoordinator* coordinator =
       offline_pages::RequestCoordinatorFactory::GetForBrowserContext(profile);
 
   if (!coordinator) {
-    // Callback with null to signal that results are unavailable.
-    const JavaRef<jobject> empty_result(nullptr);
-    base::android::RunObjectCallbackAndroid(j_callback_obj, empty_result);
+    // RequestsRemovedCallback does not implement org.chromium.base.Callback and
+    // wraps a non-null Callback<List<RequestRemovedResult>>, so report an empty
+    // result through onResult() instead of RunObjectCallbackAndroid().
+    OnRemoveRequestsDone(j_callback_ref, {});
     return;
   }
 

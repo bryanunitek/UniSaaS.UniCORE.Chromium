@@ -231,7 +231,7 @@ void PaintPreviewTabService::AuditArtifacts(
 void PaintPreviewTabService::CaptureTabAndroid(
     JNIEnv* env,
     int32_t j_tab_id,
-    jni_zero::JavaRef<jobject> j_web_contents,
+    jni_zero::JavaRef<JWebContents> j_web_contents,
     bool j_accessibility_enabled,
     float j_page_scale_factor,
     int32_t j_x,
@@ -244,8 +244,9 @@ void PaintPreviewTabService::CaptureTabAndroid(
       j_page_scale_factor, static_cast<int>(j_x), static_cast<int>(j_y),
       base::BindOnce(
           &JavaBooleanCallbackAdapter,
-          base::BindOnce(&base::android::RunBooleanCallbackAndroid,
-                         jni_zero::ScopedJavaGlobalRef<jobject>(j_callback))));
+          base::BindOnce(
+              &base::android::RunBooleanCallbackAndroid,
+              jni_zero::ScopedJavaGlobalRef<JCallback<JBoolean>>(j_callback))));
 }
 
 void PaintPreviewTabService::TabClosedAndroid(JNIEnv* env, int32_t j_tab_id) {

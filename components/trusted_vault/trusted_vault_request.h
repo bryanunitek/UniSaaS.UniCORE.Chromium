@@ -62,14 +62,16 @@ class TrustedVaultRequest : public TrustedVaultConnection::Request {
   using RecordFetchStatusCallback =
       base::RepeatingCallback<void(int http_status, int net_error)>;
 
-  // |callback| will be run upon completion and it's allowed to delete this
-  // object upon |callback| call. For |GET| requests, |serialized_request_proto|
-  // must be null. For |POST| and |PATCH| requests, it can be either way
-  // (optional payload). |url_loader_factory| must not be null.
-  // |max_retry_duration| specifies for how long the request can be retried in
+  // `callback` will be run upon completion and it's allowed to delete this
+  // object upon `callback` call. For `GET` requests, `serialized_request_proto`
+  // must be null. For `POST` and `PATCH` requests, it can be either way
+  // (optional payload). `url_loader_factory` must not be null.
+  // `max_retry_duration` specifies for how long the request can be retried in
   // case of transient errors. There will be no retries when it is set to zero.
-  // |record_fetch_status_callback| may be used to record fetch outcomes in a
-  // histogram metric.
+  // `record_fetch_status_callback` may be used to record fetch outcomes in a
+  // histogram metric. `retry_on_network_change` controls whether
+  // `SimpleURLLoader` automatically retries on `net::ERR_NETWORK_CHANGED`; set
+  // to `false` for non-idempotent requests.
   TrustedVaultRequest(
       const CoreAccountId& account_id,
       HttpMethod http_method,
@@ -78,14 +80,17 @@ class TrustedVaultRequest : public TrustedVaultConnection::Request {
       base::TimeDelta max_retry_duration,
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
       std::unique_ptr<TrustedVaultAccessTokenFetcher> access_token_fetcher,
-      RecordFetchStatusCallback record_fetch_status_callback);
+      RecordFetchStatusCallback record_fetch_status_callback,
+      bool retry_on_network_change);
   TrustedVaultRequest(const TrustedVaultRequest& other) = delete;
   TrustedVaultRequest& operator=(const TrustedVaultRequest& other) = delete;
   ~TrustedVaultRequest() override;
 
   // Attempts to fetch access token and sends the request if fetch was
-  // successful or populates error into ResultCallback otherwise. Should be
-  // called at most once.
+  // successful or populates error into `callback` otherwise. `callback` is
+  // guaranteed to be invoked asynchronously (never synchronously during
+  // `FetchAccessTokenAndSendRequest()`), and will not be invoked if `this` is
+  // destroyed first. Should be called at most once.
   void FetchAccessTokenAndSendRequest(CompletionCallback callback);
 
  private:
@@ -101,7 +106,7 @@ class TrustedVaultRequest : public TrustedVaultConnection::Request {
   void ScheduleRetry();
   void Retry();
 
-  // Running |completion_callback_| may cause destroying of this object, so all
+  // Running `completion_callback_` may cause destroying of this object, so all
   // callers of this method must not run any code afterwards.
   void RunCompletionCallbackAndMaybeDestroySelf(
       HttpStatus status,
@@ -115,6 +120,7 @@ class TrustedVaultRequest : public TrustedVaultConnection::Request {
   const std::unique_ptr<TrustedVaultAccessTokenFetcher> access_token_fetcher_;
   const RecordFetchStatusCallback record_fetch_status_callback_;
   const base::TimeTicks max_retry_time_;
+  const bool retry_on_network_change_;
 
   net::BackoffEntry backoff_entry_;
 

@@ -115,6 +115,9 @@
 #include "chrome/browser/glic/test_support/fake_glic_side_panel_coordinator.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/tabs/tab_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 #endif
@@ -336,7 +339,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, InvokeWithInvalidTab) {
   GlicHistogramTester histogram_tester;
   base::test::TestFuture<GlicInvokeError> error_future;
   GlicInvokeOptions options(mojom::InvocationSource::kOsButton);
-  options.target.surface = tabs::TabHandle::Null();
+  options.target.surface = ExistingTab{tabs::TabHandle::Null()};
   options.on_error = error_future.GetCallback();
 
   coordinator().Invoke(std::move(options));
@@ -365,7 +368,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
   GlicHistogramTester histogram_tester;
   base::test::TestFuture<GlicInvokeError> error_future;
   GlicInvokeOptions options(mojom::InvocationSource::kOsButton);
-  options.target.surface = handle;
+  options.target.surface = ExistingTab{handle};
   options.on_error = error_future.GetCallback();
 
   coordinator().Invoke(std::move(options));
@@ -1357,69 +1360,6 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
   EXPECT_FALSE(error_future1.IsReady());
 }
 
-// TODO(crbug.com/564285975): Re-enable the test.
-#if BUILDFLAG(IS_CHROMEOS) && !defined(NDEBUG)
-#define MAYBE_InvokeFailsOnTabClosed DISABLED_InvokeFailsOnTabClosed
-#else
-#define MAYBE_InvokeFailsOnTabClosed InvokeFailsOnTabClosed
-#endif
-IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, MAYBE_InvokeFailsOnTabClosed) {
-  // Add a new tab so we don't close the browser when we close the active tab.
-  CreateAndActivateTab(GURL("about:blank"));
-
-  // Go back to the original tab and open Glic.
-  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
-  ActivateTab(tab1);
-
-  ASSERT_OK(OpenGlicForActiveTab());
-
-  base::test::TestFuture<GlicInvokeError> error_future;
-  GlicInvokeOptions options(glic::Target(*tab1),
-                            mojom::InvocationSource::kOsButton);
-  options.on_error = error_future.GetCallback();
-
-  coordinator().Invoke(std::move(options));
-
-  // Destroy the instance while Invoke is in progress by closing the tab it is
-  // bound to.
-  tab1->Close();
-
-  // The error should be kTabClosed.
-  EXPECT_EQ(error_future.Get(), GlicInvokeError::kTabClosed);
-}
-
-// TODO(crbug.com/564531222): Fix flakiness and enable on linux-chromeos-dbg
-// bot.
-#if BUILDFLAG(IS_CHROMEOS) && !defined(NDEBUG)
-#define MAYBE_InvokeFailsOnInstanceDestruction \
-  DISABLED_InvokeFailsOnInstanceDestruction
-#else
-#define MAYBE_InvokeFailsOnInstanceDestruction InvokeFailsOnInstanceDestruction
-#endif
-IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
-                       MAYBE_InvokeFailsOnInstanceDestruction) {
-  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
-
-  ASSERT_OK(OpenGlicForActiveTab());
-
-  base::test::TestFuture<GlicInvokeError> error_future;
-  GlicInvokeOptions options(glic::Target(*tab1),
-                            mojom::InvocationSource::kOsButton);
-  options.on_error = error_future.GetCallback();
-
-  coordinator().Invoke(std::move(options));
-
-  // Destroy the instance while Invoke is in progress.
-  auto* instance = coordinator().GetInstanceForTab(tab1);
-  ASSERT_TRUE(instance);
-  coordinator().RemoveInstance(instance->id(),
-                               InstanceRemovalReason::kArchived);
-
-  // Since Glic was archived without the tab closing, the invocation should
-  // fail with kInstanceDestroyedArchived.
-  EXPECT_EQ(error_future.Get(), GlicInvokeError::kInstanceDestroyedArchived);
-}
-
 class GlicInvokeNonConnectingBrowserTest : public GlicInvokeBrowserTest {
  public:
   GlicInvokeNonConnectingBrowserTest() {
@@ -1527,6 +1467,56 @@ class GlicInvokeNeverReadyClientBrowserTest : public GlicInvokeBrowserTest {
  private:
   base::test::ScopedFeatureList feature_list_;
 };
+
+IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
+                       InvokeFailsOnTabClosed) {
+  // Add a new tab so we don't close the browser when we close the active tab.
+  CreateAndActivateTab(GURL("about:blank"));
+
+  // Go back to the original tab and open Glic.
+  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
+  ActivateTab(tab1);
+
+  ASSERT_OK(OpenGlicForActiveTab());
+
+  base::test::TestFuture<GlicInvokeError> error_future;
+  GlicInvokeOptions options(glic::Target(*tab1),
+                            mojom::InvocationSource::kOsButton);
+  options.on_error = error_future.GetCallback();
+
+  coordinator().Invoke(std::move(options));
+
+  // Destroy the instance while `Invoke()` is in progress by closing the tab it
+  // is bound to.
+  tab1->Close();
+
+  // The error should be `kTabClosed`.
+  EXPECT_EQ(error_future.Get(), GlicInvokeError::kTabClosed);
+}
+
+IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
+                       InvokeFailsOnInstanceDestruction) {
+  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
+
+  ASSERT_OK(OpenGlicForActiveTab());
+
+  base::test::TestFuture<GlicInvokeError> error_future;
+  GlicInvokeOptions options(glic::Target(*tab1),
+                            mojom::InvocationSource::kOsButton);
+  options.on_error = error_future.GetCallback();
+
+  coordinator().Invoke(std::move(options));
+
+  // Destroy the instance while `Invoke()` is in progress.
+  auto* instance = coordinator().GetInstanceForTab(tab1);
+  ASSERT_TRUE(instance);
+  coordinator().RemoveInstance(instance->id(),
+                               InstanceRemovalReason::kArchived);
+
+  // Since Glic was archived without the tab closing, the invocation should
+  // fail with `kInstanceDestroyedArchived`.
+  EXPECT_EQ(error_future.Get(), GlicInvokeError::kInstanceDestroyedArchived);
+}
 
 IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
                        InvokeTimeoutBehaviors) {
@@ -1692,6 +1682,41 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
   EXPECT_EQ(GetInstanceForTab(tab), instance);
   EXPECT_TRUE(instance->IsInvoking());
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
+                       InvokeFailsOnDetachedTabDestroyed) {
+  TestTabStripModelDelegate delegate;
+  delegate.SetBrowserWindowInterface(
+      GetTabListInterface()->GetActiveTab()->GetBrowserWindowInterface());
+  TabStripModel tab_strip_model(&delegate, GetProfile());
+
+  tab_strip_model.AppendWebContents(
+      content::WebContents::Create(
+          content::WebContents::CreateParams(GetProfile())),
+      /*foreground=*/false);
+
+  std::unique_ptr<tabs::TabModel> detached_tab =
+      tab_strip_model.DetachTabAtForInsertion(0);
+  ASSERT_TRUE(detached_tab);
+  ASSERT_EQ(detached_tab->GetBrowserWindowInterface(), nullptr);
+
+  base::test::TestFuture<GlicInvokeError> error_future;
+  Target target;
+  target.surface = ExistingTab{
+      .tab = detached_tab->GetHandle(),
+      .allow_windowless = true,
+  };
+  GlicInvokeOptions options(std::move(target),
+                            mojom::InvocationSource::kActorTaskTabAdded);
+  options.on_error = error_future.GetCallback();
+  coordinator().Invoke(std::move(options));
+
+  detached_tab.reset();
+
+  EXPECT_EQ(error_future.Get(), GlicInvokeError::kTabClosed);
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_CHROMEOS)
 // Signing out while the client is still loading must remove the instance and
@@ -2217,7 +2242,8 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
   // The tab handle here is only a fallback surface; GetInvokeTarget() targets
   // the floating surface because the floaty is the active embedder.
   options.target = instance->GetInvokeTarget(
-      /*fallback_surface=*/glic::Target::Surface(tab->GetHandle()));
+      /*fallback_surface=*/glic::Target::Surface(
+          ExistingTab{tab->GetHandle()}));
   options.on_error = error_future.GetCallback();
 
   coordinator().Invoke(std::move(options));
@@ -2676,14 +2702,15 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
     CloseBrowserSynchronously(fallback_browser);
   }
 
-  // 3. TabHandle targeting app_browser's tab is rejected (resolves to nullptr).
+  // 3. ExistingTab targeting app_browser's tab is rejected (resolves to
+  // nullptr).
   {
     tabs::TabInterface* app_tab =
         TabListInterface::From(app_browser)
             ->OpenTab(GURL("about:blank"), -1, /*foreground=*/true);
     ASSERT_TRUE(app_tab);
     Target target;
-    target.surface = app_tab->GetHandle();
+    target.surface = ExistingTab{app_tab->GetHandle()};
     auto resolved =
         GlicInvokeHandler::ResolveTargetSurface(GetProfile(), target);
     ASSERT_TRUE(
@@ -2697,6 +2724,26 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
     options.on_error = error_future.GetCallback();
     coordinator().Invoke(std::move(options));
     EXPECT_EQ(error_future.Get(), GlicInvokeError::kInvalidTab);
+
+    Target windowless_target;
+    windowless_target.surface = ExistingTab{
+        .tab = app_tab->GetHandle(),
+        .allow_windowless = true,
+    };
+    auto windowless_resolved = GlicInvokeHandler::ResolveTargetSurface(
+        GetProfile(), windowless_target);
+    ASSERT_TRUE(std::holds_alternative<GlicInvokeHandler::TabSurface>(
+        windowless_resolved));
+    EXPECT_EQ(std::get<GlicInvokeHandler::TabSurface>(windowless_resolved).tab,
+              nullptr);
+
+    base::test::TestFuture<GlicInvokeError> windowless_error_future;
+    GlicInvokeOptions windowless_options(
+        mojom::InvocationSource::kActorTaskTabAdded);
+    windowless_options.target = std::move(windowless_target);
+    windowless_options.on_error = windowless_error_future.GetCallback();
+    coordinator().Invoke(std::move(windowless_options));
+    EXPECT_EQ(windowless_error_future.Get(), GlicInvokeError::kInvalidTab);
   }
 
   CloseBrowserSynchronously(app_browser);
@@ -2708,6 +2755,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, ResolveTargetSurfaceDetachedTab) {
   tabs::TabInterface* tab = GetTabListInterface()->OpenTab(
       GURL("about:blank"), -1, /*foreground=*/false);
   ASSERT_TRUE(tab);
+  ASSERT_TRUE(content::WaitForLoadStop(tab->GetContents()));
   BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
   ASSERT_TRUE(browser);
   int tab_index = browser->GetTabStripModel()->GetIndexOfTab(tab);
@@ -2718,10 +2766,11 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, ResolveTargetSurfaceDetachedTab) {
   ASSERT_TRUE(detached_tab);
   EXPECT_EQ(detached_tab->GetBrowserWindowInterface(), nullptr);
 
-  // 1. Without background actuation target, detached tab is rejected.
+  // 1. Without background actuation target or allow_windowless, detached tab is
+  // rejected, even for kActorTaskTabAdded.
   {
     Target target;
-    target.surface = detached_tab->GetHandle();
+    target.surface = ExistingTab{detached_tab->GetHandle()};
     target.actuation_target = mojom::ActuationTarget::kAgentDecides;
     auto resolved =
         GlicInvokeHandler::ResolveTargetSurface(GetProfile(), target);
@@ -2729,13 +2778,20 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, ResolveTargetSurfaceDetachedTab) {
         std::holds_alternative<GlicInvokeHandler::TabSurface>(resolved));
     auto tab_surface = std::get<GlicInvokeHandler::TabSurface>(resolved);
     EXPECT_EQ(tab_surface.tab, nullptr);
+
+    base::test::TestFuture<GlicInvokeError> error_future;
+    GlicInvokeOptions options(mojom::InvocationSource::kActorTaskTabAdded);
+    options.target = std::move(target);
+    options.on_error = error_future.GetCallback();
+    coordinator().Invoke(std::move(options));
+    EXPECT_EQ(error_future.Get(), GlicInvokeError::kInvalidTab);
   }
 
   // 2. With background actuation target (kTargetSurface), detached tab is
   // allowed.
   {
     Target target;
-    target.surface = detached_tab->GetHandle();
+    target.surface = ExistingTab{detached_tab->GetHandle()};
     target.actuation_target = mojom::ActuationTarget::kTargetSurface;
     auto resolved =
         GlicInvokeHandler::ResolveTargetSurface(GetProfile(), target);
@@ -2743,6 +2799,30 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, ResolveTargetSurfaceDetachedTab) {
         std::holds_alternative<GlicInvokeHandler::TabSurface>(resolved));
     auto tab_surface = std::get<GlicInvokeHandler::TabSurface>(resolved);
     EXPECT_EQ(tab_surface.tab, detached_tab.get());
+  }
+
+  // 3. With allow_windowless set, detached tab is allowed and Invoke succeeds.
+  {
+    Target target;
+    target.surface = ExistingTab{
+        .tab = detached_tab->GetHandle(),
+        .allow_windowless = true,
+    };
+    target.actuation_target = mojom::ActuationTarget::kAgentDecides;
+    auto resolved =
+        GlicInvokeHandler::ResolveTargetSurface(GetProfile(), target);
+    ASSERT_TRUE(
+        std::holds_alternative<GlicInvokeHandler::TabSurface>(resolved));
+    auto tab_surface = std::get<GlicInvokeHandler::TabSurface>(resolved);
+    EXPECT_EQ(tab_surface.tab, detached_tab.get());
+
+    base::test::TestFuture<void> success_future;
+    GlicInvokeOptions options(mojom::InvocationSource::kOsButton);
+    options.target = std::move(target);
+    options.on_success = success_future.GetCallback();
+    coordinator().Invoke(std::move(options));
+    EXPECT_TRUE(success_future.Wait());
+    EXPECT_NE(GetInstanceForTab(detached_tab.get()), nullptr);
   }
 
   // Reattach the detached tab before test ends.

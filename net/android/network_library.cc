@@ -6,6 +6,7 @@
 
 #include <android/multinetwork.h>
 #include <dlfcn.h>
+#include <stdint.h>
 
 #include <optional>
 #include <string>
@@ -65,7 +66,7 @@ BASE_FEATURE(kPropagateStrictEchMode,
 
 std::vector<std::string> GetUserAddedRoots() {
   JNIEnv* env = AttachCurrentThread();
-  return Java_AndroidNetworkLibrary_getUserAddedRoots(env);
+  return AndroidNetworkLibraryJni::getUserAddedRoots(env);
 }
 
 void VerifyX509CertChain(const std::vector<std::string>& cert_chain,
@@ -86,8 +87,8 @@ void VerifyX509CertChain(const std::vector<std::string>& cert_chain,
       ConvertUTF8ToJavaString(env, host);
   DCHECK(!host_string.is_null());
 
-  ScopedJavaLocalRef<jbyteArray> ocsp_response_byte;
-  ScopedJavaLocalRef<jbyteArray> sct_list_byte;
+  ScopedJavaLocalRef<JArray<int8_t>> ocsp_response_byte;
+  ScopedJavaLocalRef<JArray<int8_t>> sct_list_byte;
   if (base::FeatureList::IsEnabled(
           features::kUseCertTransparencyAwareApiForOsCertVerify)) {
     // We also don't want to pass down an empty OCSP response or SCT list array
@@ -101,8 +102,8 @@ void VerifyX509CertChain(const std::vector<std::string>& cert_chain,
     }
   }
 
-  ScopedJavaLocalRef<jobject> result =
-      Java_AndroidNetworkLibrary_verifyServerCertificates(
+  ScopedJavaLocalRef<JAndroidCertVerifyResult> result =
+      AndroidNetworkLibraryJni::verifyServerCertificates(
           env, cert_chain, auth_string, host_string, ocsp_response_byte,
           sct_list_byte);
 
@@ -114,9 +115,9 @@ std::optional<std::vector<uint8_t>> GetRequestedTrustAnchorIds(
     std::string_view host) {
   TRACE_EVENT0("net", "AndroidNetworkLibrary::GetRequestedTrustAnchorIds");
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jbyteArray> java_ids =
-      Java_AndroidNetworkLibrary_getRequestedTrustAnchorIds(env,
-                                                            std::string(host));
+  ScopedJavaLocalRef<JArray<int8_t>> java_ids =
+      AndroidNetworkLibraryJni::getRequestedTrustAnchorIds(env,
+                                                           std::string(host));
   std::optional<std::vector<uint8_t>> ids;
   if (!java_ids.is_null()) {
     ids.emplace();
@@ -127,20 +128,20 @@ std::optional<std::vector<uint8_t>> GetRequestedTrustAnchorIds(
 
 void AddTestRootCertificate(base::span<const uint8_t> cert) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jbyteArray> cert_array = ToJavaByteArray(env, cert);
+  ScopedJavaLocalRef<JArray<int8_t>> cert_array = ToJavaByteArray(env, cert);
   DCHECK(!cert_array.is_null());
-  Java_AndroidNetworkLibrary_addTestRootCertificate(env, cert_array);
+  AndroidNetworkLibraryJni::addTestRootCertificate(env, cert_array);
 }
 
 void ClearTestRootCertificates() {
   JNIEnv* env = AttachCurrentThread();
-  Java_AndroidNetworkLibrary_clearTestRootCertificates(env);
+  AndroidNetworkLibraryJni::clearTestRootCertificates(env);
 }
 
 bool IsCleartextPermitted(std::string_view host) {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jstring> host_string = ConvertUTF8ToJavaString(env, host);
-  return Java_AndroidNetworkLibrary_isCleartextPermitted(env, host_string);
+  return AndroidNetworkLibraryJni::isCleartextPermitted(env, host_string);
 }
 
 EchMode GetEchMode(std::string_view host) {
@@ -153,7 +154,7 @@ EchMode GetEchMode(std::string_view host) {
 
   JNIEnv* env = AttachCurrentThread();
   EchMode mode = static_cast<EchMode>(
-      Java_AndroidNetworkLibrary_getEchMode(env, std::string(host)));
+      AndroidNetworkLibraryJni::getEchMode(env, std::string(host)));
   if (!base::FeatureList::IsEnabled(kPropagateStrictEchMode) &&
       mode == EchMode::kStrict) {
     return EchMode::kOpportunistic;
@@ -165,7 +166,7 @@ bool HaveOnlyLoopbackAddresses() {
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::MAY_BLOCK);
   JNIEnv* env = AttachCurrentThread();
-  return Java_AndroidNetworkLibrary_haveOnlyLoopbackAddresses(env);
+  return AndroidNetworkLibraryJni::haveOnlyLoopbackAddresses(env);
 }
 
 bool GetMimeTypeFromExtension(std::string_view extension, std::string* result) {
@@ -174,8 +175,7 @@ bool GetMimeTypeFromExtension(std::string_view extension, std::string* result) {
   ScopedJavaLocalRef<jstring> extension_string =
       ConvertUTF8ToJavaString(env, extension);
   ScopedJavaLocalRef<jstring> ret =
-      Java_AndroidNetworkLibrary_getMimeTypeFromExtension(env,
-                                                          extension_string);
+      AndroidNetworkLibraryJni::getMimeTypeFromExtension(env, extension_string);
 
   if (!ret.obj())
     return false;
@@ -185,30 +185,30 @@ bool GetMimeTypeFromExtension(std::string_view extension, std::string* result) {
 
 std::string GetTelephonyNetworkOperator() {
   return base::android::ConvertJavaStringToUTF8(
-      Java_AndroidNetworkLibrary_getNetworkOperator(AttachCurrentThread()));
+      AndroidNetworkLibraryJni::getNetworkOperator(AttachCurrentThread()));
 }
 
 bool GetIsRoaming() {
-  return Java_AndroidNetworkLibrary_getIsRoaming(AttachCurrentThread());
+  return AndroidNetworkLibraryJni::getIsRoaming(AttachCurrentThread());
 }
 
 bool GetIsCaptivePortal() {
-  return Java_AndroidNetworkLibrary_getIsCaptivePortal(AttachCurrentThread());
+  return AndroidNetworkLibraryJni::getIsCaptivePortal(AttachCurrentThread());
 }
 
 std::string GetWifiSSID() {
   return base::android::ConvertJavaStringToUTF8(
-      Java_AndroidNetworkLibrary_getWifiSSID(AttachCurrentThread()));
+      AndroidNetworkLibraryJni::getWifiSSID(AttachCurrentThread()));
 }
 
 void SetWifiEnabledForTesting(bool enabled) {
-  Java_AndroidNetworkLibrary_setWifiEnabledForTesting(  // IN-TEST
+  AndroidNetworkLibraryJni::setWifiEnabledForTesting(  // IN-TEST
       AttachCurrentThread(), enabled);
 }
 
 std::optional<int32_t> GetWifiSignalLevel() {
   const int count_buckets = 5;
-  int signal_strength = Java_AndroidNetworkLibrary_getWifiSignalLevel(
+  int signal_strength = AndroidNetworkLibraryJni::getWifiSignalLevel(
       AttachCurrentThread(), count_buckets);
   if (signal_strength < 0)
     return std::nullopt;
@@ -221,26 +221,26 @@ std::optional<int32_t> GetWifiSignalLevel() {
 namespace {
 
 bool GetDnsServersInternal(JNIEnv* env,
-                           jni_zero::JavaRef<jobject> dns_status,
+                           jni_zero::JavaRef<JDnsStatus> dns_status,
                            std::vector<IPEndPoint>* dns_servers,
                            bool* dns_over_tls_active,
                            std::string* dns_over_tls_hostname,
                            std::vector<std::string>* search_suffixes) {
   // Parse the DNS servers.
   std::vector<std::vector<uint8_t>> dns_servers_data =
-      Java_DnsStatus_getDnsServers(env, dns_status);
+      dns_status->getDnsServers(env);
   for (const std::vector<uint8_t>& dns_address_data : dns_servers_data) {
     IPAddress dns_address(dns_address_data);
     IPEndPoint dns_server(dns_address, dns_protocol::kDefaultPort);
     dns_servers->push_back(dns_server);
   }
 
-  *dns_over_tls_active = Java_DnsStatus_getPrivateDnsActive(env, dns_status);
+  *dns_over_tls_active = dns_status->getPrivateDnsActive(env);
   *dns_over_tls_hostname = base::android::ConvertJavaStringToUTF8(
-      Java_DnsStatus_getPrivateDnsServerName(env, dns_status));
+      dns_status->getPrivateDnsServerName(env));
 
-  std::string search_suffixes_str = base::android::ConvertJavaStringToUTF8(
-      Java_DnsStatus_getSearchDomains(env, dns_status));
+  std::string search_suffixes_str =
+      base::android::ConvertJavaStringToUTF8(dns_status->getSearchDomains(env));
   *search_suffixes =
       base::SplitString(search_suffixes_str, ",", base::TRIM_WHITESPACE,
                         base::SPLIT_WANT_NONEMPTY);
@@ -259,8 +259,8 @@ bool GetCurrentDnsServers(std::vector<IPEndPoint>* dns_servers,
   }
   JNIEnv* env = AttachCurrentThread();
   // Get the DNS status for the current default network.
-  ScopedJavaLocalRef<jobject> result =
-      Java_AndroidNetworkLibrary_getCurrentDnsStatus(env);
+  ScopedJavaLocalRef<JDnsStatus> result =
+      AndroidNetworkLibraryJni::getCurrentDnsStatus(env);
   if (result.is_null())
     return false;
   return GetDnsServersInternal(env, result, dns_servers, dns_over_tls_active,
@@ -279,8 +279,8 @@ bool GetDnsServersForNetwork(std::vector<IPEndPoint>* dns_servers,
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> result =
-      Java_AndroidNetworkLibrary_getDnsStatusForNetwork(env, network);
+  ScopedJavaLocalRef<JDnsStatus> result =
+      AndroidNetworkLibraryJni::getDnsStatusForNetwork(env, network);
   if (result.is_null())
     return false;
   return GetDnsServersInternal(env, result, dns_servers, dns_over_tls_active,
@@ -291,12 +291,12 @@ bool ReportBadDefaultNetwork() {
   if (jni_zero::GetVM() == nullptr) {
     return false;
   }
-  return Java_AndroidNetworkLibrary_reportBadDefaultNetwork(
+  return AndroidNetworkLibraryJni::reportBadDefaultNetwork(
       AttachCurrentThread());
 }
 
 void TagSocket(SocketDescriptor socket, uid_t uid, int32_t tag) {
-  Java_AndroidNetworkLibrary_tagSocket(AttachCurrentThread(), socket, uid, tag);
+  AndroidNetworkLibraryJni::tagSocket(AttachCurrentThread(), socket, uid, tag);
 }
 
 namespace {
@@ -392,15 +392,16 @@ NET_EXPORT_PRIVATE int GetAddrInfoForNetwork(handles::NetworkHandle network,
 
 void RegisterQuicConnectionClosePayload(int fd, base::span<uint8_t> payload) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jbyteArray> payload_array = ToJavaByteArray(env, payload);
+  ScopedJavaLocalRef<JArray<int8_t>> payload_array =
+      ToJavaByteArray(env, payload);
   DCHECK(!payload_array.is_null());
-  Java_AndroidNetworkLibrary_registerQuicConnectionClosePayload(env, fd,
-                                                                payload_array);
+  AndroidNetworkLibraryJni::registerQuicConnectionClosePayload(env, fd,
+                                                               payload_array);
 }
 
 void UnregisterQuicConnectionClosePayload(int fd) {
   JNIEnv* env = AttachCurrentThread();
-  Java_AndroidNetworkLibrary_unregisterQuicConnectionClosePayload(env, fd);
+  AndroidNetworkLibraryJni::unregisterQuicConnectionClosePayload(env, fd);
 }
 
 #if BUILDFLAG(CRONET_FOR_AOSP_BUILD)
@@ -449,7 +450,7 @@ base::expected<std::vector<IPAddress>, Error> SortAddresses(
 
 namespace {
 
-using AndroidGetNetworkBlockedReason = int (*)(int fd);
+using AndroidGetNetworkBlockedReason = int32_t (*)(int fd);
 
 AndroidGetNetworkBlockedReason GetAndroidGetNetworkBlockedReason() {
   base::FilePath file(base::GetNativeLibraryName("android"));
@@ -461,11 +462,14 @@ AndroidGetNetworkBlockedReason GetAndroidGetNetworkBlockedReason() {
       dlsym(dl, "android_getnetworkblockedreason"));
 }
 
-NetworkBlockedReason GetNetworkBlockedReasonWithWeakSymbol(int fd) {
+Error QueryBlockedReason(AndroidGetNetworkBlockedReason fn, int fd) {
+  return fn(fd) == ANDROID_NETWORK_BLOCKED_REASON_LNP
+             ? ERR_LOCAL_NETWORK_PERMISSION_MISSING
+             : OK;
+}
+
+Error GetNetworkBlockedReasonWithWeakSymbol(int fd) {
   if (__builtin_available(android 37, *)) {
-    if (!base::FeatureList::IsEnabled(features::kLocalNetworkPermissionCheck)) {
-      return NetworkBlockedReason::kNone;
-    }
 #if __ANDROID_API__ < 37
     // Preview/canary OS images (`codename != "REL"`) make
     // `__builtin_available()` return true even before `libandroid.so` exports
@@ -473,20 +477,17 @@ NetworkBlockedReason GetNetworkBlockedReasonWithWeakSymbol(int fd) {
     // (e.g., `riscv64`) the symbol is strongly linked and a null check fails
     // `-Waddress`.
     if (&android_getnetworkblockedreason == nullptr) {
-      return NetworkBlockedReason::kNone;
+      return OK;
     }
 #endif
-    if (android_getnetworkblockedreason(fd) ==
-        ANDROID_NETWORK_BLOCKED_REASON_LNP) {
-      return NetworkBlockedReason::kLnp;
-    }
+    return QueryBlockedReason(&android_getnetworkblockedreason, fd);
   }
-  return NetworkBlockedReason::kNone;
+  return OK;
 }
 
 }  // namespace
 
-NetworkBlockedReason GetNetworkBlockedReason(int fd) {
+Error GetNetworkBlockedReason(int fd) {
   // Callers (such as `TCPSocketPosix`) inspect `errno` after
   // `MapConnectError()` returns, so preserve `errno` across
   // `base::FeatureList::IsEnabled()` (which may invoke trial observers),
@@ -498,17 +499,10 @@ NetworkBlockedReason GetNetworkBlockedReason(int fd) {
   }
   static AndroidGetNetworkBlockedReason get_network_blocked_reason =
       GetAndroidGetNetworkBlockedReason();
-  if (!base::FeatureList::IsEnabled(features::kLocalNetworkPermissionCheck)) {
-    return NetworkBlockedReason::kNone;
-  }
   if (!get_network_blocked_reason) {
-    return NetworkBlockedReason::kNone;
+    return OK;
   }
-  int reason = get_network_blocked_reason(fd);
-  if (reason == static_cast<int>(NetworkBlockedReason::kLnp)) {
-    return NetworkBlockedReason::kLnp;
-  }
-  return NetworkBlockedReason::kNone;
+  return QueryBlockedReason(get_network_blocked_reason, fd);
 }
 
 }  // namespace net::android

@@ -4,22 +4,20 @@
 
 #include "third_party/blink/renderer/core/script_tools/dom_tool_manager.h"
 
-#include "third_party/blink/renderer/bindings/core/v8/v8_tool_manager_register_tool_options.h"
-#include "third_party/blink/renderer/core/dom/document.h"
-#include "third_party/blink/renderer/core/event_target_names.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_tool_manager_tool.h"
 
 namespace blink {
 
-DOMToolManager::DOMToolManager(Document& document, ModelContext& model_context)
-    : document_(document), model_context_(model_context) {}
+DOMToolManager::DOMToolManager(ModelContext& model_context)
+    : model_context_(model_context) {}
 
 ScriptPromise<IDLUndefined> DOMToolManager::registerTool(
     ScriptState* script_state,
-    ToolManagerTool* tool,
-    ToolManagerRegisterToolOptions* options) {
+    ToolManagerTool* tool) {
   return model_context_->RegisterTool(
-      script_state, tool, options->exposedTo(),
-      options->hasSignal() ? options->signal() : nullptr);
+      script_state, tool, tool->exposedToOrigins(),
+      tool->composedUnderAncestorOrigins(),
+      tool->hasSignal() ? tool->signal() : nullptr);
 }
 
 ScriptPromise<IDLUndefined> DOMToolManager::resumeTool(
@@ -35,18 +33,9 @@ void DOMToolManager::waitForToolsUntil(ScriptState* script_state,
   model_context_->WaitForToolsUntil(script_state, promise, exception_state);
 }
 
-const AtomicString& DOMToolManager::InterfaceName() const {
-  return event_target_names::kToolManager;
-}
-
-ExecutionContext* DOMToolManager::GetExecutionContext() const {
-  return document_->GetExecutionContext();
-}
-
 void DOMToolManager::Trace(Visitor* visitor) const {
-  visitor->Trace(document_);
   visitor->Trace(model_context_);
-  EventTarget::Trace(visitor);
+  ScriptWrappable::Trace(visitor);
 }
 
 }  // namespace blink

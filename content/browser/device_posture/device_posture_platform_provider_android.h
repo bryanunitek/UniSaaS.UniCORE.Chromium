@@ -5,9 +5,8 @@
 #ifndef CONTENT_BROWSER_DEVICE_POSTURE_DEVICE_POSTURE_PLATFORM_PROVIDER_ANDROID_H_
 #define CONTENT_BROWSER_DEVICE_POSTURE_DEVICE_POSTURE_PLATFORM_PROVIDER_ANDROID_H_
 
-#include <jni.h>
-
 #include "content/browser/device_posture/device_posture_platform_provider.h"
+#include "content/public/android/content_jni_headers/DevicePosturePlatformProviderAndroid_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace content {
@@ -26,8 +25,7 @@ class DevicePosturePlatformProviderAndroid
   void StartListening() override;
   void StopListening() override;
 
-  void UpdateDisplayFeature(JNIEnv* env,
-                            bool device_posture,
+  void UpdateDisplayFeature(bool device_posture,
                             int display_feature_bounds_left,
                             int display_feature_bounds_top,
                             int display_feature_bounds_right,
@@ -38,7 +36,8 @@ class DevicePosturePlatformProviderAndroid
       const gfx::Rect& display_feature_bounds);
   void NotifyDevicePostureChangeIfNeeded(bool is_folded);
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_device_posture_provider_;
+  jni_zero::ScopedJavaGlobalRef<JDevicePosturePlatformProviderAndroid>
+      java_device_posture_provider_;
 };
 
 }  // namespace content

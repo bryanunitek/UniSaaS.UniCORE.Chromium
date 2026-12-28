@@ -68,13 +68,13 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_utils.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar_controller_util.h"
 #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
-#include "chrome/browser/ui/waap/waap_utils.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_paths.h"
@@ -797,8 +797,9 @@ BrowserWindowInterface* InProcessBrowserTest::CreateBrowserWindowForTesting(
     BrowserWindowCreateParams create_params) {
   const bool from_user_gesture = create_params.from_user_gesture;
   BrowserWindowInterface* browser =
-      waap::CreateBrowserWindowAndRecordCreationSource(
-          std::move(create_params), waap::NewWindowCreationSource::kTest);
+      initial_webui::CreateBrowserWindowAndRecordCreationSource(
+          std::move(create_params),
+          initial_webui::NewWindowCreationSource::kTest);
   MaybeShowTestBrowserForCurrentUser(browser, from_user_gesture);
   return browser;
 }
@@ -816,8 +817,8 @@ void InProcessBrowserTest::CreateBrowserWindowForTesting(
         std::move(inner_callback).Run(browser);
       },
       from_user_gesture, std::move(callback));
-  waap::CreateBrowserWindowAndRecordCreationSource(
-      std::move(create_params), waap::NewWindowCreationSource::kTest,
+  initial_webui::CreateBrowserWindowAndRecordCreationSource(
+      std::move(create_params), initial_webui::NewWindowCreationSource::kTest,
       std::move(callback));
 }
 

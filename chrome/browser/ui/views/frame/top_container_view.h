@@ -28,9 +28,14 @@ class TopContainerView : public views::View {
   // is in the caption area.
   bool IsPositionInWindowCaption(const gfx::Point& test_point) const;
 
+  // Schedules a repaint when this view manually paints BrowserFrameView while
+  // revealed in the immersive fullscreen overlay widget.
+  void SchedulePaintIfPaintingFrame();
+
   // views::View overrides:
   void PaintChildren(const views::PaintInfo& paint_info) override;
   void ChildPreferredSizeChanged(views::View* child) override;
+  views::SizeBounds GetAvailableSize(const views::View* child) const override;
 
  private:
   // The parent of this view. Not owned.

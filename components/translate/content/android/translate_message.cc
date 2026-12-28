@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <optional>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -16,10 +18,12 @@
 #include "base/android/jni_string.h"
 #include "base/containers/heap_array.h"
 #include "base/debug/dump_without_crashing.h"
+#include "base/i18n/language_tag.h"
+#include "base/i18n/tag_converters.h"
 #include "base/logging.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
-#include "components/language_detection/core/constants.h"
 #include "components/messages/android/message_enums.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/translate/core/browser/language_state.h"
@@ -29,8 +33,23 @@
 #include "components/translate/core/browser/translate_ui_languages_manager.h"
 #include "components/translate/core/common/translate_metrics.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/default_conversions.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/l10n/l10n_util.h"
+
+// TODO(crbug.com/598677291): Move this specialization to a shared JNI header
+// under //base so other callers can reuse it without ODR risk.
+namespace jni_zero {
+template <>
+struct ToJniTrait<jstring, base::i18n::LanguageTag> {
+  static ScopedJavaLocalRef<jstring> Convert(
+      JNIEnv* env,
+      const base::i18n::LanguageTag& tag) {
+    return ToJniTrait<jstring, std::string_view>::Convert(env,
+                                                          tag.tag_string());
+  }
+};
+}  // namespace jni_zero
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "components/translate/content/android/jni_headers/TranslateMessage_jni.h"
@@ -40,6 +59,13 @@ namespace translate {
 namespace {
 
 constexpr int kDismissalDurationSeconds = 10;
+constexpr std::string_view kInvalidLanguageTagString = "und-x-kinvalid";
+
+const base::i18n::LanguageTag& InvalidLanguageTag() {
+  static const base::NoDestructor<base::i18n::LanguageTag> kTag(
+      *base::i18n::GetLanguageTagFromString(kInvalidLanguageTagString));
+  return *kTag;
+}
 
 // Default implementation of the TranslateMessage::Bridge interface, which just
 // calls the appropriate Java methods in each case.
@@ -52,17 +78,17 @@ class BridgeImpl : public TranslateMessage::Bridge {
                               TranslateMessage* native_translate_message,
                               int32_t dismissal_duration_seconds) override {
     DCHECK(!java_translate_message_);
-    java_translate_message_ = Java_TranslateMessage_create(
-        env, web_contents->GetJavaWebContents(),
-        jni_zero::MakeRaw(native_translate_message),
-        dismissal_duration_seconds);
+    java_translate_message_ =
+        TranslateMessageJni::create(env, web_contents->GetJavaWebContents(),
+                                    jni_zero::MakeRaw(native_translate_message),
+                                    dismissal_duration_seconds);
     return !(!java_translate_message_);
   }
 
   void ShowTranslateError(JNIEnv* env,
                           content::WebContents* web_contents) override {
-    Java_TranslateMessage_showTranslateError(
-        env, web_contents->GetJavaWebContents());
+    TranslateMessageJni::showTranslateError(env,
+                                            web_contents->GetJavaWebContents());
   }
 
   void ShowMessage(JNIEnv* env,
@@ -70,36 +96,38 @@ class BridgeImpl : public TranslateMessage::Bridge {
                    jni_zero::ScopedJavaLocalRef<jstring> description,
                    jni_zero::ScopedJavaLocalRef<jstring> primary_button_text,
                    bool has_overflow_menu) override {
-    Java_TranslateMessage_showMessage(
-        env, java_translate_message_, std::move(title), std::move(description),
+    java_translate_message_->showMessage(
+        env, std::move(title), std::move(description),
         std::move(primary_button_text), has_overflow_menu);
   }
 
-  jni_zero::ScopedJavaLocalRef<jobjectArray> ConstructMenuItemArray(
+  jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
+  ConstructMenuItemArray(
       JNIEnv* env,
-      jni_zero::ScopedJavaLocalRef<jobjectArray> titles,
-      jni_zero::ScopedJavaLocalRef<jobjectArray> subtitles,
-      jni_zero::ScopedJavaLocalRef<jbooleanArray> has_checkmarks,
-      jni_zero::ScopedJavaLocalRef<jintArray> overflow_menu_item_ids,
-      jni_zero::ScopedJavaLocalRef<jobjectArray> language_codes) override {
-    return Java_TranslateMessage_constructMenuItemArray(
+      jni_zero::ScopedJavaLocalRef<JArray<jstring>> titles,
+      jni_zero::ScopedJavaLocalRef<JArray<jstring>> subtitles,
+      jni_zero::ScopedJavaLocalRef<JArray<bool>> has_checkmarks,
+      jni_zero::ScopedJavaLocalRef<JArray<int32_t>> overflow_menu_item_ids,
+      std::vector<base::i18n::LanguageTag> language_tags) override {
+    return TranslateMessageJni::constructMenuItemArray(
         env, std::move(titles), std::move(subtitles), std::move(has_checkmarks),
-        std::move(overflow_menu_item_ids), std::move(language_codes));
+        std::move(overflow_menu_item_ids), std::move(language_tags));
   }
 
   void ClearNativePointer(JNIEnv* env) override {
-    if (java_translate_message_)
-      Java_TranslateMessage_clearNativePointer(env, java_translate_message_);
+    if (java_translate_message_) {
+      java_translate_message_->clearNativePointer(env);
+    }
     java_translate_message_ = nullptr;
   }
 
   void Dismiss(JNIEnv* env) override {
     if (java_translate_message_)
-      Java_TranslateMessage_dismiss(env, java_translate_message_);
+      java_translate_message_->dismiss(env);
   }
 
  private:
-  jni_zero::ScopedJavaGlobalRef<jobject> java_translate_message_;
+  jni_zero::ScopedJavaGlobalRef<JTranslateMessage> java_translate_message_;
 };
 
 BridgeImpl::~BridgeImpl() {
@@ -426,8 +454,8 @@ void TranslateMessage::HandleDismiss(JNIEnv* env, int32_t dismiss_reason) {
   }
 }
 
-jni_zero::ScopedJavaLocalRef<jobjectArray> TranslateMessage::BuildOverflowMenu(
-    JNIEnv* env) {
+jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
+TranslateMessage::BuildOverflowMenu(JNIEnv* env) {
   ReportCompactInfobarEvent(InfobarEvent::INFOBAR_OPTIONS);
 
   has_been_interacted_with_ = true;
@@ -461,8 +489,7 @@ jni_zero::ScopedJavaLocalRef<jobjectArray> TranslateMessage::BuildOverflowMenu(
       static_cast<int>(OverflowMenuItemId::kInvalid));
 
   if (!ui_delegate_->IsIncognito() &&
-      ui_languages_manager_->GetSourceLanguageCode() !=
-          language_detection::kUnknownLanguageCode) {
+      !ui_languages_manager_->GetSourceLanguageTag().IsUndefined()) {
     // "Always translate pages in <source language>".
     titles.push_back(l10n_util::GetStringFUTF16(
         IDS_TRANSLATE_MESSAGE_ALWAYS_TRANSLATE_LANGUAGE,
@@ -472,8 +499,7 @@ jni_zero::ScopedJavaLocalRef<jobjectArray> TranslateMessage::BuildOverflowMenu(
         static_cast<int>(OverflowMenuItemId::kToggleAlwaysTranslateLanguage));
   }
 
-  if (ui_languages_manager_->GetSourceLanguageCode() !=
-      language_detection::kUnknownLanguageCode) {
+  if (!ui_languages_manager_->GetSourceLanguageTag().IsUndefined()) {
     // "Never translate pages in <source language>".
     titles.push_back(l10n_util::GetStringFUTF16(
         IDS_TRANSLATE_MESSAGE_NEVER_TRANSLATE_LANGUAGE,
@@ -500,19 +526,20 @@ jni_zero::ScopedJavaLocalRef<jobjectArray> TranslateMessage::BuildOverflowMenu(
   overflow_menu_item_ids.push_back(
       static_cast<int>(OverflowMenuItemId::kChangeSourceLanguage));
 
-  // Pass arrays of empty strings for both |subtitles| and |language_codes|.
+  // Pass empty strings for |subtitles| and sentinel invalid tags for
+  // |language_tags|.
   std::vector<std::u16string> subtitles(titles.size());
-  std::vector<std::string> language_codes(titles.size());
 
   return bridge_->ConstructMenuItemArray(
       env, base::android::ToJavaArrayOfStrings(env, titles),
       base::android::ToJavaArrayOfStrings(env, subtitles),
       base::android::ToJavaBooleanArray(env, has_checkmarks),
       base::android::ToJavaIntArray(env, overflow_menu_item_ids),
-      base::android::ToJavaArrayOfStrings(env, language_codes));
+      std::vector<base::i18n::LanguageTag>(titles.size(),
+                                           InvalidLanguageTag()));
 }
 
-jni_zero::ScopedJavaLocalRef<jobjectArray>
+jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
 TranslateMessage::HandleSecondaryMenuItemClicked(
     JNIEnv* env,
     int32_t overflow_menu_item_id,
@@ -527,7 +554,8 @@ TranslateMessage::HandleSecondaryMenuItemClicked(
 
   std::string language_code_utf8 =
       base::android::ConvertJavaStringToUTF8(env, language_code);
-  if (!language_code_utf8.empty()) {
+  if (!language_code_utf8.empty() &&
+      language_code_utf8 != kInvalidLanguageTagString) {
     switch (static_cast<OverflowMenuItemId>(overflow_menu_item_id)) {
       case OverflowMenuItemId::kChangeSourceLanguage:
         ui_delegate_->ReportUIInteraction(UIInteraction::kChangeSourceLanguage);
@@ -554,24 +582,22 @@ TranslateMessage::HandleSecondaryMenuItemClicked(
   switch (static_cast<OverflowMenuItemId>(overflow_menu_item_id)) {
     case OverflowMenuItemId::kChangeSourceLanguage: {
       ReportCompactInfobarEvent(InfobarEvent::INFOBAR_PAGE_NOT_IN);
-      const std::string skip_language_codes[] = {
-          ui_languages_manager_->GetSourceLanguageCode()};
+      const base::i18n::LanguageTag skip_language_tags[] = {
+          ui_languages_manager_->GetSourceLanguageTag()};
       return ConstructLanguagePickerMenu(
           env, OverflowMenuItemId::kChangeSourceLanguage,
-          /*content_language_codes=*/base::span<const std::string>(),
-          skip_language_codes);
+          /*content_language_tags=*/base::span<const base::i18n::LanguageTag>(),
+          skip_language_tags);
     }
 
     case OverflowMenuItemId::kChangeTargetLanguage: {
       ReportCompactInfobarEvent(InfobarEvent::INFOBAR_MORE_LANGUAGES);
-      const std::string skip_language_codes[] = {
-          ui_languages_manager_->GetTargetLanguageCode(),
-          language_detection::kUnknownLanguageCode};
-      std::vector<std::string> content_language_codes;
-      ui_delegate_->GetContentLanguagesCodes(&content_language_codes);
+      const base::i18n::LanguageTag skip_language_tags[] = {
+          ui_languages_manager_->GetTargetLanguageTag(),
+          base::i18n::GetKnownLanguageTag("und")};
       return ConstructLanguagePickerMenu(
           env, OverflowMenuItemId::kChangeTargetLanguage,
-          content_language_codes, skip_language_codes);
+          ui_delegate_->GetContentLanguageTags(), skip_language_tags);
     }
 
     case OverflowMenuItemId::kToggleAlwaysTranslateLanguage:
@@ -637,32 +663,37 @@ void TranslateMessage::RevertTranslationAndUpdateMessage() {
   ui_delegate_->RevertTranslation();
 }
 
-jni_zero::ScopedJavaLocalRef<jobjectArray>
+jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
 TranslateMessage::ConstructLanguagePickerMenu(
     JNIEnv* env,
     OverflowMenuItemId overflow_menu_item_id,
-    base::span<const std::string> content_language_codes,
-    base::span<const std::string> skip_language_codes) const {
+    base::span<const base::i18n::LanguageTag> content_language_tags,
+    base::span<const base::i18n::LanguageTag> skip_language_tags) const {
   std::vector<std::u16string> titles;
   std::vector<std::u16string> subtitles;
   std::vector<int> overflow_menu_item_ids;
-  std::vector<std::string> language_codes;
+  std::vector<base::i18n::LanguageTag> language_tags;
+
+  const std::optional<base::i18n::LanguageTag>& app_locale_tag =
+      TranslateDownloadManager::GetInstance()->application_locale_tag();
 
   // Add the content languages to the menu.
-  for (const std::string& content_language_code : content_language_codes) {
-    if (std::ranges::contains(skip_language_codes, content_language_code)) {
+  for (const base::i18n::LanguageTag& content_language_tag :
+       content_language_tags) {
+    if (std::ranges::contains(skip_language_tags, content_language_tag)) {
       continue;
     }
 
-    titles.emplace_back(l10n_util::GetDisplayNameForLocale(
-        content_language_code,
-        TranslateDownloadManager::GetInstance()->application_locale(),
-        /*is_for_ui=*/true));
+    titles.emplace_back(
+        app_locale_tag
+            ? l10n_util::GetDisplayNameForLocale(
+                  content_language_tag, *app_locale_tag, /*is_for_ui=*/true)
+            : std::u16string());
     subtitles.emplace_back(l10n_util::GetDisplayNameForLocale(
-        content_language_code, content_language_code, /*is_for_ui=*/true));
+        content_language_tag, content_language_tag, /*is_for_ui=*/true));
     overflow_menu_item_ids.emplace_back(
         static_cast<int>(overflow_menu_item_id));
-    language_codes.emplace_back(content_language_code);
+    language_tags.emplace_back(content_language_tag);
   }
 
   if (!titles.empty()) {
@@ -672,13 +703,14 @@ TranslateMessage::ConstructLanguagePickerMenu(
     subtitles.emplace_back(std::u16string());
     overflow_menu_item_ids.emplace_back(
         static_cast<int>(OverflowMenuItemId::kInvalid));
-    language_codes.emplace_back(std::string());
+    language_tags.emplace_back(InvalidLanguageTag());
   }
 
   // Add the full list of languages to the menu.
   for (size_t i = 0U; i < ui_languages_manager_->GetNumberOfLanguages(); ++i) {
-    std::string code(ui_languages_manager_->GetLanguageTagAt(i).tag_string());
-    if (std::ranges::contains(skip_language_codes, code)) {
+    const base::i18n::LanguageTag& tag =
+        ui_languages_manager_->GetLanguageTagAt(i);
+    if (std::ranges::contains(skip_language_tags, tag)) {
       continue;
     }
 
@@ -686,7 +718,7 @@ TranslateMessage::ConstructLanguagePickerMenu(
     subtitles.emplace_back();
     overflow_menu_item_ids.emplace_back(
         static_cast<int>(overflow_menu_item_id));
-    language_codes.emplace_back(std::move(code));
+    language_tags.emplace_back(tag);
   }
 
   return bridge_->ConstructMenuItemArray(
@@ -696,7 +728,7 @@ TranslateMessage::ConstructLanguagePickerMenu(
       base::android::ToJavaBooleanArray(
           env, base::HeapArray<bool>::WithSize(titles.size())),
       base::android::ToJavaIntArray(env, overflow_menu_item_ids),
-      base::android::ToJavaArrayOfStrings(env, language_codes));
+      std::move(language_tags));
 }
 
 }  // namespace translate

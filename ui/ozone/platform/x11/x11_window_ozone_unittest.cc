@@ -980,4 +980,50 @@ TEST_F(X11WindowOzoneTest, CaptureKeepsMoveLoopPointerGrab) {
   connection->DestroyWindow({loop_window});
 }
 
+// Closing a window that holds capture must release its pointer grab, so that
+// later captures are not mistaken for capture during a move loop.
+TEST_F(X11WindowOzoneTest, CloseWithCaptureReleasesPointerGrab) {
+  auto* connection = x11::Connection::Get();
+  auto is_viewable = [connection](gfx::AcceleratedWidget widget) {
+    auto reply =
+        connection
+            ->GetWindowAttributes({.window = static_cast<x11::Window>(widget)})
+            .Sync();
+    return reply && reply->map_state == x11::MapState::Viewable;
+  };
+  // Tests running in parallel share the X server and its pointer grab, so the
+  // grab may have to be retried until other clients release theirs.
+  auto capture_with_grab = [](PlatformWindow& window,
+                              gfx::AcceleratedWidget widget) {
+    return base::test::RunUntil([&]() {
+      window.SetCapture();
+      if (GetActivePointerGrabWindow() == static_cast<x11::Window>(widget)) {
+        return true;
+      }
+      window.ReleaseCapture();
+      return false;
+    });
+  };
+  testing::NiceMock<MockPlatformWindowDelegate> delegate_1;
+  gfx::AcceleratedWidget widget_1;
+  auto window_1 = CreatePlatformWindow(&delegate_1, gfx::Rect(0, 0, 100, 100),
+                                       &widget_1, nullptr);
+  window_1->Show(/*inactive=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&]() { return is_viewable(widget_1); }));
+  ASSERT_TRUE(capture_with_grab(*window_1, widget_1));
+
+  window_1->PrepareForShutdown();
+  window_1.reset();
+  ASSERT_EQ(x11::Window::None, GetActivePointerGrabWindow());
+
+  testing::NiceMock<MockPlatformWindowDelegate> delegate_2;
+  gfx::AcceleratedWidget widget_2;
+  auto window_2 = CreatePlatformWindow(&delegate_2, gfx::Rect(0, 0, 100, 100),
+                                       &widget_2, nullptr);
+  window_2->Show(/*inactive=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&]() { return is_viewable(widget_2); }));
+  EXPECT_TRUE(capture_with_grab(*window_2, widget_2));
+  window_2->ReleaseCapture();
+}
+
 }  // namespace ui

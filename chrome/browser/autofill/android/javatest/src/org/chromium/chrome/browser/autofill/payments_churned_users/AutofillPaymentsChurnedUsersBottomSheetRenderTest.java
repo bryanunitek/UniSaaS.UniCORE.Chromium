@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.autofill.payments_churned_users;
 import static org.chromium.base.ThreadUtils.runOnUiThreadBlocking;
 import static org.chromium.ui.base.LocalizationUtils.setRtlForTesting;
 
+import android.content.res.Configuration;
 import android.view.View;
 
 import androidx.test.filters.MediumTest;
@@ -32,19 +33,20 @@ import org.chromium.chrome.browser.night_mode.ChromeNightModeTestUtils;
 import org.chromium.chrome.test.ChromeJUnit4RunnerDelegate;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
+import org.chromium.chrome.test.transit.page.WebPageStation;
+import org.chromium.chrome.test.transit.ui.BottomSheetFacility;
 import org.chromium.chrome.test.util.ChromeRenderTestRule;
-import org.chromium.components.autofill.AutofillEnableResurrectingPaymentsUsersTreatmentArm;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
-import org.chromium.components.browser_ui.bottomsheet.BottomSheetTestSupport;
 import org.chromium.ui.test.util.RenderTestRule.Component;
 
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Render tests for {@link AutofillPaymentsChurnedUsersBottomSheetView}, checking the Payments
- * Churned Users bottom sheet against gold standards across treatment arms and loading state.
+ * Churned Users bottom sheet against gold standards across default and loading states.
  */
 @DoNotBatch(reason = "The tests can't be batched because they run for different set-ups.")
 @RunWith(ParameterizedRunner.class)
@@ -72,11 +74,15 @@ public class AutofillPaymentsChurnedUsersBottomSheetRenderTest {
 
     @Mock private AutofillPaymentsChurnedUsersBottomSheetCoordinator.Delegate mDelegate;
 
+    private final boolean mUseRtlLayout;
+
     private BottomSheetController mBottomSheetController;
     private AutofillPaymentsChurnedUsersBottomSheetCoordinator mCoordinator;
+    private WebPageStation mPage;
 
     public AutofillPaymentsChurnedUsersBottomSheetRenderTest(
             boolean nightModeEnabled, boolean useRtlLayout) {
+        mUseRtlLayout = useRtlLayout;
         setRtlForTesting(useRtlLayout);
         ChromeNightModeTestUtils.setUpNightModeForChromeActivity(nightModeEnabled);
         mRenderTestRule.setNightModeEnabled(nightModeEnabled);
@@ -85,8 +91,23 @@ public class AutofillPaymentsChurnedUsersBottomSheetRenderTest {
 
     @Before
     public void setUp() throws InterruptedException {
-        mActivityTestRule.startOnBlankPage();
+        mPage = mActivityTestRule.startOnBlankPage();
         mActivityTestRule.waitForActivityCompletelyLoaded();
+        if (mUseRtlLayout) {
+            runOnUiThreadBlocking(
+                    () -> {
+                        var activity = mPage.getActivity();
+                        Configuration config =
+                                new Configuration(activity.getResources().getConfiguration());
+                        config.setLayoutDirection(Locale.forLanguageTag("ar"));
+                        activity.getResources()
+                                .updateConfiguration(
+                                        config, activity.getResources().getDisplayMetrics());
+                        activity.getWindow()
+                                .getDecorView()
+                                .setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                    });
+        }
         mBottomSheetController =
                 mActivityTestRule
                         .getActivity()
@@ -105,10 +126,10 @@ public class AutofillPaymentsChurnedUsersBottomSheetRenderTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    public void testShowsSecurityArm() throws IOException {
-        showBottomSheet(AutofillEnableResurrectingPaymentsUsersTreatmentArm.SECURITY);
+    public void testShowsBottomSheet() throws IOException {
+        BottomSheetFacility<WebPageStation> bottomSheet = showBottomSheet();
 
-        View bottomSheetView = mActivityTestRule.getActivity().findViewById(R.id.bottom_sheet);
+        View bottomSheetView = bottomSheet.bottomSheetViewElement.value();
         mRenderTestRule.render(
                 bottomSheetView, "autofill_payments_churned_users_bottom_sheet_security");
     }
@@ -116,21 +137,10 @@ public class AutofillPaymentsChurnedUsersBottomSheetRenderTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    public void testShowsConvenienceArm() throws IOException {
-        showBottomSheet(AutofillEnableResurrectingPaymentsUsersTreatmentArm.CONVENIENCE);
-
-        View bottomSheetView = mActivityTestRule.getActivity().findViewById(R.id.bottom_sheet);
-        mRenderTestRule.render(
-                bottomSheetView, "autofill_payments_churned_users_bottom_sheet_convenience");
-    }
-
-    @Test
-    @MediumTest
-    @Feature({"RenderTest"})
     public void testShowsLoadingState() throws IOException {
-        showBottomSheet(AutofillEnableResurrectingPaymentsUsersTreatmentArm.SECURITY);
+        BottomSheetFacility<WebPageStation> bottomSheet = showBottomSheet();
 
-        View bottomSheetView = mActivityTestRule.getActivity().findViewById(R.id.bottom_sheet);
+        View bottomSheetView = bottomSheet.bottomSheetViewElement.value();
         runOnUiThreadBlocking(
                 () -> {
                     mCoordinator
@@ -150,18 +160,14 @@ public class AutofillPaymentsChurnedUsersBottomSheetRenderTest {
                 bottomSheetView, "autofill_payments_churned_users_bottom_sheet_loading");
     }
 
-    private void showBottomSheet(
-            @AutofillEnableResurrectingPaymentsUsersTreatmentArm int treatmentArm) {
+    private BottomSheetFacility<WebPageStation> showBottomSheet() {
         runOnUiThreadBlocking(
                 () -> {
                     mCoordinator =
                             new AutofillPaymentsChurnedUsersBottomSheetCoordinator(
-                                    mActivityTestRule.getActivity(),
-                                    mBottomSheetController,
-                                    treatmentArm,
-                                    mDelegate);
-                    mCoordinator.requestShowContent();
+                                    mPage.getActivity(), mBottomSheetController, mDelegate);
                 });
-        BottomSheetTestSupport.waitForOpen(mBottomSheetController);
+        return mPage.runOnUiThreadTo(() -> mCoordinator.requestShowContent())
+                .enterFacility(new BottomSheetFacility<>());
     }
 }

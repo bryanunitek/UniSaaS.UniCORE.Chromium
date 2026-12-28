@@ -44,12 +44,15 @@ static_library("android") {
     "web_payments_web_data_service_android.h",
   ]
 
-  public_deps = [ ":jni_headers" ]
+  public_deps = [
+    ":jni_headers",
+    ":minimal_jni",
+    ":service_jni",
+    "//url",
+  ]
 
   deps = [
     ":feature_list_jni",
-    ":minimal_jni",
-    ":service_jni",
     "//base",
     "//base/i18n:language_tag",
     "//components/back_forward_cache",
@@ -67,7 +70,6 @@ static_library("android") {
     "//components/webdata_services",
     "//content/public/browser",
     "//net",
-    "//url",
   ]
 }
 
@@ -90,7 +92,7 @@ generate_jni("jni_headers") {
     "java/src/org/chromium/components/payments/UrlUtil.java",
     "java/src/org/chromium/components/payments/WebPaymentsWebDataService.java",
   ]
-  deps = [ "//content/public/android:content_jni_headers" ]
+  deps = [ "//content/public/android:content_public_browser_jni" ]
 }
 
 android_resources("minimal_java_resources") {

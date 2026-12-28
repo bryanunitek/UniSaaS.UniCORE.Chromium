@@ -110,34 +110,7 @@ const TemplateURL* KeywordProvider::GetTemplateUrlForText(
     return nullptr;
   }
 
-  // Don't provide a keyword for inactive/disabled extension keywords.
-  if (template_url->type() == TemplateURL::OMNIBOX_API_EXTENSION &&
-      extensions_delegate_ &&
-      !extensions_delegate_->IsEnabledExtension(
-          template_url->GetExtensionId())) {
-    return nullptr;
-  }
-
-  // Don't provide a keyword for inactive search engines.
-  if (!template_url->CanBeUsedForKeywordMatching()) {
-    return nullptr;
-  }
-
-  // The built-in history keyword mode is disabled in incognito mode. Don't
-  // provide the "@history" keyword in that case.
-  if (client_->IsOffTheRecord() &&
-      template_url->starter_pack_id() ==
-          template_url_starter_pack_data::StarterPackId::kHistory) {
-    return nullptr;
-  }
-
-  // Suppress non-featured "@keyword" engines superseded by an enabled agent
-  // extension owning "keyword".
-  if (client_->IsSupersededByAgentExtension(*template_url)) {
-    return nullptr;
-  }
-
-  return template_url;
+  return CanUseTemplateUrl(*template_url) ? template_url : nullptr;
 }
 
 AutocompleteMatch KeywordProvider::CreateVerbatimMatch(
@@ -235,12 +208,7 @@ void KeywordProvider::Start(const AutocompleteInput& input,
   for (auto i(turls.begin()); i != turls.end();) {
     const TemplateURL* template_url = *i;
 
-    // Prune any extension keywords that are disallowed in incognito mode (if
-    // we're incognito), or disabled.
-    if (template_url->type() == TemplateURL::OMNIBOX_API_EXTENSION &&
-        extensions_delegate_ &&
-        !extensions_delegate_->IsEnabledExtension(
-            template_url->GetExtensionId())) {
+    if (!CanUseTemplateUrl(*template_url)) {
       i = turls.erase(i);
       continue;
     }
@@ -252,19 +220,15 @@ void KeywordProvider::Start(const AutocompleteInput& input,
       continue;
     }
 
-    // Prune any keywords for inactive search engines.
-    if (!template_url->CanBeUsedForKeywordMatching()) {
+    // Only consider the winning engine for each keyword so shadowed entries
+    // retained in `keyword_to_turl_` cannot override higher-priority engines
+    // (e.g., extensions or policy engines) or diverge from
+    // `GetTemplateURLForKeyword()`.
+    if (template_url !=
+        model_->GetTemplateURLForKeyword(template_url->keyword())) {
       i = turls.erase(i);
       continue;
     }
-
-    // Prune non-featured "@keyword" engines superseded by an enabled agent
-    // extension owning "keyword".
-    if (client_->IsSupersededByAgentExtension(*template_url)) {
-      i = turls.erase(i);
-      continue;
-    }
-
     ++i;
   }
   if (turls.empty()) {
@@ -460,6 +424,19 @@ void KeywordProvider::FillInUrlAndContents(
     match->contents = AutocompleteInput::SanitizeString(remaining_input);
     match->contents_class.emplace_back(0, ACMatchClassification::NONE);
   }
+}
+
+bool KeywordProvider::CanUseTemplateUrl(const TemplateURL& template_url) const {
+  if (template_url.type() == TemplateURL::OMNIBOX_API_EXTENSION &&
+      extensions_delegate_ &&
+      !extensions_delegate_->IsEnabledExtension(
+          template_url.GetExtensionId())) {
+    return false;
+  }
+  if (!template_url.CanBeUsedForKeywordMatching(client_->IsOffTheRecord())) {
+    return false;
+  }
+  return !client_->IsSupersededByAgentExtension(template_url);
 }
 
 TemplateURLService* KeywordProvider::GetTemplateURLService() const {

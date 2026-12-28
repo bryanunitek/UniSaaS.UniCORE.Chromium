@@ -12,7 +12,6 @@
 #include "chrome/browser/lens/core/mojom/geometry.mojom.h"
 #include "chrome/browser/lens/core/mojom/lens_side_panel.mojom.h"
 #include "chrome/browser/ui/chrome_web_modal_dialog_manager_delegate.h"
-#include "chrome/browser/ui/lens/lens_overlay_translate_options.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_observer.h"
@@ -72,8 +71,6 @@ struct SearchQuery {
   GURL search_query_url_;
   // The selection type of the current Lens request, if any.
   lens::LensOverlaySelectionType lens_selection_type_;
-  // The translate options currently enabled in the overlay.
-  std::optional<lens::TranslateOptions> translate_options_;
 };
 
 // Handles the creation and registration of the lens overlay side panel entry.
@@ -139,11 +136,6 @@ class LensOverlaySidePanelCoordinator
   // Return the LensSearchboxController that is part of this tab.
   LensSearchboxController* GetLensSearchboxController() {
     return lens_search_controller_->lens_searchbox_controller();
-  }
-
-  // Return the LensComposeboxController that is part of this tab.
-  LensComposeboxController* GetLensComposeboxController() {
-    return lens_search_controller_->lens_composebox_controller();
   }
 
   // Handles rendering text highlights on the main browser window based on
@@ -250,7 +242,6 @@ class LensOverlaySidePanelCoordinator
 
   friend class ::LensOverlayController;
   friend class lens::LensOverlaySidePanelNavigationThrottle;
-  friend class lens::LensComposeboxController;
 
  protected:
   // Returns whether the side panel is bound to the WebUI.

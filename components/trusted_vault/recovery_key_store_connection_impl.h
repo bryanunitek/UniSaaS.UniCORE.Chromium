@@ -9,8 +9,6 @@
 
 #include "base/memory/scoped_refptr.h"
 #include "components/trusted_vault/recovery_key_store_connection.h"
-#include "components/trusted_vault/trusted_vault_access_token_fetcher.h"
-#include "services/network/public/cpp/shared_url_loader_factory.h"
 
 struct CoreAccountInfo;
 
@@ -19,17 +17,27 @@ class Clock;
 }
 
 namespace network {
+class PendingSharedURLLoaderFactory;
 class SharedURLLoaderFactory;
-}
+}  // namespace network
 
 namespace trusted_vault {
 
+class VaultServiceClient;
+
+// Production implementation of `RecoveryKeyStoreConnection`. Delegates Vault
+// RPCs to `VaultServiceClient` and fetches XML certificate chains directly.
 class RecoveryKeyStoreConnectionImpl : public RecoveryKeyStoreConnection {
  public:
+  // `pending_url_loader_factory` and `vault_service_client` must not be null.
   RecoveryKeyStoreConnectionImpl(
       std::unique_ptr<network::PendingSharedURLLoaderFactory>
           pending_url_loader_factory,
-      std::unique_ptr<TrustedVaultAccessTokenFetcher> access_token_fetcher);
+      std::unique_ptr<VaultServiceClient> vault_service_client);
+  RecoveryKeyStoreConnectionImpl(const RecoveryKeyStoreConnectionImpl&) =
+      delete;
+  RecoveryKeyStoreConnectionImpl& operator=(
+      const RecoveryKeyStoreConnectionImpl&) = delete;
   ~RecoveryKeyStoreConnectionImpl() override;
 
   // RecoveryKeyStoreConnection:
@@ -50,7 +58,7 @@ class RecoveryKeyStoreConnectionImpl : public RecoveryKeyStoreConnection {
   std::unique_ptr<network::PendingSharedURLLoaderFactory>
       pending_url_loader_factory_;
   scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory_;
-  std::unique_ptr<TrustedVaultAccessTokenFetcher> access_token_fetcher_;
+  const std::unique_ptr<VaultServiceClient> vault_service_client_;
 };
 
 }  // namespace trusted_vault

@@ -20,7 +20,7 @@
 static void JNI_TabGroupSyncUtils_OnDidFinishNavigation(
     JNIEnv* env,
     Profile* profile,
-    jni_zero::JavaRef<jobject> j_group_id,
+    jni_zero::JavaRef<JLocalTabGroupId> j_group_id,
     int32_t j_tab_id,
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle) {
@@ -49,7 +49,7 @@ static void JNI_TabGroupSyncUtils_OnDidFinishNavigation(
 static void JNI_TabGroupSyncUtils_UpdateTabRedirectChain(
     JNIEnv* env,
     Profile* profile,
-    jni_zero::JavaRef<jobject> j_group_id,
+    jni_zero::JavaRef<JLocalTabGroupId> j_group_id,
     int32_t j_tab_id,
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle) {
@@ -76,7 +76,7 @@ static void JNI_TabGroupSyncUtils_UpdateTabRedirectChain(
 static bool JNI_TabGroupSyncUtils_IsUrlInTabRedirectChain(
     JNIEnv* env,
     Profile* profile,
-    jni_zero::JavaRef<jobject> j_group_id,
+    jni_zero::JavaRef<JLocalTabGroupId> j_group_id,
     int32_t j_tab_id,
     const GURL& url) {
   CHECK(profile);
@@ -101,7 +101,6 @@ static bool JNI_TabGroupSyncUtils_IsUrlInTabRedirectChain(
 }
 
 static bool JNI_TabGroupSyncUtils_IsSaveableNavigation(
-    JNIEnv* env,
     bool is_extension_navigation_allowed,
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle) {

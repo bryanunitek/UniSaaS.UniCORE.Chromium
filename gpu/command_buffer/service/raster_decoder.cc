@@ -1773,6 +1773,12 @@ void RasterDecoderImpl::DoWritePixelsINTERNAL(GLint x_offset,
                        "Destination shared image must be single-plane.");
     return;
   }
+  // Packed YUV formats take YUV samples, not the RGBA pixels written here.
+  if (dest_format.IsPackedYUV()) {
+    LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glWritePixels",
+                       "Destination shared image must not be packed YUV.");
+    return;
+  }
   if (SkColorTypeBytesPerPixel(viz::ToClosestSkColorType(dest_format)) !=
       SkColorTypeBytesPerPixel(static_cast<SkColorType>(src_sk_color_type))) {
     LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glWritePixels",
@@ -2575,6 +2581,14 @@ void RasterDecoderImpl::DoBeginRasterCHROMIUM(GLfloat r,
     return;
   }
 
+  // Raster draws RGBA, which packed YUV formats can't take.
+  if (shared_image_->format().IsPackedYUV()) {
+    LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glBeginRasterCHROMIUM",
+                       "can't raster into a packed YUV SharedImage.");
+    shared_image_.reset();
+    return;
+  }
+
   if (!needs_clear && !shared_image_->IsCleared()) {
     LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glBeginRasterCHROMIUM",
                        "SharedImage not cleared before use.");
@@ -2971,8 +2985,8 @@ void RasterDecoderImpl::DoCreateTransferCacheEntryINTERNAL(
     return;
   }
 
-  uint8_t* data_memory =
-      GetSharedMemoryAs<uint8_t*>(data_shm_id, data_shm_offset, data_size);
+  auto data_memory =
+      GetSharedMemoryAsSpan<uint8_t>(data_shm_id, data_shm_offset, data_size);
   if (!data_memory) {
     LOCAL_SET_GL_ERROR(GL_INVALID_VALUE, "glCreateTransferCacheEntryINTERNAL",
                        "Can not read transfer cache entry data.");
@@ -2992,7 +3006,7 @@ void RasterDecoderImpl::DoCreateTransferCacheEntryINTERNAL(
   if (!transfer_cache()->CreateLockedEntry(
           ServiceTransferCache::EntryKey(raster_decoder_id_, entry_type,
                                          entry_id),
-          handle, UNSAFE_TODO(base::span(data_memory, data_size)))) {
+          handle, *data_memory)) {
     LOCAL_SET_GL_ERROR(GL_INVALID_VALUE, "glCreateTransferCacheEntryINTERNAL",
                        "Failure to deserialize transfer cache entry.");
     return;

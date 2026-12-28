@@ -464,20 +464,18 @@ TEST_F(RenderWidgetHostViewAndroidTest, InsetVisualViewport) {
   test_view_android_delegate.SetupTestDelegate(rwhva->GetNativeView());
   EXPECT_EQ(0, rwhva->GetNativeView()->GetViewportInsetBottom());
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-
   // Now inset the bottom and make sure the surface changes, and the inset is
   // known to our ViewAndroid.
   test_view_android_delegate.InsetViewportBottom(100);
   EXPECT_EQ(100, rwhva->GetNativeView()->GetViewportInsetBottom());
-  rwhva->OnViewportInsetBottomChanged(env);
+  rwhva->OnViewportInsetBottomChanged();
   viz::LocalSurfaceId inset_surface = rwhva->GetLocalSurfaceId();
   EXPECT_TRUE(inset_surface.IsNewerThan(original_local_surface_id));
 
   // Reset the bottom; should go back to the original inset and have a new
   // surface.
   test_view_android_delegate.InsetViewportBottom(0);
-  rwhva->OnViewportInsetBottomChanged(env);
+  rwhva->OnViewportInsetBottomChanged();
   EXPECT_EQ(0, rwhva->GetNativeView()->GetViewportInsetBottom());
   EXPECT_TRUE(rwhva->GetLocalSurfaceId().IsNewerThan(inset_surface));
 }
@@ -494,7 +492,7 @@ TEST_F(RenderWidgetHostViewAndroidTest, HideWindowRemoveViewAddViewShowWindow) {
                    ->hide_layer_and_subtree());
 
   // Hiding the window should and removing the view should hide the layer.
-  window->get()->OnVisibilityChanged(nullptr, false);
+  window->get()->OnVisibilityChanged(/*visible=*/false);
   GetParentView()->RemoveFromParent();
   EXPECT_TRUE(render_widget_host_view_android()->IsShowing());
   EXPECT_TRUE(render_widget_host_view_android()
@@ -505,7 +503,7 @@ TEST_F(RenderWidgetHostViewAndroidTest, HideWindowRemoveViewAddViewShowWindow) {
   // Adding the view back to a window and notifying the window is visible should
   // make the layer visible again.
   window->get()->AddChild(GetParentView());
-  window->get()->OnVisibilityChanged(nullptr, true);
+  window->get()->OnVisibilityChanged(/*visible=*/true);
   EXPECT_TRUE(render_widget_host_view_android()->IsShowing());
   EXPECT_FALSE(render_widget_host_view_android()
                    ->GetNativeView()
@@ -611,10 +609,9 @@ TEST_F(RenderWidgetHostViewAndroidTest,
   auto time_ns = (ui::EventTimeForNow() - base::TimeTicks()).InNanoseconds();
   auto action = ui::MotionEvent::Action::DOWN;
 
-  jni_zero::ScopedJavaLocalRef<jobject> obj =
-      JNI_MotionEvent::Java_MotionEvent_obtain(
-          env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
-          /*metaState=*/0);
+  jni_zero::ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
+      env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
+      /*metaState=*/0);
   auto touch_down = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj,
       /*pix_to_dip=*/1.f,
@@ -660,11 +657,10 @@ TEST_F(RenderWidgetHostViewAndroidTest, ResetGestureDetectionGeneratesCancel) {
   auto time_ns = (ui::EventTimeForNow() - base::TimeTicks()).InNanoseconds();
   auto action = ui::MotionEvent::Action::DOWN;
 
-  jni_zero::ScopedJavaLocalRef<jobject> obj =
-      JNI_MotionEvent::Java_MotionEvent_obtain(
-          env, /*downTime=*/time_ns / 1000000, /*eventTime=*/0, /*action=*/0,
-          /*x=*/0, /*y=*/0,
-          /*metaState=*/0);
+  jni_zero::ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
+      env, /*downTime=*/time_ns / 1000000, /*eventTime=*/0, /*action=*/0,
+      /*x=*/0, /*y=*/0,
+      /*metaState=*/0);
   auto touch_down = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj,
       /*pix_to_dip=*/1.f,
@@ -748,10 +744,9 @@ TEST_F(RenderWidgetHostViewAndroidTest, StopFlingingOnViz) {
   auto time_ns = (ui::EventTimeForNow() - base::TimeTicks()).InNanoseconds();
   auto action = ui::MotionEvent::Action::DOWN;
 
-  jni_zero::ScopedJavaLocalRef<jobject> obj1 =
-      JNI_MotionEvent::Java_MotionEvent_obtain(
-          env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
-          /*metaState=*/0);
+  jni_zero::ScopedJavaLocalRef<JMotionEvent> obj1 = MotionEventJni::obtain(
+      env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
+      /*metaState=*/0);
   auto touch_down1 = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj1,
       /*pix_to_dip=*/1.f,
@@ -777,10 +772,9 @@ TEST_F(RenderWidgetHostViewAndroidTest, StopFlingingOnViz) {
 
   time_ns = (ui::EventTimeForNow() - base::TimeTicks()).InNanoseconds();
 
-  jni_zero::ScopedJavaLocalRef<jobject> obj2 =
-      JNI_MotionEvent::Java_MotionEvent_obtain(
-          env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
-          /*metaState=*/0);
+  jni_zero::ScopedJavaLocalRef<JMotionEvent> obj2 = MotionEventJni::obtain(
+      env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
+      /*metaState=*/0);
   auto touch_down2 = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj2,
       /*pix_to_dip=*/1.f,
@@ -2325,7 +2319,7 @@ TEST_F(RenderWidgetHostViewAndroidTest, UpdateVisibilityWhileDetached) {
   EXPECT_FALSE(rwhva->host()->IsHidden());
 
   // 2. Hide the window. This should hide the view.
-  window->get()->OnVisibilityChanged(nullptr, false);
+  window->get()->OnVisibilityChanged(/*visible=*/false);
   EXPECT_TRUE(rwhva->host()->IsHidden());
 
   // 3. Detach the parent view from the window and hide the view.
@@ -2343,7 +2337,7 @@ TEST_F(RenderWidgetHostViewAndroidTest, UpdateVisibilityWhileDetached) {
   // Since we called ShowWithVisibility(), it should stay shown.
   std::unique_ptr<ui::WindowAndroid::ScopedWindowAndroidForTesting> window2 =
       ui::WindowAndroid::CreateForTesting();
-  window2->get()->OnVisibilityChanged(nullptr, true);
+  window2->get()->OnVisibilityChanged(/*visible=*/true);
   window2->get()->AddChild(GetParentView());
   EXPECT_EQ(rwhva->GetNativeView()->GetWindowAndroid(), window2->get());
   EXPECT_FALSE(rwhva->host()->IsHidden());
@@ -2361,7 +2355,7 @@ TEST_F(RenderWidgetHostViewAndroidTest, UpdateVisibilityWhileDetached) {
   EXPECT_EQ(rwhva->GetNativeView()->GetWindowAndroid(), window3->get());
 
   // Explicitly notify visibility change to false since it's a hidden window.
-  window3->get()->OnVisibilityChanged(nullptr, false);
+  window3->get()->OnVisibilityChanged(/*visible=*/false);
   EXPECT_TRUE(rwhva->host()->IsHidden());
 }
 

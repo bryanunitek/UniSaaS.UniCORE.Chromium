@@ -4,7 +4,9 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include "base/strings/strcat.h"
 #include "base/test/bind.h"
 #include "base/time/time.h"
+#include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -60,8 +63,9 @@ class MockAnimatingLayoutManagerController
 class TestLayoutManager : public views::LayoutManagerBase {
  public:
   explicit TestLayoutManager(
-      TabCollectionAnimatingLayoutManager::AnimationAxis axis)
-      : axis_(axis) {}
+      TabCollectionAnimatingLayoutManager::AnimationAxis axis,
+      std::optional<int> fixed_height = std::nullopt)
+      : axis_(axis), fixed_height_(fixed_height) {}
   ~TestLayoutManager() override = default;
 
   int calculate_proposed_layout_count() const {
@@ -80,6 +84,9 @@ class TestLayoutManager : public views::LayoutManagerBase {
       int y = 0;
       const int child_width = size_bounds.width().value_or(100);
       for (const auto& child : host_view()->children()) {
+        if (!IsChildIncludedInLayout(child, /*include_hidden=*/true)) {
+          continue;
+        }
         const int child_height = child->GetPreferredSize().height() > 0
                                      ? child->GetPreferredSize().height()
                                      : 20;
@@ -96,6 +103,9 @@ class TestLayoutManager : public views::LayoutManagerBase {
       // Place children horizontally within a fixed-width parent.
       int x = 0;
       for (const auto& child : host_view()->children()) {
+        if (!IsChildIncludedInLayout(child, /*include_hidden=*/true)) {
+          continue;
+        }
         const int child_width = child->GetPreferredSize().width() > 0
                                     ? child->GetPreferredSize().width()
                                     : 20;
@@ -110,6 +120,9 @@ class TestLayoutManager : public views::LayoutManagerBase {
       // Place children at full height, starting from the left of the parent.
       int x = 0;
       for (const auto& child : host_view()->children()) {
+        if (!IsChildIncludedInLayout(child, /*include_hidden=*/true)) {
+          continue;
+        }
         const int child_width = child->GetPreferredSize().width() > 0
                                     ? child->GetPreferredSize().width()
                                     : 20;
@@ -121,12 +134,119 @@ class TestLayoutManager : public views::LayoutManagerBase {
       // Calculate the total width based on all child layouts.
       layout.host_size = gfx::Size(x, size_bounds.height().value_or(100));
     }
+    if (fixed_height_.has_value()) {
+      layout.host_size.set_height(*fixed_height_);
+    }
     return layout;
   }
 
  private:
   TabCollectionAnimatingLayoutManager::AnimationAxis axis_;
+  std::optional<int> fixed_height_;
   mutable int calculate_proposed_layout_count_ = 0;
+};
+
+class PaddedVerticalLayoutManager : public views::LayoutManagerBase {
+ protected:
+  views::ProposedLayout CalculateProposedLayout(
+      const views::SizeBounds& size_bounds) const override {
+    constexpr int kLeadingPadding = 12;
+    views::ProposedLayout layout;
+    const int available_width = size_bounds.width().value_or(0);
+    const int child_width = std::max(0, available_width - kLeadingPadding);
+    int y = 0;
+    int max_width = kLeadingPadding;
+    for (views::View* child : host_view()->children()) {
+      if (!IsChildIncludedInLayout(child, /*include_hidden=*/true)) {
+        continue;
+      }
+      layout.child_layouts.emplace_back(
+          child, child->GetVisible(),
+          gfx::Rect(kLeadingPadding, y, child_width, 30));
+      y += 30;
+      max_width = std::max(max_width, kLeadingPadding + child_width);
+    }
+    layout.host_size = gfx::Size(max_width, y);
+    return layout;
+  }
+};
+
+class EqualWidthGridLayoutManager : public views::LayoutManagerBase {
+ public:
+  EqualWidthGridLayoutManager() = default;
+  ~EqualWidthGridLayoutManager() override = default;
+
+ protected:
+  views::ProposedLayout CalculateProposedLayout(
+      const views::SizeBounds& size_bounds) const override {
+    views::ProposedLayout layout;
+    const int host_width = size_bounds.width().value_or(200);
+    std::vector<views::View*> children;
+    for (views::View* child : host_view()->children()) {
+      if (IsChildIncludedInLayout(child, /*include_hidden=*/true)) {
+        children.push_back(child);
+      }
+    }
+    if (!children.empty()) {
+      const int child_width = host_width / static_cast<int>(children.size());
+      int x = 0;
+      for (views::View* child : children) {
+        layout.child_layouts.emplace_back(child, child->GetVisible(),
+                                          gfx::Rect(x, 0, child_width, 100));
+        x += child_width;
+      }
+    }
+    layout.host_size = gfx::Size(host_width, 100);
+    return layout;
+  }
+};
+
+// Layout manager backed by an explicit list of live model children, matching
+// how production containers omit pending-delete views from `target_layout_`.
+class ModelChildrenLayoutManager : public views::LayoutManagerBase {
+ public:
+  explicit ModelChildrenLayoutManager(
+      TabCollectionAnimatingLayoutManager::AnimationAxis axis)
+      : axis_(axis) {}
+  void SetModelChildren(std::vector<raw_ptr<views::View>> children) {
+    model_children_ = std::move(children);
+  }
+
+ protected:
+  views::ProposedLayout CalculateProposedLayout(
+      const views::SizeBounds& size_bounds) const override {
+    views::ProposedLayout layout;
+    if (axis_ ==
+        TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical) {
+      int y = 0;
+      const int width = size_bounds.width().value_or(200);
+      for (views::View* child : model_children_) {
+        const int h = child->GetPreferredSize().height();
+        layout.child_layouts.emplace_back(child, true,
+                                          gfx::Rect(0, y, width, h));
+        y += h;
+      }
+      layout.host_size = gfx::Size(width, y);
+    } else {
+      int x = 0;
+      for (views::View* child : model_children_) {
+        const int w = child->GetPreferredSize().width();
+        layout.child_layouts.emplace_back(child, true, gfx::Rect(x, 0, w, 100));
+        x += w;
+      }
+      layout.host_size =
+          gfx::Size(axis_ == TabCollectionAnimatingLayoutManager::
+                                 AnimationAxis::kHorizontalWrappingVertically
+                        ? size_bounds.width().value_or(x)
+                        : x,
+                    100);
+    }
+    return layout;
+  }
+
+ private:
+  TabCollectionAnimatingLayoutManager::AnimationAxis axis_;
+  std::vector<raw_ptr<views::View>> model_children_;
 };
 
 }  // namespace
@@ -671,7 +791,7 @@ TEST_P(TabCollectionAnimatingLayoutManagerTest,
   // Create a 100px leading tab before `group_view` (which has a 20px header).
   // When `leading_tab` is reparented into `group_view`, `group_view` shifts by
   // -100px while `leading_tab` moves by a net +20px in `host_view()`. Without
-  // converting `kPreviousCollectionBounds` relative to `group_view`'s starting
+  // converting `kAnimationStartBounds` relative to `group_view`'s starting
   // bounds, `leading_tab` would parabolically overshoot to 36px before
   // reversing back to 20px.
   auto* leading_tab =
@@ -741,7 +861,7 @@ TEST_P(TabCollectionAnimatingLayoutManagerTest,
   // Create a 100px leading tab before `group_view` (which has a 20px header).
   // When `leading_tab` is reparented into `group_view`, `group_view` shifts by
   // -100px while `leading_tab` moves by a net +20px in `host_view()`. Without
-  // converting `kPreviousCollectionBounds` relative to `group_view`'s starting
+  // converting `kAnimationStartBounds` relative to `group_view`'s starting
   // bounds, `leading_tab` would parabolically overshoot to 36px before
   // reversing back to 20px.
   auto* leading_tab =
@@ -768,22 +888,6 @@ TEST_P(TabCollectionAnimatingLayoutManagerTest,
       is_vertical ? trailing_tab->bounds().y() : trailing_tab->bounds().x(),
       100);
 
-  class FixedHeightTestLayoutManager : public TestLayoutManager {
-   public:
-    explicit FixedHeightTestLayoutManager(
-        TabCollectionAnimatingLayoutManager::AnimationAxis axis)
-        : TestLayoutManager(axis) {}
-    ~FixedHeightTestLayoutManager() override = default;
-
-   protected:
-    views::ProposedLayout CalculateProposedLayout(
-        const views::SizeBounds& size_bounds) const override {
-      views::ProposedLayout layout =
-          TestLayoutManager::CalculateProposedLayout(size_bounds);
-      layout.host_size.set_height(41);
-      return layout;
-    }
-  };
   testing::NiceMock<MockAnimatingLayoutManagerDelegate> group_delegate;
   auto* group_view =
       host_view()->AddChildViewAt(std::make_unique<views::View>(), 1);
@@ -793,10 +897,12 @@ TEST_P(TabCollectionAnimatingLayoutManagerTest,
           // mock tab group view also report a fixed height, otherwise during
           // the initial layout pass, a cross-axis resize will stop it from
           // animating.
-          animation_axis() == TabCollectionAnimatingLayoutManager::
-                                  AnimationAxis::kHorizontal
-              ? std::make_unique<FixedHeightTestLayoutManager>(animation_axis())
-              : std::make_unique<TestLayoutManager>(animation_axis()),
+          std::make_unique<TestLayoutManager>(
+              animation_axis(), animation_axis() ==
+                                        TabCollectionAnimatingLayoutManager::
+                                            AnimationAxis::kHorizontal
+                                    ? std::optional<int>(41)
+                                    : std::nullopt),
           group_delegate, *layout_manager_controller(), animation_coordinator(),
           animation_axis()));
   auto* header = group_view->AddChildView(std::make_unique<views::View>());
@@ -1606,6 +1712,641 @@ TEST_P(TabCollectionAnimatingLayoutManagerTest,
   animation_coordinator().CancelAllAnimations();
   EXPECT_THAT(states, testing::ElementsAre(true, false));
   animation_coordinator().InvalidateAllManagers();
+}
+
+// Removing a nested animating child drops it from its parent's cached target
+// layout immediately during `ViewRemoved()`, before the removed view is
+// destroyed.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       RemovingNestedChildDropsItFromParentTargetLayoutImmediately) {
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  widget()->SetBounds(gfx::Rect(0, 0, 200, 200));
+
+  auto* group_view = host_view()->AddChildView(std::make_unique<views::View>());
+  auto* group_layout_manager = group_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(animation_axis()),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(), animation_axis()));
+
+  auto* nested_view = group_view->AddChildView(std::make_unique<views::View>());
+  nested_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(animation_axis()),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(), animation_axis()));
+  auto* nested_tab = nested_view->AddChildView(std::make_unique<views::View>());
+  nested_tab->SetPreferredSize(gfx::Size(40, 40));
+
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_NE(group_layout_manager->target_layout().GetLayoutFor(nested_view),
+            nullptr);
+
+  std::unique_ptr<views::View> removed_nested =
+      group_view->RemoveChildViewT(nested_view);
+  EXPECT_EQ(
+      group_layout_manager->target_layout().GetLayoutFor(removed_nested.get()),
+      nullptr);
+
+  removed_nested.reset();
+  host_view()->InvalidateLayout();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+}
+
+// Reparenting a view through two nested animating containers in the same layout
+// turn (without an intermediate layout pass) while the intermediate container
+// shifts and the inner container merges previous bounds starts the child at its
+// original position and animates monotonically without parabolic overshoot.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       DoubleReparentIntoMergedNestedContainerHasNoOvershoot) {
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+  const bool is_vertical =
+      animation_axis() ==
+      TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical;
+
+  widget()->SetBounds(gfx::Rect(0, 0, 300, 300));
+
+  auto* leading_tab =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  leading_tab->SetPreferredSize(gfx::Size(100, 100));
+
+  auto* group_view = host_view()->AddChildView(std::make_unique<views::View>());
+  auto* group_layout_manager = group_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(animation_axis()),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(), animation_axis()));
+  auto* header = group_view->AddChildView(std::make_unique<views::View>());
+  header->SetPreferredSize(gfx::Size(20, 20));
+  auto* grouped_tab = group_view->AddChildView(std::make_unique<views::View>());
+  grouped_tab->SetPreferredSize(gfx::Size(40, 40));
+
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+
+  const gfx::Rect initial_leading_screen = leading_tab->GetBoundsInScreen();
+  const gfx::Rect initial_grouped_screen = grouped_tab->GetBoundsInScreen();
+  ASSERT_EQ(is_vertical ? leading_tab->bounds().y() : leading_tab->bounds().x(),
+            0);
+  ASSERT_EQ(is_vertical ? group_view->bounds().y() : group_view->bounds().x(),
+            100);
+
+  // Step 1: Move `leading_tab` from `host_view()` into `group_view`.
+  group_layout_manager->AnimateAndReparentView(
+      host_view()->RemoveChildViewT(leading_tab), initial_leading_screen);
+
+  // Step 2: Without running layout, create `split_view` inside `group_view` and
+  // move both `leading_tab` and `grouped_tab` into it.
+  auto* split_view = group_view->AddChildView(std::make_unique<views::View>());
+  auto* split_layout_manager = split_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(
+              animation_axis(), animation_axis() ==
+                                        TabCollectionAnimatingLayoutManager::
+                                            AnimationAxis::kHorizontal
+                                    ? std::optional<int>(100)
+                                    : std::nullopt),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(), animation_axis()));
+
+  const gfx::Rect leading_screen_after_first_move =
+      leading_tab->GetBoundsInScreen();
+  EXPECT_EQ(leading_screen_after_first_move, initial_leading_screen);
+  TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(
+      split_view, leading_screen_after_first_move);
+  split_layout_manager->AnimateAndReparentView(
+      group_view->RemoveChildViewT(leading_tab),
+      leading_screen_after_first_move);
+
+  TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(
+      split_view, initial_grouped_screen);
+  split_layout_manager->AnimateAndReparentView(
+      group_view->RemoveChildViewT(grouped_tab), initial_grouped_screen);
+
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+
+  EXPECT_EQ(leading_tab->GetBoundsInScreen(), initial_leading_screen);
+  EXPECT_EQ(grouped_tab->GetBoundsInScreen(), initial_grouped_screen);
+
+  auto pos_in_host = [&](views::View* view) {
+    const gfx::Rect rect = views::View::ConvertRectToTarget(
+        view, host_view(), view->GetLocalBounds());
+    return is_vertical ? rect.y() : rect.x();
+  };
+
+  int prev_leading_pos = pos_in_host(leading_tab);
+  EXPECT_EQ(prev_leading_pos, 0);
+  int step = 0;
+  while (layout_manager()->is_animating() ||
+         group_layout_manager->is_animating() ||
+         split_layout_manager->is_animating()) {
+    task_environment()->FastForwardBy(base::Milliseconds(5));
+    widget()->LayoutRootViewIfNecessary();
+
+    const int curr_leading_pos = pos_in_host(leading_tab);
+    EXPECT_GE(curr_leading_pos, prev_leading_pos) << "at step " << step;
+    EXPECT_LE(curr_leading_pos, 20) << "at step " << step;
+    prev_leading_pos = curr_leading_pos;
+    ++step;
+  }
+
+  EXPECT_GT(step, 20);
+  EXPECT_EQ(prev_leading_pos, 20);
+}
+
+// `MergeAnimationStartBounds()` is a no-op when `view` is detached (no
+// animating parent or widget), while layout is suppressed, or while `view` is
+// dragging, so stale start bounds are never left behind.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       MergeAnimationStartBoundsIgnoredWhenSuppressedDraggingOrDetached) {
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+  const bool is_vertical =
+      animation_axis() ==
+      TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical;
+
+  widget()->SetBounds(gfx::Rect(0, 0, 200, 200));
+  auto* anchor = host_view()->AddChildView(std::make_unique<views::View>());
+  anchor->SetPreferredSize(gfx::Size(40, 40));
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+
+  const gfx::Rect seed_screen = anchor->GetBoundsInScreen();
+  ASSERT_FALSE(seed_screen.IsEmpty());
+
+  // 1. Detached view (no animating parent or widget).
+  auto detached = std::make_unique<views::View>();
+  detached->SetPreferredSize(gfx::Size(40, 40));
+  TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(detached.get(),
+                                                                 seed_screen);
+  views::View* attached = host_view()->AddChildView(std::move(detached));
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(is_vertical ? attached->height() : attached->width(), 0);
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+
+  // 2. Layout suppressed.
+  ON_CALL(*layout_manager_controller(), ShouldSuppressLayout)
+      .WillByDefault(testing::Return(true));
+  auto* suppressed_child =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  suppressed_child->SetPreferredSize(gfx::Size(40, 40));
+  TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(
+      suppressed_child, seed_screen);
+  ON_CALL(*layout_manager_controller(), ShouldSuppressLayout)
+      .WillByDefault(testing::Return(false));
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(
+      is_vertical ? suppressed_child->height() : suppressed_child->width(), 0);
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+
+  // 3. View dragging.
+  auto* dragged_child =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  dragged_child->SetPreferredSize(gfx::Size(40, 40));
+  ON_CALL(*layout_manager_controller(), IsViewDragging)
+      .WillByDefault([dragged_child](const views::View& view) {
+        return &view == dragged_child;
+      });
+  TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(dragged_child,
+                                                                 seed_screen);
+  ON_CALL(*layout_manager_controller(), IsViewDragging)
+      .WillByDefault(testing::Return(false));
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(is_vertical ? dragged_child->height() : dragged_child->width(), 0);
+}
+
+// `MergeAnimationStartBounds()` restores full opacity on a newly added view
+// whose `OnViewAdded()` initialized its layout animation layer to 0, because
+// views with explicit start bounds do not fade in during `InterpolateLayout()`.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       MergeAnimationStartBoundsRestoresOpacityOnNewlyAddedView) {
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+  ON_CALL(*layout_manager_delegate(), ShouldAnimateOpacityForAddAndRemove)
+      .WillByDefault(testing::Return(true));
+
+  widget()->SetBounds(gfx::Rect(0, 0, 200, 200));
+  widget()->LayoutRootViewIfNecessary();
+
+  auto* added_child =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  added_child->SetPreferredSize(gfx::Size(40, 40));
+  ASSERT_NE(added_child->layer(), nullptr);
+  EXPECT_EQ(added_child->layer()->opacity(), 0.0f);
+
+  gfx::Rect seed_screen(60, 60, 40, 40);
+  views::View::ConvertRectToScreen(host_view(), &seed_screen);
+  TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(added_child,
+                                                                 seed_screen);
+  EXPECT_EQ(added_child->layer()->opacity(), 1.0f);
+
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Milliseconds(20));
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_NE(added_child->layer(), nullptr);
+  EXPECT_EQ(added_child->layer()->opacity(), 1.0f);
+}
+
+// `AnimateAndAddViewFromBounds` animates a newly added view from an explicit
+// zero-width edge rect (e.g. a new side-by-side vertical split tab) rather than
+// falling back to the host's default empty-bounds animation or fading opacity
+// from zero.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       AnimateAndAddViewFromZeroWidthEdgeBounds) {
+  if (animation_axis() !=
+      TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical) {
+    GTEST_SKIP();
+  }
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+  ON_CALL(*layout_manager_delegate(), ShouldAnimateOpacityForAddAndRemove)
+      .WillByDefault(testing::Return(true));
+
+  widget()->SetBounds(gfx::Rect(0, 0, 200, 200));
+  auto* existing_child =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  existing_child->SetPreferredSize(gfx::Size(200, 30));
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+
+  const gfx::Rect existing_screen = existing_child->GetBoundsInScreen();
+  const gfx::Rect edge_bounds_in_screen(existing_screen.right(),
+                                        existing_screen.y(), 0,
+                                        existing_screen.height());
+  auto new_child_owned = std::make_unique<views::View>();
+  views::View* const new_child = new_child_owned.get();
+  new_child->SetPreferredSize(gfx::Size(200, 30));
+  layout_manager()->AnimateAndAddViewFromBounds(std::move(new_child_owned),
+                                                edge_bounds_in_screen);
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_TRUE(layout_manager()->is_animating());
+
+  // At t=0 the view starts at the zero-width edge rect with full height and
+  // full opacity (not height=0 or opacity=0).
+  EXPECT_EQ(new_child->bounds(), gfx::Rect(200, 0, 0, 30));
+  ASSERT_NE(new_child->layer(), nullptr);
+  EXPECT_FLOAT_EQ(new_child->layer()->opacity(), 1.0f);
+
+  // Mid-animation it expands horizontally while keeping full height.
+  task_environment()->FastForwardBy(base::Milliseconds(50));
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_GT(new_child->width(), 0);
+  EXPECT_LT(new_child->width(), 200);
+  EXPECT_EQ(new_child->height(), 30);
+
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_FALSE(layout_manager()->is_animating());
+  EXPECT_EQ(new_child->bounds(), gfx::Rect(0, 30, 200, 30));
+}
+
+// Nested containers with an established cross-axis size animate cross-axis
+// changes when their parent is animating (e.g. reflowing inside a pinned grid),
+// snap when a top-level cross-axis resize snaps their parent, and snap when
+// transitioning from a zero cross-axis size (empty install or detached attach).
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       NestedCrossAxisAnimationPolicy) {
+  if (animation_axis() != TabCollectionAnimatingLayoutManager::AnimationAxis::
+                              kHorizontalWrappingVertically) {
+    GTEST_SKIP();
+  }
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  SetLayoutManager(std::make_unique<TabCollectionAnimatingLayoutManager>(
+      std::make_unique<EqualWidthGridLayoutManager>(),
+      *layout_manager_delegate(), *layout_manager_controller(),
+      animation_coordinator(),
+      TabCollectionAnimatingLayoutManager::AnimationAxis::
+          kHorizontalWrappingVertically));
+  widget()->SetBounds(gfx::Rect(0, 0, 200, 100));
+
+  auto* nested_view =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  auto* nested_lm = nested_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(
+              TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(),
+          TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical));
+  auto* tab0 = nested_view->AddChildView(std::make_unique<views::View>());
+
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_EQ(tab0->width(), 200);
+
+  // Case 1: Adding a sibling reflows `nested_view`'s width (200 -> 100) while
+  // the parent animates with unchanged cross-axis width. `nested_view` animates
+  // smoothly along its cross-axis.
+  host_view()->AddChildView(std::make_unique<views::View>());
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_TRUE(layout_manager()->is_animating());
+  EXPECT_TRUE(nested_lm->is_animating());
+
+  task_environment()->FastForwardBy(base::Milliseconds(50));
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_GT(tab0->width(), 100);
+  EXPECT_LT(tab0->width(), 200);
+
+  // Case 2: A top-level cross-axis resize (200 -> 300) snaps the parent and
+  // cascades the snap to `nested_view`.
+  widget()->SetBounds(gfx::Rect(0, 0, 300, 100));
+  widget()->LayoutRootViewIfNecessary();
+  EXPECT_FALSE(layout_manager()->is_animating());
+  EXPECT_FALSE(nested_lm->is_animating());
+  EXPECT_EQ(tab0->width(), 150);
+
+  // Case 3: A nested container populated while detached (zero cross-axis size)
+  // snaps on attach even though the parent starts animating.
+  auto detached_nested = std::make_unique<views::View>();
+  auto* detached_lm = detached_nested->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(
+              TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(),
+          TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical));
+  auto* detached_tab =
+      detached_nested->AddChildView(std::make_unique<views::View>());
+  ASSERT_EQ(detached_lm->target_layout().host_size.width(), 0);
+
+  host_view()->AddChildView(std::move(detached_nested));
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_TRUE(layout_manager()->is_animating());
+  EXPECT_FALSE(detached_lm->is_animating());
+  EXPECT_EQ(detached_tab->width(), 100);
+
+  // Case 4: Installing a layout manager on an empty nested container while its
+  // parent is animating snaps its initial host size rather than starting an
+  // empty animation.
+  auto* empty_nested =
+      host_view()->AddChildView(std::make_unique<views::View>());
+  auto* empty_lm = empty_nested->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(
+              TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(),
+          TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical));
+  EXPECT_FALSE(empty_lm->is_animating());
+  EXPECT_EQ(empty_lm->target_layout().host_size.width(), 75);
+
+  // Case 5: A newly attached nested container whose unattached layout already
+  // had a non-zero cross-axis padding width (e.g. `TabGroupViewVerticalLayout`
+  // in a collapsed vertical tab strip or with pre-populated tabs) still snaps
+  // on initial attach rather than animating its children's widths from zero.
+  auto padded_nested = std::make_unique<views::View>();
+  auto* padded_tab =
+      padded_nested->AddChildView(std::make_unique<views::View>());
+  auto* padded_lm = padded_nested->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<PaddedVerticalLayoutManager>(),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(),
+          TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical));
+  ASSERT_EQ(padded_lm->target_layout().host_size.width(), 12);
+  ASSERT_EQ(padded_lm->target_layout().GetLayoutFor(padded_tab)->bounds.width(),
+            0);
+
+  host_view()->AddChildView(std::move(padded_nested));
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_TRUE(layout_manager()->is_animating());
+  EXPECT_FALSE(padded_lm->is_animating());
+  // 5 children in 300px grid => 60px each; child width = 60 - 12 = 48.
+  EXPECT_EQ(padded_tab->width(), 48);
+}
+
+// A nested animating container (such as a SplitTabView attached to another
+// window during a drag) immediately snaps its children to target bounds when it
+// or an animating ancestor is marked as dragging, even if its target layout did
+// not change after dragging started.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       DraggedNestedContainerSnapsToTargetLayout) {
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  widget()->SetBounds(gfx::Rect(0, 0, 200, 200));
+
+  auto* group_view = host_view()->AddChildView(std::make_unique<views::View>());
+  auto* group_layout_manager = group_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(animation_axis()),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(), animation_axis()));
+
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+
+  auto create_animating_split = [&]() {
+    auto* split_view =
+        group_view->AddChildView(std::make_unique<views::View>());
+    auto* split_lm = split_view->SetLayoutManager(
+        std::make_unique<TabCollectionAnimatingLayoutManager>(
+            std::make_unique<TestLayoutManager>(
+                animation_axis(), animation_axis() ==
+                                          TabCollectionAnimatingLayoutManager::
+                                              AnimationAxis::kHorizontal
+                                      ? std::optional<int>(100)
+                                      : std::nullopt),
+            *layout_manager_delegate(), *layout_manager_controller(),
+            animation_coordinator(), animation_axis()));
+    auto* tab0 = split_view->AddChildView(std::make_unique<views::View>());
+    auto* tab1 = split_view->AddChildView(std::make_unique<views::View>());
+    tab0->SetPreferredSize(gfx::Size(40, 40));
+    tab1->SetPreferredSize(gfx::Size(40, 40));
+    host_view()->InvalidateLayout();
+    return std::tuple{split_view, split_lm, tab0, tab1};
+  };
+
+  const views::View* dragged_view = nullptr;
+  ON_CALL(*layout_manager_controller(), IsViewDragging)
+      .WillByDefault([&dragged_view](const views::View& view) {
+        return &view == dragged_view;
+      });
+
+  // Case 1: The nested split container itself is dragged after starting an
+  // animation from an empty starting layout (as in cross-window drag attach).
+  {
+    auto [split_view, split_lm, tab0, tab1] = create_animating_split();
+    ASSERT_TRUE(split_lm->is_animating());
+
+    const gfx::Rect target_tab0 =
+        split_lm->target_layout().GetLayoutFor(tab0)->bounds;
+    const gfx::Rect target_tab1 =
+        split_lm->target_layout().GetLayoutFor(tab1)->bounds;
+    ASSERT_FALSE(target_tab0.IsEmpty());
+    ASSERT_FALSE(target_tab1.IsEmpty());
+
+    dragged_view = split_view;
+    widget()->LayoutRootViewIfNecessary();
+
+    EXPECT_FALSE(split_lm->is_animating());
+    EXPECT_EQ(tab0->bounds(), target_tab0);
+    EXPECT_EQ(tab1->bounds(), target_tab1);
+
+    dragged_view = nullptr;
+    std::unique_ptr<views::View> removed_split =
+        group_view->RemoveChildViewT(split_view);
+    EXPECT_EQ(
+        group_layout_manager->target_layout().GetLayoutFor(removed_split.get()),
+        nullptr);
+    removed_split.reset();
+    host_view()->InvalidateLayout();
+    task_environment()->FastForwardBy(base::Seconds(1));
+    widget()->LayoutRootViewIfNecessary();
+  }
+
+  // Case 2: An animating ancestor (the group) is dragged while the nested
+  // split container is animating.
+  {
+    auto [split_view, split_lm, tab0, tab1] = create_animating_split();
+    ASSERT_TRUE(split_lm->is_animating());
+    ASSERT_TRUE(group_layout_manager->is_animating());
+
+    const gfx::Rect target_tab0 =
+        split_lm->target_layout().GetLayoutFor(tab0)->bounds;
+    const gfx::Rect target_tab1 =
+        split_lm->target_layout().GetLayoutFor(tab1)->bounds;
+
+    dragged_view = group_view;
+    widget()->LayoutRootViewIfNecessary();
+
+    EXPECT_FALSE(group_layout_manager->is_animating());
+    EXPECT_FALSE(split_lm->is_animating());
+    EXPECT_EQ(tab0->bounds(), target_tab0);
+    EXPECT_EQ(tab1->bounds(), target_tab1);
+    dragged_view = nullptr;
+  }
+
+  ON_CALL(*layout_manager_controller(), IsViewDragging)
+      .WillByDefault(testing::Return(false));
+}
+
+// When a reparented `kStartToEnd` child is immediately destroyed in the same
+// layout turn (e.g. closing the right tab of a split), its animate-out target
+// tracks its preceding surviving sibling's target bounds rather than flying out
+// to its old `start_bounds.right()`.
+TEST_P(TabCollectionAnimatingLayoutManagerTest,
+       ReparentedClosingStartToEndChildTracksPrecedingSiblingTarget) {
+  if (!std::get<0>(GetParam())) {
+    GTEST_SKIP();
+  }
+  gfx::ScopedAnimationDurationScaleMode normal_duration_mode(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+  const bool is_horizontal =
+      animation_axis() ==
+      TabCollectionAnimatingLayoutManager::AnimationAxis::kHorizontal;
+  const bool is_vertical =
+      animation_axis() ==
+      TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical;
+  widget()->SetBounds(gfx::Rect(0, 0, is_vertical ? 200 : 500, 100));
+
+  auto* container = host_view()->AddChildView(std::make_unique<views::View>());
+  auto model_layout =
+      std::make_unique<ModelChildrenLayoutManager>(animation_axis());
+  auto* raw_model_layout = model_layout.get();
+  auto* container_lm = container->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::move(model_layout), *layout_manager_delegate(),
+          *layout_manager_controller(), animation_coordinator(),
+          animation_axis()));
+
+  // Build a nested side-by-side container (`split_view`) with two children,
+  // `left_tab` (0..100) and `right_tab` (100..200).
+  auto* split_view = container->AddChildView(std::make_unique<views::View>());
+  split_view->SetLayoutManager(
+      std::make_unique<TabCollectionAnimatingLayoutManager>(
+          std::make_unique<TestLayoutManager>(
+              TabCollectionAnimatingLayoutManager::AnimationAxis::kHorizontal),
+          *layout_manager_delegate(), *layout_manager_controller(),
+          animation_coordinator(),
+          TabCollectionAnimatingLayoutManager::AnimationAxis::kHorizontal));
+  auto* left_tab = split_view->AddChildView(std::make_unique<views::View>());
+  auto* right_tab = split_view->AddChildView(std::make_unique<views::View>());
+  left_tab->SetPreferredSize(gfx::Size(100, 100));
+  right_tab->SetPreferredSize(gfx::Size(100, 100));
+  raw_model_layout->SetModelChildren({split_view});
+  host_view()->InvalidateLayout();
+  widget()->LayoutRootViewIfNecessary();
+  task_environment()->FastForwardBy(base::Seconds(1));
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_FALSE(container_lm->is_animating());
+
+  // Unsplit both children into `container`, shrink `left_tab`'s target width
+  // to 140 (narrower than the 200px split for horizontal/wrapping axes), and
+  // immediately close `right_tab`.
+  const gfx::Rect left_screen = left_tab->GetBoundsInScreen();
+  const gfx::Rect right_screen = right_tab->GetBoundsInScreen();
+  ASSERT_EQ(left_tab->bounds(), gfx::Rect(0, 0, 100, 100));
+  ASSERT_EQ(right_tab->bounds(), gfx::Rect(100, 0, 100, 100));
+
+  left_tab->SetPreferredSize(gfx::Size(140, 100));
+  raw_model_layout->SetModelChildren({left_tab});
+  container_lm->AnimateAndReparentView(split_view->RemoveChildViewT(left_tab),
+                                       left_screen);
+  auto detached_right = split_view->RemoveChildViewT(right_tab);
+  auto source_layout_info =
+      std::make_unique<TabCollectionAnimatingLayoutManager::SourceLayoutInfo>();
+  source_layout_info->animation_axis =
+      TabCollectionAnimatingLayoutManager::AnimationAxis::kHorizontal;
+  source_layout_info->animation_direction =
+      TabCollectionAnimatingLayoutManager::AnimationDirection::kStartToEnd;
+  source_layout_info->anchor_view.SetView(left_tab);
+  TabCollectionAnimatingLayoutManager::SetSourceLayoutInfo(
+      detached_right.get(), std::move(source_layout_info));
+  container_lm->AnimateAndReparentView(std::move(detached_right), right_screen);
+  container_lm->AnimateAndDestroyChildView(split_view);
+  container_lm->AnimateAndDestroyChildView(right_tab);
+  widget()->LayoutRootViewIfNecessary();
+  ASSERT_TRUE(container_lm->is_animating());
+
+  const gfx::Rect left_target =
+      container_lm->target_layout().GetLayoutFor(left_tab)->bounds;
+  const int expected_overlap =
+      is_horizontal ? std::min(TabStyle::Get()->GetTabOverlap(),
+                               std::min(100, left_target.width()))
+                    : 0;
+  const int expected_target_x = left_target.right() - expected_overlap;
+
+  int max_right_tab_x = right_tab->bounds().x();
+  while (container_lm->is_animating()) {
+    task_environment()->FastForwardBy(base::Milliseconds(10));
+    widget()->LayoutRootViewIfNecessary();
+    if (!container_lm->is_animating()) {
+      break;
+    }
+    max_right_tab_x = std::max(max_right_tab_x, right_tab->bounds().x());
+    EXPECT_LE(right_tab->bounds().x(), expected_target_x + 1);
+  }
+  EXPECT_LE(max_right_tab_x, expected_target_x + 1);
+  raw_model_layout->SetModelChildren({});
 }
 
 INSTANTIATE_TEST_SUITE_P(

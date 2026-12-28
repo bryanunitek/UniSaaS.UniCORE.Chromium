@@ -95,6 +95,7 @@ android_library("java") {
   srcjar_deps = [ ":jni_headers" ]
   deps = [
     "//base:base_java",
+    "//base:base_shared_preferences_java",
     "//base:tristate_java",
     "//build/android:build_java",
     "//chrome/browser/flags:java",
@@ -167,6 +168,7 @@ robolectric_library("junit") {
     "android/java/src/org/chromium/chrome/browser/tabmodel/TabModelSelectorTabObserverUnitTest.java",
     "android/java/src/org/chromium/chrome/browser/tabmodel/TabModelSelectorTabRegistrationObserverUnitTest.java",
     "android/java/src/org/chromium/chrome/browser/tabmodel/TabModelUtilsUnitTest.java",
+    "android/java/src/org/chromium/chrome/browser/tabmodel/TabPersistenceUtilsUnitTest.java",
     "android/java/src/org/chromium/chrome/browser/tabmodel/TabPinnerActionListenerUnitTest.java",
     "android/java/src/org/chromium/chrome/browser/tabmodel/TabReparentingParamsUnitTest.java",
     "android/java/src/org/chromium/chrome/browser/tabmodel/undo/UndoBarCallbackHostUnitTest.java",
@@ -187,6 +189,7 @@ robolectric_library("junit") {
     "//chrome/browser/commerce/price_tracking/android:java",
     "//chrome/browser/flags:java",
     "//chrome/browser/profiles/android:java",
+    "//chrome/browser/profiles/android:test_support_java",
     "//chrome/browser/tab:java",
     "//chrome/browser/tab_group_sync:factory_java",
     "//chrome/browser/tab_group_sync:features_java",

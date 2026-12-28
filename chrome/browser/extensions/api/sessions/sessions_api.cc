@@ -59,6 +59,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/callback_android.h"
 #include "base/functional/callback.h"
+#include "base/memory/scoped_refptr.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/ui/android/tab_model/android_live_tab_context.h"
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
@@ -258,24 +259,38 @@ void UpdateTabState(TabAndroid* saved_tab,
     new_tab_list->ActivateTab(new_tab);
   }
 }
-
-// Uses JNI to unpack a Java RecentlyClosedWindowMetadata object.
-void UnpackRecentlyClosedWindowMetadata(
-    jni_zero::JavaRef<jobject> j_tab_model_and_timestamp,
-    jni_zero::ScopedJavaLocalRef<jobject>* j_tab_model,
-    int64_t* timestamp,
-    int* instance_id) {
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  *j_tab_model = Java_RecentlyClosedWindowMetadata_getTabModel(
-      env, j_tab_model_and_timestamp);
-  *timestamp = Java_RecentlyClosedWindowMetadata_getTimestamp(
-      env, j_tab_model_and_timestamp);
-  *instance_id = Java_RecentlyClosedWindowMetadata_getInstanceId(
-      env, j_tab_model_and_timestamp);
-}
 #endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace
+
+#if BUILDFLAG(IS_ANDROID)
+// Defined here rather than in `sessions_api.h` so `//chrome/browser/extensions`
+// does not expose `chrome_jni_headers` (or `JTabModel`) in `public_deps`.
+struct RecentlyClosedWindowMetadata {
+  int64_t timestamp = 0;
+  jni_zero::ScopedJavaLocalRef<JTabModel> tab_model;
+  int instance_id = kInvalidWindowId;
+};
+
+namespace {
+
+// Uses JNI to unpack a Java RecentlyClosedWindowMetadata object. Returns a
+// struct with a null `tab_model` when `j_metadata` is null.
+RecentlyClosedWindowMetadata UnpackRecentlyClosedWindowMetadata(
+    jni_zero::JavaRef<JRecentlyClosedWindowMetadata> j_metadata) {
+  RecentlyClosedWindowMetadata metadata;
+  if (j_metadata.is_null()) {
+    return metadata;
+  }
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  metadata.tab_model = j_metadata->getTabModel(env);
+  metadata.timestamp = j_metadata->getTimestamp(env);
+  metadata.instance_id = j_metadata->getInstanceId(env);
+  return metadata;
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_ANDROID)
 
 SessionsGetRecentlyClosedFunction::SessionsGetRecentlyClosedFunction() =
     default;
@@ -409,11 +424,13 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   // Don't filter by instance id.
   constexpr int instance_id = kInvalidWindowId;
-  base::OnceCallback<void(jni_zero::JavaRef<jobject>)> callback =
-      base::BindOnce(
-          &SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow, this);
-  Java_RecentlyClosedEntriesManager_getRecentlyClosedWindow(
-      env, instance_id, std::move(callback));
+  auto callback =
+      base::BindOnce(&UnpackRecentlyClosedWindowMetadata)
+          .Then(base::BindOnce(
+              &SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow,
+              this));
+  RecentlyClosedEntriesManagerJni::getRecentlyClosedWindow(env, instance_id,
+                                                           std::move(callback));
   if (did_respond()) {
     // The callback may be invoked immediately for errors, in which case
     // we have already responded.
@@ -431,20 +448,11 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
 
 #if BUILDFLAG(IS_ANDROID)
 void SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow(
-    jni_zero::JavaRef<jobject> j_tab_model_and_timestamp) {
-  if (j_tab_model_and_timestamp.is_null()) {
-    // Error on the Java side, so no valid window to add.
-    Respond(ArgumentList(GetRecentlyClosed::Results::Create(result_)));
-    return;
-  }
-
-  // Unpack the Java object.
-  jni_zero::ScopedJavaLocalRef<jobject> j_tab_model;
-  int64_t timestamp = 0;
-  int instance_id = kInvalidWindowId;
-  UnpackRecentlyClosedWindowMetadata(j_tab_model_and_timestamp, &j_tab_model,
-                                     &timestamp, &instance_id);
-
+    const RecentlyClosedWindowMetadata& metadata) {
+  const jni_zero::ScopedJavaLocalRef<JTabModel>& j_tab_model =
+      metadata.tab_model;
+  int64_t timestamp = metadata.timestamp;
+  int instance_id = metadata.instance_id;
   if (j_tab_model.is_null()) {
     // No tab model, so no valid window to add.
     Respond(ArgumentList(GetRecentlyClosed::Results::Create(result_)));
@@ -741,10 +749,12 @@ SessionsRestoreFunction::QueryRecentlyClosedEntitiesManager(int instance_id) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   // Getting recently closed windows from Java is asynchronous. `this` is safe
   // because `SessionsRestoreFunction` is ref-counted.
-  base::OnceCallback<void(jni_zero::JavaRef<jobject>)> callback =
-      base::BindOnce(&SessionsRestoreFunction::OnGetRecentlyClosedWindow, this);
-  Java_RecentlyClosedEntriesManager_getRecentlyClosedWindow(
-      env, instance_id, std::move(callback));
+  auto callback =
+      base::BindOnce(&UnpackRecentlyClosedWindowMetadata)
+          .Then(base::BindOnce(
+              &SessionsRestoreFunction::OnGetRecentlyClosedWindow, this));
+  RecentlyClosedEntriesManagerJni::getRecentlyClosedWindow(env, instance_id,
+                                                           std::move(callback));
 
   // Check if the callback already ran and responded to the extension.
   if (did_respond()) {
@@ -755,20 +765,9 @@ SessionsRestoreFunction::QueryRecentlyClosedEntitiesManager(int instance_id) {
 }
 
 void SessionsRestoreFunction::OnGetRecentlyClosedWindow(
-    jni_zero::JavaRef<jobject> j_tab_model_and_timestamp) {
-  if (j_tab_model_and_timestamp.is_null()) {
-    // Error on the Java side, so no valid window to restore.
-    Respond(Error(kNoRecentlyClosedSessionsError));
-    return;
-  }
-
-  // Unpack the Java object.
-  jni_zero::ScopedJavaLocalRef<jobject> j_tab_model;
-  int64_t timestamp = 0;
-  int instance_id = kInvalidWindowId;
-  UnpackRecentlyClosedWindowMetadata(j_tab_model_and_timestamp, &j_tab_model,
-                                     &timestamp, &instance_id);
-
+    const RecentlyClosedWindowMetadata& metadata) {
+  const jni_zero::ScopedJavaLocalRef<JTabModel>& j_tab_model =
+      metadata.tab_model;
   if (j_tab_model.is_null()) {
     // No tab model, so no window to restore.
     Respond(Error(kNoRecentlyClosedSessionsError));
@@ -789,24 +788,32 @@ void SessionsRestoreFunction::OnGetRecentlyClosedWindow(
     return;
   }
 
-  // Save the tab model object, which we'll need after window creation. This is
-  // a Java global reference, so the object will stay alive across the callback.
-  global_ref_tab_model_ = j_tab_model;
-
   // Open a window, which is asynchronous.
   // TODO(crbug.com/405219627): Restore window bounds.
   BrowserWindowCreateParams params(
       BrowserWindowInterface::TYPE_NORMAL,
       *Profile::FromBrowserContext(browser_context()),
       /*from_user_gesture=*/false);
-  // `this` is safe because the object is ref-counted.
-  auto callback =
-      base::BindOnce(&SessionsRestoreFunction::OnBrowserWindowCreated, this);
+  // Bind a Java global reference so the `TabModel` stays alive across window
+  // creation and `OnBrowserWindowCreated()`, without exposing `JTabModel` in
+  // `sessions_api.h`.
+  auto callback = base::BindOnce(
+      [](scoped_refptr<SessionsRestoreFunction> self,
+         const jni_zero::ScopedJavaGlobalRef<JTabModel>& saved_tab_model_ref,
+         BrowserWindowInterface* browser) {
+        self->OnBrowserWindowCreated(
+            browser,
+            browser ? TabModelJniBridge::FromJavaObject(saved_tab_model_ref)
+                    : nullptr);
+      },
+      base::WrapRefCounted(this),
+      jni_zero::ScopedJavaGlobalRef<JTabModel>(j_tab_model));
   CreateBrowserWindow(std::move(params), std::move(callback));
 }
 
 void SessionsRestoreFunction::OnBrowserWindowCreated(
-    BrowserWindowInterface* browser) {
+    BrowserWindowInterface* browser,
+    TabModel* saved_tab_model) {
   if (!browser) {
     Respond(Error(kRestoreSessionError));
     return;
@@ -814,9 +821,6 @@ void SessionsRestoreFunction::OnBrowserWindowCreated(
   TabListInterface* new_tab_list = TabListInterface::From(browser);
   CHECK(new_tab_list);
 
-  // Look up the C++ side TabModel again.
-  TabModel* saved_tab_model =
-      TabModelJniBridge::FromJavaObject(global_ref_tab_model_);
   if (!saved_tab_model) {
     Respond(Error(kNoRecentlyClosedSessionsError));
     return;
@@ -1061,7 +1065,7 @@ SessionsEventRouter::SessionsEventRouter(Profile* profile)
       &SessionsEventRouter::OnRecentlyClosedUpdated, base::Unretained(this));
   // Register a callback for updates to Java RecentlyClosedEntriesManager.
   // Limit the updates to the current profile.
-  Java_RecentlyClosedEntriesManager_setNativeUpdatedCallback(
+  RecentlyClosedEntriesManagerJni::setNativeUpdatedCallback(
       env, profile_, std::move(callback));
 #endif  // BUILDFLAG(IS_ANDROID)
 }
@@ -1074,7 +1078,7 @@ SessionsEventRouter::~SessionsEventRouter() {
 #if BUILDFLAG(IS_ANDROID)
   // Clear the Java callback for this profile.
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_RecentlyClosedEntriesManager_clearNativeUpdatedCallback(env, profile_);
+  RecentlyClosedEntriesManagerJni::clearNativeUpdatedCallback(env, profile_);
 #endif  // BUILDFLAG(IS_ANDROID)
 }
 

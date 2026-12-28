@@ -65,7 +65,7 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/ui/waap/window_creation.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #endif
 
 namespace {
@@ -454,8 +454,8 @@ void ChromeRuntimeAPIDelegate::OpenOptionsPage(
 #else
     // Other platforms create windows synchronously. Fallthrough and open
     // the options page afterwards.
-    browser = waap::CreateBrowserWindowAndRecordCreationSource(
-        std::move(params), waap::NewWindowCreationSource::kExtension);
+    browser = initial_webui::CreateBrowserWindowAndRecordCreationSource(
+        std::move(params), initial_webui::NewWindowCreationSource::kExtension);
     CHECK(browser);
 #endif
   }

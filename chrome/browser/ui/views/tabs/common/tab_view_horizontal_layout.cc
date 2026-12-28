@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view_horizontal_layout.h"
 
+#include <algorithm>
+
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/time/time.h"
@@ -82,26 +84,38 @@ void TabViewHorizontalLayout::AnimationProgressed(
   TabView().title_->SetBoundsRect(GetCurrentTitleBounds());
 }
 
+gfx::Size TabViewHorizontalLayout::GetPreferredSize(
+    const views::View* host) const {
+  return GetPreferredSize(host, views::SizeBounds());
+}
+
+gfx::Size TabViewHorizontalLayout::GetPreferredSize(
+    const views::View* host,
+    const views::SizeBounds& available_size) const {
+  const int preferred_width =
+      TabView().pinned_
+          ? TabView().tab_styling()->tab_style()->GetPinnedWidth(
+                TabView().split())
+          : TabView().tab_styling()->tab_style()->GetStandardWidth(
+                TabView().split());
+  const int minimum_width =
+      TabView().IsClosing() ? 0 : TabView().GetMinimumSize().width();
+  const int width = std::clamp(available_size.width().value_or(preferred_width),
+                               minimum_width, preferred_width);
+  return gfx::Size(width,
+                   TabView().tab_styling()->tab_style()->GetStandardHeight());
+}
+
 views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
     const views::SizeBounds& size_bounds) const {
-  int width;
-  if (TabView().pinned_) {
-    width =
-        TabView().tab_styling()->tab_style()->GetPinnedWidth(TabView().split());
-  } else {
-    const int preferred_width =
-        TabView().tab_styling()->tab_style()->GetStandardWidth(
-            TabView().split());
-    const int minimum_width =
-        TabView().active_
-            ? TabView().tab_styling()->tab_style()->GetMinimumActiveWidth(
-                  TabView().split())
-            : TabView().tab_styling()->tab_style()->GetMinimumInactiveWidth();
-    width =
-        std::clamp(size_bounds.width().value_or(preferred_width),
-                   TabView().IsClosing() ? 0 : minimum_width, preferred_width);
-  }
-  const int height = TabView().tab_styling()->tab_style()->GetStandardHeight();
+  const gfx::Size preferred_size = GetPreferredSize(host_view());
+  const int minimum_width =
+      TabView().IsClosing() ? 0 : TabView().GetMinimumSize().width();
+  // Avoid clamping to `preferred_size.width()` so a tab animating down from
+  // unsplit width into a split lays out its contents at its live width.
+  const int width = std::max(
+      size_bounds.width().value_or(preferred_size.width()), minimum_width);
+  const int height = preferred_size.height();
 
   views::ProposedLayout layouts;
   layouts.host_size = gfx::Size(width, height);
@@ -186,10 +200,9 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
     // overflow the left side of the contents_rect, in that case it will be
     // placed in the middle of the tab.
     const int visible_left =
-        (center_icon && features::IsTabStripDeclutterEnabled())
-            ? Center(width, close_button_visible_size)
-            : std::max(close_x - close_button_visible_size,
-                       Center(width, close_button_visible_size));
+        center_icon ? Center(width, close_button_visible_size)
+                    : std::max(close_x - close_button_visible_size,
+                               Center(width, close_button_visible_size));
 
     // Offset the new bounds rect by the extra padding in the close button.
     const int non_visible_left_padding =
@@ -381,7 +394,6 @@ TabViewHorizontalLayout::CalculateChildVisibilities(int width,
                                    : kMinimumContentsWidthForCloseButtons);
 
   const bool declutter_eligible =
-      features::IsTabStripDeclutterEnabled() &&
       !(TabView().IsHovering() || TabView().HasFocus() ||
         (TabView().close_button_ && TabView().close_button_->HasFocus()));
 
@@ -505,18 +517,15 @@ TabViewHorizontalLayout::CalculateChildVisibilities(int width,
     }
   }
 
-  if (features::IsTabStripDeclutterEnabled()) {
-    const int max_width_to_center_icon =
-        GetLayoutConstant(LayoutConstant::kTabPreTitlePadding) +
-        GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding);
+  const int max_width_to_center_icon =
+      GetLayoutConstant(LayoutConstant::kTabPreTitlePadding) +
+      GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding);
 
-    const int num_icons_showing = showing_icon + showing_agent_indicator +
-                                  showing_alert_indicator +
-                                  showing_close_button;
+  const int num_icons_showing = showing_icon + showing_agent_indicator +
+                                showing_alert_indicator + showing_close_button;
 
-    if (available_width < max_width_to_center_icon && num_icons_showing == 1) {
-      center_icon = true;
-    }
+  if (available_width < max_width_to_center_icon && num_icons_showing == 1) {
+    center_icon = true;
   }
 
   extra_alert_indicator_padding = showing_alert_indicator &&
@@ -527,7 +536,7 @@ TabViewHorizontalLayout::CalculateChildVisibilities(int width,
     center_icon = center_icon_override_.value();
   }
 
-  show_title = !(features::IsTabStripDeclutterEnabled() && center_icon);
+  show_title = !center_icon;
 
   return icon_visibilities;
 }

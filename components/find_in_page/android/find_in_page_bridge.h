@@ -16,7 +16,7 @@ namespace find_in_page {
 
 class FindInPageBridge {
  public:
-  explicit FindInPageBridge(jni_zero::JavaRef<jobject> j_web_contents);
+  explicit FindInPageBridge(content::WebContents* web_contents);
 
   FindInPageBridge(const FindInPageBridge&) = delete;
   FindInPageBridge& operator=(const FindInPageBridge&) = delete;
@@ -26,15 +26,15 @@ class FindInPageBridge {
                     bool forward_direction,
                     bool case_sensitive);
 
-  void StopFinding(JNIEnv* env, SelectionAction selection_action);
+  void StopFinding(SelectionAction selection_action);
 
   jni_zero::ScopedJavaLocalRef<jstring> GetPreviousFindText(JNIEnv* env);
 
-  void RequestFindMatchRects(JNIEnv* env, int32_t current_version);
+  void RequestFindMatchRects(int32_t current_version);
 
-  void ActivateNearestFindResult(JNIEnv* env, float x, float y);
+  void ActivateNearestFindResult(float x, float y);
 
-  void ActivateFindInPageResultForAccessibility(JNIEnv* env);
+  void ActivateFindInPageResultForAccessibility();
 
  private:
   raw_ptr<content::WebContents> web_contents_;

@@ -10,6 +10,7 @@
 #include "android_webview/browser/aw_contents.h"
 #include "android_webview/browser/aw_contents_io_thread_client.h"
 #include "android_webview/browser/aw_javascript_dialog_manager.h"
+#include "android_webview/browser/aw_media_capture_controller.h"
 #include "android_webview/browser/aw_permission_manager.h"
 #include "android_webview/browser/permission/media_access_permission_request.h"
 #include "android_webview/browser/permission/permission_request_handler.h"
@@ -21,6 +22,7 @@
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/weak_ptr.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -35,6 +37,7 @@
 #include "content/public/browser/web_contents.h"
 #include "net/base/filename_util.h"
 #include "net/base/is_potentially_trustworthy.h"
+#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
@@ -77,11 +80,44 @@ bool IsMediaAccessOriginPotentiallyTrustworthy(
   return true;
 }
 
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(WebViewMediaAccessPermissionsPolicyResult)
+enum class WebViewMediaAccessPermissionsPolicyResult {
+  kAllowed = 0,
+  kBlockedAll = 1,
+  kBlockedPartial = 2,
+  kMissingRenderFrameHost = 3,
+  kMaxValue = kMissingRenderFrameHost,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/android/enums.xml:WebViewMediaAccessPermissionsPolicyResult)
+
+bool IsMediaAccessAllowedByPermissionsPolicy(
+    content::RenderFrameHost* render_frame_host,
+    blink::mojom::MediaStreamType type) {
+  if (!render_frame_host) {
+    return false;
+  }
+  switch (type) {
+    case blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE:
+      return render_frame_host->IsFeatureEnabled(
+          network::mojom::PermissionsPolicyFeature::kMicrophone);
+    case blink::mojom::MediaStreamType::DEVICE_VIDEO_CAPTURE:
+      return render_frame_host->IsFeatureEnabled(
+          network::mojom::PermissionsPolicyFeature::kCamera);
+    default:
+      return true;
+  }
+}
+
 }  // namespace
 
-AwWebContentsDelegate::AwWebContentsDelegate(JNIEnv* env,
-                                             jni_zero::JavaRef<jobject> obj)
-    : WebContentsDelegateAndroid(env, obj) {}
+AwWebContentsDelegate::AwWebContentsDelegate(
+    JNIEnv* env,
+    jni_zero::JavaRef<JAwWebContentsDelegate> obj)
+    // JNI mirror types have a flat hierarchy, and AwWebContentsDelegate extends
+    // WebContentsDelegateAndroid.
+    : WebContentsDelegateAndroid(env, obj.As<JWebContentsDelegateAndroid>()) {}
 
 AwWebContentsDelegate::~AwWebContentsDelegate() = default;
 
@@ -127,7 +163,8 @@ void AwWebContentsDelegate::RunFileChooser(
     scoped_refptr<content::FileSelectListener> listener,
     const FileChooserParams& params) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   if (!java_delegate.obj()) {
     listener->FileSelectionCanceled();
     return;
@@ -144,8 +181,8 @@ void AwWebContentsDelegate::RunFileChooser(
   DCHECK(!file_select_listener_)
       << "Multiple concurrent FileChooser requests are not supported.";
   file_select_listener_ = std::move(listener);
-  Java_AwWebContentsDelegate_runFileChooser(
-      env, java_delegate, render_frame_host->GetProcess()->GetDeprecatedID(),
+  java_delegate->runFileChooser(
+      env, render_frame_host->GetProcess()->GetDeprecatedID(),
       render_frame_host->GetRoutingID(), params.mode, params.open_writable,
       base::JoinString(params.accept_types, u","),
       params.title.empty() ? nullptr
@@ -171,7 +208,8 @@ WebContents* AwWebContentsDelegate::AddNewContents(
   JNIEnv* env = AttachCurrentThread();
 
   bool is_dialog = disposition == ui::mojom::WindowOpenDisposition::kNewPopup;
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   bool create_popup = false;
   // Guard against pre-existing re-entrancy where the embedder destroys
   // `source` synchronously during the `onCreateWindow()` JNI callback.
@@ -179,8 +217,7 @@ WebContents* AwWebContentsDelegate::AddNewContents(
       source ? source->GetWeakPtr() : nullptr;
 
   if (java_delegate.obj()) {
-    create_popup = Java_AwWebContentsDelegate_addNewContents(
-        env, java_delegate, is_dialog, user_gesture);
+    create_popup = java_delegate->addNewContents(env, is_dialog, user_gesture);
   }
 
   AwContents* source_aw_contents =
@@ -231,10 +268,10 @@ void AwWebContentsDelegate::NavigationStateChanged(
     content::InvalidateTypes changed_flags) {
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   if (java_delegate.obj()) {
-    Java_AwWebContentsDelegate_navigationStateChanged(env, java_delegate,
-                                                      changed_flags);
+    java_delegate->navigationStateChanged(env, changed_flags);
   }
 }
 
@@ -255,18 +292,20 @@ void AwWebContentsDelegate::WebContentsCreated(
 void AwWebContentsDelegate::CloseContents(WebContents* source) {
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   if (java_delegate.obj()) {
-    Java_AwWebContentsDelegate_closeContents(env, java_delegate);
+    java_delegate->closeContents(env);
   }
 }
 
 void AwWebContentsDelegate::ActivateContents(WebContents* contents) {
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   if (java_delegate.obj()) {
-    Java_AwWebContentsDelegate_activateContents(env, java_delegate);
+    java_delegate->activateContents(env);
   }
 }
 
@@ -276,9 +315,10 @@ void AwWebContentsDelegate::LoadingStateChanged(WebContents* source,
   // |source| may be null if loading has started.
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   if (java_delegate.obj()) {
-    Java_AwWebContentsDelegate_loadingStateChanged(env, java_delegate);
+    java_delegate->loadingStateChanged(env);
   }
 }
 
@@ -314,6 +354,46 @@ void AwWebContentsDelegate::RequestMediaAccessPermission(
       return;
     }
   }
+  const bool requests_audio =
+      request.audio_type == blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE;
+  const bool requests_video =
+      request.video_type == blink::mojom::MediaStreamType::DEVICE_VIDEO_CAPTURE;
+  if (requests_audio || requests_video) {
+    content::RenderFrameHost* render_frame_host =
+        content::RenderFrameHost::FromID(request.render_process_id,
+                                         request.render_frame_id);
+    WebViewMediaAccessPermissionsPolicyResult policy_result;
+    if (!render_frame_host) {
+      policy_result =
+          WebViewMediaAccessPermissionsPolicyResult::kMissingRenderFrameHost;
+    } else {
+      const bool audio_blocked =
+          requests_audio && !IsMediaAccessAllowedByPermissionsPolicy(
+                                render_frame_host, request.audio_type);
+      const bool video_blocked =
+          requests_video && !IsMediaAccessAllowedByPermissionsPolicy(
+                                render_frame_host, request.video_type);
+      if (!audio_blocked && !video_blocked) {
+        policy_result = WebViewMediaAccessPermissionsPolicyResult::kAllowed;
+      } else if ((!requests_audio || audio_blocked) &&
+                 (!requests_video || video_blocked)) {
+        policy_result = WebViewMediaAccessPermissionsPolicyResult::kBlockedAll;
+      } else {
+        policy_result =
+            WebViewMediaAccessPermissionsPolicyResult::kBlockedPartial;
+      }
+    }
+    base::UmaHistogramEnumeration(
+        "Android.WebView.MediaAccess.PermissionsPolicyResult", policy_result);
+    if (policy_result != WebViewMediaAccessPermissionsPolicyResult::kAllowed &&
+        base::FeatureList::IsEnabled(
+            features::kWebViewMediaAccessEnforcePermissionsPolicy)) {
+      std::move(callback).Run(
+          blink::mojom::StreamDevicesSet(),
+          blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED, nullptr);
+      return;
+    }
+  }
   AwSettings* aw_settings = AwSettings::FromWebContents(web_contents);
   bool allow_file_access_from_file_urls =
       aw_settings->GetAllowFileAccessFromFileURLs();
@@ -322,7 +402,8 @@ void AwWebContentsDelegate::RequestMediaAccessPermission(
           request, std::move(callback),
           *AwBrowserContext::FromWebContents(web_contents)
                ->GetPermissionControllerDelegate(),
-          allow_file_access_from_file_urls));
+          allow_file_access_from_file_urls,
+          aw_contents->media_capture_controller().GetWeakPtr()));
 }
 
 bool AwWebContentsDelegate::CheckMediaAccessPermission(
@@ -338,6 +419,11 @@ bool AwWebContentsDelegate::CheckMediaAccessPermission(
           features::kWebViewMediaAccessRequiresSecureOrigin) &&
       !IsMediaAccessOriginPotentiallyTrustworthy(render_frame_host,
                                                  security_origin)) {
+    return false;
+  }
+  if (base::FeatureList::IsEnabled(
+          features::kWebViewMediaAccessEnforcePermissionsPolicy) &&
+      !IsMediaAccessAllowedByPermissionsPolicy(render_frame_host, type)) {
     return false;
   }
   AwSettings* aw_settings = AwSettings::FromWebContents(web_contents);
@@ -440,7 +526,8 @@ bool AwWebContentsDelegate::ShouldAllowPartialParamMismatchOfPrerender2(
 bool AwWebContentsDelegate::isModalContextMenu() const {
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> java_delegate = GetJavaDelegate(env);
+  ScopedJavaLocalRef<JAwWebContentsDelegate> java_delegate =
+      GetJavaDelegate(env).As<JAwWebContentsDelegate>();
   if (java_delegate.is_null()) {
     return true;
   }
@@ -451,7 +538,7 @@ bool AwWebContentsDelegate::isModalContextMenu() const {
     return false;
   }
 
-  return !Java_AwWebContentsDelegate_isPopupSupported(env, java_delegate);
+  return !java_delegate->isPopupSupported(env);
 }
 
 scoped_refptr<content::FileSelectListener>

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 
+#include "android_webview/browser_jni_headers/AwWebDownload_shared_jni.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "components/download/public/common/download_item.h"
@@ -58,6 +59,21 @@ class AwWebDownload final : public download::DownloadItem::Observer {
     kErrorServerAccessDenied = 6,
   };
 
+  // Classification of why a download was flagged as dangerous before being
+  // handed to AwDownloadHandler. 0 is kept strictly internal (kNone) and is
+  // never passed to AwDownloadHandler#onDangerousDownloadRequested().
+  // GENERATED_JAVA_ENUM_PACKAGE: org.chromium.android_webview
+  // GENERATED_JAVA_CLASS_NAME_OVERRIDE: AwWebDownloadDangerType
+  enum class DangerType {
+    // The download was not flagged as dangerous.
+    kNone = 0,
+    // The download was delivered over an insecure connection (for example, HTTP
+    // or mixed content).
+    kInsecure = 1,
+    // The download has a potentially dangerous file extension or MIME type.
+    kDangerousFileType = 2,
+  };
+
   AwWebDownload(download::DownloadItem* item,
                 download::DownloadTargetCallback target_callback);
 
@@ -70,7 +86,7 @@ class AwWebDownload final : public download::DownloadItem::Observer {
   // Called from Java on the UI thread.
   // Uses `target` (an absolute file path or a content:// URI) as the download
   // target and reports the outcome to `java_download`.
-  void SaveTo(jni_zero::JavaRef<jobject> java_download,
+  void SaveTo(jni_zero::JavaRef<JAwWebDownload> java_download,
               const std::string& target);
   void Cancel();
 
@@ -88,7 +104,7 @@ class AwWebDownload final : public download::DownloadItem::Observer {
   // Null once the embedder decided or the download ended.
   download::DownloadTargetCallback target_callback_;
   // Set while the result of saveTo() is pending.
-  jni_zero::ScopedJavaGlobalRef<jobject> java_download_;
+  jni_zero::ScopedJavaGlobalRef<JAwWebDownload> java_download_;
 };
 
 }  // namespace android_webview

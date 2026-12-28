@@ -247,6 +247,7 @@
 <translation id="1676102443145105381">Ekranda axtarmaq istədiyiniz elementi çəkin, vurğulayın və ya ona toxunun</translation>
 <translation id="1678855624321223424">Təşkilatınızın siyasətlərinə əsasən faylda həssas məlumatlar ola bilər</translation>
 <translation id="1689333818294560261">Ləqəb</translation>
+<translation id="1689639016934054624">Geri qaytarın</translation>
 <translation id="169048873465870056">Tab və qrup silinsin?</translation>
 <translation id="1692115862433274081">Başqa hesab istifadə edin</translation>
 <translation id="1692775886887472370">Avtonaviqasiya planını nəzərdən keçirin</translation>
@@ -442,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Bu ünvan bu cihazdan silinəcək.}other{Bu ünvanlar bu cihazdan silinəcək.}}</translation>
 <translation id="2297989278479054870">Çıxdıqdan sonra əlfəcin, parol və Google Hesabındakı digər data bu cihazdan silinəcək.</translation>
 <translation id="2299218006564889602">Parollarınız Google Parol Menecerində saxlanmazdan əvvəl cihazınızda şifrələnir.</translation>
+<translation id="2306203494839222173">Tapşırığı geri qaytarın</translation>
 <translation id="2306265833370324042"><ph name="SEARCH_ENGINE_NAME" /> təfərrüatlarını göstərin</translation>
 <translation id="2309265394777270359">Tabı bağlayın</translation>
 <translation id="2310789833878085574">Yadda saxlayın və avtomatik doldurun</translation>
@@ -496,7 +498,6 @@
 <translation id="2470654816840674524">Chrome-da Gemini ilə nə edə bilərəm?</translation>
 <translation id="2473876017985765807">Artıq <ph name="WEBSITE" /> üçün parolu yadda saxlamısınız</translation>
 <translation id="247430852844518481">Bu səhifəyə daha sonra yenidən daxil olmaq üçün xatırladıcı ayarlaya bilərsiniz</translation>
-<translation id="2476554421818031422">Qabaqcıl avtodoldurmanı təkmilləşdirməyə kömək edirsiniz</translation>
 <translation id="2479148705183875116">Ayarlara keçin</translation>
 <translation id="2482878487686419369">Bildirişlər</translation>
 <translation id="2484459871750294497">Bu funksiyanı necə aktivləşdirim?</translation>
@@ -779,7 +780,6 @@
 <translation id="3407832712016477396">Gemini sizin yerinizə daxil olmaq üçün Google Parol Menecerindən istifadə edə bilər</translation>
 <translation id="3409785640040772790">Xəritə</translation>
 <translation id="3416023309465857378">25 oktyabr 2023-cü il</translation>
-<translation id="3419787211763835342">Qabaqcıl avtodoldurmanı təkmilləşdirməyə kömək edin</translation>
 <translation id="3422958112451181446">Sevimli alətinizi bura bərkitmək üçün basıb saxlayın</translation>
 <translation id="3430407169377889553">Gemini-dan diqqətlə istifadə edin və lazım gələrsə, nəzarəti ələ alın. Tapşırıqlar zamanı Gemini-ın fəaliyyətinə görə məsuliyyət daşıyırsınız.</translation>
 <translation id="3432601291244612633">Səhifəni bağlayın</translation>
@@ -953,7 +953,6 @@
 <translation id="3955740319737378355">Hazırdır</translation>
 <translation id="3955822496205734389">Zəif parollar var.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, Google üzvlüyü.</translation>
-<translation id="3958312024468322930">Onu Ana ekranın aşağısındakı doka sürükləyin</translation>
 <translation id="3962326069546168954">Yadda saxlayın</translation>
 <translation id="3967327056943561740">Əlfəcinlər</translation>
 <translation id="3967822245660637423">Endirmə tamamdır</translation>
@@ -1498,6 +1497,7 @@ Handoff Ayarların Ümumi bölməsindən də aktiv edilə bilər və cihazların
 <translation id="565364728543769472">Video çəkin</translation>
 <translation id="5656431592348714536">Təkmilləşdirilmiş Təqvim</translation>
 <translation id="5659593005791499971">E-poçt</translation>
+<translation id="5662313186118174711">Nəzarəti ələ alırsınız</translation>
 <translation id="5666313630530585305">Veb-sayta daxil olun.</translation>
 <translation id="5669335982068190158">iPhone sıfırlamasının bir hissəsi olaraq hesabınızdan çıxmısınız. Daxil olmaq üçün aşağıda "davam edin" seçiminə toxunun.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1742,6 +1742,7 @@ Handoff Ayarların Ümumi bölməsindən də aktiv edilə bilər və cihazların
 <translation id="6406506848690869874">Sinx</translation>
 <translation id="6410390304316730527">Təhlükəsiz Baxış sizi zərərli proqram təminatı quraşdırmaq və ya parol, telefon nömrəsi, kredit kartı kimi şəxsi məlumatlarınızı aşkar etmək kimi təhlükəli əməliyyatlara sövq etmək üçün aldada biləcək hücumlardan qoruyur. Bu xüsusiyyəti söndürsəniz, tanış və ya məşhur olmayan saytlara baxarkən ehtiyatlı olun.</translation>
 <translation id="6410883413783534063">Müxtəlif səhifələrə eyni vaxtda daxil olmaq üçün tabları açın</translation>
+<translation id="6411025555607159333">Tapşırığı davam etdirin</translation>
 <translation id="6412195388778525440">Tabı silin</translation>
 <translation id="6417468503703810114">Defolt davranış</translation>
 <translation id="6418346271604475326">PDF hazırlanır</translation>
@@ -2520,6 +2521,7 @@ Kompüterinizdə davam etmək üçün <ph name="OTHER_EMAIL" /> hesabına keçin
 <translation id="8739546376441802490">Bərkidilmiş sayt artıq mövcuddur</translation>
 <translation id="8741627442233023406">{count,plural, =1{Tabı nəzərdən keçirin…}other{Bütün tabları nəzərdən keçirin…}}</translation>
 <translation id="8741995161408053644"><ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /> bölməsində Google Hesabının axtarış tarixçəsinin digər formaları ola bilər.</translation>
+<translation id="8745049112258139560">Cavab</translation>
 <translation id="8748678031495824833">Səhifə Sİ alətlərini açın</translation>
 <translation id="8750037785291841318">Tabları burada tapa bilərsiniz</translation>
 <translation id="8751126814549746156">Tarixçəniz 18 ay sonra avtomatik silinir. Bu müddəti Ayarlarda dəyişə bilərsiniz. Xidmət provayderləri tərəfindən nəzərdən keçirilən çatlar hesabınızdan ayrılır və 3 ilə qədər saxlanılır. İstənilən vaxt Tarixçə ayarınızı <ph name="BEGIN_LINK" />deaktiv edə<ph name="END_LINK" /> bilərsiniz.</translation>

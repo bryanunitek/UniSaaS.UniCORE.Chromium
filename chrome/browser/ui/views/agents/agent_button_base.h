@@ -17,6 +17,7 @@
 #include "ui/base/models/image_model.h"
 #include "ui/color/color_id.h"
 #include "ui/views/controls/button/button.h"
+#include "url/gurl.h"
 
 class BrowserWindowInterface;
 class PrefService;
@@ -67,6 +68,9 @@ class AgentButtonBase {
   // window by toggling the button's active highlight.
   void SetSidePanelActive(bool is_active);
 
+  // Sets whether the status indicator is shown while the agent isn't idle.
+  void SetShowStatusIndicator(bool show);
+
   bool is_side_panel_active() const {
     return side_panel_anchor_highlight_.has_value();
   }
@@ -109,15 +113,23 @@ class AgentButtonBase {
   class StatusOverlayView;
 
   const PrefService* GetPrefs() const;
+  void OnHoverTimerFired();
   void ShowFlyoutForHover();
+  // Shows the status overlay iff `show_status_indicator_` and the agent isn't
+  // idle.
+  void UpdateStatusOverlayVisibility();
 
   const raw_ptr<BrowserWindowInterface> browser_;
   const extensions::ExtensionId extension_id_;
   std::u16string title_;
+  std::u16string badge_tooltip_;
+  GURL flyout_url_;
+  bool flyout_disabled_ = false;
   ui::ImageModel icon_;
   Agent::Status status_ = Agent::Status::kIdle;
   const raw_ref<AgentToolbarButtonsContainer> container_;
   raw_ptr<StatusOverlayView> status_overlay_ = nullptr;
+  bool show_status_indicator_ = true;
   base::OneShotTimer show_flyout_timer_;
   std::optional<views::Button::ScopedAnchorHighlight>
       side_panel_anchor_highlight_;

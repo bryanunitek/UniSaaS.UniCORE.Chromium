@@ -120,6 +120,8 @@ import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridgeJni
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.privacy.settings.PrivacySettings;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.safety_hub.SafetyHubFragment;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.search_engines.settings.SearchEngineSettings;
@@ -518,6 +520,19 @@ public class MainSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_3")
+    public void testSettingsIaReorganizationDirection3_noPrivacySummary() {
+        startSettings();
+
+        // Direction 3 keeps safety check on the top level, so privacy and security doesn't list it.
+        Assert.assertNull(mMainSettings.findPreference(MainSettings.PREF_PRIVACY).getSummary());
+        Assert.assertEquals(
+                mMainSettings.getString(R.string.prefs_summary_languages),
+                mMainSettings.findPreference(MainSettings.PREF_LANGUAGES).getSummary().toString());
+    }
+
+    @Test
+    @SmallTest
     @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)
     public void testSettingsIaReorganization_valueSummariesAreKept() {
         Mockito.doReturn(true).when(mMockTemplateUrlService).isLoaded();
@@ -811,7 +826,7 @@ public class MainSettingsFragmentTest {
         ArgumentCaptor<BottomSheetSigninAndHistorySyncConfig> configCaptor =
                 ArgumentCaptor.forClass(BottomSheetSigninAndHistorySyncConfig.class);
         verify(mSigninAndHistorySyncActivityLauncher)
-                .createBottomSheetSigninIntentOrShowError(
+                .createBottomSheetSigninIntentOrShowErrorLegacy(
                         any(Context.class),
                         any(Profile.class),
                         configCaptor.capture(),
@@ -838,7 +853,7 @@ public class MainSettingsFragmentTest {
         verify(mSigninCoordinator)
                 .startSigninFlow(any(BottomSheetSigninAndHistorySyncConfig.class));
         verify(mSigninAndHistorySyncActivityLauncher, never())
-                .createBottomSheetSigninIntentOrShowError(
+                .createBottomSheetSigninIntentOrShowErrorLegacy(
                         any(Activity.class),
                         any(Profile.class),
                         any(BottomSheetSigninAndHistorySyncConfig.class),
@@ -1251,7 +1266,10 @@ public class MainSettingsFragmentTest {
 
         // Simulate turning the homepage off from the homepage subpage.
         ThreadUtils.runOnUiThreadBlocking(
-                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(false));
+                () ->
+                        HomepageManager.getForProfileToken(
+                                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                                .setJavaPrefHomepageEnabled(false));
 
         // The summary updates without the main settings page being restarted.
         Assert.assertEquals(
@@ -1261,7 +1279,10 @@ public class MainSettingsFragmentTest {
 
         // Simulate turning the homepage back on.
         ThreadUtils.runOnUiThreadBlocking(
-                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(true));
+                () ->
+                        HomepageManager.getForProfileToken(
+                                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                                .setJavaPrefHomepageEnabled(true));
 
         // The summary updates again.
         Assert.assertEquals(
@@ -1442,7 +1463,10 @@ public class MainSettingsFragmentTest {
         FeatureOverrides.enable(ChromeFeatureList.TTC);
         TtcKeyedService service = Mockito.mock(TtcKeyedService.class);
         when(service.isEnabled()).thenReturn(true);
-        TtcKeyedServiceFactory.setForTesting(service);
+        // The settings activity opens with the last used regular profile.
+        Profile profile =
+                ThreadUtils.runOnUiThreadBlocking(ProfileManager::getLastUsedRegularProfile);
+        TtcKeyedServiceFactory.setForTesting(profile, service);
 
         startSettings();
 

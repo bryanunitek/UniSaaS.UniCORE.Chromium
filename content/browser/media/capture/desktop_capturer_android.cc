@@ -27,16 +27,17 @@ namespace {
 class DesktopCapturerAndroidJni : public DesktopCapturerAndroidJniInterface {
  public:
   ~DesktopCapturerAndroidJni() override = default;
-  jni_zero::ScopedJavaLocalRef<jobject> Create(
+  jni_zero::ScopedJavaLocalRef<JScreenCapture> Create(
       JNIEnv* env,
       DesktopCapturerAndroid* native_ptr) override {
-    return Java_ScreenCapture_create(env, jni_zero::MakeRaw(native_ptr));
+    return ScreenCaptureJni::create(env, jni_zero::MakeRaw(native_ptr));
   }
-  bool StartCapture(JNIEnv* env, jni_zero::JavaRef<jobject> obj) override {
-    return Java_ScreenCapture_startCapture(env, obj);
+  bool StartCapture(JNIEnv* env,
+                    jni_zero::JavaRef<JScreenCapture> obj) override {
+    return obj->startCapture(env);
   }
-  void Destroy(JNIEnv* env, jni_zero::JavaRef<jobject> obj) override {
-    Java_ScreenCapture_destroy(env, obj);
+  void Destroy(JNIEnv* env, jni_zero::JavaRef<JScreenCapture> obj) override {
+    obj->destroy(env);
   }
 };
 
@@ -150,9 +151,9 @@ bool DesktopCapturerAndroid::SelectSource(SourceId id) {
 
 void DesktopCapturerAndroid::OnRgbaFrameAvailable(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> release_cb,
+    jni_zero::JavaRef<JRunnable> release_cb,
     int64_t timestamp_ns,
-    jni_zero::JavaRef<jobject> buf,
+    jni_zero::JavaRef<JByteBuffer> buf,
     int32_t unchecked_pixel_stride,
     int32_t unchecked_row_stride,
     int32_t unchecked_crop_left,
@@ -198,16 +199,15 @@ void DesktopCapturerAndroid::OnRgbaFrameAvailable(
 }
 
 void DesktopCapturerAndroid::OnI420FrameAvailable(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> release_cb,
+    jni_zero::JavaRef<JRunnable> release_cb,
     int64_t timestamp_ns,
-    jni_zero::JavaRef<jobject> y_buf,
+    jni_zero::JavaRef<JByteBuffer> y_buf,
     int32_t y_unchecked_pixel_stride,
     int32_t y_unchecked_row_stride,
-    jni_zero::JavaRef<jobject> u_buf,
+    jni_zero::JavaRef<JByteBuffer> u_buf,
     int32_t u_unchecked_pixel_stride,
     int32_t u_unchecked_row_stride,
-    jni_zero::JavaRef<jobject> v_buf,
+    jni_zero::JavaRef<JByteBuffer> v_buf,
     int32_t v_unchecked_pixel_stride,
     int32_t v_unchecked_row_stride,
     int32_t unchecked_crop_left,
@@ -218,7 +218,7 @@ void DesktopCapturerAndroid::OnI420FrameAvailable(
   NOTREACHED();
 }
 
-void DesktopCapturerAndroid::OnStop(JNIEnv* env) {
+void DesktopCapturerAndroid::OnStop() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Shutdown();
 }

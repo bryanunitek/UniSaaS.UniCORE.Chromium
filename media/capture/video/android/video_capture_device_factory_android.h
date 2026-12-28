@@ -10,6 +10,7 @@
 #include "base/containers/flat_map.h"
 #include "gpu/config/gpu_driver_bug_workarounds.h"
 #include "media/capture/video/android/camera_availability_observer.h"
+#include "media/capture/video/android/capture_jni_headers/VideoCaptureFactory_shared_jni.h"
 #include "media/capture/video/video_capture_device.h"
 #include "media/capture/video/video_capture_device_factory.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -23,7 +24,7 @@ class VideoCaptureDeviceAndroid;
 class CAPTURE_EXPORT VideoCaptureDeviceFactoryAndroid
     : public VideoCaptureDeviceFactory {
  public:
-  static jni_zero::ScopedJavaLocalRef<jobject> createVideoCaptureAndroid(
+  static jni_zero::ScopedJavaLocalRef<JVideoCapture> createVideoCaptureAndroid(
       const std::string& id,
       VideoCaptureDeviceAndroid* nativeVideoCaptureDeviceAndroid);
 
@@ -46,7 +47,7 @@ class CAPTURE_EXPORT VideoCaptureDeviceFactoryAndroid
                                           const std::string& display_name);
 
   // VideoCaptureFormats and zooms are cached, so GetSupportedFormats() and
-  // Java_VideoCaptureFactory_isZoomSupported() respectively don't need to be
+  // VideoCaptureFactoryJni::isZoomSupported() respectively don't need to be
   // called for every device every time GetDevicesInfo() is called. It also
   // allows to workaround bugs on some devices that don't handle the case when
   // an actively used camera is opened again (see https://crbug.com/1138608).

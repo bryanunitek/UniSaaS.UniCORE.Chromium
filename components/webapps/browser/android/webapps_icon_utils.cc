@@ -4,6 +4,8 @@
 
 #include "components/webapps/browser/android/webapps_icon_utils.h"
 
+#include <stdint.h>
+
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/threading/thread_restrictions.h"
@@ -35,8 +37,8 @@ int g_ideal_shortcut_icon_size = -1;
 // the splash screen image, and the shortcut icons.
 void GetIconSizes() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  ScopedJavaLocalRef<jintArray> java_size_array =
-      Java_WebappsIconUtils_getIconSizes(env);
+  ScopedJavaLocalRef<JArray<int32_t>> java_size_array =
+      WebappsIconUtilsJni::getIconSizes(env);
   std::vector<int> sizes;
   base::android::JavaIntArrayToIntVector(env, java_size_array, &sizes);
 
@@ -123,14 +125,14 @@ void WebappsIconUtils::FinalizeLauncherIconInBackground(
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
-  if (!bitmap.isNull() && Java_WebappsIconUtils_isIconLargeEnoughForLauncher(
+  if (!bitmap.isNull() && WebappsIconUtilsJni::isIconLargeEnoughForLauncher(
                               env, bitmap.width(), bitmap.height())) {
     ui_thread_task_runner->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback), bitmap, false));
     return;
   }
 
-  ScopedJavaLocalRef<jobject> java_url =
+  ScopedJavaLocalRef<JGURL> java_url =
       url::GURLAndroid::FromNativeGURL(env, url);
   SkColor mean_color = SkColorSetRGB(0x91, 0x91, 0x91);
 
@@ -138,8 +140,8 @@ void WebappsIconUtils::FinalizeLauncherIconInBackground(
     mean_color = color_utils::CalculateKMeanColorOfBitmap(bitmap);
   }
 
-  ScopedJavaLocalRef<jobject> result =
-      Java_WebappsIconUtils_generateHomeScreenIcon(
+  ScopedJavaLocalRef<JBitmap> result =
+      WebappsIconUtilsJni::generateHomeScreenIcon(
           env, java_url, SkColorGetR(mean_color), SkColorGetG(mean_color),
           SkColorGetB(mean_color));
 
@@ -158,12 +160,12 @@ void WebappsIconUtils::FinalizeLauncherIconInBackground(
 SkBitmap WebappsIconUtils::GenerateHomeScreenIconInBackground(
     const GURL& page_url) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> java_url =
+  ScopedJavaLocalRef<JGURL> java_url =
       url::GURLAndroid::FromNativeGURL(env, page_url);
-  ScopedJavaLocalRef<jobject> result =
-      Java_WebappsIconUtils_generateHomeScreenIcon(env, java_url, /*red=*/0x91,
-                                                   /*green=*/0x91,
-                                                   /*blue=*/0x91);
+  ScopedJavaLocalRef<JBitmap> result =
+      WebappsIconUtilsJni::generateHomeScreenIcon(env, java_url, /*red=*/0x91,
+                                                  /*green=*/0x91,
+                                                  /*blue=*/0x91);
   SkBitmap result_bitmap =
       result.obj() ? gfx::CreateSkBitmapFromJavaBitmap(gfx::JavaBitmap(result))
                    : SkBitmap();
@@ -172,11 +174,11 @@ SkBitmap WebappsIconUtils::GenerateHomeScreenIconInBackground(
 
 SkBitmap WebappsIconUtils::GenerateAdaptiveIconBitmap(const SkBitmap& bitmap) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> result;
+  ScopedJavaLocalRef<JBitmap> result;
 
   if (!bitmap.isNull()) {
-    ScopedJavaLocalRef<jobject> java_bitmap = gfx::ConvertToJavaBitmap(bitmap);
-    result = Java_WebappsIconUtils_generateAdaptiveIconBitmap(env, java_bitmap);
+    ScopedJavaLocalRef<JBitmap> java_bitmap = gfx::ConvertToJavaBitmap(bitmap);
+    result = WebappsIconUtilsJni::generateAdaptiveIconBitmap(env, java_bitmap);
   }
 
   return result.obj()
@@ -185,7 +187,7 @@ SkBitmap WebappsIconUtils::GenerateAdaptiveIconBitmap(const SkBitmap& bitmap) {
 }
 
 int WebappsIconUtils::GetIdealIconCornerRadiusPxForPromptUI() {
-  return Java_WebappsIconUtils_getIdealIconCornerRadiusPxForPromptUi(
+  return WebappsIconUtilsJni::getIdealIconCornerRadiusPxForPromptUi(
       jni_zero::AttachCurrentThread());
 }
 

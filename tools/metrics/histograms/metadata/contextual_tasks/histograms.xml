@@ -36,11 +36,16 @@ chromium-metrics-reviews@google.com.
 
 <variants name="AbaSearchJourneyType">
   <variant name="ContextMenuSearch"
-      summary="journeys whose query matched text selected for a context-menu
-               search on the source tab"/>
-  <variant name="CopyMatch"
-      summary="journeys whose query matched text copied or selected for a
+      summary="journeys whose query exactly matched text selected for a
                context-menu search on the source tab"/>
+  <variant name="CopyMatch"
+      summary="(obsolete) journeys whose query matched text copied or
+               selected for a context-menu search on the source tab; replaced
+               by CopyMatch2"/>
+  <variant name="CopyMatch2"
+      summary="journeys whose query exactly matched text copied on the source
+               tab (replaces CopyMatch, which also included context-menu
+               searches)"/>
   <variant name="EduConceptual"
       summary="journeys labeled EduConceptual by the search results page"/>
   <variant name="EduHomework"
@@ -49,6 +54,9 @@ chromium-metrics-reviews@google.com.
       summary="journeys labeled HowToWebApp by the search results page"/>
   <variant name="NoQueryHint"
       summary="journeys without a label from the search results page"/>
+  <variant name="PartialCopyMatch"
+      summary="journeys whose query partially matched text copied on the
+               source tab (excludes context-menu searches)"/>
 </variants>
 
 <histogram name="ContextualTasks.ActiveTab.UserAction.LinkClicked"
@@ -396,7 +404,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.EphemeralToolbarButton.AutoDismissed"
-    units="minutes" expires_after="2027-04-15">
+    units="minutes" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -408,7 +416,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualTasks.EphemeralToolbarButton.ShownDuration{EndReason}"
-    units="ms" expires_after="2027-04-15">
+    units="ms" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -457,7 +465,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualTasks.EphemeralToolbarButton.UserAction.OpenContextMenu{CloseSidePanelOptionState}"
-    enum="Boolean" expires_after="2027-04-15">
+    enum="Boolean" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -478,7 +486,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualTasks.EphemeralToolbarButton.UserAction.PinByContextMenu"
-    enum="Boolean" expires_after="2027-04-15">
+    enum="Boolean" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -489,7 +497,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualTasks.EphemeralToolbarButton.UserAction.RemoveByContextMenu"
-    enum="Boolean" expires_after="2027-04-15">
+    enum="Boolean" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -500,7 +508,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.ExtensionHandshake.Latency" units="ms"
-    expires_after="2027-04-15">
+    expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -514,7 +522,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.ExtensionHandshake.Status"
-    enum="ContextualTasksExtensionHandshakeStatus" expires_after="2027-04-15">
+    enum="ContextualTasksExtensionHandshakeStatus" expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -535,7 +543,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.ExtensionPostMessage.Error"
-    enum="ContextualTasksExtensionPostMessageError" expires_after="2027-04-15">
+    enum="ContextualTasksExtensionPostMessageError" expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -548,7 +556,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualTasks.ExtensionPostMessage.QueuedSearchMessagesDropped"
-    units="messages" expires_after="2027-04-15">
+    units="messages" expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -879,7 +887,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="ContextualTasks.PermanentToolbarButton.UserAction.OpenSidePanel.ThreadAction"
     enum="ContextualTasksPermanentToolbarButtonThreadAction"
-    expires_after="2027-04-15">
+    expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -940,7 +948,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.RemovedContext.CountPerQuery" units="count"
-    expires_after="2027-03-07">
+    expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -953,7 +961,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.RemovedContext.Reason"
-    enum="ContextualTasksRemovedContextReason" expires_after="2027-03-07">
+    enum="ContextualTasksRemovedContextReason" expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -965,7 +973,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.RemovedContext.RemainingTabsCount"
-    units="count" expires_after="2027-03-07">
+    units="count" expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -983,20 +991,23 @@ chromium-metrics-reviews@google.com.
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
     Recorded when the ABA search journey contextual cue is {Interaction}.
-    Records whether the journey's search query matched text selected for a
-    context-menu search on the source tab.
+    Records whether the journey's search query exactly matched text selected for
+    a context-menu search on the source tab.
   </summary>
   <token key="Interaction" variants="AbaSearchJourneyCueInteraction"/>
 </histogram>
 
-<histogram name="ContextualTasks.SearchJourney.Cue.{Interaction}.CopyMatch"
-    enum="Boolean" expires_after="2027-06-18">
+<histogram name="ContextualTasks.SearchJourney.Cue.{Interaction}.CopyMatchType"
+    enum="SearchJourneyCopyMatchType" expires_after="2027-06-18">
   <owner>juanmojica@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
     Recorded when the ABA search journey contextual cue is {Interaction}.
-    Records whether the journey's search query matched text copied or selected
-    for a context-menu search on the source tab.
+    Records whether the journey's search query did not match, exactly matched,
+    or partially matched text copied on the source tab (context-menu searches
+    are recorded as None here and tracked under ContextMenuSearch). Partial
+    matches are only recorded when ABASearchJourneys is enabled with
+    aba_search_journeys_partial_copy_match=true.
   </summary>
   <token key="Interaction" variants="AbaSearchJourneyCueInteraction"/>
 </histogram>
@@ -1101,13 +1112,28 @@ chromium-metrics-reviews@google.com.
     Recorded once when an armed ABA search journey ends, for {JourneyType}.
     Records why the journey ended (restored, expired, source tab navigated or
     closed, replaced by a new search, intermediate tab, state cleared, cue
-    dismissed, or cue settings opened). CopyMatch and ContextMenuSearch are
-    recorded for all armed journeys, whereas query-hint slices (EduConceptual,
-    EduHomework, HowToWebApp, and NoQueryHint) are only recorded once the search
-    results page has registered restore parameters. A journey labeled with
-    several hints is recorded once for each.
+    dismissed, or cue settings opened). CopyMatch2, PartialCopyMatch, and
+    ContextMenuSearch are recorded for all armed journeys, whereas query-hint
+    slices (EduConceptual, EduHomework, HowToWebApp, and NoQueryHint) are only
+    recorded once the search results page has registered restore parameters. A
+    journey labeled with several hints is recorded once for each.
   </summary>
   <token key="JourneyType" variants="AbaSearchJourneyType"/>
+</histogram>
+
+<histogram name="ContextualTasks.SearchJourney.PartialCopyMatchRatio" units="%"
+    expires_after="2027-06-18">
+  <owner>juanmojica@google.com</owner>
+  <owner>chrome-contextual-tasks-eng@google.com</owner>
+  <summary>
+    Recorded when an ABA search journey is armed with a partial copy match (when
+    ABASearchJourneys is enabled with
+    aba_search_journeys_partial_copy_match=true). Records the floored ratio of
+    the longest matched copy's normalized UTF-16 length to the normalized query
+    length as an integer percentage in [min_ratio_percent, 99] (default 60 to
+    99; excluding exact matches and ratios below the configured threshold), used
+    to tune the minimum partial-match ratio threshold.
+  </summary>
 </histogram>
 
 <histogram name="ContextualTasks.Session.Completed" enum="Boolean"
@@ -1190,7 +1216,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.Session.Duration.EphemeralToolbarButton"
-    units="ms" expires_after="2027-04-15">
+    units="ms" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -1232,7 +1258,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.Session.Duration.PermanentToolbarButton"
-    units="ms" expires_after="2027-04-15">
+    units="ms" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -1617,7 +1643,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualTasks.ThreadContextLibrary.RestoredTabCount"
-    units="tabs" expires_after="2027-04-15">
+    units="tabs" expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -1644,7 +1670,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="ContextualTasks.ThreadContextLibrary.UpdateOutcome"
     enum="ContextualTasksThreadContextLibraryUpdateOutcome"
-    expires_after="2027-04-15">
+    expires_after="2027-06-20">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>
@@ -1774,7 +1800,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualTasks.{EntrypointType}.OpenSidePanelCountPerSession{ToggleDuration}"
-    units="count" expires_after="2027-04-15">
+    units="count" expires_after="2027-06-20">
   <owner>dianaou@chromium.org</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
   <summary>

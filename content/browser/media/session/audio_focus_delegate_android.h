@@ -5,11 +5,10 @@
 #ifndef CONTENT_BROWSER_MEDIA_SESSION_AUDIO_FOCUS_DELEGATE_ANDROID_H_
 #define CONTENT_BROWSER_MEDIA_SESSION_AUDIO_FOCUS_DELEGATE_ANDROID_H_
 
-#include <jni.h>
-
 #include "base/memory/raw_ptr.h"
 #include "content/browser/media/session/audio_focus_delegate.h"
 #include "content/common/content_export.h"
+#include "content/public/android/content_jni_headers/AudioFocusDelegate_shared_jni.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -46,19 +45,19 @@ class CONTENT_EXPORT AudioFocusDelegateAndroid : public AudioFocusDelegate,
 
   // Called when the Android system requests the MediaSession to be suspended.
   // Called by Java through JNI.
-  void OnSuspend(JNIEnv* env);
+  void OnSuspend();
 
   // Called when the Android system requests the MediaSession to be resumed.
   // Called by Java through JNI.
-  void OnResume(JNIEnv* env);
+  void OnResume();
 
   // Called when the Android system requests the MediaSession to start ducking.
   // Called by Java through JNI.
-  void OnStartDucking(JNIEnv* env);
+  void OnStartDucking();
 
   // Called when the Android system requests the MediaSession to stop ducking.
   // Called by Java through JNI.
-  void OnStopDucking(JNIEnv* env);
+  void OnStopDucking();
 
   void MediaSessionInfoChanged(
       const media_session::mojom::MediaSessionInfoPtr& session_info) override;
@@ -70,7 +69,7 @@ class CONTENT_EXPORT AudioFocusDelegateAndroid : public AudioFocusDelegate,
  private:
   // Weak pointer because |this| is owned by |media_session_|.
   raw_ptr<MediaSessionImpl> media_session_;
-  jni_zero::ScopedJavaGlobalRef<jobject> j_media_session_delegate_;
+  jni_zero::ScopedJavaGlobalRef<JAudioFocusDelegate> j_media_session_delegate_;
   bool is_deferred_gain_pending_ = false;
   // Whether an Android audio focus loss caused the current suspension.
   bool suspended_for_focus_loss_ = false;

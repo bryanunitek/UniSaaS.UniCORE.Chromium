@@ -14,10 +14,16 @@
 #include "components/tab_groups/tab_group_color.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/view_targeter_delegate.h"
 
 class TabGroup;
 
-class TabGroupUnfocusButton : public views::LabelButton {
+namespace gfx {
+class RoundedCornersF;
+}  // namespace gfx
+
+class TabGroupUnfocusButton : public views::LabelButton,
+                              public views::ViewTargeterDelegate {
   METADATA_HEADER(TabGroupUnfocusButton, views::LabelButton)
 
  public:
@@ -27,6 +33,9 @@ class TabGroupUnfocusButton : public views::LabelButton {
     virtual void ExitFocusMode() = 0;
     virtual bool IsValid() const = 0;
     virtual const TabGroup& GetTabGroup() const = 0;
+    // Returns whether the containing browser frame is condensed (e.g.,
+    // maximized or fullscreen); see `BrowserFrameView::IsFrameCondensed()`.
+    virtual bool IsFrameCondensed() const = 0;
   };
 
   TabGroupUnfocusButton(Delegate& delegate, TabStripOrientation orientation);
@@ -54,7 +63,12 @@ class TabGroupUnfocusButton : public views::LabelButton {
   void AddedToWidget() override;
   void RemovedFromWidget() override;
 
+  // views::ViewTargeterDelegate:
+  bool DoesIntersectRect(const views::View* target,
+                         const gfx::Rect& rect) const override;
+
  private:
+  gfx::RoundedCornersF GetCornerRadii() const;
   SkColor GetBaseBackgroundColor() const;
   SkColor GetBackgroundColor() const;
   SkColor GetForegroundColor() const;
@@ -62,6 +76,7 @@ class TabGroupUnfocusButton : public views::LabelButton {
   SkColor GetTextColor() const;
   void UpdateBorder();
   void UpdateCollapsedState();
+  void UpdateFocusRing();
   void UpdateTextAndIcon();
 
   const raw_ref<Delegate> delegate_;

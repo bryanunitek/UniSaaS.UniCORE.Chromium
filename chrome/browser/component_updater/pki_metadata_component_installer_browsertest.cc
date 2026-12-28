@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,6 +33,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time.h"
 #include "base/types/optional_ref.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -75,15 +77,19 @@
 #include "testing/gmock/include/gmock/gmock-matchers.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
+#include "third_party/boringssl/src/include/openssl/evp.h"
 
 #if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
 #include "base/test/bind.h"
 #include "chrome/browser/ssl/ssl_browsertest_util.h"
 #include "net/base/features.h"
+#include "net/cert/cert_verify_result.h"
 #include "net/cert/internal/trust_store_chrome.h"
+#include "net/cert/root_store_proto_lite/mtc_config.pb.h"
 #include "net/cert/root_store_proto_lite/root_store.pb.h"
 #include "net/cert/x509_util.h"
 #include "net/test/cert_builder.h"
+#include "third_party/boringssl/src/include/openssl/pool.h"
 #include "third_party/boringssl/src/include/openssl/ssl.h"
 #endif
 
@@ -906,7 +912,7 @@ IN_PROC_BROWSER_TEST_F(PKIMetadataComponentChromeRootStoreUpdateTest,
   {
     // We reject empty CRS updates, so create a new cert root that doesn't match
     // what the test server uses.
-    auto [leaf, root] = net::CertBuilder::CreateSimpleChain2();
+    auto [_, root] = net::CertBuilder::CreateSimpleChain2();
     InstallCRSUpdate({root->GetDER()});
   }
 
@@ -972,7 +978,7 @@ IN_PROC_BROWSER_TEST_F(PKIMetadataComponentChromeRootStoreUpdateTest,
   {
     // We reject empty CRS updates, so create a new cert root that doesn't match
     // what the test server uses.
-    auto [leaf, root] = net::CertBuilder::CreateSimpleChain2();
+    auto [_, root] = net::CertBuilder::CreateSimpleChain2();
     InstallCRSUpdate({root->GetDER()});
   }
 
@@ -2523,7 +2529,7 @@ IN_PROC_BROWSER_TEST_P(PKIMetadataComponentChromeRootStoreMtcMetadataTest,
 
   // We reject empty CRS proto updates, so create a new cert root that doesn't
   // match what the test server uses.
-  auto [leaf, root] = net::CertBuilder::CreateSimpleChain2();
+  auto [_, root] = net::CertBuilder::CreateSimpleChain2();
   chrome_root_store::RootStore root_store_proto;
   root_store_proto.set_version_major(++crs_version);
   root_store_proto.add_trust_anchors()->set_der(root->GetDER());
@@ -2725,7 +2731,7 @@ IN_PROC_BROWSER_TEST_P(PKIMetadataComponentChromeRootStoreMtcMetadataTest,
     // it's not otherwise used by the test.
     chrome_root_store::TrustAnchor* anchor =
         root_store_proto.add_trust_anchors();
-    auto [unused_leaf, legacy_root] = net::CertBuilder::CreateSimpleChain2();
+    auto [_, legacy_root] = net::CertBuilder::CreateSimpleChain2();
     anchor->set_der(legacy_root->GetDER());
 
     chrome_root_store::MtcConfig mtc_config;

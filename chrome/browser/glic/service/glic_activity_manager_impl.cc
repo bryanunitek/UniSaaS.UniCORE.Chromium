@@ -23,11 +23,12 @@
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/ui/actor_ui_state_manager.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
-#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_conversation_util.h"
+#include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_instance.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
-#include "chrome/browser/glic/service/glic_actuation_locality_tracker.h"
 #include "chrome/browser/glic/service/glic_instance_coordinator_impl.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/profiles/profile.h"
@@ -80,8 +81,14 @@ ActivityPriority GetActivityPriority(const GlicActivityItem& item) {
 }  // namespace
 
 // static
+bool GlicActivityManager::IsEnabled(Profile* profile) {
+  return GetGlicProviderSpec(profile).SupportsFeature(
+      GlicFeature::kActivityHub);
+}
+
+// static
 GlicActivityManager* GlicActivityManager::Get(Profile* profile) {
-  if (!base::FeatureList::IsEnabled(features::kGlicActivityHub)) {
+  if (!IsEnabled(profile)) {
     return nullptr;
   }
   auto* glic_service = GlicKeyedService::Get(profile);
@@ -91,8 +98,10 @@ GlicActivityManager* GlicActivityManager::Get(Profile* profile) {
 GlicActivityManagerImpl::GlicActivityManagerImpl(
     Profile* profile,
     GlicInstanceCoordinatorImpl& instance_coordinator)
-    : profile_(profile) {
-  CHECK(base::FeatureList::IsEnabled(features::kGlicActivityHub));
+    : profile_(profile),
+      requires_explicit_conversation_status_(
+          GetGlicProviderSpec(profile).RequiresExplicitConversationStatus()) {
+  CHECK(IsEnabled(profile_));
   for (GlicInstanceImpl* instance : instance_coordinator.GetInstances()) {
     OnInstanceCreated(instance);
   }
@@ -206,6 +215,12 @@ void GlicActivityManagerImpl::OnInstanceConversationRegistered(
     }
     return;
   }
+  if (!ShouldTrackInstance(instance)) {
+    if (tasks_migrated) {
+      UpdateTaskNudge(/*show_bubble=*/false, /*force_notify=*/true);
+    }
+    return;
+  }
   OnConversationActivityStateChanged(*conv_id,
                                      {.state = GlicActivityState::kIdle,
                                       .title = title,
@@ -260,9 +275,21 @@ void GlicActivityManagerImpl::OnInstanceConversationStatusChanged(
   }
 }
 
+bool GlicActivityManagerImpl::ShouldTrackInstance(
+    const GlicInstance& instance) const {
+  return !requires_explicit_conversation_status_ ||
+         instances_with_explicit_status_.contains(instance.id());
+}
+
+bool GlicActivityManagerImpl::ShouldTrackLegacyResponseCallbacks(
+    const GlicInstance& instance) const {
+  return !requires_explicit_conversation_status_ &&
+         !instances_with_explicit_status_.contains(instance.id());
+}
+
 void GlicActivityManagerImpl::OnInstanceResponseStarted(
     const GlicInstance& instance) {
-  if (instances_with_explicit_status_.contains(instance.id())) {
+  if (!ShouldTrackLegacyResponseCallbacks(instance)) {
     return;
   }
   DetachTerminalActorTaskForConversation(instance);
@@ -273,7 +300,7 @@ void GlicActivityManagerImpl::OnInstanceResponseStarted(
 void GlicActivityManagerImpl::OnInstanceResponseStopped(
     const GlicInstance& instance,
     mojom::ResponseStopCause cause) {
-  if (instances_with_explicit_status_.contains(instance.id())) {
+  if (!ShouldTrackLegacyResponseCallbacks(instance)) {
     return;
   }
   // Sync any active actor task for this conversation before recording the
@@ -607,7 +634,7 @@ std::optional<std::string> GlicActivityManagerImpl::GetTaskConversationId(
   if (auto* ui_state_manager = actor::ui::ActorUiStateManager::Get(profile_)) {
     if (auto source_info = ui_state_manager->GetActorTaskSourceInfo(task_id)) {
       if (auto conv_id = GetGeminiConversationId(*source_info)) {
-        return conv_id;
+        return std::string(*conv_id);
       }
     }
   }

@@ -4,8 +4,10 @@
 
 #include "components/translate/core/language_detection/language_detection_util.h"
 
+#include <optional>
 #include <string>
 
+#include "base/i18n/language_tag.h"
 #include "base/i18n/tag_converters.h"
 #include "base/logging.h"
 #include "base/strings/utf_string_conversions.h"
@@ -29,63 +31,24 @@ constexpr char16_t kSimplifiedChineseContents[] =
     u"网页、图片、影音或其他内容，它们由统一资源标志符标志。信息资源中的超链接"
     u"可使用户方便地浏览相关信息。";
 
-// Tests that well-known language code typos are fixed.
-TEST(LanguageDetectionUtilTest, LanguageCodeTypoCorrection) {
-  std::string language;
-
-  // Strip the second and later codes.
-  language = std::string("ja,en");
-  translate::CorrectLanguageCodeTypo(&language);
-  EXPECT_EQ("ja", language);
-
-  // Replace dash with hyphen.
-  language = std::string("ja_JP");
-  translate::CorrectLanguageCodeTypo(&language);
-  EXPECT_EQ("ja-JP", language);
-
-  // Correct wrong cases.
-  language = std::string("JA-jp");
-  translate::CorrectLanguageCodeTypo(&language);
-  EXPECT_EQ("ja-JP", language);
-}
-
-// Tests if the language codes' format is invalid.
-TEST(LanguageDetectionUtilTest, IsValidLanguageCode) {
-  std::string language;
-
-  language = std::string("ja");
-  EXPECT_TRUE(translate::IsValidLanguageCode(language));
-
-  language = std::string("ja-JP");
-  EXPECT_TRUE(translate::IsValidLanguageCode(language));
-
-  language = std::string("ceb");
-  EXPECT_TRUE(translate::IsValidLanguageCode(language));
-
-  language = std::string("ceb-XX");
-  EXPECT_TRUE(translate::IsValidLanguageCode(language));
-
-  // Invalid because the sub code consists of a number.
-  language = std::string("utf-8");
-  EXPECT_FALSE(translate::IsValidLanguageCode(language));
-
-  // Invalid because of six characters after hyphen.
-  language = std::string("ja-YUKARI");
-  EXPECT_FALSE(translate::IsValidLanguageCode(language));
-
-  // Invalid because of four characters.
-  language = std::string("DHMO");
-  EXPECT_FALSE(translate::IsValidLanguageCode(language));
-}
-
 // Tests that well-known languages which often have wrong server configuration
 // are handles.
 TEST(LanguageDetectionUtilTest, WellKnownWrongConfiguration) {
-  EXPECT_TRUE(translate::MaybeServerWrongConfiguration("en", "ja"));
-  EXPECT_TRUE(translate::MaybeServerWrongConfiguration("en-US", "ja"));
-  EXPECT_TRUE(translate::MaybeServerWrongConfiguration("en", "zh-CN"));
-  EXPECT_FALSE(translate::MaybeServerWrongConfiguration("ja", "en"));
-  EXPECT_FALSE(translate::MaybeServerWrongConfiguration("en", "he"));
+  EXPECT_TRUE(translate::MaybeServerWrongConfiguration(
+      base::i18n::GetKnownLanguageTag("en"),
+      base::i18n::GetKnownLanguageTag("ja")));
+  EXPECT_TRUE(translate::MaybeServerWrongConfiguration(
+      base::i18n::GetKnownLanguageTag("en-US"),
+      base::i18n::GetKnownLanguageTag("ja")));
+  EXPECT_TRUE(translate::MaybeServerWrongConfiguration(
+      base::i18n::GetKnownLanguageTag("en"),
+      base::i18n::GetKnownLanguageTag("zh-CN")));
+  EXPECT_FALSE(translate::MaybeServerWrongConfiguration(
+      base::i18n::GetKnownLanguageTag("ja"),
+      base::i18n::GetKnownLanguageTag("en")));
+  EXPECT_FALSE(translate::MaybeServerWrongConfiguration(
+      base::i18n::GetKnownLanguageTag("en"),
+      base::i18n::GetKnownLanguageTag("he")));
 }
 
 // Tests that the language meta tag providing wrong information is ignored by
@@ -97,14 +60,15 @@ TEST(LanguageDetectionUtilTest, CLDDisagreeWithWrongLanguageCode) {
       u"<body>This is a page apparently written in English. Even though "
       u"content-language is provided, the value will be ignored if the value "
       u"is suspicious.</body></html>";
-  std::string model_detected_language;
+  base::i18n::LanguageTag model_detected_language =
+      base::i18n::GetKnownLanguageTag("und");
   bool is_model_reliable;
   float model_reliability_score = 0.0;
-  std::string language = translate::DeterminePageLanguage(
-      std::string("ja"), std::string(), contents, &model_detected_language,
-      &is_model_reliable, model_reliability_score);
-  EXPECT_EQ(language_detection::kUnknownLanguageCode, language);
-  EXPECT_EQ("en", model_detected_language);
+  base::i18n::LanguageTag language = translate::DeterminePageLanguage(
+      base::i18n::GetKnownLanguageTag("ja"), std::nullopt, contents,
+      &model_detected_language, &is_model_reliable, model_reliability_score);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("und"), language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), model_detected_language);
   EXPECT_TRUE(is_model_reliable);
   EXPECT_GT(model_reliability_score, 0.5);
 }
@@ -118,14 +82,15 @@ TEST(LanguageDetectionUtilTest, CLDAgreeWithLanguageCodeHavingCountryCode) {
       u"<body>This is a page apparently written in English. Even though "
       u"content-language is provided, the value will be ignored if the value "
       u"is suspicious.</body></html>";
-  std::string model_detected_language;
+  base::i18n::LanguageTag model_detected_language =
+      base::i18n::GetKnownLanguageTag("und");
   bool is_model_reliable;
   float model_reliability_score = 0.0;
-  std::string language = translate::DeterminePageLanguage(
-      std::string("en-US"), std::string(), contents, &model_detected_language,
-      &is_model_reliable, model_reliability_score);
-  EXPECT_EQ("en", language);
-  EXPECT_EQ("en", model_detected_language);
+  base::i18n::LanguageTag language = translate::DeterminePageLanguage(
+      base::i18n::GetKnownLanguageTag("en-US"), std::nullopt, contents,
+      &model_detected_language, &is_model_reliable, model_reliability_score);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), model_detected_language);
   EXPECT_TRUE(is_model_reliable);
   EXPECT_GT(model_reliability_score, 0.5);
 }
@@ -140,14 +105,15 @@ TEST(LanguageDetectionUtilTest, InvalidLanguageMetaTagProviding) {
       u"<body>This is a page apparently written in English. Even though "
       u"content-language is provided, the value will be ignored and CLD's"
       u" language will be adopted if the value is invalid.</body></html>";
-  std::string model_detected_language;
+  base::i18n::LanguageTag model_detected_language =
+      base::i18n::GetKnownLanguageTag("und");
   bool is_model_reliable;
   float model_reliability_score = 0.0;
-  std::string language = translate::DeterminePageLanguage(
-      std::string("utf-8"), std::string(), contents, &model_detected_language,
-      &is_model_reliable, model_reliability_score);
-  EXPECT_EQ("en", language);
-  EXPECT_EQ("en", model_detected_language);
+  base::i18n::LanguageTag language = translate::DeterminePageLanguage(
+      base::i18n::GetLanguageTagFromString("utf-8"), std::nullopt, contents,
+      &model_detected_language, &is_model_reliable, model_reliability_score);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), model_detected_language);
   EXPECT_TRUE(is_model_reliable);
   EXPECT_GT(model_reliability_score, 0.5);
 }
@@ -161,14 +127,16 @@ TEST(LanguageDetectionUtilTest, AdoptHtmlLang) {
       u"</head><body>This is a page apparently written in English. Even though "
       u"content-language is provided, the value will be ignored if the value "
       u"is suspicious.</body></html>";
-  std::string model_detected_language;
+  base::i18n::LanguageTag model_detected_language =
+      base::i18n::GetKnownLanguageTag("und");
   bool is_model_reliable;
   float model_reliability_score = 0.0;
-  std::string language = translate::DeterminePageLanguage(
-      std::string("ja"), std::string("en"), contents, &model_detected_language,
+  base::i18n::LanguageTag language = translate::DeterminePageLanguage(
+      base::i18n::GetKnownLanguageTag("ja"),
+      base::i18n::GetKnownLanguageTag("en"), contents, &model_detected_language,
       &is_model_reliable, model_reliability_score);
-  EXPECT_EQ("en", language);
-  EXPECT_EQ("en", model_detected_language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("en"), model_detected_language);
   EXPECT_TRUE(is_model_reliable);
   EXPECT_GT(model_reliability_score, 0.5);
 }
@@ -183,26 +151,33 @@ TEST(LanguageDetectionUtilTest, IsServerWrongConfigurationLanguage) {
                                          "de", "zh-CN", "zh-TW", "ar",
                                          "id", "fr",    "it",    "th"};
   for (const char* const language : wrong_languages) {
-    EXPECT_TRUE(translate::IsServerWrongConfigurationLanguage(language));
+    std::optional<base::i18n::LanguageTag> tag =
+        base::i18n::GetLanguageTagFromString(language);
+    ASSERT_TRUE(tag);
+    EXPECT_TRUE(translate::IsServerWrongConfigurationLanguage(*tag));
   }
   // These languages should all be identified as having the right server
   // configuration.
   const char* const right_languages[] = {"en", "en-AU", "en-US",
                                          "xx", "gg",    "rr"};
   for (const char* const language : right_languages) {
-    EXPECT_FALSE(translate::IsServerWrongConfigurationLanguage(language));
+    std::optional<base::i18n::LanguageTag> tag =
+        base::i18n::GetLanguageTagFromString(language);
+    ASSERT_TRUE(tag);
+    EXPECT_FALSE(translate::IsServerWrongConfigurationLanguage(*tag));
   }
 }
 
 TEST(LanguageDetectionUtilTest, ShortContentHttpLanguage) {
-  std::string model_detected_language;
+  base::i18n::LanguageTag model_detected_language =
+      base::i18n::GetKnownLanguageTag("und");
   bool is_model_reliable = false;
   float model_reliability_score = 0.0;
-  std::string language = translate::DeterminePageLanguage(
-      "fr", "", u"123456", &model_detected_language, &is_model_reliable,
-      model_reliability_score);
-  EXPECT_EQ("fr", language);
-  EXPECT_EQ("und", model_detected_language);
+  base::i18n::LanguageTag language = translate::DeterminePageLanguage(
+      base::i18n::GetKnownLanguageTag("fr"), std::nullopt, u"123456",
+      &model_detected_language, &is_model_reliable, model_reliability_score);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("fr"), language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("und"), model_detected_language);
 }
 
 // Tests that the model determines whether a page declaring a generic Chinese
@@ -211,24 +186,36 @@ TEST(LanguageDetectionUtilTest, ModelComplementsGenericChinese) {
   base::HistogramTester histogram_tester;
 
   // From the html lang attribute.
-  EXPECT_EQ("zh-TW", translate::DeterminePageLanguage(
-                         /*code=*/"", /*html_lang=*/"zh",
-                         /*model_detected_language=*/"zh-TW",
-                         /*is_model_reliable=*/true));
-  EXPECT_EQ("zh-CN", translate::DeterminePageLanguage(
-                         /*code=*/"", /*html_lang=*/"zh",
-                         /*model_detected_language=*/"zh-CN",
-                         /*is_model_reliable=*/true));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-TW"),
+            translate::DeterminePageLanguage(
+                /*code=*/std::nullopt,
+                /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+                /*model_detected_language=*/
+                base::i18n::GetKnownLanguageTag("zh-TW"),
+                /*is_model_reliable=*/true));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-CN"),
+            translate::DeterminePageLanguage(
+                /*code=*/std::nullopt,
+                /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+                /*model_detected_language=*/
+                base::i18n::GetKnownLanguageTag("zh-CN"),
+                /*is_model_reliable=*/true));
 
   // From the Content-Language.
-  EXPECT_EQ("zh-TW", translate::DeterminePageLanguage(
-                         /*code=*/"zh", /*html_lang=*/"",
-                         /*model_detected_language=*/"zh-TW",
-                         /*is_model_reliable=*/true));
-  EXPECT_EQ("zh-CN", translate::DeterminePageLanguage(
-                         /*code=*/"zh", /*html_lang=*/"",
-                         /*model_detected_language=*/"zh-CN",
-                         /*is_model_reliable=*/true));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-TW"),
+            translate::DeterminePageLanguage(
+                /*code=*/base::i18n::GetKnownLanguageTag("zh"),
+                /*html_lang=*/std::nullopt,
+                /*model_detected_language=*/
+                base::i18n::GetKnownLanguageTag("zh-TW"),
+                /*is_model_reliable=*/true));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-CN"),
+            translate::DeterminePageLanguage(
+                /*code=*/base::i18n::GetKnownLanguageTag("zh"),
+                /*html_lang=*/std::nullopt,
+                /*model_detected_language=*/
+                base::i18n::GetKnownLanguageTag("zh-CN"),
+                /*is_model_reliable=*/true));
 
   histogram_tester.ExpectUniqueSample(
       "Translate.LanguageDetection.LanguageVerification",
@@ -238,49 +225,73 @@ TEST(LanguageDetectionUtilTest, ModelComplementsGenericChinese) {
 // Tests that a generic Chinese language ("zh") declared by the page is kept
 // when there is no model language, instead of being resolved to a script.
 TEST(LanguageDetectionUtilTest, GenericChineseWithoutModelLanguage) {
-  EXPECT_EQ("zh", translate::DeterminePageLanguage(
-                      /*code=*/"", /*html_lang=*/"zh",
-                      language_detection::kUnknownLanguageCode,
-                      /*is_model_reliable=*/false));
-  EXPECT_EQ("zh", translate::DeterminePageLanguage(
-                      /*code=*/"zh", /*html_lang=*/"",
-                      language_detection::kUnknownLanguageCode,
-                      /*is_model_reliable=*/false));
-  EXPECT_EQ("zh", translate::DeterminePageLanguageNoModel(
-                      /*content_lang=*/"", /*html_lang=*/"zh",
-                      translate::LanguageVerificationType::kNoPageContent));
-  EXPECT_EQ("zh", translate::DeterminePageLanguageNoModel(
-                      /*content_lang=*/"zh", /*html_lang=*/"",
-                      translate::LanguageVerificationType::kNoPageContent));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh"),
+            translate::DeterminePageLanguage(
+                /*code=*/std::nullopt,
+                /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+                base::i18n::GetKnownLanguageTag("und"),
+                /*is_model_reliable=*/false));
+  EXPECT_EQ(
+      base::i18n::GetKnownLanguageTag("zh"),
+      translate::DeterminePageLanguage(
+          /*code=*/base::i18n::GetKnownLanguageTag("zh"),
+          /*html_lang=*/std::nullopt, base::i18n::GetKnownLanguageTag("und"),
+          /*is_model_reliable=*/false));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh"),
+            translate::DeterminePageLanguageNoModel(
+                /*content_lang=*/std::nullopt,
+                /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+                translate::LanguageVerificationType::kNoPageContent));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh"),
+            translate::DeterminePageLanguageNoModel(
+                /*content_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+                /*html_lang=*/std::nullopt,
+                translate::LanguageVerificationType::kNoPageContent));
 }
 
 // Tests that Chinese with a script or a region declared by the page is matched
 // to a Translate language, and that it is preferred over the model language.
 TEST(LanguageDetectionUtilTest, ChineseWithScriptOrRegion) {
   struct {
-    const char* html_lang;
-    const char* expected_language;
+    base::i18n::LanguageTag html_lang;
+    base::i18n::LanguageTag expected_language;
   } kTestCases[] = {
-      {"zh-TW", "zh-TW"}, {"zh-HK", "zh-TW"}, {"zh-Hant", "zh-TW"},
-      {"zh-CN", "zh-CN"}, {"zh-SG", "zh-CN"}, {"zh-Hans", "zh-CN"},
+      {base::i18n::GetKnownLanguageTag("zh-TW"),
+       base::i18n::GetKnownLanguageTag("zh-TW")},
+      {base::i18n::GetKnownLanguageTag("zh-HK"),
+       base::i18n::GetKnownLanguageTag("zh-TW")},
+      {base::i18n::GetKnownLanguageTag("zh-Hant"),
+       base::i18n::GetKnownLanguageTag("zh-TW")},
+      {base::i18n::GetKnownLanguageTag("zh-CN"),
+       base::i18n::GetKnownLanguageTag("zh-CN")},
+      {base::i18n::GetKnownLanguageTag("zh-SG"),
+       base::i18n::GetKnownLanguageTag("zh-CN")},
+      {base::i18n::GetKnownLanguageTag("zh-Hans"),
+       base::i18n::GetKnownLanguageTag("zh-CN")},
   };
   for (const auto& test_case : kTestCases) {
-    SCOPED_TRACE(test_case.html_lang);
+    SCOPED_TRACE(test_case.html_lang.tag_string());
     EXPECT_EQ(test_case.expected_language,
               translate::DeterminePageLanguage(
-                  /*code=*/"", test_case.html_lang,
-                  language_detection::kUnknownLanguageCode,
+                  /*code=*/std::nullopt, test_case.html_lang,
+                  base::i18n::GetKnownLanguageTag("und"),
                   /*is_model_reliable=*/false));
   }
 
-  EXPECT_EQ("zh-CN", translate::DeterminePageLanguage(
-                         /*code=*/"", /*html_lang=*/"zh-CN",
-                         /*model_detected_language=*/"zh-TW",
-                         /*is_model_reliable=*/true));
-  EXPECT_EQ("zh-TW", translate::DeterminePageLanguage(
-                         /*code=*/"", /*html_lang=*/"zh-TW",
-                         /*model_detected_language=*/"zh-CN",
-                         /*is_model_reliable=*/true));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-CN"),
+            translate::DeterminePageLanguage(
+                /*code=*/std::nullopt,
+                /*html_lang=*/base::i18n::GetKnownLanguageTag("zh-CN"),
+                /*model_detected_language=*/
+                base::i18n::GetKnownLanguageTag("zh-TW"),
+                /*is_model_reliable=*/true));
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-TW"),
+            translate::DeterminePageLanguage(
+                /*code=*/std::nullopt,
+                /*html_lang=*/base::i18n::GetKnownLanguageTag("zh-TW"),
+                /*model_detected_language=*/
+                base::i18n::GetKnownLanguageTag("zh-CN"),
+                /*is_model_reliable=*/true));
 }
 
 // Tests that the page contents determine whether a page declaring a generic
@@ -288,30 +299,36 @@ TEST(LanguageDetectionUtilTest, ChineseWithScriptOrRegion) {
 // and that "zh" is kept when the contents are too short for a reliable
 // detection.
 TEST(LanguageDetectionUtilTest, GenericChineseHtmlLangWithContents) {
-  std::string model_detected_language;
+  base::i18n::LanguageTag model_detected_language =
+      base::i18n::GetKnownLanguageTag("und");
   bool is_model_reliable = false;
   float model_reliability_score = 0.0;
 
-  std::string language = translate::DeterminePageLanguage(
-      /*code=*/"", /*html_lang=*/"zh", kTraditionalChineseContents,
-      &model_detected_language, &is_model_reliable, model_reliability_score);
+  base::i18n::LanguageTag language = translate::DeterminePageLanguage(
+      /*code=*/std::nullopt,
+      /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+      kTraditionalChineseContents, &model_detected_language, &is_model_reliable,
+      model_reliability_score);
   EXPECT_TRUE(is_model_reliable);
-  EXPECT_EQ("zh-TW", model_detected_language);
-  EXPECT_EQ("zh-TW", language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-TW"), model_detected_language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-TW"), language);
 
   language = translate::DeterminePageLanguage(
-      /*code=*/"", /*html_lang=*/"zh", kSimplifiedChineseContents,
-      &model_detected_language, &is_model_reliable, model_reliability_score);
+      /*code=*/std::nullopt,
+      /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"),
+      kSimplifiedChineseContents, &model_detected_language, &is_model_reliable,
+      model_reliability_score);
   EXPECT_TRUE(is_model_reliable);
-  EXPECT_EQ("zh-CN", model_detected_language);
-  EXPECT_EQ("zh-CN", language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-CN"), model_detected_language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh-CN"), language);
 
   language = translate::DeterminePageLanguage(
-      /*code=*/"", /*html_lang=*/"zh", u"歡迎", &model_detected_language,
-      &is_model_reliable, model_reliability_score);
+      /*code=*/std::nullopt,
+      /*html_lang=*/base::i18n::GetKnownLanguageTag("zh"), u"歡迎",
+      &model_detected_language, &is_model_reliable, model_reliability_score);
   EXPECT_FALSE(is_model_reliable);
-  EXPECT_EQ("und", model_detected_language);
-  EXPECT_EQ("zh", language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("und"), model_detected_language);
+  EXPECT_EQ(base::i18n::GetKnownLanguageTag("zh"), language);
 }
 
 }  // namespace

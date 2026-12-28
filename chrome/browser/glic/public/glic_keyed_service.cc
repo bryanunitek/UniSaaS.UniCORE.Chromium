@@ -8,7 +8,6 @@
 #include <string_view>
 
 #include "base/check.h"
-#include "base/command_line.h"
 #include "base/containers/flat_set.h"
 #include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
@@ -78,7 +77,6 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/chrome_features.h"
-#include "chrome/common/chrome_switches.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/browser_actuator/public/features.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
@@ -145,27 +143,6 @@ void RecordPrewarmingChecksResult(Profile* profile,
       result);
 }
 
-void WriteGuestUrlPresetToPrefs(const char* switch_name,
-                                const char* pref_name) {
-  auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (command_line->HasSwitch(switch_name)) {
-    std::string preset_url =
-        GURL(command_line->GetSwitchValueASCII(switch_name)).spec();
-    g_browser_process->local_state()->SetString(pref_name, preset_url);
-  }
-}
-
-void SetupGuestUrlPresetPrefs() {
-  WriteGuestUrlPresetToPrefs(::switches::kGlicGuestUrlPresetAutopush,
-                             prefs::kGlicGuestUrlPresetAutopush);
-  WriteGuestUrlPresetToPrefs(::switches::kGlicGuestUrlPresetStaging,
-                             prefs::kGlicGuestUrlPresetStaging);
-  WriteGuestUrlPresetToPrefs(::switches::kGlicGuestUrlPresetPreprod,
-                             prefs::kGlicGuestUrlPresetPreprod);
-  WriteGuestUrlPresetToPrefs(::switches::kGlicGuestUrlPresetProd,
-                             prefs::kGlicGuestUrlPresetProd);
-}
-
 BrowserWindowInterface* ResolveBrowser(Profile* profile,
                                        BrowserWindowInterface* bwi) {
   return bwi ? bwi : GetActiveGlicEligibleBrowser(profile);
@@ -203,13 +180,13 @@ GlicKeyedService::GlicKeyedService(
           this,
           enabling_.get(),
           contextual_cueing_service)),
-      activity_manager_(base::FeatureList::IsEnabled(features::kGlicActivityHub)
+      activity_manager_(GlicActivityManager::IsEnabled(profile_)
                             ? std::make_unique<GlicActivityManagerImpl>(
                                   profile_,
                                   *instance_coordinator_)
                             : nullptr),
       legacy_activity_manager_(
-          base::FeatureList::IsEnabled(features::kGlicActivityHub)
+          GlicActivityManager::IsEnabled(profile_)
               ? nullptr
               : std::make_unique<LegacyGlicActivityManager>(
                     profile_,
@@ -238,10 +215,6 @@ GlicKeyedService::GlicKeyedService(
 
   // Developer switches for the profile's FRE, e.g. `--glic-always-open-fre`.
   provider_spec().GetFreStore().ApplyDevSwitches(profile_);
-
-  // Sets up prefs storing manually configured glic guest URLs. Intended for
-  // manual testing only.
-  SetupGuestUrlPresetPrefs();
 
   // This is only used by automation for tests.
   glic_profile_manager->MaybeAutoOpenGlicPanel();

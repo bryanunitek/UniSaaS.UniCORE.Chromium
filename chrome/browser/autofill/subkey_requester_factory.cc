@@ -44,13 +44,13 @@ SubKeyRequesterFactory::SubKeyRequesterFactory()
                         g_browser_process->GetFeatures()
                             ->application_locale_storage()
                             ->GetTag()
-                            .language_subtag()) {}
+                            .WithLanguageSubtagOnly()) {}
 
 SubKeyRequesterFactory::~SubKeyRequesterFactory() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-static jni_zero::ScopedJavaLocalRef<jobject>
-JNI_SubKeyRequesterFactory_GetInstance(JNIEnv* env) {
+static jni_zero::ScopedJavaLocalRef<JSubKeyRequester>
+JNI_SubKeyRequesterFactory_GetInstance() {
   return SubKeyRequesterFactory::GetInstance()->GetJavaObject();
 }
 #endif  // BUILDFLAG(IS_ANDROID)

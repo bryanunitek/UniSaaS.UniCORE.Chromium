@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/lens/lens_overlay_url_builder.h"
 
 #include "base/base64url.h"
+#include "base/i18n/language_tag.h"
 #include "base/strings/escape.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/protobuf_matchers.h"
@@ -23,7 +24,6 @@
 #include "third_party/lens_server_proto/lens_overlay_translate_stickiness_signals.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_video_context_input_params.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_video_params.pb.h"
-#include "third_party/omnibox_proto/search_context.pb.h"
 #include "third_party/zlib/google/compression_utils.h"
 
 namespace lens {
@@ -760,7 +760,6 @@ TEST_F(LensOverlayUrlBuilderTest, GetSearchResultsUrlFromRedirectUrl) {
 
 TEST_F(LensOverlayUrlBuilderTest, IsLensTextSelectionType) {
   EXPECT_TRUE(IsLensTextSelectionType(lens::SELECT_TEXT_HIGHLIGHT));
-  EXPECT_TRUE(IsLensTextSelectionType(lens::SELECT_TRANSLATED_TEXT));
   EXPECT_TRUE(IsLensTextSelectionType(lens::TRANSLATE_CHIP));
   EXPECT_FALSE(IsLensTextSelectionType(lens::REGION_SEARCH));
   EXPECT_FALSE(IsLensTextSelectionType(lens::TAP_ON_OBJECT));
@@ -770,13 +769,16 @@ TEST_F(LensOverlayUrlBuilderTest, IsLensTextSelectionType) {
 TEST_F(LensOverlayUrlBuilderTest, BuildTranslateLanguagesURL) {
   GURL endpoint_url = GURL(features::GetLensOverlayTranslateEndpointURL());
 
-  GURL translate_url_english_us = BuildTranslateLanguagesURL("US", "en");
-  GURL translate_url_english_uk = BuildTranslateLanguagesURL("UK", "en");
-  GURL translate_url_french_nocountry = BuildTranslateLanguagesURL("", "fr");
+  GURL translate_url_english_us =
+      BuildTranslateLanguagesURL(base::i18n::GetKnownLanguageTag("en-US"));
+  GURL translate_url_english_gb =
+      BuildTranslateLanguagesURL(base::i18n::GetKnownLanguageTag("en-GB"));
+  GURL translate_url_french_nocountry =
+      BuildTranslateLanguagesURL(base::i18n::GetKnownLanguageTag("fr"));
 
   EXPECT_EQ(translate_url_english_us.GetWithEmptyPath(),
             endpoint_url.GetWithEmptyPath());
-  EXPECT_EQ(translate_url_english_uk.GetWithEmptyPath(),
+  EXPECT_EQ(translate_url_english_gb.GetWithEmptyPath(),
             endpoint_url.GetWithEmptyPath());
   EXPECT_EQ(translate_url_french_nocountry.GetWithEmptyPath(),
             endpoint_url.GetWithEmptyPath());
@@ -785,9 +787,9 @@ TEST_F(LensOverlayUrlBuilderTest, BuildTranslateLanguagesURL) {
   net::GetValueForKeyInQuery(translate_url_english_us, kCountryQueryParameter,
                              &country_param_value);
   EXPECT_EQ(country_param_value, "US");
-  net::GetValueForKeyInQuery(translate_url_english_uk, kCountryQueryParameter,
+  net::GetValueForKeyInQuery(translate_url_english_gb, kCountryQueryParameter,
                              &country_param_value);
-  EXPECT_EQ(country_param_value, "UK");
+  EXPECT_EQ(country_param_value, "GB");
   net::GetValueForKeyInQuery(translate_url_french_nocountry,
                              kCountryQueryParameter, &country_param_value);
   EXPECT_EQ(country_param_value, "");
@@ -799,7 +801,7 @@ TEST_F(LensOverlayUrlBuilderTest, BuildTranslateLanguagesURL) {
   net::GetValueForKeyInQuery(translate_url_french_nocountry,
                              kDisplayLanguageQueryParameter, &lang_param_value);
   EXPECT_EQ(lang_param_value, "fr");
-  net::GetValueForKeyInQuery(translate_url_english_uk,
+  net::GetValueForKeyInQuery(translate_url_english_gb,
                              kDisplayLanguageQueryParameter, &lang_param_value);
   EXPECT_EQ(lang_param_value, "en");
 
@@ -812,7 +814,7 @@ TEST_F(LensOverlayUrlBuilderTest, BuildTranslateLanguagesURL) {
                              kClientIdQueryParameter, &client_param_value);
   EXPECT_EQ(client_param_value, "lens-overlay");
   client_param_value = "";
-  net::GetValueForKeyInQuery(translate_url_english_uk, kClientIdQueryParameter,
+  net::GetValueForKeyInQuery(translate_url_english_gb, kClientIdQueryParameter,
                              &client_param_value);
   EXPECT_EQ(client_param_value, "lens-overlay");
 }

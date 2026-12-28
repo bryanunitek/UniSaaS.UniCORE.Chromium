@@ -46,10 +46,7 @@ source_set("optimization_guide") {
     "//ui/webui",
   ]
   if (is_android) {
-    public_deps += [
-      "//chrome/browser/bookmarks/android",
-      "//chrome/browser/optimization_guide/android:jni_headers",
-    ]
+    public_deps += [ "//chrome/browser/optimization_guide/android:jni_headers" ]
   }
 }
 
@@ -114,6 +111,9 @@ source_set("impl") {
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
     ]
+  }
+  if (is_chromeos) {
+    deps += [ "//components/user_manager" ]
   }
 }
 
@@ -211,6 +211,7 @@ source_set("unit_tests") {
     "model_execution/on_device_model_metrics_provider_unittest.cc",
     "model_execution/on_device_model_ui_metadata_unittest.cc",
     "model_execution/optimization_guide_global_state_unittest.cc",
+    "optimization_guide_web_contents_observer_unittest.cc",
     "prediction/chrome_profile_download_service_tracker_unittest.cc",
   ]
   deps = [
@@ -224,10 +225,16 @@ source_set("unit_tests") {
     "//components/component_updater:test_support",
     "//components/optimization_guide/core:test_support",
     "//components/prefs:test_support",
+    "//components/ukm:test_support",
     "//components/unified_consent",
     "//components/variations:test_support",
+    "//content/test:test_support",
     "//media",
+    "//services/metrics/public/cpp:ukm_builders",
+    "//testing/gmock",
+    "//testing/gtest",
     "//third_party/blink/public/common:headers",
+    "//url",
   ]
 
   if (is_android) {

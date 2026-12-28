@@ -14,7 +14,7 @@
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "ios/chrome/browser/authentication/account_menu/coordinator/account_menu_coordinator.h"
 #import "ios/chrome/browser/authentication/account_menu/public/account_menu_constants.h"
-#import "ios/chrome/browser/authentication/ui_bundled/continuation.h"
+#import "ios/chrome/browser/authentication/ui_bundled/do_nothing_continuation.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signin/signin_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/first_run/coordinator/gemini_first_run_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
@@ -68,6 +68,8 @@ signin_metrics::AccessPoint AccessPointFromGeminiEntryPoint(
       return signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent;
     case gemini::EntryPoint::AppSwitcherAISummarization:
       return signin_metrics::AccessPoint::kAppSwitcherAISummarization;
+    case gemini::EntryPoint::AppSwitcherAISummarizationV2:
+      return signin_metrics::AccessPoint::kAppSwitcherAISummarizationV2;
     case gemini::EntryPoint::MagicStackTip:
       return signin_metrics::AccessPoint::kGeminiMagicStackTip;
     default:

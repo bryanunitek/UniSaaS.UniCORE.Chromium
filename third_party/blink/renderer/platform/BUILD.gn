@@ -12,6 +12,7 @@ import("//media/media_options.gni")
 import("//testing/libfuzzer/fuzzer_test.gni")
 import("//testing/test.gni")
 import("//third_party/blink/renderer/platform/blink_fuzzer_test.gni")
+import("//third_party/icu/config.gni")
 if (is_android) {
   import("//build/config/android/rules.gni")
 }
@@ -133,13 +134,15 @@ blink_python_runner("color_data") {
 
 compiled_action("character_data") {
   tool = ":character_data_generator"
-  inputs = [ "$root_build_dir/icudtl.dat" ]
   outputs = [
     "$blink_platform_output_dir/character_property_data.cc",
     "$blink_platform_output_dir/text/break_iterator_data_inline_header.h",
   ]
   args = rebase_path(outputs, root_build_dir)
-  deps = [ "//third_party/icu:copy_icudata($default_toolchain)" ]
+  if (icu_use_data_file) {
+    inputs = [ "$root_build_dir/icudtl.dat" ]
+    deps = [ "//third_party/icu:copy_icudata($default_toolchain)" ]
+  }
 }
 
 executable("character_data_generator") {
@@ -1461,6 +1464,8 @@ component("platform") {
     "mojo/security_origin_mojom_traits.h",
     "mojo/string16_mojom_traits.cc",
     "mojo/string16_mojom_traits.h",
+    "mojo/utf8_string_mojom_traits.cc",
+    "mojo/utf8_string_mojom_traits.h",
     "p2p/empty_network_manager.cc",
     "p2p/empty_network_manager.h",
     "p2p/filtering_network_manager.cc",
@@ -1722,6 +1727,8 @@ component("platform") {
     "widget/compositing/widget_compositor.h",
     "widget/compositing/widget_swap_queue.cc",
     "widget/compositing/widget_swap_queue.h",
+    "widget/delayed_layer_tree_view_releaser.cc",
+    "widget/delayed_layer_tree_view_releaser.h",
     "widget/frame_widget.cc",
     "widget/frame_widget.h",
     "widget/input/compositor_thread_event_queue.cc",
@@ -2082,8 +2089,20 @@ component("platform") {
   configs += blink_symbols_config
 }
 
-static_library("test_support") {
+group("test_support") {
   visibility += [ "//third_party/blink/*" ]
+  testonly = true
+
+  public_deps = [
+    ":test_support_sources",
+    "//third_party/blink/renderer/platform/blob:test_support",
+    "//third_party/blink/renderer/platform/loader:test_support",
+    "//third_party/blink/renderer/platform/media:test_support",
+  ]
+}
+
+static_library("test_support_sources") {
+  visibility += [ "//third_party/blink/renderer/platform/loader:test_support" ]
   testonly = true
 
   defines = [ "BLINK_PLATFORM_TEST_IMPLEMENTATION" ]
@@ -2203,10 +2222,7 @@ static_library("test_support") {
     "//testing/perf",
     "//third_party/blink/public:test_headers",
     "//third_party/blink/public/test/mojom:modules_test_automation_blink",
-    "//third_party/blink/renderer/platform/blob:test_support",
     "//third_party/blink/renderer/platform/heap:test_support",
-    "//third_party/blink/renderer/platform/loader:test_support",
-    "//third_party/blink/renderer/platform/media:test_support",
     "//third_party/blink/renderer/platform/scheduler:test_support",
     "//ui/gfx:test_support",
   ]
@@ -2229,8 +2245,6 @@ static_library("test_support") {
   if (use_dawn) {
     deps += [ "//third_party/dawn/src/dawn/native" ]
   }
-  allow_circular_includes_from =
-      [ "//third_party/blink/renderer/platform/loader:test_support" ]
 
   if (is_win) {
     cflags = [ "/wd4267" ]  # Truncation from size_t to int.
@@ -2464,6 +2478,7 @@ source_set("blink_platform_unittests_sources") {
     "mojo/kurl_security_origin_test.cc",
     "mojo/multi_token_hash_traits_test.cc",
     "mojo/string16_mojom_traits_test.cc",
+    "mojo/utf8_string_mojom_traits_test.cc",
     "p2p/empty_network_manager_test.cc",
     "p2p/filtering_network_manager_test.cc",
     "p2p/ipc_network_manager_test.cc",
@@ -2814,9 +2829,13 @@ if (current_cpu == "x86" || current_cpu == "x64") {
       "//third_party/blink/renderer:non_test_config",
     ]
     public_deps = [ ":blink_platform_public_deps" ]
+
+    # On Android, Clang enables AVX per function in vector_math_avx.h.
+    # Otherwise the linker can reuse AVX-compiled template instantiations
+    # in code that runs on CPUs without AVX.
     if (is_win) {
       cflags = [ "/arch:AVX" ]
-    } else {
+    } else if (!is_android || !is_clang) {
       cflags = [ "-mavx" ]
     }
   }

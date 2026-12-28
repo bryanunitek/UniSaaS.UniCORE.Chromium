@@ -43,8 +43,6 @@
 #include "chrome/browser/ui/webui/commerce/shopping_insights_side_panel_ui.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub_ui.h"
 #include "chrome/browser/ui/webui/customize_buttons/customize_buttons.mojom.h"
-#include "chrome/browser/ui/webui/data_sharing/data_sharing.mojom.h"
-#include "chrome/browser/ui/webui/data_sharing/data_sharing_ui.h"
 #include "chrome/browser/ui/webui/drive_picker_host/drive_picker_host.mojom.h"
 #include "chrome/browser/ui/webui/drive_picker_host/drive_picker_host_ui.h"
 #include "chrome/browser/ui/webui/drive_picker_host/untrusted/drive_picker_host_untrusted.mojom.h"
@@ -110,7 +108,6 @@
 #include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api.mojom.h"
 #include "components/commerce/core/mojom/shopping_service.mojom.h"  // nogncheck crbug.com/40147906
 #include "components/contextual_tasks/public/features.h"
-#include "components/data_sharing/public/features.h"
 #include "components/guest_contents/common/guest_contents.mojom.h"
 #include "components/history_clusters/core/history_clusters_service.h"
 #include "components/lens/lens_features.h"
@@ -240,7 +237,7 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
   RegisterWebUIControllerInterfaceBinder<
       ntp_promo::mojom::NtpPromoHandlerFactory, NewTabPageUI>(map);
 
-  RegisterWebUIControllerInterfaceBinder<history::mojom::PageHandler,
+  RegisterWebUIControllerInterfaceBinder<history::mojom::PageHandlerFactory,
                                          HistoryUI>(map);
   RegisterWebUIControllerInterfaceBinder<
       history::mojom::ForeignSessionPageHandlerFactory, HistoryUI>(map);
@@ -339,7 +336,9 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
       map);
 #endif  // !defined(OFFICIAL_BUILD)
 
-  if (base::FeatureList::IsEnabled(ntp_features::kNtpTabGroupsModule)) {
+  if (base::FeatureList::IsEnabled(ntp_features::kNtpTabGroupsModule) ||
+      (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+       ntp_features::kNtpWidgetPlatformTabGroupsParam.Get())) {
     RegisterWebUIControllerInterfaceBinder<ntp::tab_groups::mojom::PageHandler,
                                            NewTabPageUI>(map);
   }
@@ -622,7 +621,6 @@ void PopulateChromeWebUIFrameInterfaceBrokersUntrustedPartsDesktop(
         .Add<lens::mojom::LensGhostLoaderPageHandlerFactory>()
         .Add<searchbox::mojom::PageHandlerFactory>()
         .Add<help_bubble::mojom::HelpBubbleHandlerFactory>()
-        .Add<composebox::mojom::PageHandlerFactory>()
         .Add<plural_string::mojom::PluralStringProvider>();
   }
   if (lens::features::IsLensOverlayEnabled()) {
@@ -635,11 +633,6 @@ void PopulateChromeWebUIFrameInterfaceBrokersUntrustedPartsDesktop(
   registry.ForWebUI<ReadAnythingUntrustedUI>()
       .Add<help_bubble::mojom::HelpBubbleHandlerFactory>()
       .Add<user_education::mojom::UserEducationMixedTrustHandlerFactory>();
-
-  if (data_sharing::features::IsDataSharingFunctionalityEnabled()) {
-    registry.ForWebUI<DataSharingUI>()
-        .Add<data_sharing::mojom::PageHandlerFactory>();
-  }
 
   registry.ForWebUI<NtpMicrosoftAuthUntrustedUI>()
       .Add<new_tab_page::mojom::

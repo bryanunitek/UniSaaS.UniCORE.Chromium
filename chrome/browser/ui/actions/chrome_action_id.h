@@ -220,6 +220,10 @@
   E(kActionOpenRecentTab, IDC_OPEN_RECENT_TAB) \
   E(kActionOpenOtherDeviceTab, IDC_OPEN_OTHER_DEVICE_TAB) \
   E(kActionOtherDeviceTabsSyncHistory, IDC_OTHER_DEVICE_TABS_SYNC_HISTORY) \
+  E(kActionOtherDeviceTabsManageVisibility, \
+    IDC_OTHER_DEVICE_TABS_MANAGE_VISIBILITY) \
+  E(kActionOtherDeviceTabsSignInOnPhone, \
+    IDC_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE) \
   E(kActionIndigo) \
   E(kActionAnchoredContextualCue) \
   E(kActionMultistepFilter) \

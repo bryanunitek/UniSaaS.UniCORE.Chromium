@@ -575,7 +575,7 @@ chromium-metrics-reviews@google.com.
 <enum name="IOSDefaultBrowserFullscreenPromoAction">
   <int value="0" label="Action Button"/>
   <int value="1" label="Cancel"/>
-  <int value="2" label="Remind Me Later"/>
+  <int value="2" label="(Obsolete) Remind Me Later"/>
   <int value="3" label="Dismiss"/>
 </enum>
 
@@ -659,7 +659,7 @@ chromium-metrics-reviews@google.com.
   <int value="0" label="Primary Action Button"/>
   <int value="1" label="Secondary Action Button"/>
   <int value="2" label="Swipe Down"/>
-  <int value="3" label="Tertiary Action Button"/>
+  <int value="3" label="(Obsolete) Tertiary Action Button"/>
 </enum>
 
 <!-- LINT.IfChange(IOSDefaultBrowserVideoPromoOpportunity) -->
@@ -1144,6 +1144,7 @@ chromium-metrics-reviews@google.com.
   <int value="16" label="Contextual Cue Infobar"/>
   <int value="17" label="Contextual Cue Edit Prompt"/>
   <int value="18" label="Magic Stack Tip"/>
+  <int value="19" label="App Switcher AI Summarization V2"/>
   <int value="100" label="Unknown"/>
 </enum>
 
@@ -1386,6 +1387,7 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Extensions"/>
   <int value="3" label="(Obsolete) Unknown"/>
   <int value="4" label="UsageLimits"/>
+  <int value="5" label="ManagePlan"/>
   <int value="50" label="Unknown"/>
 </enum>
 
@@ -2035,9 +2037,9 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="What's New"/>
   <int value="7" label="Choice Promo"/>
   <int value="8" label="Post Restore Default Browser (Alert)"/>
-  <int value="9" label="Default Browser Remind Me Later"/>
+  <int value="9" label="(Obsolete) Default Browser Remind Me Later"/>
   <int value="10" label="Omnibox Position"/>
-  <int value="11" label="Docking Promo"/>
+  <int value="11" label="(Obsolete) Docking Promo"/>
   <int value="12" label="Docking Promo (Remind Me Later)"/>
   <int value="13" label="All Tabs default browser promo"/>
   <int value="14" label="Made for iOS default browser promo"/>
@@ -2322,6 +2324,7 @@ chromium-metrics-reviews@google.com.
   <int value="14" label="Gemini session started"/>
   <int value="15" label="Modal or presented views dismissed"/>
   <int value="16" label="Scene teardown"/>
+  <int value="17" label="WebState closed"/>
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_constants.h:AssistantAimDismissalReason) -->
@@ -2544,6 +2547,32 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/home_customization/model/theme_syncable_service_ios_constants.h:IOSThemeSyncStopAction) -->
+
+<!-- LINT.IfChange(IOSTipsGeminiFlowOutcome) -->
+
+<enum name="IOSTipsGeminiFlowOutcome">
+  <int value="0" label="Unknown error"/>
+  <int value="1" label="Success (FRE accepted)"/>
+  <int value="2" label="Success (Floaty opened)"/>
+  <int value="3" label="Sign-in cancelled"/>
+  <int value="4" label="FRE cancelled"/>
+  <int value="5" label="Account ineligible (Enterprise)"/>
+  <int value="6" label="Account ineligible (Workspace)"/>
+  <int value="7" label="Account ineligible (Capability)"/>
+  <int value="8" label="Page load failed or ineligible"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/content_suggestions/tips/model/tips_metrics.h:IOSTipsGeminiFlowOutcome) -->
+
+<!-- LINT.IfChange(IOSTipsGeminiUserState) -->
+
+<enum name="IOSTipsGeminiUserState">
+  <int value="0" label="Signed out"/>
+  <int value="1" label="Signed in, not opted in"/>
+  <int value="2" label="Signed in, opted in"/>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/content_suggestions/tips/model/tips_metrics.h:IOSTipsGeminiUserState) -->
 
 <!-- LINT.IfChange(IOSTipsNotificationPromoAction) -->
 

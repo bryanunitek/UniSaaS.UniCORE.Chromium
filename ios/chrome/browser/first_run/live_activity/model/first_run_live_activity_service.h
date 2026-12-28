@@ -5,18 +5,23 @@
 #ifndef IOS_CHROME_BROWSER_FIRST_RUN_LIVE_ACTIVITY_MODEL_FIRST_RUN_LIVE_ACTIVITY_SERVICE_H_
 #define IOS_CHROME_BROWSER_FIRST_RUN_LIVE_ACTIVITY_MODEL_FIRST_RUN_LIVE_ACTIVITY_SERVICE_H_
 
-#import "base/memory/raw_ptr.h"
+#import <string>
+
+#import "base/sequence_checker.h"
 #import "components/keyed_service/core/keyed_service.h"
+#import "ios/chrome/browser/first_run/live_activity/model/first_run_live_activity_controller_delegate_bridge.h"
 #import "ios/chrome/browser/first_run/live_activity/public/first_run_live_activity_constants.h"
 
-class IOSChromeLiveActivityManager;
+@protocol FirstRunLiveActivityController;
 
-// Profile-scoped `KeyedService` coordinating the First Run Experience (FRE)
-// Onboarding Live Activity on top of `IOSChromeLiveActivityManager`.
-class FirstRunLiveActivityService : public KeyedService {
+// `KeyedService` coordinating the First Run Experience (FRE) Onboarding Live
+// Activity directly through `FirstRunLiveActivityController`.
+class FirstRunLiveActivityService
+    : public KeyedService,
+      private FirstRunLiveActivityControllerDelegateBridgeTarget {
  public:
   explicit FirstRunLiveActivityService(
-      IOSChromeLiveActivityManager* live_activity_manager);
+      id<FirstRunLiveActivityController> controller);
   FirstRunLiveActivityService(const FirstRunLiveActivityService&) = delete;
   FirstRunLiveActivityService& operator=(const FirstRunLiveActivityService&) =
       delete;
@@ -25,16 +30,28 @@ class FirstRunLiveActivityService : public KeyedService {
   // `KeyedService` implementation.
   void Shutdown() override;
 
-  // Returns the rehydrated step from an active or unexpired First Run
-  // Experience Live Activity, or `FirstRunLiveActivityStep::kNone` if none
+  // Returns the step restored from an active First Run Experience Live Activity
+  // from a previous session, or `FirstRunLiveActivityStep::kNone` if none
   // exists.
-  virtual FirstRunLiveActivityStep GetRehydratedStep();
+  FirstRunLiveActivityStep RestoreStepFromPreviousSession();
 
  private:
-  // Non-owning pointer to the profile-scoped `IOSChromeLiveActivityManager`,
-  // owned by `IOSChromeLiveActivityManagerFactory`. Guaranteed non-null until
-  // cleared in `Shutdown()`.
-  raw_ptr<IOSChromeLiveActivityManager> live_activity_manager_ = nullptr;
+  // `FirstRunLiveActivityControllerDelegateBridgeTarget` implementation.
+  void OnLiveActivityDidStart() override;
+  void OnLiveActivityDidFailToStart(
+      const std::string& error_description) override;
+  void OnLiveActivityDidChangeState(LiveActivityState state) override;
+  void OnDynamicIslandDismissalDidFinish(
+      DynamicIslandDismissalOutcome outcome) override;
+
+  SEQUENCE_CHECKER(sequence_checker_);
+
+  // Owned Swift controller; non-nil until `Shutdown()`.
+  id<FirstRunLiveActivityController> controller_;
+
+  // Bridge forwarding controller callbacks to `this`; non-nil until
+  // `Shutdown()`.
+  FirstRunLiveActivityControllerDelegateBridge* delegate_bridge_;
 };
 
 #endif  // IOS_CHROME_BROWSER_FIRST_RUN_LIVE_ACTIVITY_MODEL_FIRST_RUN_LIVE_ACTIVITY_SERVICE_H_

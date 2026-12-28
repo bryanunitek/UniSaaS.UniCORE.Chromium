@@ -4,6 +4,8 @@
 
 #include "components/autofill/core/common/autofill_payments_features.h"
 
+#include "build/build_config.h"
+
 namespace autofill::features {
 
 // Enables the fix to allow reentry in PaymentsNetworkInterface::IssueRequest()
@@ -217,6 +219,13 @@ BASE_FEATURE(kAutofillEnablePayNowPayLaterTabs,
 BASE_FEATURE(kAutofillEnablePrioritizeCvcSaveOverVcn,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_ANDROID)
+// When enabled, the billing address edit field will be removed from the
+// payments settings page.
+BASE_FEATURE(kAutofillEnableRemoveBillingAddressEditFromPaymentsSettings,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 // When enabled, users that have previously turned off payments autofill will be
 // prompted to turn it back on in instances where they can benefit from it.
 BASE_FEATURE(kAutofillEnableResurrectingPaymentsUsers,
@@ -227,9 +236,6 @@ BASE_FEATURE(kAutofillEnableResurrectingPaymentsUsers,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
-const base::FeatureParam<int> kAutofillEnableResurrectingPaymentsUsersTreatment{
-    &kAutofillEnableResurrectingPaymentsUsers,
-    "autofill_enable_resurrecting_payments_churned_users_treatment", 1};
 
 // When enabled, the 'Scan new card' option will be offered even if the user
 // does not have any credit cards saved in Autofill.

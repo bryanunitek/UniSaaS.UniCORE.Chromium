@@ -69,7 +69,7 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
   // ui::NativeThemeObserver:
   void OnNativeThemeUpdated(NativeTheme* observed_theme) override;
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetContext() const;
+  jni_zero::ScopedJavaLocalRef<JContext> GetContext() const;
   // Intended for unittests only.
   class ScopedWindowAndroidForTesting {
    public:
@@ -79,7 +79,7 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
     WindowAndroid* get() { return window_; }
 
     void SetModalDialogManager(
-        jni_zero::ScopedJavaLocalRef<jobject> modal_dialog_manager);
+        jni_zero::ScopedJavaLocalRef<JModalDialogManager> modal_dialog_manager);
 
     void SetSoftKeyboardVisible(bool visible);
 
@@ -105,7 +105,7 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
   };
 
   static WindowAndroid* FromJavaWindowAndroid(
-      jni_zero::JavaRef<jobject> jwindow_android);
+      jni_zero::JavaRef<JWindowAndroid> jwindow_android);
 
   WindowAndroid(JNIEnv* env,
                 jni_zero::JavaRef<JWindowAndroid> obj,
@@ -118,7 +118,7 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
 
   ~WindowAndroid() override;
 
-  void Destroy(JNIEnv* env);
+  void Destroy();
 
   jni_zero::ScopedJavaLocalRef<JWindowAndroid> GetJavaObject();
 
@@ -139,29 +139,26 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
 
   void SetNeedsAnimate();
   void Animate(base::TimeTicks begin_frame_time);
-  void OnVisibilityChanged(JNIEnv* env,
-                           bool visible);
-  void OnOcclusionChanged(JNIEnv* env, bool occluded);
-  void OnActivityStopped(JNIEnv* env);
-  void OnActivityStarted(JNIEnv* env);
-  void OnUpdateRefreshRate(JNIEnv* env,
-                           float refresh_rate);
-  void OnUpdateDisplayId(JNIEnv* env, int display_id);
+  void OnVisibilityChanged(bool visible);
+  void OnOcclusionChanged(bool occluded);
+  void OnActivityStopped();
+  void OnActivityStarted();
+  void OnUpdateRefreshRate(float refresh_rate);
+  void OnUpdateDisplayId(int display_id);
   void OnSupportedRefreshRatesUpdated(
       JNIEnv* env,
-      jni_zero::JavaRef<jfloatArray> supported_refresh_rates);
+      jni_zero::JavaRef<JArray<float>> supported_refresh_rates);
   void OnAdaptiveRefreshRateInfoChanged(
-      JNIEnv* env,
       bool supports_adaptive_refresh_rate,
       float suggested_frame_rate_high,
       const std::vector<float> frame_per_second,
       const std::vector<float> dp_per_second);
-  void OnOverlayTransformUpdated(JNIEnv* env);
-  void SendUnfoldLatencyBeginTimestamp(JNIEnv* env, int64_t begin_time);
+  void OnOverlayTransformUpdated();
+  void SendUnfoldLatencyBeginTimestamp(int64_t begin_time);
 
-  void OnWindowPointerLockRelease(JNIEnv* env);
+  void OnWindowPointerLockRelease();
 
-  void OnWindowPositionChanged(JNIEnv* env);
+  void OnWindowPositionChanged();
 
   void ShowToast(const std::string text);
 
@@ -179,7 +176,8 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
 
   // Intended for native browser tests.
   void SetModalDialogManagerForTesting(
-      jni_zero::ScopedJavaLocalRef<jobject> java_modal_dialog_manager);
+      jni_zero::ScopedJavaLocalRef<JModalDialogManager>
+          java_modal_dialog_manager);
 
   // Dispatches KeyEvent to the corresponding Java Activity.
   // `key_event_types` is the bit flags of ui_controls::AcceleratorState.

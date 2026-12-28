@@ -57,11 +57,10 @@ scoped_refptr<BluetoothAdapter> BluetoothAdapter::CreateAdapter() {
 
 // static
 scoped_refptr<BluetoothAdapterAndroid> BluetoothAdapterAndroid::Create(
-    JavaRef<jobject>
-        bluetooth_adapter_wrapper) {  // Java Type: BluetoothAdapterWrapper
+    JavaRef<JBluetoothAdapterWrapper> bluetooth_adapter_wrapper) {
   auto adapter = base::WrapRefCounted(new BluetoothAdapterAndroid());
 
-  adapter->j_adapter_.Reset(Java_ChromeBluetoothAdapter_create(
+  adapter->j_adapter_.Reset(ChromeBluetoothAdapterJni::create(
       AttachCurrentThread(), jni_zero::MakeRaw(adapter.get()),
       bluetooth_adapter_wrapper));
 
@@ -76,13 +75,11 @@ void BluetoothAdapterAndroid::Initialize(base::OnceClosure callback) {
 }
 
 std::string BluetoothAdapterAndroid::GetAddress() const {
-  return ConvertJavaStringToUTF8(Java_ChromeBluetoothAdapter_getAddress(
-      AttachCurrentThread(), j_adapter_));
+  return ConvertJavaStringToUTF8(j_adapter_->getAddress(AttachCurrentThread()));
 }
 
 std::string BluetoothAdapterAndroid::GetName() const {
-  return ConvertJavaStringToUTF8(
-      Java_ChromeBluetoothAdapter_getName(AttachCurrentThread(), j_adapter_));
+  return ConvertJavaStringToUTF8(j_adapter_->getName(AttachCurrentThread()));
 }
 
 void BluetoothAdapterAndroid::SetName(const std::string& name,
@@ -96,25 +93,21 @@ bool BluetoothAdapterAndroid::IsInitialized() const {
 }
 
 bool BluetoothAdapterAndroid::IsPresent() const {
-  return Java_ChromeBluetoothAdapter_isPresent(AttachCurrentThread(),
-                                               j_adapter_);
+  return j_adapter_->isPresent(AttachCurrentThread());
 }
 
 BluetoothAdapter::PermissionStatus
 BluetoothAdapterAndroid::GetOsPermissionStatus() const {
   return static_cast<BluetoothAdapter::PermissionStatus>(
-      Java_ChromeBluetoothAdapter_getOsPermissionStatus(AttachCurrentThread(),
-                                                        j_adapter_));
+      j_adapter_->getOsPermissionStatus(AttachCurrentThread()));
 }
 
 bool BluetoothAdapterAndroid::IsPowered() const {
-  return Java_ChromeBluetoothAdapter_isPowered(AttachCurrentThread(),
-                                               j_adapter_);
+  return j_adapter_->isPowered(AttachCurrentThread());
 }
 
 bool BluetoothAdapterAndroid::IsDiscoverable() const {
-  return Java_ChromeBluetoothAdapter_isDiscoverable(AttachCurrentThread(),
-                                                    j_adapter_);
+  return j_adapter_->isDiscoverable(AttachCurrentThread());
 }
 
 void BluetoothAdapterAndroid::SetDiscoverable(bool discoverable,
@@ -124,8 +117,7 @@ void BluetoothAdapterAndroid::SetDiscoverable(bool discoverable,
 }
 
 bool BluetoothAdapterAndroid::IsDiscovering() const {
-  return Java_ChromeBluetoothAdapter_isDiscovering(AttachCurrentThread(),
-                                                   j_adapter_);
+  return j_adapter_->isDiscovering(AttachCurrentThread());
 }
 
 BluetoothAdapter::ConstDeviceList BluetoothAdapterAndroid::GetDevices() const {
@@ -134,8 +126,7 @@ BluetoothAdapter::ConstDeviceList BluetoothAdapterAndroid::GetDevices() const {
 }
 
 void BluetoothAdapterAndroid::PopulatePairedDevices() const {
-  Java_ChromeBluetoothAdapter_populatePairedDevices(AttachCurrentThread(),
-                                                    j_adapter_);
+  j_adapter_->populatePairedDevices(AttachCurrentThread());
 }
 
 BluetoothAdapter::UUIDList BluetoothAdapterAndroid::GetUUIDs() const {
@@ -174,8 +165,7 @@ BluetoothLocalGattService* BluetoothAdapterAndroid::GetGattService(
   return nullptr;
 }
 
-void BluetoothAdapterAndroid::OnAdapterStateChanged(JNIEnv* env,
-                                                    const bool powered) {
+void BluetoothAdapterAndroid::OnAdapterStateChanged(const bool powered) {
   RunPendingPowerCallbacks();
   NotifyAdapterPoweredChanged(powered);
   if (!powered) {
@@ -195,22 +185,21 @@ void BluetoothAdapterAndroid::UpdateDeviceConnectStatesOnAdapterOff() {
   }
 }
 
-void BluetoothAdapterAndroid::OnScanFailed(JNIEnv* env) {
+void BluetoothAdapterAndroid::OnScanFailed() {
   MarkDiscoverySessionsAsInactive();
 }
 
 void BluetoothAdapterAndroid::CreateOrUpdateDeviceOnScan(
     JNIEnv* env,
     JavaRef<jstring> address,
-    JavaRef<jobject>
-        bluetooth_device_wrapper,  // Java Type: bluetoothDeviceWrapper
+    JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper,
     JavaRef<jstring> local_name,
     int32_t rssi,
-    JavaRef<jobjectArray> advertised_uuids,  // Java Type: String[]
+    JavaRef<JArray<jstring>> advertised_uuids,
     int32_t tx_power,
-    JavaRef<jobjectArray> service_data_keys,  // Java Type: String[]
+    JavaRef<JArray<jstring>> service_data_keys,
     const std::vector<std::vector<uint8_t>>& service_data_values,
-    JavaRef<jintArray> manufacturer_data_keys,  // Java Type: int[]
+    JavaRef<JArray<int32_t>> manufacturer_data_keys,
     const std::vector<std::vector<uint8_t>>& manufacturer_data_values,
     int32_t advertisement_flags) {
   std::string device_address = ConvertJavaStringToUTF8(env, address);
@@ -300,8 +289,7 @@ void BluetoothAdapterAndroid::CreateOrUpdateDeviceOnScan(
 void BluetoothAdapterAndroid::PopulateOrUpdatePairedDevice(
     JNIEnv* env,
     JavaRef<jstring> address,
-    JavaRef<jobject>
-        bluetooth_device_wrapper,  // Java Type: bluetoothDeviceWrapper
+    JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper,
     bool from_broadcast_receiver) {
   std::string device_address = ConvertJavaStringToUTF8(env, address);
   auto iter = devices_.find(device_address);
@@ -359,8 +347,7 @@ void BluetoothAdapterAndroid::OnDeviceUnpaired(JNIEnv* env,
 void BluetoothAdapterAndroid::UpdateDeviceAclConnectState(
     JNIEnv* env,
     JavaRef<jstring> address,
-    JavaRef<jobject>
-        bluetooth_device_wrapper,  // Java Type: BluetoothDeviceWrapper
+    JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper,
     uint8_t transport,
     bool connected) {
   std::string device_address = ConvertJavaStringToUTF8(env, address);
@@ -397,8 +384,7 @@ void BluetoothAdapterAndroid::UpdateDeviceAclConnectState(
 
 BluetoothDeviceAndroid* BluetoothAdapterAndroid::CreateDevice(
     const std::string& device_address,
-    JavaRef<jobject>
-        bluetooth_device_wrapper) {  // Java Type: BluetoothDeviceWrapper
+    JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper) {
   BluetoothDeviceAndroid* device;
   std::unique_ptr<BluetoothDeviceAndroid> device_owner =
       BluetoothDeviceAndroid::Create(this, bluetooth_device_wrapper,
@@ -411,8 +397,7 @@ BluetoothDeviceAndroid* BluetoothAdapterAndroid::CreateDevice(
 BluetoothAdapterAndroid::BluetoothAdapterAndroid() {}
 
 BluetoothAdapterAndroid::~BluetoothAdapterAndroid() {
-  Java_ChromeBluetoothAdapter_onBluetoothAdapterAndroidDestruction(
-      AttachCurrentThread(), j_adapter_);
+  j_adapter_->onBluetoothAdapterAndroidDestruction(AttachCurrentThread());
 }
 
 void BluetoothAdapterAndroid::PurgeTimedOutDevices() {
@@ -437,8 +422,7 @@ base::WeakPtr<BluetoothAdapter> BluetoothAdapterAndroid::GetWeakPtr() {
 }
 
 bool BluetoothAdapterAndroid::SetPoweredImpl(bool powered) {
-  return Java_ChromeBluetoothAdapter_setPowered(AttachCurrentThread(),
-                                                j_adapter_, powered);
+  return j_adapter_->setPowered(AttachCurrentThread(), powered);
 }
 
 void BluetoothAdapterAndroid::UpdateFilter(
@@ -459,41 +443,39 @@ void BluetoothAdapterAndroid::UpdateFilter(
   }
 }
 
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JList<JScanFilter>>
 BluetoothAdapterAndroid::CreateAndroidFilter(
     const BluetoothDiscoveryFilter* discovery_filter) {
-  jni_zero::ScopedJavaLocalRef<jobject> android_filters =
-      Java_ChromeBluetoothScanFilterList_create(AttachCurrentThread());
+  jni_zero::ScopedJavaLocalRef<JChromeBluetoothScanFilterList> android_filters =
+      ChromeBluetoothScanFilterListJni::create(AttachCurrentThread());
   const base::flat_set<device::BluetoothDiscoveryFilter::DeviceInfoFilter>*
       device_filters = discovery_filter->GetDeviceFilters();
   for (const auto& device_filter : *device_filters) {
-    jni_zero::ScopedJavaLocalRef<jobject> filter_builder =
-        Java_ChromeBluetoothScanFilterBuilder_create(AttachCurrentThread());
+    jni_zero::ScopedJavaLocalRef<JChromeBluetoothScanFilterBuilder>
+        filter_builder =
+            ChromeBluetoothScanFilterBuilderJni::create(AttachCurrentThread());
     if (!device_filter.uuids.empty()) {
       // Set the service UUID to the first UUID in the list because Android does
       // not support filtering for multiple UUIDs. This will return a superset
       // of the devices that advertise all UUIDs in the list and it will be
       // filtered internally when returned.
-      Java_ChromeBluetoothScanFilterBuilder_setServiceUuid(
-          AttachCurrentThread(), filter_builder,
+      filter_builder->setServiceUuid(
+          AttachCurrentThread(),
           base::android::ConvertUTF8ToJavaString(
               AttachCurrentThread(), device_filter.uuids.begin()->value()));
     }
     if (!device_filter.name.empty()) {
-      Java_ChromeBluetoothScanFilterBuilder_setDeviceName(
-          AttachCurrentThread(), filter_builder,
+      filter_builder->setDeviceName(
+          AttachCurrentThread(),
           base::android::ConvertUTF8ToJavaString(AttachCurrentThread(),
                                                  device_filter.name));
     }
-    jni_zero::ScopedJavaLocalRef<jobject> scan_filter =
-        Java_ChromeBluetoothScanFilterBuilder_build(AttachCurrentThread(),
-                                                    filter_builder);
-    Java_ChromeBluetoothScanFilterList_addFilter(AttachCurrentThread(),
-                                                 android_filters, scan_filter);
+    jni_zero::ScopedJavaLocalRef<JScanFilter> scan_filter =
+        filter_builder->build(AttachCurrentThread());
+    android_filters->addFilter(AttachCurrentThread(), scan_filter);
   }
 
-  return Java_ChromeBluetoothScanFilterList_getList(AttachCurrentThread(),
-                                                    android_filters);
+  return android_filters->getList(AttachCurrentThread());
 }
 
 void BluetoothAdapterAndroid::StartScanWithFilter(
@@ -506,8 +488,7 @@ void BluetoothAdapterAndroid::StartScanWithFilter(
   bool session_added = false;
   if (IsPowered()) {
     auto android_scan_filter = CreateAndroidFilter(discovery_filter.get());
-    if (Java_ChromeBluetoothAdapter_startScan(AttachCurrentThread(), j_adapter_,
-                                              android_scan_filter)) {
+    if (j_adapter_->startScan(AttachCurrentThread(), android_scan_filter)) {
       session_added = true;
 
       // Using a delayed task in order to give the adapter some time
@@ -539,7 +520,7 @@ void BluetoothAdapterAndroid::StopScan(
   DCHECK(NumDiscoverySessions() == 0);
 
   DVLOG(1) << "Stopping scan.";
-  if (Java_ChromeBluetoothAdapter_stopScan(AttachCurrentThread(), j_adapter_)) {
+  if (j_adapter_->stopScan(AttachCurrentThread())) {
     std::move(callback).Run(/*is_error=*/false,
                             UMABluetoothDiscoverySessionOutcome::SUCCESS);
   } else {

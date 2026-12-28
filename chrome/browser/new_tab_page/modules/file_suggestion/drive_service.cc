@@ -107,17 +107,7 @@ file_suggestion::mojom::TimeBucket ComputeTimeBucket(
       }
     }
   }
-  if (!activity_time.has_value()) {
-    return file_suggestion::mojom::TimeBucket::kRecent;
-  }
-  const base::TimeDelta age = base::Time::Now() - *activity_time;
-  if (age < base::Days(7)) {
-    return file_suggestion::mojom::TimeBucket::kRecent;
-  }
-  if (age < base::Days(14)) {
-    return file_suggestion::mojom::TimeBucket::kLastWeek;
-  }
-  return file_suggestion::mojom::TimeBucket::kEarlierThisMonth;
+  return ComputeDriveTimeBucket(activity_time);
 }
 
 bool HasUnansweredMention(const base::DictValue& item_dict) {
@@ -284,6 +274,41 @@ void RecordRequestResult(DriveService::Backend backend,
 }
 
 }  // namespace
+
+file_suggestion::mojom::TimeBucket ComputeDriveTimeBucket(
+    std::optional<base::Time> activity_time) {
+  if (!activity_time.has_value()) {
+    return file_suggestion::mojom::TimeBucket::kToday;
+  }
+  const base::Time now = base::Time::Now();
+  const base::Time midnight_today = now.LocalMidnight();
+  if (*activity_time >= midnight_today) {
+    return file_suggestion::mojom::TimeBucket::kToday;
+  }
+  if (*activity_time >= midnight_today.LocalMidnightWithOffset(-1)) {
+    return file_suggestion::mojom::TimeBucket::kYesterday;
+  }
+  base::Time::Exploded now_exploded;
+  now.LocalExplode(&now_exploded);
+  const int days_since_sunday = now_exploded.day_of_week;
+  if (*activity_time >=
+      midnight_today.LocalMidnightWithOffset(-days_since_sunday)) {
+    return file_suggestion::mojom::TimeBucket::kEarlierThisWeek;
+  }
+  // Cap Last week at < 7 calendar days ago and Earlier this month at < 30
+  // calendar days ago to align with ItemSuggest's TimeClassification cutoffs
+  // ("in the past week" vs. "in the past month" vs. "in the past year").
+  if (*activity_time >= midnight_today.LocalMidnightWithOffset(-6)) {
+    return file_suggestion::mojom::TimeBucket::kLastWeek;
+  }
+  const int earlier_this_month_offset =
+      std::min(now_exploded.day_of_month - 1, 29);
+  if (*activity_time >=
+      midnight_today.LocalMidnightWithOffset(-earlier_this_month_offset)) {
+    return file_suggestion::mojom::TimeBucket::kEarlierThisMonth;
+  }
+  return file_suggestion::mojom::TimeBucket::kEarlier;
+}
 
 DriveService::~DriveService() = default;
 

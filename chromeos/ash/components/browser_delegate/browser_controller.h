@@ -53,9 +53,8 @@ class BrowserController {
     // Called when a browser is created.
     // `browser` is never nullptr.
     // Note: When invoking BrowserController::ForEachBrowser in
-    // OnBrowserCreated, the new browser will show up for
-    // kAscendingCreationTime but not yet for kAscendingActivationTime.
-    // TODO(crbug.com/369688254): Revisit this behavior.
+    // OnBrowserCreated, the new browser will show up for both orders. For
+    // kAscendingActivationTime, it comes last until it is activated.
     // Note: No TabObserver events for `browser` will be emitted before this.
     virtual void OnBrowserCreated(BrowserDelegate* browser) {}
 
@@ -221,9 +220,16 @@ class BrowserController {
   // IsOffTheRecord().
   virtual BrowserDelegate* GetLastUsedVisibleOnTheRecordBrowser() = 0;
 
-  // Iterates over (the delegates for) the currently existing browsers in the
-  // given order, invoking the callback for each. The callback can terminate the
-  // iteration early by returning kBreakIteration.
+  // Iterates over (the delegates for) the browsers existing when this call
+  // begins in the given order, invoking the callback for each. The callback
+  // may close browsers during iteration; browsers closed before they are
+  // visited are skipped, and browsers created during iteration are not visited.
+  // Because a `BrowserDelegate` is destroyed synchronously once all
+  // `Observer::OnBrowserClosed` notifications for it finish, callers must not
+  // use the passed-in delegate after closing it or collect raw
+  // `BrowserDelegate*` pointers across operations that may close browsers.
+  // The callback can terminate the iteration early by returning
+  // kBreakIteration.
   virtual void ForEachBrowser(
       BrowserOrder order,
       base::FunctionRef<IterationDirective(BrowserDelegate&)> callback) = 0;

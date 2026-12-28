@@ -441,7 +441,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Glic.AnimatedEffect.ShaderEmpty" enum="Boolean"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>iwells@chromium.org</owner>
   <summary>
     Recorded when the AnimatedEffectView fails to load a shader resource or the
@@ -1192,7 +1192,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Instance.TurnCount{Profile}" units="count"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -1633,7 +1633,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Preferences.HotkeyScopeChange"
-    enum="GlicHotkeyScopeChange" expires_after="2027-04-18">
+    enum="GlicHotkeyScopeChange" expires_after="2027-06-20">
   <owner>perrier@chromium.org</owner>
   <owner>chrome-glic@google.com</owner>
   <summary>
@@ -2258,6 +2258,25 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   <token key="GlicProvider" variants="GlicProvider"/>
 </histogram>
 
+<histogram
+    name="Glic{GlicProvider}.ExperimentalTriggering.NotReadyReason.{Trigger}"
+    enum="GlicExperimentalTriggeringNotReadyReason" expires_after="2027-06-01">
+  <owner>ssid@google.com</owner>
+  <owner>qinmin@chromium.org</owner>
+  <summary>
+    Records the ExperimentalTriggeringNotReadyReason. {Trigger} Scope:
+    {GlicProvider}.
+  </summary>
+  <token key="GlicProvider" variants="GlicProvider"/>
+  <token key="Trigger">
+    <variant name="DowngradeTransition"
+        summary="Recorded when a signed-in profile transitions
+                 authoritatively from kReady or kNeedsOptIn to kUnavailable."/>
+    <variant name="SteadyState"
+        summary="Recorded periodically alongside steady-state Glic metrics."/>
+  </token>
+</histogram>
+
 <histogram name="Glic{GlicProvider}.ExperimentalTriggering.SequenceAnomaly"
     enum="GlicExperimentalTriggeringSequenceAnomaly" expires_after="2027-08-01">
   <owner>praneethsn@google.com</owner>
@@ -2298,6 +2317,21 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   <summary>
     Records the GlicExperimentalTriggeringState of the user when an experimental
     actuation request is received. Scope: {GlicProvider}.
+  </summary>
+  <token key="GlicProvider" variants="GlicProvider"/>
+</histogram>
+
+<histogram name="Glic{GlicProvider}.ExperimentalTriggering.StateTransition"
+    enum="GlicExperimentalTriggeringStateTransition" expires_after="2027-06-01">
+  <owner>ssid@google.com</owner>
+  <owner>qinmin@chromium.org</owner>
+  <summary>
+    Records transitions between persisted non-transient
+    GlicExperimentalTriggeringState values (such as Ready to Unavailable
+    downgrades and Unavailable to Ready recoveries) for a signed-in account.
+    Sign-outs, account switches, and initial pref seeding are excluded so this
+    tracks within-account eligibility changes rather than sign-in/sign-out
+    churn. Scope: {GlicProvider}.
   </summary>
   <token key="GlicProvider" variants="GlicProvider"/>
 </histogram>
@@ -2698,7 +2732,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.InputModesUsed"
-    enum="GlicInputModesUsed" expires_after="2027-04-18">
+    enum="GlicInputModesUsed" expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -3813,7 +3847,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Response.Segmentation"
-    enum="GlicResponseSegmentation" expires_after="2027-04-18">
+    enum="GlicResponseSegmentation" expires_after="2027-06-20">
   <owner>iwells@google.com</owner>
   <owner>erikchen@chromium.org</owner>
   <summary>
@@ -4131,7 +4165,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.Actuation.ResponseStartTime"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4217,7 +4251,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.Duration.{Model}" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4274,7 +4308,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.ResponseStartTime" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4286,7 +4320,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.ResponseStartTime.InputMode.{Mode}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4301,7 +4335,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.ResponseStartTime.{TabContext}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4336,7 +4370,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.ResponseStopTime.{Cause}" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4654,7 +4688,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.ZoomAction.{GlicZoomSourceModifier}"
-    enum="GlicZoomAction" expires_after="2027-04-18">
+    enum="GlicZoomAction" expires_after="2027-06-20">
   <owner>cuianthony@chromium.org</owner>
   <owner>glic-dev@google.com</owner>
   <summary>

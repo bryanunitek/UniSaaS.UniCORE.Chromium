@@ -38,6 +38,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/input_hint_checker.h"
 #include "base/android/yield_to_looper_checker.h"
+#include "base/message_loop/message_pump_android.h"
 #endif
 
 #if BUILDFLAG(IS_WIN)
@@ -163,6 +164,10 @@ BASE_FEATURE(kPartialLowEndModeOnMidRangeDevices,
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_ANDROID)
+// Use `fallocate(2)` instead of block-by-block `pread`/`pwrite` in
+// `base::AllocateFileRegion()` on Android.
+BASE_FEATURE(kAllocateFileRegionUseFallocate, FEATURE_DISABLED_BY_DEFAULT);
+
 // Enable not perceptible binding without cpu priority boosting.
 BASE_FEATURE(kBackgroundNotPerceptibleBinding, FEATURE_ENABLED_BY_DEFAULT);
 
@@ -186,9 +191,6 @@ BASE_FEATURE(kSplitScreenImeInsetVisibility, FEATURE_DISABLED_BY_DEFAULT);
 // Use shared service connection to rebind a service binding to update the LRU
 // in the ProcessList of OomAdjuster.
 BASE_FEATURE(kUseSharedRebindServiceConnection, FEATURE_ENABLED_BY_DEFAULT);
-
-// Kill switch for Android VirtualKeyboard API geometry and inset fixes.
-BASE_FEATURE(kVirtualKeyboardGeometryAndInsetFixes, FEATURE_ENABLED_BY_DEFAULT);
 
 // Use madvise MADV_WILLNEED to prefetch the native library. This replaces the
 // default mechanism of pre-reading the memory from a forked process.
@@ -304,6 +306,7 @@ void Init() {
 #if BUILDFLAG(IS_ANDROID)
   android::InputHintChecker::InitializeFeatures();
   android::YieldToLooperChecker::GetInstance().InitializeFeatures();
+  MessagePumpAndroid::InitializeFeatures();
 #endif
 
 #if BUILDFLAG(IS_WIN)

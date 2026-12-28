@@ -4,19 +4,31 @@
 
 #include "media/filters/android/media_codec_audio_decoder.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <cmath>
 #include <memory>
+#include <optional>
+#include <utility>
 
+#include "base/check.h"
+#include "base/containers/span.h"
+#include "base/containers/span_rust.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "media/base/android/media_codec_bridge_impl.h"
 #include "media/base/android/media_codec_util.h"
+#include "media/base/audio_discard_helper.h"
 #include "media/base/audio_timestamp_helper.h"
+#include "media/base/decoder_buffer_side_data.h"
 #include "media/base/media_serializers.h"
 #include "media/base/media_switches.h"
 #include "media/base/status.h"
@@ -26,6 +38,30 @@
 #include "media/media_buildflags.h"
 
 namespace media {
+
+namespace {
+
+bool IsValidDiscardPadding(
+    const DecoderBufferSideData::DiscardPadding& padding) {
+  return !padding.first.is_negative() && !padding.second.is_negative() &&
+         padding.second != kInfiniteDuration &&
+         (padding.first != kInfiniteDuration || padding.second.is_zero());
+}
+
+bool IsUsacAudioSpecificConfig(base::span<const uint8_t> extra_data) {
+  // ISO/IEC 14496-3 AudioSpecificConfig(): 5-bit escape (31) + 6-bit
+  // audioObjectTypeExt (10) encodes AOT 42 (USAC / xHE-AAC).
+  return extra_data.size() >= 2 && (extra_data[0] >> 3) == 31 &&
+         (((extra_data[0] & 0x07) << 3) | (extra_data[1] >> 5)) == 10;
+}
+
+bool IsXheAacConfig(const AudioDecoderConfig& config) {
+  return config.codec() == AudioCodec::kAAC &&
+         (config.profile() == AudioCodecProfile::kXHE_AAC ||
+          IsUsacAudioSpecificConfig(config.extra_data()));
+}
+
+}  // namespace
 
 MediaCodecAudioDecoder::MediaCodecAudioDecoder(
     scoped_refptr<base::SequencedTaskRunner> task_runner)
@@ -74,6 +110,7 @@ void MediaCodecAudioDecoder::Initialize(const AudioDecoderConfig& config,
   DCHECK(input_queue_.empty());
   ClearInputQueue(DecoderStatus::Codes::kAborted);
   codec_loop_.reset();
+  usac_config_.reset();
 
   if (state_ == STATE_ERROR) {
     DVLOG(1) << "Decoder is in error state.";
@@ -154,7 +191,23 @@ void MediaCodecAudioDecoder::Initialize(const AudioDecoderConfig& config,
     return;
   }
 
+  // TODO(crbug.com/595797848): Reject encrypted xHE-AAC while USAC bitstream
+  // validation is enabled, because encrypted access units cannot be inspected
+  // before passing them to Android's MediaCodec decoder.
+  if (IsXheAacConfig(config) && config.is_encrypted() &&
+      base::FeatureList::IsEnabled(kExtendedAudioBitstreamValidation)) {
+    DVLOG(1) << "Encrypted xHE-AAC is not supported by MediaCodecAudioDecoder.";
+    std::move(bound_init_cb)
+        .Run(DecoderStatus::Codes::kUnsupportedEncryptionMode);
+    return;
+  }
+
   config_ = config;
+
+  if (!ValidateUsacConfig()) {
+    std::move(bound_init_cb).Run(DecoderStatus::Codes::kFailedToCreateDecoder);
+    return;
+  }
 
   // TODO(xhwang): Check whether base::BindPostTaskToCurrentDefault is needed
   // here.
@@ -166,6 +219,7 @@ void MediaCodecAudioDecoder::Initialize(const AudioDecoderConfig& config,
   if (config_.is_encrypted() && !media_crypto_) {
     if (!cdm_context) {
       LOG(ERROR) << "The stream is encrypted but there is no CdmContext";
+      usac_config_.reset();
       SetState(STATE_ERROR);
       std::move(bound_init_cb).Run(DecoderStatus::Codes::kMissingCDM);
       return;
@@ -173,6 +227,7 @@ void MediaCodecAudioDecoder::Initialize(const AudioDecoderConfig& config,
     if (!cdm_context->GetMediaCryptoContext()) {
       LOG(ERROR)
           << "The stream is encrypted but MediaCryptoContext is not supported";
+      usac_config_.reset();
       SetState(STATE_ERROR);
       std::move(bound_init_cb)
           .Run(DecoderStatus::Codes::kUnsupportedEncryptionMode);
@@ -187,12 +242,73 @@ void MediaCodecAudioDecoder::Initialize(const AudioDecoderConfig& config,
   }
 
   if (!CreateMediaCodecLoop()) {
+    usac_config_.reset();
     std::move(bound_init_cb).Run(DecoderStatus::Codes::kFailedToCreateDecoder);
     return;
   }
 
   SetState(STATE_READY);
   std::move(bound_init_cb).Run(DecoderStatus::Codes::kOk);
+}
+
+bool MediaCodecAudioDecoder::InitializeForTesting(
+    const AudioDecoderConfig& config,
+    const OutputCB& output_cb,
+    const WaitingCB& waiting_cb,
+    std::unique_ptr<MediaCodecBridge> bridge) {
+  CHECK(input_queue_.empty());
+  time_info_queue_.Clear();
+  codec_loop_.reset();
+  usac_config_.reset();
+
+  config_ = config;
+  output_cb_ = base::BindPostTaskToCurrentDefault(output_cb);
+  waiting_cb_ = base::BindPostTaskToCurrentDefault(waiting_cb);
+  SetInitialConfiguration();
+
+  if (!ValidateUsacConfig()) {
+    SetState(STATE_UNINITIALIZED);
+    return false;
+  }
+
+  codec_loop_ = std::make_unique<MediaCodecLoop>(this, std::move(bridge));
+  SetState(STATE_READY);
+  return true;
+}
+
+bool MediaCodecAudioDecoder::ValidateUsacConfig() {
+  usac_config_.reset();
+  if (config_.codec() != AudioCodec::kAAC ||
+      !base::FeatureList::IsEnabled(kExtendedAudioBitstreamValidation)) {
+    return true;
+  }
+
+  // TODO(crbug.com/595797848): Remove USAC bitstream validation once the
+  // Android MediaCodec xHE-AAC decoder safely rejects malformed
+  // configurations.
+  if (config_.profile() != AudioCodecProfile::kXHE_AAC) {
+    // Reject USAC (AOT 42) extradata signaled without kXHE_AAC, since
+    // non-xHE-AAC configs are configured for ADTS framing and would bypass
+    // USAC validation.
+    if (IsUsacAudioSpecificConfig(config_.extra_data())) {
+      DLOG(ERROR) << "Rejecting USAC config without kXHE_AAC profile.";
+      return false;
+    }
+    return true;
+  }
+  if (config_.is_encrypted()) {
+    DLOG(ERROR) << "Encrypted xHE-AAC is not supported.";
+    return false;
+  }
+
+  mp4::UsacConfig parsed;
+  if (!mp4::parse_usac_config(base::SpanToRustSlice(config_.extra_data()),
+                              parsed)) {
+    DLOG(ERROR) << "Failed to parse USAC config.";
+    return false;
+  }
+  usac_config_ = std::move(parsed);
+  return true;
 }
 
 bool MediaCodecAudioDecoder::CreateMediaCodecLoop() {
@@ -228,11 +344,21 @@ void MediaCodecAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
     return;
   }
 
-  if (!buffer->end_of_stream() && buffer->timestamp() == kNoTimestamp) {
-    DVLOG(2) << __func__ << " " << buffer->AsHumanReadableString()
-             << ": no timestamp, skipping this buffer";
-    std::move(bound_decode_cb).Run(DecoderStatus::Codes::kMissingTimestamp);
-    return;
+  if (!buffer->end_of_stream()) {
+    if (buffer->timestamp().is_inf()) {
+      DVLOG(2) << __func__ << " " << buffer->AsHumanReadableString()
+               << ": invalid timestamp, skipping this buffer";
+      std::move(bound_decode_cb).Run(DecoderStatus::Codes::kMissingTimestamp);
+      return;
+    }
+
+    if (buffer->side_data() &&
+        !IsValidDiscardPadding(buffer->side_data()->discard_padding)) {
+      DVLOG(2) << __func__ << " " << buffer->AsHumanReadableString()
+               << ": invalid discard padding";
+      std::move(bound_decode_cb).Run(DecoderStatus::Codes::kInvalidArgument);
+      return;
+    }
   }
 
   // Note that we transition to STATE_ERROR if |codec_loop_| does.
@@ -246,6 +372,11 @@ void MediaCodecAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
     return;
   }
 
+  if (!buffer->end_of_stream() && buffer->empty()) {
+    std::move(bound_decode_cb).Run(DecoderStatus::Codes::kOk);
+    return;
+  }
+
   DVLOG(3) << __func__ << " " << buffer->AsHumanReadableString();
 
   DCHECK_EQ(state_, STATE_READY) << " unexpected state " << AsString(state_);
@@ -253,6 +384,35 @@ void MediaCodecAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
   // AudioDecoder requires that "Only one decode may be in flight at any given
   // time".
   DCHECK(input_queue_.empty());
+
+  // TODO(crbug.com/595797848): Remove USAC bitstream validation once the
+  // Android MediaCodec xHE-AAC decoder safely rejects malformed
+  // configurations.
+  if (!buffer->end_of_stream() && usac_config_) {
+    if (buffer->is_encrypted()) {
+      DLOG(ERROR) << "Encrypted xHE-AAC buffers are not supported.";
+      SetState(STATE_ERROR);
+      std::move(bound_decode_cb)
+          .Run(DecoderStatus::Codes::kUnsupportedEncryptionMode);
+      return;
+    }
+    if (usac_config_->has_audio_preroll) {
+      mp4::UsacConfig new_config;
+      const mp4::UsacPreRollStatus status = mp4::check_usac_config_change(
+          *usac_config_, base::SpanToRustSlice(base::span(*buffer)),
+          new_config);
+      if (status == mp4::UsacPreRollStatus::Invalid) {
+        DLOG(ERROR) << "Failed to parse USAC AudioPreRoll header.";
+        SetState(STATE_ERROR);
+        std::move(bound_decode_cb)
+            .Run(DecoderStatus::Codes::kPlatformDecodeFailure);
+        return;
+      }
+      if (status == mp4::UsacPreRollStatus::ConfigChanged) {
+        usac_config_ = std::move(new_config);
+      }
+    }
+  }
 
   input_queue_.push_back(
       std::make_pair(std::move(buffer), std::move(bound_decode_cb)));
@@ -273,7 +433,7 @@ void MediaCodecAudioDecoder::Reset(base::OnceClosure closure) {
   if (!success)
     success = CreateMediaCodecLoop();
 
-  timestamp_helper_->Reset();
+  ResetTimestampState(/*preserve_codec_delay=*/true);
 
   SetState(success ? STATE_READY : STATE_ERROR);
 
@@ -319,7 +479,7 @@ void MediaCodecAudioDecoder::OnCdmContextEvent(CdmContext::Event event) {
 
 void MediaCodecAudioDecoder::OnMediaCryptoReady(
     InitCB init_cb,
-    jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
+    jni_zero::ScopedJavaGlobalRef<JMediaCrypto> media_crypto,
     bool /*requires_secure_video_codec*/) {
   DVLOG(1) << __func__;
 
@@ -328,6 +488,7 @@ void MediaCodecAudioDecoder::OnMediaCryptoReady(
 
   if (!media_crypto) {
     LOG(ERROR) << "MediaCrypto is not available, can't play encrypted stream.";
+    usac_config_.reset();
     SetState(STATE_UNINITIALIZED);
     std::move(init_cb).Run(DecoderStatus::Codes::kUnsupportedEncryptionMode);
     return;
@@ -341,6 +502,7 @@ void MediaCodecAudioDecoder::OnMediaCryptoReady(
 
   // After receiving |media_crypto_| we can configure MediaCodec.
   if (!CreateMediaCodecLoop()) {
+    usac_config_.reset();
     SetState(STATE_UNINITIALIZED);
     std::move(init_cb).Run(DecoderStatus::Codes::kFailedToCreateDecoder);
     return;
@@ -370,6 +532,11 @@ void MediaCodecAudioDecoder::OnInputDataQueued(bool success) {
   if (input_queue_.front().first->end_of_stream() && success)
     return;
 
+  if (success && !is_passthrough_) {
+    time_info_queue_.Push(
+        AudioDiscardHelper::TimeInfo::FromBuffer(*input_queue_.front().first));
+  }
+
   std::move(input_queue_.front().second)
       .Run(success ? DecoderStatus::Codes::kOk
                    : DecoderStatus::Codes::kPlatformDecodeFailure);
@@ -383,6 +550,7 @@ void MediaCodecAudioDecoder::ClearInputQueue(DecoderStatus decode_status) {
     std::move(entry.second).Run(decode_status);
 
   input_queue_.clear();
+  time_info_queue_.Clear();
 }
 
 void MediaCodecAudioDecoder::SetState(State new_state) {
@@ -418,6 +586,7 @@ bool MediaCodecAudioDecoder::OnDecodedEos(
 
   std::move(input_queue_.front()).second.Run(DecoderStatus::Codes::kOk);
   input_queue_.pop_front();
+  time_info_queue_.Clear();
 
   return true;
 }
@@ -498,17 +667,24 @@ bool MediaCodecAudioDecoder::OnDecodedFrame(
     return false;
   }
 
-  // Calculate and set buffer timestamp.
-  if (!timestamp_helper_->base_timestamp()) {
-    // Clamp the base timestamp to zero.
-    timestamp_helper_->SetBaseTimestamp(std::max(base::TimeDelta(), out.pts));
+  if (is_passthrough_) {
+    // Calculate and set buffer timestamp.
+    if (!timestamp_helper_->base_timestamp()) {
+      // Clamp the base timestamp to zero.
+      timestamp_helper_->SetBaseTimestamp(std::max(base::TimeDelta(), out.pts));
+    }
+
+    audio_buffer->set_timestamp(timestamp_helper_->GetTimestamp());
+    timestamp_helper_->AddFrames(frame_count);
+    output_cb_.Run(audio_buffer);
+    return true;
   }
 
-  audio_buffer->set_timestamp(timestamp_helper_->GetTimestamp());
-  timestamp_helper_->AddFrames(frame_count);
-
-  // Call the |output_cb_|.
-  output_cb_.Run(audio_buffer);
+  const AudioDiscardHelper::TimeInfo time_info =
+      time_info_queue_.Take(out.pts, audio_buffer->duration());
+  if (discard_helper_->ProcessBuffers(time_info, audio_buffer.get())) {
+    output_cb_.Run(audio_buffer);
+  }
 
   return true;
 }
@@ -538,13 +714,18 @@ bool MediaCodecAudioDecoder::OnOutputFormatChanged() {
 
     sample_rate_ = new_sampling_rate;
 
-    std::optional<base::TimeDelta> base_timestamp;
-    if (timestamp_helper_->base_timestamp()) {
-      base_timestamp = timestamp_helper_->GetTimestamp();
-    }
-    timestamp_helper_ = std::make_unique<AudioTimestampHelper>(sample_rate_);
-    if (base_timestamp) {
-      timestamp_helper_->SetBaseTimestamp(*base_timestamp);
+    if (is_passthrough_) {
+      std::optional<base::TimeDelta> base_timestamp;
+      if (timestamp_helper_->base_timestamp()) {
+        base_timestamp = timestamp_helper_->GetTimestamp();
+      }
+      timestamp_helper_ = std::make_unique<AudioTimestampHelper>(sample_rate_);
+      if (base_timestamp) {
+        timestamp_helper_->SetBaseTimestamp(*base_timestamp);
+      }
+    } else {
+      ResetTimestampState(
+          /*preserve_codec_delay=*/!discard_helper_->initialized());
     }
   }
 
@@ -571,7 +752,26 @@ void MediaCodecAudioDecoder::SetInitialConfiguration() {
   channel_count_ = config_.channels();
 
   sample_rate_ = config_.samples_per_second();
-  timestamp_helper_ = std::make_unique<AudioTimestampHelper>(sample_rate_);
+  ResetTimestampState(/*preserve_codec_delay=*/true);
+}
+
+void MediaCodecAudioDecoder::ResetTimestampState(bool preserve_codec_delay) {
+  if (is_passthrough_) {
+    timestamp_helper_ = std::make_unique<AudioTimestampHelper>(sample_rate_);
+    discard_helper_.reset();
+    return;
+  }
+
+  timestamp_helper_.reset();
+  // MediaCodecBridgeImpl passes Opus codec delay via csd-1, and
+  // AVCodecContextToAudioDecoderConfig already zeroes codec_delay for AAC.
+  const size_t codec_delay =
+      (preserve_codec_delay && config_.codec() != AudioCodec::kOpus)
+          ? base::checked_cast<size_t>(config_.codec_delay())
+          : 0;
+  discard_helper_ = std::make_unique<AudioDiscardHelper>(
+      sample_rate_, codec_delay, /*delayed_discard=*/false);
+  discard_helper_->Reset(codec_delay);
 }
 
 void MediaCodecAudioDecoder::PumpMediaCodecLoop() {

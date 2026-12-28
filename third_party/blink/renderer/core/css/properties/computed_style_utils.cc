@@ -76,6 +76,7 @@
 #include "third_party/blink/renderer/core/layout/svg/layout_svg_foreign_object.h"
 #include "third_party/blink/renderer/core/layout/svg/layout_svg_image.h"
 #include "third_party/blink/renderer/core/layout/svg/layout_svg_rect.h"
+#include "third_party/blink/renderer/core/layout/svg/layout_svg_resource_container.h"
 #include "third_party/blink/renderer/core/layout/svg/transform_helper.h"
 #include "third_party/blink/renderer/core/page/scrolling/sticky_position_scrolling_constraints.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
@@ -398,7 +399,7 @@ const CSSValueList* ComputedStyleUtils::ValuesForBackgroundShorthand(
 
 namespace {
 
-// Append clip and origin vals (https://drafts.fxtf.org/css-masking/#the-mask):
+// Append clip and origin vals (https://drafts.csswg.org/css-masking/#the-mask):
 // * If one <geometry-box> value and the no-clip keyword are present then
 //   <geometry-box> sets mask-origin and no-clip sets mask-clip to that value.
 // * If one <geometry-box> value and no no-clip keyword are present then
@@ -471,7 +472,7 @@ const CSSValueList* ComputedStyleUtils::ValuesForMaskShorthand(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) {
-  // Canonical order (https://drafts.fxtf.org/css-masking/#typedef-mask-layer):
+  // Canonical order (https://drafts.csswg.org/css-masking/#typedef-mask-layer):
   //   <mask-reference>              ||
   //   <position> [ / <bg-size> ]?   ||
   //   <repeat-style>                ||
@@ -3405,9 +3406,41 @@ CSSValue* ComputedStyleUtils::ValueForTransformFunction(
                                     gfx::SizeF());
 }
 
+namespace {
+
+// https://drafts.csswg.org/css-transforms/#transformable-element
+//
+// "all SVG paint server elements, the clipPath element and SVG renderable
+// elements with the exception of any descendant element of text content
+// elements [SVG2]."
+bool IsTransformableSVGChild(const LayoutObject& layout_object) {
+  if (!layout_object.IsSVGChild()) {
+    return false;
+  }
+  // <textPath> and <tspan> are descendants of <text> (a text content element).
+  if (layout_object.IsSVGInline()) {
+    return false;
+  }
+  // <fe*> are not renderable.
+  if (layout_object.IsSVGFilterPrimitive()) {
+    return false;
+  }
+  // <filter>, <marker> and <mask> are not renderable.
+  if (auto* resource_container =
+          DynamicTo<LayoutSVGResourceContainer>(layout_object)) {
+    LayoutSVGResourceType resource_type = resource_container->ResourceType();
+    return resource_type != kFilterResourceType &&
+           resource_type != kMarkerResourceType &&
+           resource_type != kMaskerResourceType;
+  }
+  return true;
+}
+
+}  // namespace
+
 gfx::RectF ComputedStyleUtils::ReferenceBoxForTransform(
     const LayoutObject& layout_object) {
-  if (layout_object.IsSVGChild()) {
+  if (IsTransformableSVGChild(layout_object)) {
     return transform_helper::ComputeReferenceBox(layout_object);
   }
   if (const auto* layout_box = DynamicTo<LayoutBox>(layout_object)) {

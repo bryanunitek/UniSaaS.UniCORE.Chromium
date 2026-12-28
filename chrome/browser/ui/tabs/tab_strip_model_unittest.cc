@@ -5947,9 +5947,9 @@ TEST_F(TabStripModelTest, CloseTypesPreservedAfterUnload) {
   std::unique_ptr<WebContents> contents = CreateWebContents();
   tabstrip.AppendWebContents(std::move(contents), true);
 
-  auto close_types = TabCloseTypes::CLOSE_EXPAND_SIDE_PANEL;
+  auto close_types = TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB;
   delegate.set_run_unload_listener(true);
-  tabstrip.CloseWebContentsAt(0, TabCloseTypes::CLOSE_EXPAND_SIDE_PANEL);
+  tabstrip.CloseWebContentsAt(0, close_types);
   EXPECT_EQ(1, tabstrip.count());
   WebContents* raw_contents = tabstrip.GetWebContentsAt(0);
   EXPECT_EQ(close_types,
@@ -10210,6 +10210,56 @@ TEST_F(TabStripModelTest, SetSelectionFromModel_DetachedSelectionState) {
   tabstrip()->SetSelectionFromModel(change.old_state);
   ExpectSelectionIsExactly(tabstrip(), {0, 1});
   EXPECT_EQ(0, tabstrip()->active_index());
+  tabstrip()->CloseAllTabs();
+}
+
+TEST_F(TabStripModelTest, MoveSplitToClampsAcrossPinnedBoundary) {
+  // PINNED=[p0], UNPINNED=[u1, Split(s2, s3), u4].
+  for (int i = 0; i < 5; ++i) {
+    tabstrip()->AppendWebContents(CreateWebContentsWithID(i),
+                                  /*foreground=*/false);
+  }
+  tabstrip()->SetTabPinned(0, true);
+  tabstrip()->ActivateTabAt(2);
+  const split_tabs::SplitTabId split_id = tabstrip()->AddToNewSplit(
+      {3}, split_tabs::SplitTabVisualData(),
+      split_tabs::SplitTabCreatedSource::kToolbarButton);
+  const tabs::TabHandle p0 = tabstrip()->GetTabAtIndex(0)->GetHandle();
+  const tabs::TabHandle s2 = tabstrip()->GetTabAtIndex(2)->GetHandle();
+  const tabs::TabHandle s3 = tabstrip()->GetTabAtIndex(3)->GetHandle();
+
+  // Unpinned split with out-of-range index 0 clamps to pinned boundary (1).
+  tabstrip()->MoveSplitTo(split_id, 0, /*pinned=*/false, std::nullopt);
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(0), p0.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(1), s2.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(2), s3.Get());
+
+  // Unpinned split moved into pinned with index 99 clamps to pinned end (1).
+  tabstrip()->MoveSplitTo(split_id, 99, /*pinned=*/true, std::nullopt);
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(0), p0.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(1), s2.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(2), s3.Get());
+  EXPECT_TRUE(tabstrip()->IsTabPinned(1));
+  EXPECT_TRUE(tabstrip()->IsTabPinned(2));
+
+  // Pinned split moved within pinned with index 99 clamps using
+  // remaining_pinned (1), keeping [p0, s2, s3].
+  tabstrip()->MoveSplitTo(split_id, 99, /*pinned=*/true, std::nullopt);
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(0), p0.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(1), s2.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(2), s3.Get());
+  EXPECT_TRUE(tabstrip()->IsTabPinned(1));
+  EXPECT_TRUE(tabstrip()->IsTabPinned(2));
+
+  // Pinned split unpinned with index 0 clamps to remaining_pinned (1),
+  // leaving [p0 | s2, s3, u1, u4].
+  tabstrip()->MoveSplitTo(split_id, 0, /*pinned=*/false, std::nullopt);
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(0), p0.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(1), s2.Get());
+  EXPECT_EQ(tabstrip()->GetTabAtIndex(2), s3.Get());
+  EXPECT_TRUE(tabstrip()->IsTabPinned(0));
+  EXPECT_FALSE(tabstrip()->IsTabPinned(1));
+  EXPECT_FALSE(tabstrip()->IsTabPinned(2));
   tabstrip()->CloseAllTabs();
 }
 

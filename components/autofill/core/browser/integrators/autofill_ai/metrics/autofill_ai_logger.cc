@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 #include "base/check.h"
 #include "base/check_deref.h"
@@ -39,10 +40,10 @@
 #include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/dense_set.h"
-#include "components/autofill/core/common/form_data.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/metrics/profile_metrics_service.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+#include "third_party/abseil-cpp/absl/functional/overload.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -160,7 +161,14 @@ void AutofillAiLogger::OnFormHasDataToFill(
          DenseSet<EntityInstance::RecordType>::all()) {
       form_states_[form_id][entity_type][record_type].has_data_to_fill =
           entity_types_by_record_type[record_type].contains(entity_type);
-      if (DoesEntityTypeSupportAffiliations(entity_type)) {
+      const bool has_domain_attribute = std::visit(
+          absl::Overload{
+              [](const EntityType::AllHostnamesVisibility&) { return false; },
+              [](const EntityType::SameEtldPlusOneVisibility&) {
+                return true;
+              }},
+          entity_type.suggestion_visibility());
+      if (has_domain_attribute) {
         affiliated_form_states_[form_id][entity_type][record_type]
             .has_data_to_fill =
             affiliated_entity_types_by_record_type[record_type].contains(
@@ -258,33 +266,6 @@ void AutofillAiLogger::OnDidFillField(const FormStructure& form,
   ukm_logger_.LogFieldEvent(ukm_source_id, form, field, entity_filled.type(),
                             entity_filled.record_type(),
                             AutofillAiUkmLogger::EventType::kFieldFilled);
-}
-
-void AutofillAiLogger::OnImportPromptResult(
-    const FormData& form,
-    AutofillClient::AutofillAiImportPromptType prompt_type,
-    EntityType entity_type,
-    EntityInstance::RecordType record_type,
-    AutofillClient::AutofillAiBubbleResult result,
-    ukm::SourceId ukm_source_id) {
-  base::UmaHistogramEnumeration(
-      base::StrCat({"Autofill.Ai.",
-                    EntityPromptTypeToMetricsString(prompt_type), ".",
-                    EntityTypeToMetricsString(entity_type), ".",
-                    EntityRecordTypeToMetricsString(record_type)}),
-      result);
-  base::UmaHistogramEnumeration(
-      base::StrCat({"Autofill.Ai.",
-                    EntityPromptTypeToMetricsString(prompt_type), ".",
-                    EntityTypeToMetricsString(entity_type)}),
-      result);
-  base::UmaHistogramEnumeration(
-      base::StrCat({"Autofill.Ai.",
-                    EntityPromptTypeToMetricsString(prompt_type),
-                    ".AllEntities"}),
-      result);
-  ukm_logger_.LogImportPromptResult(form, prompt_type, entity_type, record_type,
-                                    result, ukm_source_id);
 }
 
 void AutofillAiLogger::RecordFormMetrics(const FormStructure& form,

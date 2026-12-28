@@ -6,6 +6,7 @@
 
 #import "base/i18n/test/scoped_rtl_for_testing.h"
 #import "base/test/scoped_feature_list.h"
+#import "ios/chrome/browser/first_run/public/features.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/test/app/uikit_test_util.h"
 #import "testing/platform_test.h"
@@ -36,7 +37,7 @@ class DefaultBrowserAnimatedScreenViewControllerTest : public PlatformTest {
 TEST_F(DefaultBrowserAnimatedScreenViewControllerTest,
        DefaultBrowserAppDestinationAnimationUsesDynamicColors) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(kIOSUseDefaultAppsDestinationForPromos);
+  feature_list.InitAndDisableFeature(first_run::kDefaultAppsDestinationInFRE);
 
   UIView* view = LoadView();
 
@@ -56,8 +57,8 @@ TEST_F(DefaultBrowserAnimatedScreenViewControllerTest,
   if (!IsDefaultAppsDestinationAvailable()) {
     GTEST_SKIP() << "The Default Apps destination is not available.";
   }
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kIOSUseDefaultAppsDestinationForPromos);
+  base::test::ScopedFeatureList feature_list(
+      first_run::kDefaultAppsDestinationInFRE);
 
   UIView* view = LoadView();
 
@@ -77,8 +78,8 @@ TEST_F(DefaultBrowserAnimatedScreenViewControllerTest,
   if (!IsDefaultAppsDestinationAvailable()) {
     GTEST_SKIP() << "The Default Apps destination is not available.";
   }
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kIOSUseDefaultAppsDestinationForPromos);
+  base::test::ScopedFeatureList feature_list(
+      first_run::kDefaultAppsDestinationInFRE);
   base::i18n::ScopedRTLForTesting scoped_rtl(/*rtl=*/true);
 
   UIView* view = LoadView();
@@ -97,7 +98,7 @@ TEST_F(DefaultBrowserAnimatedScreenViewControllerTest,
 TEST_F(DefaultBrowserAnimatedScreenViewControllerTest,
        RtlDefaultBrowserAppDestinationAnimationUsesDarkModeAnimation) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(kIOSUseDefaultAppsDestinationForPromos);
+  feature_list.InitAndDisableFeature(first_run::kDefaultAppsDestinationInFRE);
   base::i18n::ScopedRTLForTesting scoped_rtl(/*rtl=*/true);
 
   UIView* view = LoadView();

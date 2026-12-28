@@ -10,6 +10,7 @@ import './lhs_ghost_loader.js';
 import {COLOR_PROVIDER_CHANGED, ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
 import type {ThreadsRailElement} from 'chrome://resources/cr_components/composebox/threads_rail.js';
 import {LhsClientAction} from 'chrome://resources/cr_components/composebox/threads_rail.js';
+import type {LhsRailConfig} from 'chrome://resources/cr_components/composebox/threads_rail.js';
 import {assert, assertNotReachedCase} from 'chrome://resources/js/assert.js';
 import {EventTracker} from 'chrome://resources/js/event_tracker.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -25,6 +26,18 @@ import type {Doodle} from './new_tab_page.mojom-webui.js';
 import {WindowProxy} from './window_proxy.js';
 
 const DEFAULT_EXPANDED_LHS_WIDTH_PX = 261;
+// Matches Search's `ATVM_OPEN_WITH_FADE_IN_VALUE` (set when
+// `AimLhs.enable_ntp_lhs_to_aim_fade_transition` is enabled).
+const ATVM_OPEN_WITH_FADE_IN_VALUE = '4';
+// Duration of the outgoing `atvm=4` fade-out transition in milliseconds. Keep
+// in sync with the `is-navigating_` transition in left_hand_side.css.
+const NAVIGATE_FADE_OUT_DURATION_MS = 300;
+
+// Check `sourceCapabilities` rather than `detail === 0` since Blink sets
+// `detail = 1` on accessibility actions (`kFromAccessibility`).
+function isNonPointerClick(e: MouseEvent): boolean {
+  return e.sourceCapabilities === null;
+}
 
 // LINT.IfChange(NTPThreadsRailLoadError)
 /**
@@ -96,6 +109,10 @@ export interface NtpLhsReadyMessage {
 
 export interface NtpLhsCloseMessage {
   type: NtpLhsMessageType.NTP_LHS_CLOSE;
+  // Whether the close action was triggered via keyboard or accessibility (true)
+  // rather than a pointer click (false). When omitted (older Search builds),
+  // Chrome falls back to the expand input modality.
+  focusVisible?: boolean;
 }
 
 export interface NtpLhsNewThreadMessage {
@@ -174,6 +191,10 @@ export class LeftHandSideElement extends CrLitElement {
 
   static override get properties() {
     return {
+      brandmarkPending_: {
+        type: Boolean,
+        reflect: true,
+      },
       doodle: {type: Object},
       expandedWidth_: {type: Number},
       isDark: {
@@ -184,7 +205,14 @@ export class LeftHandSideElement extends CrLitElement {
         type: Boolean,
         reflect: true,
       },
-      isExpandedReady_: {type: Boolean},
+      isExpandedReady_: {
+        type: Boolean,
+        reflect: true,
+      },
+      isNavigating_: {
+        type: Boolean,
+        reflect: true,
+      },
       loadError_: {type: Boolean},
       preloadStartTime_: {type: Number},
       suppressFoldedPointerHover_: {
@@ -198,11 +226,15 @@ export class LeftHandSideElement extends CrLitElement {
     };
   }
 
-  accessor doodle: Doodle|null = null;
+  accessor doodle: Doodle|null|undefined = undefined;
   accessor isDark: boolean|undefined = undefined;
+  protected accessor brandmarkPending_: boolean = false;
   protected accessor expandedWidth_: number = DEFAULT_EXPANDED_LHS_WIDTH_PX;
   protected accessor isExpanded_: boolean = false;
   protected accessor isExpandedReady_: boolean = false;
+  // Whether the expanded rail is fading out its contents and brandmark overlay
+  // for an outgoing same-origin `atvm=4` navigation to AI Mode.
+  protected accessor isNavigating_: boolean = false;
   // Whether the expanded iframe failed to load (see ThreadsRailLoadError), in
   // which case the error view replaces the ghost loader until the user retries
   // or closes the error view.
@@ -221,6 +253,12 @@ export class LeftHandSideElement extends CrLitElement {
       false;
   protected readonly expandedLhsUrl_: string =
       loadTimeData.getString('expandedLhsUrl');
+  // Number of placeholder menu item rows in the ghost loader, from
+  // LhsRailConfig.ghost_loader_menu_item_count (sanitized by
+  // ntp_load_time_data.cc).
+  protected readonly ghostLoaderMenuItemCount_: number =
+      loadTimeData.getValue<LhsRailConfig>('lhsRailConfig')
+          .ghostLoaderMenuItemCount;
   // Accessible name shared by the ghost loader region and the expanded LHS
   // iframe.
   protected readonly lhsLabel_: string =
@@ -241,6 +279,9 @@ export class LeftHandSideElement extends CrLitElement {
   // Times out the ghost loader after threadsRailLoadTimeoutMs_ when > 0.
   // Running only while the ghost loader is the primary view.
   private loadTimeoutId_: number|null = null;
+  // Delays an outgoing `atvm=4` navigation until the fade-out transition
+  // finishes, when that transition is displayed.
+  private navigateTimerId_: number|null = null;
   private isFoldedHovered_: boolean = false;
   private isFoldedFocused_: boolean = false;
   private hoverStartTime_: number|null = null;
@@ -253,7 +294,10 @@ export class LeftHandSideElement extends CrLitElement {
   private ghostLoaderShownTime_: number|null = null;
   private lastHiddenTime_: number|null = null;
   private hadFocusBeforeUpdate_: boolean = false;
-  private focusCloseOnExpand_: boolean = false;
+  // Whether the most recent expand or close action used keyboard/a11y input
+  // (so initial expanded focus and restored folded focus should show a visible
+  // focus indicator).
+  private focusVisible_: boolean = false;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -272,6 +316,7 @@ export class LeftHandSideElement extends CrLitElement {
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.eventTracker_.removeAll();
+    this.resetNavigation_();
     this.suppressFoldedPointerHover_ = false;
     this.cancelPreloadTimer_();
     this.cancelLoadTimeout_();
@@ -298,7 +343,12 @@ export class LeftHandSideElement extends CrLitElement {
             window, 'pointerdown', this.unsuppressFoldedPointerHover_);
       }
     }
+    this.brandmarkPending_ = this.enableThreadsRailBrandmarkOverlay_ &&
+        (this.isDark === undefined || this.doodle === undefined);
     this.view_ = this.getVisibleView_();
+    if (this.view_ !== LhsView.EXPANDED) {
+      this.resetNavigation_();
+    }
     if (changedPrivateProperties.get('view_') === LhsView.ERROR &&
         this.view_ !== LhsView.ERROR) {
       this.loadError_ = false;
@@ -377,14 +427,21 @@ export class LeftHandSideElement extends CrLitElement {
   private focusView_() {
     switch (this.view_) {
       case LhsView.FOLDED:
-        if (!this.getBrandmark_()?.focusHoverItem(this.focusCloseOnExpand_)) {
-          this.$.folded.focusItemWithAction(LhsClientAction.EXPAND_RAIL);
+        if (!this.getBrandmark_()?.focusHoverItem(this.focusVisible_)) {
+          this.$.folded.focusItemWithAction(
+              LhsClientAction.EXPAND_RAIL, this.focusVisible_);
         }
         break;
       case LhsView.GHOST_LOADER: {
-        const selector =
-            this.focusCloseOnExpand_ ? 'ntp-lhs-ghost-loader' : '#ghostLoader';
-        this.shadowRoot.querySelector<HTMLElement>(selector)?.focus();
+        // On keyboard/a11y open, focus the close button so Enter closes the
+        // loading sidebar immediately; on pointer open, focus the outer
+        // #ghostLoader region so the close button is reached on the next Tab.
+        if (this.focusVisible_) {
+          this.shadowRoot.querySelector('ntp-lhs-ghost-loader')
+              ?.focusCloseButton();
+        } else {
+          this.shadowRoot.querySelector<HTMLElement>('#ghostLoader')?.focus();
+        }
         break;
       }
       case LhsView.ERROR:
@@ -393,7 +450,7 @@ export class LeftHandSideElement extends CrLitElement {
       case LhsView.EXPANDED: {
         const expanded = this.getExpandedIframe_();
         expanded?.focus();
-        if (this.focusCloseOnExpand_) {
+        if (this.focusVisible_) {
           const message: ChromeToSearchLhsMessage = {
             type: NtpLhsMessageType.NTP_LHS_FOCUS,
           };
@@ -494,19 +551,20 @@ export class LeftHandSideElement extends CrLitElement {
         WindowProxy.getInstance().now() - this.hoverStartTime_);
   }
 
+  // Clicks on the non-focusable rail background are always pointer clicks
+  // (keyboard users activate the expand button via `onExpandRail_`).
   protected onFoldedClick_() {
     this.expand_(false);
   }
 
   protected onExpandRail_(e: CustomEvent<MouseEvent>) {
-    // Check `sourceCapabilities` rather than `detail === 0` since Blink sets
-    // `detail = 1` on accessibility actions (`kFromAccessibility`).
-    this.expand_(e.detail.sourceCapabilities === null);
+    this.expand_(isNonPointerClick(e.detail));
   }
 
-  // Lets the user close the rail from the ghost loader, e.g. when the expanded
-  // LHS iframe does not load.
-  protected onCloseRail_() {
+  // Lets the user close the rail from the ghost loader or error view, e.g. when
+  // the expanded LHS iframe does not load.
+  protected onCloseRail_(e: CustomEvent<MouseEvent>) {
+    this.focusVisible_ = isNonPointerClick(e.detail);
     this.isExpanded_ = false;
   }
 
@@ -579,6 +637,51 @@ export class LeftHandSideElement extends CrLitElement {
     }
   }
 
+  // Returns whether the outgoing fade-out transition in left_hand_side.css is
+  // displayed. Matches `@container not style(--cr-animations-disabled: 1)`.
+  private shouldAnimateNavigateFadeOut_(): boolean {
+    return getComputedStyle(this)
+               .getPropertyValue('--cr-animations-disabled')
+               .trim() !== '1';
+  }
+
+  private handleNavigate_(rawUrl: string, expectedOrigin: string) {
+    if (this.isNavigating_) {
+      return;
+    }
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return;
+    }
+    recordThreadsRailExpandedAction(ThreadsRailExpandedAction.NAVIGATE_CLICKED);
+    const shouldFadeOut = this.getVisibleView_() === LhsView.EXPANDED &&
+        url.origin === expectedOrigin &&
+        url.searchParams.get('atvm') === ATVM_OPEN_WITH_FADE_IN_VALUE &&
+        this.shouldAnimateNavigateFadeOut_();
+    if (!shouldFadeOut) {
+      WindowProxy.getInstance().navigate(rawUrl);
+      return;
+    }
+    this.isNavigating_ = true;
+    this.navigateTimerId_ = WindowProxy.getInstance().setTimeout(() => {
+      this.navigateTimerId_ = null;
+      WindowProxy.getInstance().navigate(rawUrl);
+    }, NAVIGATE_FADE_OUT_DURATION_MS);
+  }
+
+  private resetNavigation_() {
+    this.isNavigating_ = false;
+    if (this.navigateTimerId_ !== null) {
+      WindowProxy.getInstance().clearTimeout(this.navigateTimerId_);
+      this.navigateTimerId_ = null;
+    }
+  }
+
   private unsuppressFoldedPointerHover_ = () => {
     this.eventTracker_.remove(window, 'pointermove');
     this.eventTracker_.remove(window, 'pointerdown');
@@ -600,7 +703,7 @@ export class LeftHandSideElement extends CrLitElement {
     }
   }
 
-  private expand_(focusCloseButton: boolean) {
+  private expand_(focusVisible: boolean) {
     if (!this.hasExpanded_) {
       this.hasExpanded_ = true;
       // Record whether the expanded iframe was already preloaded and ready at
@@ -619,7 +722,7 @@ export class LeftHandSideElement extends CrLitElement {
     }
     this.cancelPreloadTimer_();
     this.updateLoadError_();
-    this.focusCloseOnExpand_ = focusCloseButton;
+    this.focusVisible_ = focusVisible;
     this.isExpanded_ = true;
   }
 
@@ -666,6 +769,9 @@ export class LeftHandSideElement extends CrLitElement {
           recordThreadsRailExpandedAction(
               ThreadsRailExpandedAction.CLOSE_CLICKED);
         }
+        if (typeof data.focusVisible === 'boolean') {
+          this.focusVisible_ = data.focusVisible;
+        }
         this.isExpanded_ = false;
         break;
       }
@@ -676,18 +782,7 @@ export class LeftHandSideElement extends CrLitElement {
         break;
       }
       case NtpLhsMessageType.NTP_LHS_NAVIGATE: {
-        let url: URL;
-        try {
-          url = new URL(data.url);
-        } catch {
-          return;
-        }
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-          return;
-        }
-        recordThreadsRailExpandedAction(
-            ThreadsRailExpandedAction.NAVIGATE_CLICKED);
-        WindowProxy.getInstance().navigate(data.url);
+        this.handleNavigate_(data.url, expectedOrigin);
         break;
       }
       default:

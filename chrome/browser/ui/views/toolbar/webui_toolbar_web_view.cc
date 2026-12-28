@@ -44,6 +44,10 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_manager.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_metrics_dispatcher.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_utils.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
@@ -69,10 +73,6 @@
 #include "chrome/browser/ui/views/toolbar/webui_performance_intervention_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_split_tabs_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_extensions_container_wrapper.h"
-#include "chrome/browser/ui/waap/initial_web_ui_manager.h"
-#include "chrome/browser/ui/waap/initial_webui_metrics_dispatcher.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
-#include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_profile.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/browser/ui/webui/webui_toolbar/adapters/browser_controls_adapter_impl.h"
@@ -559,8 +559,8 @@ WebUIToolbarWebView::WebUIToolbarWebView(
   } else {
     // The WebContents is created here rather than by `web_view`, so that it is
     // created for the initial WebUI.
-    toolbar_contents =
-        waap::PrewarmHelper::CreateWebUIContents(contents_profile, url);
+    toolbar_contents = initial_webui::PrewarmHelper::CreateWebUIContents(
+        contents_profile, url);
     InitialWebUIManager::ConfigureToolbarWebContents(toolbar_contents.get(),
                                                      browser);
     if (manager) {
@@ -925,6 +925,8 @@ void WebUIToolbarWebView::HandleContextMenu(
         kPinnedActionGlicSmartSelection:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionShowChromeLabs:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionSidePanelShowGlic:
+    case toolbar_ui_api::mojom::ContextMenuType::
+        kPinnedActionSidePanelShowTabsFromOtherDevices:
       pinned_toolbar_actions_.HandleContextMenu(menu_type, screen_rect, source);
       break;
     case toolbar_ui_api::mojom::ContextMenuType::kAppMenu:
@@ -1300,13 +1302,6 @@ void WebUIToolbarWebView::DidStartNavigation(
     location_bar_->SetDomFocusWithin(
         toolbar_ui_api::mojom::LocationBarFocusWithin::kNone);
   }
-  if (page_init_hold_for_testing_ == PageInitHoldState::kPageInitHeld) {
-    page_init_hold_for_testing_ = PageInitHoldState::kAwaitingPageInit;
-  }
-  // Transition back to pending if we are already initialized (e.g. reload).
-  if (initialization_state_ == InitializationState::kInitialized) {
-    SetInitializationState(InitializationState::kPending);
-  }
 }
 
 void WebUIToolbarWebView::ToolbarInitialized() {
@@ -1319,6 +1314,16 @@ void WebUIToolbarWebView::DidFinishNavigation(
   if (!navigation_handle->IsInPrimaryMainFrame() ||
       !navigation_handle->HasCommitted()) {
     return;
+  }
+
+  // Reset initialization state on cross-document commit rather than at
+  // navigation start so aborted navigations cannot leave the live document in
+  // `kPending` (or lose a held `kPageInitHeld`). This covers reloads starting
+  // from `kInitialized` as well as reloads starting while `kPending` where a
+  // late `OnPageInitialized()` from the previous document arrives before
+  // commit; see crbug.com/599073043#comment5.
+  if (!navigation_handle->IsSameDocument()) {
+    ResetInitializationForNewDocument();
   }
 
   is_webui_navigation_finished_ = true;
@@ -1395,15 +1400,13 @@ void WebUIToolbarWebView::DidFirstVisuallyNonEmptyPaint() {
 
 void WebUIToolbarWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
+  ResetInitializationForNewDocument();
   // The reported draggable area and DOM focus state are stale once the renderer
   // is gone; they are reported again once the WebUI is reloaded.
   draggable_region_.reset();
   if (location_bar_) {
     location_bar_->SetDomFocusWithin(
         toolbar_ui_api::mojom::LocationBarFocusWithin::kNone);
-  }
-  if (page_init_hold_for_testing_ == PageInitHoldState::kPageInitHeld) {
-    page_init_hold_for_testing_ = PageInitHoldState::kAwaitingPageInit;
   }
 
   // TODO(crbug.com/474228715): update the enum definition from
@@ -1646,6 +1649,15 @@ void WebUIToolbarWebView::SetInitializationState(
       << "from " << static_cast<int>(initialization_state_) << " to "
       << static_cast<int>(new_state);
   initialization_state_ = new_state;
+}
+
+void WebUIToolbarWebView::ResetInitializationForNewDocument() {
+  if (page_init_hold_for_testing_ == PageInitHoldState::kPageInitHeld) {
+    page_init_hold_for_testing_ = PageInitHoldState::kAwaitingPageInit;
+  }
+  if (initialization_state_ == InitializationState::kInitialized) {
+    SetInitializationState(InitializationState::kPending);
+  }
 }
 
 void WebUIToolbarWebView::SetSurfaceSyncDeadline(
@@ -2055,10 +2067,11 @@ void WebUIToolbarWebView::RequestFocusForTarget(
       web_view_->RequestFocus();
     }
   }
-  // Flushes synchronously once `SetPaneFocus()` / `RequestFocus()` has updated
-  // both `web_view_` focus and `pane_has_focus_` / `keyboard_navigable` (also
+  // Flushes once `SetPaneFocus()` / `RequestFocus()` has updated both
+  // `web_view_` focus and `pane_has_focus_` / `keyboard_navigable` (also
   // covering the case where `web_view_` already held focus). Otherwise the
-  // request stays pending until the page initializes and `web_view_` focuses.
+  // request stays pending until the page initializes, `web_view_` focuses, and
+  // any pending `PushToolbarState()` runs.
   MaybeFlushPendingFocusRequest();
 }
 
@@ -2096,8 +2109,8 @@ void WebUIToolbarWebView::OnInternalWebViewFocused() {
       pending_target = pending_focus_request_;
   const bool had_pending_focus_request = pending_target.has_value();
   // Defer flushing while inside `RequestFocusForTarget()` so `SetPaneFocus()`
-  // can update `pane_has_focus_` / `keyboard_navigable` before
-  // `FlushPendingToolbarState()` runs ahead of `OnFocusRequested()`.
+  // can update `pane_has_focus_` / `keyboard_navigable` and queue any state
+  // push before `OnFocusRequested()` is sent.
   if (!in_focus_request_) {
     MaybeFlushPendingFocusRequest();
   }
@@ -2118,7 +2131,30 @@ void WebUIToolbarWebView::OnInternalWebViewFocused() {
   }
 }
 
+bool WebUIToolbarWebView::IsPendingFocusRequestReady() const {
+  return pending_focus_request_.has_value() &&
+         initialization_state_ == InitializationState::kInitialized &&
+         web_view_->HasFocus();
+}
+
 void WebUIToolbarWebView::MaybeFlushPendingFocusRequest() {
+  if (IsPendingFocusRequestReady()) {
+    if (state_push_weak_ptr_factory_.HasWeakPtrs()) {
+      // Wait for the posted `PushToolbarState()` before adjusting focus, since
+      // pending state may affect which elements are focusable (such as
+      // `keyboard_navigable`), while avoiding a synchronous flush of a
+      // partially updated `ToolbarState` mid-task. `PushToolbarState()` calls
+      // back here once the state is sent.
+      return;
+    }
+    const toolbar_ui_api::mojom::FocusRequestTarget target =
+        *std::exchange(pending_focus_request_, std::nullopt);
+    if (WebUIToolbarUI* web_ui = GetWebUIToolbarUI()) {
+      web_ui->OnFocusRequested(target);
+    }
+    return;
+  }
+
   if (!pending_focus_request_ ||
       initialization_state_ != InitializationState::kInitialized) {
     // Nothing to do, or the page can't take the request yet. Keep it pending:
@@ -2140,18 +2176,6 @@ void WebUIToolbarWebView::MaybeFlushPendingFocusRequest() {
   // arrive to undo that, leaving the edit model stuck in a focused state.
   // Mirroring Views (where `OmniboxViewViews` only learns about focus via
   // `OnFocus()`), wait for `OnInternalWebViewFocused()` instead.
-  if (web_view_->HasFocus()) {
-    const toolbar_ui_api::mojom::FocusRequestTarget target =
-        *std::exchange(pending_focus_request_, std::nullopt);
-    if (WebUIToolbarUI* web_ui = GetWebUIToolbarUI()) {
-      // We need to push out any pending state request before adjusting
-      // focus, since it may affect which things are focusable (at least
-      // via keyboard_navigable bit, but possibly other things).
-      FlushPendingToolbarState();
-      web_ui->OnFocusRequested(target);
-    }
-    return;
-  }
 
   // The page is ready but the WebView doesn't hold views focus. Keep waiting
   // only if focus is set to come back to the WebView on its own, i.e. it is
@@ -2255,7 +2279,12 @@ void WebUIToolbarWebView::PostPushToolbarState() {
   static constexpr base::TimeDelta kMaxStatePushDelay = base::Milliseconds(100);
   const base::TimeTicks now = clock_->NowTicks();
   if (state_push_weak_ptr_factory_.HasWeakPtrs()) {
-    if (now - pending_state_push_start_time_ >= kMaxStatePushDelay) {
+    // Also stop re-deferring once a focus request is ready and only waiting on
+    // this push, so repeated state updates do not delay focus up to
+    // `kMaxStatePushDelay`. The already-posted push still waits for the current
+    // task to finish.
+    if (IsPendingFocusRequestReady() ||
+        now - pending_state_push_start_time_ >= kMaxStatePushDelay) {
       return;
     }
   } else {
@@ -2279,17 +2308,21 @@ void WebUIToolbarWebView::PostPushToolbarState() {
 }
 
 void WebUIToolbarWebView::PushToolbarState() {
+  // Cancel any posted push and clear the `WeakPtr` still held by a running
+  // `OnceCallback` before calling `MaybeFlushPendingFocusRequest()`.
+  state_push_weak_ptr_factory_.InvalidateWeakPtrs();
   if (WebUIToolbarUI* web_ui = GetWebUIToolbarUI()) {
     web_ui->OnToolbarStateChanged(last_queued_state_);
   }
+  MaybeFlushPendingFocusRequest();
 }
 
 void WebUIToolbarWebView::FlushPendingToolbarState() {
   if (!state_push_weak_ptr_factory_.HasWeakPtrs()) {
     return;  // No push is pending.
   }
-  // Cancel the posted PushToolbarState() and do its work now.
-  state_push_weak_ptr_factory_.InvalidateWeakPtrs();
+  // `PushToolbarState()` invalidates pending weak pointers to cancel the posted
+  // task and sends the state now.
   PushToolbarState();
 }
 

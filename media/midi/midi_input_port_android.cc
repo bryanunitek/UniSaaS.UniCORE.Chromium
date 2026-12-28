@@ -16,7 +16,7 @@ using jni_zero::JavaRef;
 namespace midi {
 
 MidiInputPortAndroid::MidiInputPortAndroid(JNIEnv* env,
-                                           JavaRef<jobject> raw,
+                                           JavaRef<JMidiInputPortAndroid> raw,
                                            Delegate* delegate)
     : raw_port_(env, raw), delegate_(delegate) {}
 
@@ -26,17 +26,16 @@ MidiInputPortAndroid::~MidiInputPortAndroid() {
 
 bool MidiInputPortAndroid::Open() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  return Java_MidiInputPortAndroid_open(env, raw_port_,
-                                        jni_zero::MakeRaw(this));
+  return raw_port_->open(env, jni_zero::MakeRaw(this));
 }
 
 void MidiInputPortAndroid::Close() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_MidiInputPortAndroid_close(env, raw_port_);
+  raw_port_->close(env);
 }
 
 void MidiInputPortAndroid::OnData(JNIEnv* env,
-                                  JavaRef<jbyteArray> data,
+                                  JavaRef<JArray<int8_t>> data,
                                   int32_t offset,
                                   int32_t size,
                                   int64_t timestamp) {

@@ -63,8 +63,10 @@
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/grit/ios_strings.h"
+#import "ios/web/common/features.h"
 #import "ios/web/public/js_messaging/web_frame.h"
 #import "ios/web/public/navigation/navigation_manager.h"
+#import "ios/web/public/sustained_page_mode.h"
 #import "ios/web/public/test/fakes/fake_navigation_context.h"
 #import "ios/web/public/test/fakes/fake_web_client.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
@@ -418,17 +420,33 @@ class ObservationStartObserver : public AggregatedJournal::Observer {
       observation_{this};
 };
 
+// Returns `base_features` with `extra_features` appended.
+std::vector<base::test::FeatureRef> MergeFeatures(
+    std::vector<base::test::FeatureRef> base_features,
+    const std::vector<base::test::FeatureRef>& extra_features) {
+  base_features.insert(base_features.end(), extra_features.begin(),
+                       extra_features.end());
+
+  return base_features;
+}
+
 }  // namespace
 
 class ActorTaskTest : public PlatformTest {
  protected:
+  // Backgrounding is disabled by default so that general tests do not start
+  // the repeating heartbeat timer. `ActorTaskBackgroundingTest` enables it.
+  explicit ActorTaskTest(
+      const std::vector<base::test::FeatureRef>& extra_enabled_features = {},
+      const std::vector<base::test::FeatureRef>& extra_disabled_features = {})
+      : scoped_feature_list_(
+            MergeFeatures({kPageActionMenu, kActorTools, kGeminiActor},
+                          extra_enabled_features),
+            MergeFeatures({kEnableBackgroundContinuedProcessing},
+                          extra_disabled_features)) {}
+
   void SetUp() override {
     PlatformTest::SetUp();
-    // Backgrounding is disabled by default so that general tests do not start
-    // the repeating heartbeat timer. `ActorTaskBackgroundingTest` enables it.
-    scoped_feature_list_.InitWithFeatures(
-        {kPageActionMenu, kActorTools, kGeminiActor},
-        {kEnableBackgroundContinuedProcessing});
     profile_ = TestProfileIOS::Builder().Build();
     journal_ = std::make_unique<AggregatedJournal>();
     tool_factory_ = CreateToolFactory();
@@ -445,15 +463,15 @@ class ActorTaskTest : public PlatformTest {
       ActorTaskId task_id,
       const std::string& title = "Test Task",
       const TaskSourceInfo& source_info = TestSource(),
-      ActorTask::StopRequestCallback on_stop_requested = base::DoNothing()) {
+      ActorTask::StopRequestCallback on_stop_requested = base::DoNothing(),
+      std::vector<HostSuffix> preapproved_sensitive_sites = {}) {
     return std::make_unique<ActorTask>(
         task_id, title, source_info,
         /*allow_incognito_web_states=*/false, journal_.get(),
         tool_factory_.get(), profile_context_resolver_.get(),
         BrowserListFactory::GetForProfile(profile_.get()),
         policy_checker_.GetWeakPtr(), base::DoNothing(),
-        std::move(on_stop_requested),
-        /*preapproved_sensitive_sites=*/std::vector<HostSuffix>());
+        std::move(on_stop_requested), std::move(preapproved_sensitive_sites));
   }
 
   void OnStopRequested(ActorTaskStoppedReason reason) {
@@ -484,12 +502,33 @@ class ActorTaskTest : public PlatformTest {
     task_->RemoveControlledWebState(web_state);
   }
 
+  // Simulates a reload notification from the task's background worker.
+  void NotifyControlledWebStateReloaded(web::WebState* web_state) {
+    task_->OnControlledWebStateReloaded(web_state);
+  }
+
   const std::vector<base::WeakPtr<web::WebState>>& GetControlledWebStates()
       const {
     return task_->controlled_web_states_;
   }
 
+  // Returns the request before `WebState` applies its own support check.
+  web::SustainedPageMode RequestedTabMode() const {
+    TestBrowser browser(profile_.get());
+    TabInsertion::Params params;
+    ActorTask::ConfigureTabInsertion(*browser.GetWebStateList(),
+                                     /*anchor_web_state=*/nullptr, params);
+    return params.sustained_page_mode;
+  }
+
   void SetTaskState(ActorTaskState state) { task_->SetState(state); }
+
+  void ResetTaskWithPreapprovedSensitiveSites(
+      std::vector<HostSuffix> preapproved_sensitive_sites) {
+    task_ =
+        CreateTask(ActorTaskId(1), "Test Task", TestSource(), base::DoNothing(),
+                   std::move(preapproved_sensitive_sites));
+  }
 
   // Returns a request prompting the user to confirm `message`.
   static InterruptRequest MakeConfirmation(std::string_view message) {
@@ -595,6 +634,8 @@ class ActorTaskTest : public PlatformTest {
     return main_frame_ptr;
   }
 
+  // Declared and initialized before `task_environment_` so feature overrides
+  // are active before thread-pool startup and outlive its shutdown.
   base::test::ScopedFeatureList scoped_feature_list_;
   web::WebTaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
@@ -2268,7 +2309,8 @@ TEST_F(ActorTaskTest,
       /*target_frame_is_cross_origin=*/false,
       /*target_window_is_cross_origin=*/false,
       /*is_user_initiated=*/false,
-      /*user_tapped_recently=*/false);
+      /*user_tapped_recently=*/false,
+      /*source_frame_origin=*/std::nullopt);
 
   base::test::TestFuture<web::WebStatePolicyDecider::PolicyDecision>
       decision_future;
@@ -3437,6 +3479,88 @@ class ActorTaskToolInterruptTest : public ActorTaskTest {
     }));
   }
 
+  // Holds scoped browser and safety-list state for a two-action batch that
+  // completes with a gating rejection while waiting on navigation confirmation.
+  struct DeferredBlockedBatchContext {
+    // `cleanup` must unregister `browser` before it is destroyed.
+    std::optional<TestBrowser> browser;
+    base::ScopedClosureRunner cleanup;
+    FakeActorTaskInterventionDelegate* delegate = nil;
+    base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+  };
+
+  // Starts a two-action batch whose first action succeeds and whose second is
+  // blocked by navigation gating while the task is waiting on confirmation,
+  // leaving the engine's completion deferred until the confirmation resolves.
+  void SetUpDeferredBlockedBatchWaitingOnUser(
+      web::WebState* controlled_web_state,
+      base::test::TestFuture<PerformActionsResult>& act_future,
+      DeferredBlockedBatchContext& context) {
+    BrowserList* browser_list =
+        BrowserListFactory::GetForProfile(profile_.get());
+    TestBrowser& browser = context.browser.emplace(profile_.get());
+    browser_list->AddBrowser(&browser);
+    actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(),
+                                    R"json({
+      "navigation_blocked": [
+        {"from": "https://malicious.com", "to": "https://malicious.com"}
+      ]
+    })json");
+    context.cleanup.ReplaceClosure(base::BindOnce(
+        [](BrowserList* list, TestBrowser* browser) {
+          list->RemoveBrowser(browser);
+          actor::SetSafetyListsForTesting(
+              actor::SafetyListManager::GetInstance(), "{}");
+        },
+        base::Unretained(browser_list), base::Unretained(&browser)));
+
+    context.delegate = [[FakeActorTaskInterventionDelegate alloc] init];
+    task_->SetInterventionDelegate(context.delegate);
+
+    auto blocked_web_state = std::make_unique<web::FakeWebState>();
+    blocked_web_state->SetBrowserState(profile_.get());
+    blocked_web_state->SetCurrentURL(GURL("https://malicious.com"));
+    const int blocked_tab_id =
+        blocked_web_state->GetUniqueIdentifier().identifier();
+    browser.GetWebStateList()->InsertWebState(
+        std::move(blocked_web_state),
+        WebStateList::InsertionParams::AtIndex(0).Activate());
+    task_->AddControlledWebState(controlled_web_state);
+
+    optimization_guide::proto::Action blocked_action;
+    blocked_action.mutable_activate_tab()->set_tab_id(blocked_tab_id);
+    std::vector<std::unique_ptr<ActorToolRequest>> actions;
+    actions.push_back(MakeSuccessfulActorToolRequest());
+    actions.push_back(std::make_unique<ActorToolRequest>(blocked_action));
+    task_->Act(std::move(actions), "Foo", act_future.GetCallback());
+    ASSERT_TRUE(base::test::RunUntil(
+        [this]() { return !hooks_.validate_callback.is_null(); }));
+    std::move(hooks_.validate_callback).Run(ToolExecutionResult::Ok());
+    ASSERT_TRUE(base::test::RunUntil(
+        [this]() { return !hooks_.execute_callback.is_null(); }));
+
+    // Delivers action #1's result to the tool controller, then to the engine,
+    // which starts gating action #2 and posts the gating decision.
+    std::move(hooks_.execute_callback).Run(ToolExecutionResult::Ok());
+    RunAlreadyPostedTasks();
+    RunAlreadyPostedTasks();
+    ASSERT_TRUE(HasJournalEntryWithDetail(*journal_,
+                                          "ExecutionEngine::StateChange",
+                                          "current_state", "UiPostInvoke"));
+    ASSERT_FALSE(act_future.IsReady());
+
+    task_->RequestUserConfirmationForNavigation(
+        url::Origin::Create(GURL("https://www.airline.com")),
+        /*for_blocklisted_origin=*/true, context.decision_future.GetCallback());
+    ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
+    ASSERT_TRUE(base::test::RunUntil([this]() {
+      return HasJournalEntryWithDetail(
+          *journal_, "ExecutionEngine::StateChange", "new_state", "Failed");
+    }));
+    ASSERT_FALSE(act_future.IsReady());
+    ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
+  }
+
   ControllableToolHooks hooks_;
 };
 
@@ -3496,8 +3620,9 @@ TEST_F(ActorTaskToolInterruptTest,
   std::vector<std::string> events;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://new-origin.com")),
-      base::BindLambdaForTesting([&](bool permission_granted) {
-        EXPECT_TRUE(permission_granted);
+      /*for_blocklisted_origin=*/true,
+      base::BindLambdaForTesting([&](UserConfirmationDialogDecision decision) {
+        EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser, decision);
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindLambdaForTesting([&]() {
               EXPECT_TRUE(hooks_.validate_callback.is_null());
@@ -3556,8 +3681,9 @@ TEST_F(ActorTaskToolInterruptTest,
   // decision to WebKit.
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://new-origin.com")),
-      base::BindLambdaForTesting([&](bool permission_granted) {
-        EXPECT_FALSE(permission_granted);
+      /*for_blocklisted_origin=*/true,
+      base::BindLambdaForTesting([&](UserConfirmationDialogDecision decision) {
+        EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision);
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindLambdaForTesting([&]() {
               events.push_back("policy_decision_delivered");
@@ -3671,10 +3797,10 @@ TEST_F(ActorTaskToolInterruptTest,
   ASSERT_NO_FATAL_FAILURE(
       StartActionAndWaitForExecuting(act_future.GetCallback()));
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   // Stray tool uninterrupt must leave the navigation confirmation wait intact.
@@ -3685,7 +3811,8 @@ TEST_F(ActorTaskToolInterruptTest,
   EXPECT_FALSE(decision_future.IsReady());
 
   [delegate runNavigationConfirmationCompletion:YES];
-  EXPECT_TRUE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
 
   std::move(hooks_.execute_callback).Run(ToolExecutionResult::Ok());
@@ -3709,8 +3836,9 @@ TEST_F(ActorTaskToolInterruptTest,
   bool decision_received = false;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      base::BindLambdaForTesting([&](bool permission_granted) {
-        EXPECT_TRUE(permission_granted);
+      /*for_blocklisted_origin=*/true,
+      base::BindLambdaForTesting([&](UserConfirmationDialogDecision decision) {
+        EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser, decision);
         decision_received = true;
         task_->Stop(ActorTaskStoppedReason::kStoppedByUser);
       }));
@@ -3738,10 +3866,10 @@ TEST_F(ActorTaskToolInterruptTest,
   ASSERT_NO_FATAL_FAILURE(
       StartActionAndWaitForExecuting(act_future.GetCallback()));
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   [delegate runNavigationConfirmationCompletion:YES];
@@ -3750,7 +3878,8 @@ TEST_F(ActorTaskToolInterruptTest,
 
   RunAlreadyPostedTasks();
   EXPECT_TRUE(decision_future.IsReady());
-  EXPECT_TRUE(decision_future.Take());
+  EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            decision_future.Take());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
 
   std::move(hooks_.execute_callback).Run(ToolExecutionResult::Ok());
@@ -3771,16 +3900,16 @@ TEST_F(ActorTaskToolInterruptTest,
   ASSERT_NO_FATAL_FAILURE(
       StartActionAndWaitForExecuting(act_future.GetCallback()));
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   [delegate runNavigationConfirmationCompletion:YES];
   task_->Pause();
 
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   EXPECT_EQ(ActorTaskState::kPausedByUser, task_->GetState());
 }
 
@@ -4333,8 +4462,9 @@ TEST_F(ActorTaskTest,
 
   const url::Origin target_origin =
       url::Origin::Create(GURL("https://www.airline.com:8443/path"));
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(target_origin,
+                                              /*for_blocklisted_origin=*/true,
                                               decision_future.GetCallback());
 
   EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
@@ -4349,7 +4479,8 @@ TEST_F(ActorTaskTest,
   // Simulate the user tapping "Continue".
   [intervention_delegate runNavigationConfirmationCompletion:YES];
 
-  EXPECT_TRUE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
 }
 
@@ -4375,10 +4506,10 @@ TEST_F(ActorTaskTest,
   // Let the tool finish into the page load wait while `web_state` is loading.
   task_environment_.FastForwardBy(base::TimeDelta());
   ASSERT_FALSE(act_future.IsReady());
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com:8443/path")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
 
   EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
   EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
@@ -4387,7 +4518,7 @@ TEST_F(ActorTaskTest,
 
   // Simulate the user tapping "Don't use this site."
   [intervention_delegate runNavigationConfirmationCompletion:NO];
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
   // Simulate the cancelled navigation finishing loading.
   web_state->SetLoading(false);
@@ -4404,13 +4535,13 @@ TEST_F(ActorTaskTest,
        RequestUserConfirmationForNavigation_WithoutDelegate_FailsClosed) {
   SetTaskState(ActorTaskState::kActing);
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
 
   EXPECT_TRUE(decision_future.IsReady());
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
 }
 
@@ -4423,17 +4554,17 @@ TEST_F(ActorTaskTest,
   task_->SetInterventionDelegate(intervention_delegate);
   SetTaskState(ActorTaskState::kActing);
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
   EXPECT_FALSE(decision_future.IsReady());
 
   task_->Stop(ActorTaskStoppedReason::kStoppedByUser);
 
   EXPECT_FALSE(decision_future.IsReady());
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
 }
 
 // Tests that entering `kWaitingOnUser` during a deferred `Act()` pauses the
@@ -4461,10 +4592,10 @@ TEST_F(ActorTaskTest,
   ASSERT_FALSE(act_future.IsReady());
   ASSERT_EQ(ActorTaskState::kActing, task_->GetState());
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   // Advancing past the page-load timeout while waiting on the user must not
@@ -4475,7 +4606,8 @@ TEST_F(ActorTaskTest,
 
   // User confirms: task returns to `kActing` and restarts the timeout timer.
   [intervention_delegate runNavigationConfirmationCompletion:YES];
-  EXPECT_TRUE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
   EXPECT_FALSE(act_future.IsReady());
 
@@ -4509,10 +4641,10 @@ TEST_F(
   FlushCurrentSequence();
   ASSERT_FALSE(act_future.IsReady());
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   // Page finishes loading while the user prompt is open; `Act()` must stay
@@ -4525,7 +4657,7 @@ TEST_F(
   // Once the user declines, exiting `kWaitingOnUser` finishes the deferred
   // `Act()` with `kTriggeredNavigationBlocked`.
   [intervention_delegate runNavigationConfirmationCompletion:NO];
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   const std::vector<ActionResult>& results = act_future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_EQ(mojom::ActionResultCode::kTriggeredNavigationBlocked,
@@ -4563,8 +4695,9 @@ TEST_F(
   // decision to WebKit.
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      base::BindLambdaForTesting([&](bool permission_granted) {
-        EXPECT_FALSE(permission_granted);
+      /*for_blocklisted_origin=*/true,
+      base::BindLambdaForTesting([&](UserConfirmationDialogDecision decision) {
+        EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision);
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindLambdaForTesting([&]() {
               events.push_back("policy_decision_delivered");
@@ -4620,8 +4753,9 @@ TEST_F(
   // posted decision runs.
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      base::BindLambdaForTesting([&](bool permission_granted) {
-        EXPECT_FALSE(permission_granted);
+      /*for_blocklisted_origin=*/true,
+      base::BindLambdaForTesting([&](UserConfirmationDialogDecision decision) {
+        EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision);
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindLambdaForTesting([&]() {
               events.push_back("policy_decision_delivered");
@@ -4664,17 +4798,17 @@ TEST_F(ActorTaskTest,
   ASSERT_FALSE(first_act_future.IsReady());
   ASSERT_EQ(ActorTaskState::kActing, task_->GetState());
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
   EXPECT_FALSE(decision_future.IsReady());
 
   task_->Pause();
   EXPECT_EQ(ActorTaskState::kPausedByUser, task_->GetState());
   EXPECT_FALSE(decision_future.IsReady());
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   EXPECT_FALSE(first_act_future.IsReady());
 
   // A late completion from the discarded prompt must be ignored rather than
@@ -4704,14 +4838,15 @@ TEST_F(ActorTaskTest,
   ASSERT_FALSE(second_act_future.IsReady());
   ASSERT_EQ(ActorTaskState::kActing, task_->GetState());
 
-  base::test::TestFuture<bool> second_decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> second_decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.hotel.com")),
-      second_decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, second_decision_future.GetCallback());
   EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   [intervention_delegate runNavigationConfirmationCompletion:YES];
-  EXPECT_TRUE(second_decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            second_decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
 
   web_state->SetLoading(false);
@@ -4740,15 +4875,15 @@ TEST_F(ActorTaskTest,
   FlushCurrentSequence();
   ASSERT_FALSE(act_future.IsReady());
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   [intervention_delegate failNavigationConfirmationWithError:
                              InterventionDelegateError::kUnsupported];
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
 
   web_state->SetLoading(false);
@@ -4781,16 +4916,16 @@ TEST_F(
   FlushCurrentSequence();
   ASSERT_FALSE(act_future.IsReady());
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   task_->Stop(ActorTaskStoppedReason::kStoppedByUser);
   EXPECT_EQ(ActorTaskState::kCancelled, task_->GetState());
   EXPECT_FALSE(decision_future.IsReady());
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
 
   // Late completion from the discarded prompt must be ignored.
   [intervention_delegate runNavigationConfirmationCompletion:YES];
@@ -4809,68 +4944,17 @@ TEST_F(
 // started during the wait.
 TEST_F(ActorTaskToolInterruptTest,
        EngineCompletionWhileWaitingOnUserRepliesAfterWaitAndPageLoads) {
-  actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(),
-                                  R"json({
-    "navigation_blocked": [
-      {"from": "https://malicious.com", "to": "https://malicious.com"}
-    ]
-  })json");
-  FakeActorTaskInterventionDelegate* delegate =
-      [[FakeActorTaskInterventionDelegate alloc] init];
-  task_->SetInterventionDelegate(delegate);
-
-  BrowserList* browser_list = BrowserListFactory::GetForProfile(profile_.get());
-  auto test_browser = std::make_unique<TestBrowser>(profile_.get());
-  browser_list->AddBrowser(test_browser.get());
-  auto web_state = std::make_unique<web::FakeWebState>();
-  web_state->SetBrowserState(profile_.get());
-  web_state->SetCurrentURL(GURL("https://malicious.com"));
-  const int blocked_tab_id = web_state->GetUniqueIdentifier().identifier();
-  test_browser->GetWebStateList()->InsertWebState(
-      std::move(web_state),
-      WebStateList::InsertionParams::AtIndex(0).Activate());
   auto navigating_web_state = std::make_unique<web::FakeWebState>();
-  task_->AddControlledWebState(navigating_web_state.get());
-
-  optimization_guide::proto::Action blocked_action;
-  blocked_action.mutable_activate_tab()->set_tab_id(blocked_tab_id);
-  std::vector<std::unique_ptr<ActorToolRequest>> actions;
-  actions.push_back(MakeSuccessfulActorToolRequest());
-  actions.push_back(std::make_unique<ActorToolRequest>(blocked_action));
   base::test::TestFuture<PerformActionsResult> act_future;
-  task_->Act(std::move(actions), "Multi-action batch",
-             act_future.GetCallback());
-  ASSERT_TRUE(base::test::RunUntil(
-      [this]() { return !hooks_.validate_callback.is_null(); }));
-  std::move(hooks_.validate_callback).Run(ToolExecutionResult::Ok());
-  ASSERT_TRUE(base::test::RunUntil(
-      [this]() { return !hooks_.execute_callback.is_null(); }));
-
-  // Delivers action #1's result to the tool controller, then to the engine,
-  // which starts gating action #2 and posts the gating decision.
-  std::move(hooks_.execute_callback).Run(ToolExecutionResult::Ok());
-  RunAlreadyPostedTasks();
-  RunAlreadyPostedTasks();
-  ASSERT_TRUE(HasJournalEntryWithDetail(*journal_,
-                                        "ExecutionEngine::StateChange",
-                                        "current_state", "UiPostInvoke"));
-  ASSERT_FALSE(act_future.IsReady());
-
-  base::test::TestFuture<bool> decision_future;
-  task_->RequestUserConfirmationForNavigation(
-      url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
-  ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
-
-  // The engine completes with the gating rejection during the wait.
-  FlushCurrentSequence();
-  EXPECT_FALSE(act_future.IsReady());
-  EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
+  DeferredBlockedBatchContext context;
+  ASSERT_NO_FATAL_FAILURE(SetUpDeferredBlockedBatchWaitingOnUser(
+      navigating_web_state.get(), act_future, context));
 
   // The approved navigation loads after the engine completed.
   navigating_web_state->SetLoading(true);
-  [delegate runNavigationConfirmationCompletion:YES];
-  EXPECT_TRUE(decision_future.Get());
+  [context.delegate runNavigationConfirmationCompletion:YES];
+  EXPECT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            context.decision_future.Get());
   // Drain the sequence, since a premature reply would be posted.
   FlushCurrentSequence();
   EXPECT_FALSE(act_future.IsReady());
@@ -4882,10 +4966,6 @@ TEST_F(ActorTaskToolInterruptTest,
   EXPECT_EQ(mojom::ActionResultCode::kUrlBlocked,
             results[1].tool_result.code());
   EXPECT_EQ(ActorTaskState::kReflecting, task_->GetState());
-
-  browser_list->RemoveBrowser(test_browser.get());
-  actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(),
-                                  "{}");
 }
 
 // Tests that destroying the task while waiting on navigation user confirmation
@@ -4899,10 +4979,10 @@ TEST_F(
   task_->SetInterventionDelegate(intervention_delegate);
   SetTaskState(ActorTaskState::kActing);
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   task_.reset();
@@ -4963,12 +5043,12 @@ TEST_F(ActorTaskTest,
   ASSERT_NO_FATAL_FAILURE(StartActPendingObservation(act_future));
   ASSERT_EQ(ActorTaskState::kReflecting, task_->GetState());
 
-  base::test::TestFuture<bool> decision_future;
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
   task_->RequestUserConfirmationForNavigation(
       url::Origin::Create(GURL("https://www.airline.com")),
-      decision_future.GetCallback());
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
   EXPECT_TRUE(decision_future.IsReady());
-  EXPECT_FALSE(decision_future.Get());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
   EXPECT_FALSE(delegate.requestNavigationConfirmationCalled);
   EXPECT_EQ(ActorTaskState::kReflecting, task_->GetState());
 
@@ -5929,7 +6009,8 @@ TEST_F(ActorTaskTest, CommittedNavigationNotifiesWhilePausedAndWaitingOnUser) {
       [[FakeActorTaskInterventionDelegate alloc] init];
   task_->SetInterventionDelegate(delegate);
   task_->RequestUserConfirmationForNavigation(
-      url::Origin::Create(GURL("https://example.com")), base::DoNothing());
+      url::Origin::Create(GURL("https://example.com")),
+      /*for_blocklisted_origin=*/true, base::DoNothing());
   ASSERT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
 
   web_state->OnNavigationFinished(&context);
@@ -6116,6 +6197,629 @@ TEST_F(ActorTaskTest, DestroyingOnlyLoadingWebStateCompletesDeferredAct) {
   ASSERT_EQ(1u, result.action_results.size());
   EXPECT_TRUE(result.action_results[0].tool_result.IsOk());
   EXPECT_EQ(0, stop_request_count_);
+}
+
+// Tests that `RequestUserConfirmationForNavigation()` still prompts the user
+// for a pre-approved sensitive site when
+// `kActorSkipPreapprovedSensitiveSiteConfirmation` is disabled.
+TEST_F(
+    ActorTaskTest,
+    RequestUserConfirmationForNavigation_PreapprovedSite_PromptsWhenFlagDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+  ResetTaskWithPreapprovedSensitiveSites({*HostSuffix::Parse("chase.com")});
+  FakeActorTaskInterventionDelegate* intervention_delegate =
+      SetFakeInterventionDelegate();
+  SetTaskState(ActorTaskState::kActing);
+
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+  task_->RequestUserConfirmationForNavigation(
+      url::Origin::Create(GURL("https://www.chase.com/login")),
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
+
+  EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
+  EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
+  EXPECT_FALSE(decision_future.IsReady());
+}
+
+// Tests that `RequestUserConfirmationForNavigation()` auto-approves matching
+// HTTPS pre-approved sensitive sites (exact, `www.`, and subdomains) without
+// invoking `intervention_delegate_` or entering `kWaitingOnUser` when the
+// feature flag is enabled.
+TEST_F(
+    ActorTaskTest,
+    RequestUserConfirmationForNavigation_PreapprovedSite_AutoApprovesWhenFlagEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+  ResetTaskWithPreapprovedSensitiveSites(
+      {*HostSuffix::Parse("chase.com"),
+       *HostSuffix::Parse("myaccount.google.com")});
+  FakeActorTaskInterventionDelegate* intervention_delegate =
+      SetFakeInterventionDelegate();
+  SetTaskState(ActorTaskState::kActing);
+
+  constexpr const char* kMatchingUrls[] = {
+      "https://chase.com/login",
+      "https://www.chase.com/login",
+      "https://secure.chase.com/login",
+      "https://myaccount.google.com/security",
+      "https://sub.myaccount.google.com/security",
+  };
+  for (const char* url_str : kMatchingUrls) {
+    base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+    task_->RequestUserConfirmationForNavigation(
+        url::Origin::Create(GURL(url_str)), /*for_blocklisted_origin=*/true,
+        decision_future.GetCallback());
+
+    ASSERT_TRUE(decision_future.IsReady()) << "URL: " << url_str;
+    EXPECT_EQ(UserConfirmationDialogDecision::kAutoApproved,
+              decision_future.Get())
+        << "URL: " << url_str;
+    EXPECT_FALSE(intervention_delegate.requestNavigationConfirmationCalled)
+        << "URL: " << url_str;
+    EXPECT_EQ(ActorTaskState::kActing, task_->GetState()) << "URL: " << url_str;
+  }
+}
+
+// Tests that `RequestUserConfirmationForNavigation()` auto-approves a
+// pre-approved sensitive site even when no intervention delegate is set.
+TEST_F(
+    ActorTaskTest,
+    RequestUserConfirmationForNavigation_PreapprovedSite_AutoApprovesWithoutDelegate) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+  ResetTaskWithPreapprovedSensitiveSites({*HostSuffix::Parse("chase.com")});
+  SetTaskState(ActorTaskState::kActing);
+
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+  task_->RequestUserConfirmationForNavigation(
+      url::Origin::Create(GURL("https://www.chase.com/login")),
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
+
+  ASSERT_TRUE(decision_future.IsReady());
+  EXPECT_EQ(UserConfirmationDialogDecision::kAutoApproved,
+            decision_future.Get());
+  EXPECT_EQ(ActorTaskState::kActing, task_->GetState());
+}
+
+// Tests that `RequestUserConfirmationForNavigation()` still prompts for
+// non-matching origins and plaintext `http://` origins even when the feature
+// flag is enabled.
+TEST_F(
+    ActorTaskTest,
+    RequestUserConfirmationForNavigation_PreapprovedSite_PromptsOnNonMatchOrHttp) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+  constexpr const char* kNonMatchingUrls[] = {
+      "http://chase.com/login",
+      "https://notchase.com/login",
+      "https://google.com/account",
+      "https://other.com/login",
+  };
+  for (const char* url_str : kNonMatchingUrls) {
+    ResetTaskWithPreapprovedSensitiveSites(
+        {*HostSuffix::Parse("chase.com"),
+         *HostSuffix::Parse("myaccount.google.com")});
+    FakeActorTaskInterventionDelegate* intervention_delegate =
+        SetFakeInterventionDelegate();
+    SetTaskState(ActorTaskState::kActing);
+
+    base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+    task_->RequestUserConfirmationForNavigation(
+        url::Origin::Create(GURL(url_str)), /*for_blocklisted_origin=*/true,
+        decision_future.GetCallback());
+
+    EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState())
+        << "URL: " << url_str;
+    EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled)
+        << "URL: " << url_str;
+    EXPECT_FALSE(decision_future.IsReady()) << "URL: " << url_str;
+  }
+}
+
+// Tests that `RequestUserConfirmationForNavigation()` does not auto-approve
+// non-blocklisted new-origin prompts (`for_blocklisted_origin == false`) even
+// if the host is in `preapproved_sensitive_sites_`.
+TEST_F(
+    ActorTaskTest,
+    RequestUserConfirmationForNavigation_PreapprovedSite_PromptsWhenNotBlocklistedOrigin) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+  ResetTaskWithPreapprovedSensitiveSites({*HostSuffix::Parse("chase.com")});
+  FakeActorTaskInterventionDelegate* intervention_delegate =
+      SetFakeInterventionDelegate();
+  SetTaskState(ActorTaskState::kActing);
+
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+  task_->RequestUserConfirmationForNavigation(
+      url::Origin::Create(GURL("https://chase.com/login")),
+      /*for_blocklisted_origin=*/false, decision_future.GetCallback());
+
+  EXPECT_EQ(ActorTaskState::kWaitingOnUser, task_->GetState());
+  EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
+  EXPECT_FALSE(decision_future.IsReady());
+}
+
+// Tests that `RequestUserConfirmationForNavigation()` fails closed when the
+// task is not in `kActing`, even for a pre-approved sensitive site.
+TEST_F(
+    ActorTaskTest,
+    RequestUserConfirmationForNavigation_PreapprovedSite_FailsClosedWhenNotActing) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+  ResetTaskWithPreapprovedSensitiveSites({*HostSuffix::Parse("chase.com")});
+  FakeActorTaskInterventionDelegate* intervention_delegate =
+      SetFakeInterventionDelegate();
+  SetTaskState(ActorTaskState::kReflecting);
+
+  base::test::TestFuture<UserConfirmationDialogDecision> decision_future;
+  task_->RequestUserConfirmationForNavigation(
+      url::Origin::Create(GURL("https://chase.com/login")),
+      /*for_blocklisted_origin=*/true, decision_future.GetCallback());
+
+  ASSERT_TRUE(decision_future.IsReady());
+  EXPECT_EQ(UserConfirmationDialogDecision::kDenied, decision_future.Get());
+  EXPECT_FALSE(intervention_delegate.requestNavigationConfirmationCalled);
+}
+
+// Tests that stopping the task clears `preapproved_sensitive_sites_`.
+TEST_F(ActorTaskTest, Stop_ClearsPreapprovedSensitiveSites) {
+  ResetTaskWithPreapprovedSensitiveSites({*HostSuffix::Parse("chase.com")});
+  ASSERT_EQ(1u, task_->preapproved_sensitive_sites().size());
+
+  task_->Stop(ActorTaskStoppedReason::kStoppedByUser);
+
+  EXPECT_TRUE(task_->preapproved_sensitive_sites().empty());
+}
+
+class ActorTaskInsertWebStateTest : public ActorTaskTest {
+ protected:
+  ActorTaskInsertWebStateTest()
+      : ActorTaskTest(
+            {web::features::kSustainedPageMode, kActorSustainedPageMode}) {}
+};
+
+// Tests that a task requests sustained page mode at insertion, even if the
+// web provider on the device cannot honor the request.
+TEST_F(ActorTaskInsertWebStateTest, RequestsActiveModeAtInsertion) {
+  EXPECT_EQ(RequestedTabMode(), web::SustainedPageMode::kActive);
+}
+
+class ActorTaskInsertWebStateFeatureDisabledTest : public ActorTaskTest {
+ protected:
+  ActorTaskInsertWebStateFeatureDisabledTest()
+      : ActorTaskTest({web::features::kSustainedPageMode},
+                      {kActorSustainedPageMode}) {}
+};
+
+// Tests that the web feature alone does not opt a task-created tab in.
+TEST_F(ActorTaskInsertWebStateFeatureDisabledTest,
+       RequestsDefaultModeAtInsertion) {
+  EXPECT_EQ(RequestedTabMode(), web::SustainedPageMode::kDefault);
+}
+
+// Tests that a reload notification while a tool is actively executing fails
+// the action with `kFrameWentAway` and waits for the reload to finish loading
+// before replying.
+TEST_F(ActorTaskToolInterruptTest,
+       ControlledWebStateReloadMidActionFailsWithFrameWentAwayAndWaitsForLoad) {
+  web::FakeWebState web_state;
+  task_->AddControlledWebState(&web_state);
+
+  base::test::TestFuture<PerformActionsResult> future;
+  ASSERT_NO_FATAL_FAILURE(StartActionAndWaitForExecuting(future.GetCallback()));
+
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+  FlushCurrentSequence();
+
+  EXPECT_FALSE(future.IsReady());
+
+  web_state.SetLoading(false);
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].tool_result.code(),
+            mojom::ActionResultCode::kFrameWentAway);
+  EXPECT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+}
+
+// Tests that a missing tab cannot invalidate the next action batch.
+TEST_F(ActorTaskTest, ReloadForNullWebStateIsIgnored) {
+  NotifyControlledWebStateReloaded(nullptr);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(std::move(actions), "Foo", future.GetCallback());
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_TRUE(results[0].tool_result.IsOk());
+}
+
+// Tests that a reload notification while `kReflecting` records a pending reload
+// notice so the next `Act()` skips stale-DOM tool execution, waits if still
+// loading, and replies with `kFrameWentAway` once.
+TEST_F(ActorTaskTest, ControlledWebStateReloadWhileReflectingFailsNextActOnce) {
+  web::FakeWebState web_state;
+  task_->AddControlledWebState(&web_state);
+  SetTaskState(ActorTaskState::kReflecting);
+
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> first_future;
+  task_->Act(std::move(actions), "Foo", first_future.GetCallback());
+  FlushCurrentSequence();
+  EXPECT_FALSE(first_future.IsReady());
+
+  web_state.SetLoading(false);
+  const std::vector<ActionResult>& first_results =
+      first_future.Get().action_results;
+  ASSERT_EQ(first_results.size(), 1u);
+  EXPECT_EQ(first_results[0].tool_result.code(),
+            mojom::ActionResultCode::kFrameWentAway);
+  EXPECT_EQ(first_results[0].tool_result.message(),
+            "The page reloaded; retry with the updated observation.");
+  EXPECT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+
+  // Subsequent `Act()` runs normally once the reload notice has been delivered.
+  std::vector<std::unique_ptr<ActorToolRequest>> follow_up_actions;
+  follow_up_actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> second_future;
+  task_->Act(std::move(follow_up_actions), "Bar", second_future.GetCallback());
+  const std::vector<ActionResult>& second_results =
+      second_future.Get().action_results;
+  ASSERT_EQ(second_results.size(), 1u);
+  EXPECT_EQ(second_results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+}
+
+// Tests that a reload notification while the task is in `kInit` fails the
+// task's first `Act()` once with `kFrameWentAway` (because the caller's initial
+// observation predates the reload), and the following `Act()` runs normally.
+TEST_F(ActorTaskTest, ControlledWebStateReloadWhileInitFailsFirstActOnce) {
+  web::FakeWebState web_state;
+  task_->AddControlledWebState(&web_state);
+  ASSERT_EQ(task_->GetState(), ActorTaskState::kInit);
+
+  NotifyControlledWebStateReloaded(&web_state);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(std::move(actions), "Foo", future.GetCallback());
+
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].tool_result.code(),
+            mojom::ActionResultCode::kFrameWentAway);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> second_actions;
+  second_actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> second_future;
+  task_->Act(std::move(second_actions), "Bar", second_future.GetCallback());
+
+  const std::vector<ActionResult>& second_results =
+      second_future.Get().action_results;
+  ASSERT_EQ(second_results.size(), 1u);
+  EXPECT_EQ(second_results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+}
+
+// Tests that a reload notification arriving while `ToolController` is still
+// validating an action fails the active batch with `kFrameWentAway` and waits
+// for the reload to finish loading before replying.
+TEST_F(ActorTaskTest,
+       ControlledWebStateReloadDuringToolValidationFailsActWithFrameWentAway) {
+  web::FakeWebState web_state;
+  task_->AddControlledWebState(&web_state);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(std::move(actions), "Foo", future.GetCallback());
+
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+  FlushCurrentSequence();
+  EXPECT_FALSE(future.IsReady());
+
+  web_state.SetLoading(false);
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].tool_result.code(),
+            mojom::ActionResultCode::kFrameWentAway);
+  EXPECT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+}
+
+// Tests that a reload notification arriving while a finished action batch is
+// waiting on a loading tab observes the reloading tab too and preserves the
+// batch's `kOk` result once both loads finish.
+TEST_F(ActorTaskTest, DeferredActWaitsForReloadAndKeepsResults) {
+  web::FakeWebState loading_tab;
+  loading_tab.SetLoading(true);
+  web::FakeWebState idle_tab;
+  task_->AddControlledWebState(&loading_tab);
+  task_->AddControlledWebState(&idle_tab);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(std::move(actions), "Foo", future.GetCallback());
+  FlushCurrentSequence();
+  ASSERT_FALSE(future.IsReady());
+
+  idle_tab.SetLoading(true);
+  NotifyControlledWebStateReloaded(&idle_tab);
+
+  loading_tab.SetLoading(false);
+  FlushCurrentSequence();
+  EXPECT_FALSE(future.IsReady());
+
+  idle_tab.SetLoading(false);
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+  EXPECT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+}
+
+// Tests that a second tab joining a load wait does not extend the original
+// seven-second deadline for the operation.
+TEST_F(ActorTaskTest, ReloadKeepsOriginalPageLoadDeadline) {
+  constexpr base::TimeDelta kLoadTimeout = base::Seconds(7);
+  constexpr base::TimeDelta kTimeRemaining = base::Seconds(1);
+  web::FakeWebState loading_tab;
+  web::FakeWebState reloading_tab;
+  loading_tab.SetLoading(true);
+  task_->AddControlledWebState(&loading_tab);
+  task_->AddControlledWebState(&reloading_tab);
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(/*actions=*/{}, "Foo", future.GetCallback());
+  task_environment_.FastForwardBy(kLoadTimeout - kTimeRemaining);
+  ASSERT_FALSE(future.IsReady());
+
+  reloading_tab.SetLoading(true);
+  NotifyControlledWebStateReloaded(&reloading_tab);
+  EXPECT_FALSE(future.IsReady());
+  task_environment_.FastForwardBy(kTimeRemaining);
+  EXPECT_TRUE(future.IsReady());
+}
+
+// Tests that a reload notification arriving after a wait on the user ends, but
+// before the finished action batch resumes, makes the batch wait for the reload
+// and preserves its results.
+TEST_F(ActorTaskToolInterruptTest,
+       ControlledWebStateReloadAfterUserWaitEndsWaitsForReload) {
+  web::FakeWebState web_state;
+  base::test::TestFuture<PerformActionsResult> act_future;
+  DeferredBlockedBatchContext context;
+  ASSERT_NO_FATAL_FAILURE(
+      SetUpDeferredBlockedBatchWaitingOnUser(&web_state, act_future, context));
+
+  // Ending the wait posts the batch's resumption, which is still queued when
+  // the reload notification arrives.
+  [context.delegate runNavigationConfirmationCompletion:YES];
+  ASSERT_EQ(UserConfirmationDialogDecision::kApprovedByUser,
+            context.decision_future.Get());
+  ASSERT_EQ(task_->GetState(), ActorTaskState::kActing);
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+  FlushCurrentSequence();
+  EXPECT_FALSE(act_future.IsReady());
+
+  web_state.SetLoading(false);
+  const std::vector<ActionResult>& results = act_future.Get().action_results;
+  ASSERT_EQ(results.size(), 2u);
+  EXPECT_EQ(results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+  EXPECT_EQ(results[1].tool_result.code(),
+            mojom::ActionResultCode::kUrlBlocked);
+  EXPECT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+}
+
+// Tests that the pause notice covers a reload notification received after the
+// task resumed: the next `Act()` waits for the reload and replies
+// `kTaskPaused`, and the following `Act()` runs normally.
+TEST_F(ActorTaskTest,
+       ControlledWebStateReloadAfterResumeIsCoveredByPauseNotice) {
+  web::FakeWebState web_state;
+  task_->AddControlledWebState(&web_state);
+  task_->Pause();
+  task_->Resume();
+  ASSERT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> first_actions;
+  first_actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> first_future;
+  task_->Act(std::move(first_actions), "Foo", first_future.GetCallback());
+  FlushCurrentSequence();
+  EXPECT_FALSE(first_future.IsReady());
+
+  web_state.SetLoading(false);
+  const std::vector<ActionResult>& first_results =
+      first_future.Get().action_results;
+  ASSERT_EQ(first_results.size(), 1u);
+  EXPECT_EQ(first_results[0].tool_result.code(),
+            mojom::ActionResultCode::kTaskPaused);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> second_actions;
+  second_actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> second_future;
+  task_->Act(std::move(second_actions), "Bar", second_future.GetCallback());
+  const std::vector<ActionResult>& second_results =
+      second_future.Get().action_results;
+  ASSERT_EQ(second_results.size(), 1u);
+  EXPECT_EQ(second_results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+}
+
+// Tests that restarting observation after a reload preserves the pause notice
+// without failing the next batch.
+TEST_F(ActorTaskTest, ReloadDuringObservationPreservesPauseNotice) {
+  std::unique_ptr<web::FakeWebState> web_state = AttachHangingWebState();
+  task_->Pause();
+  task_->Resume();
+  base::test::TestFuture<PerformActionsResult> first_future;
+  ASSERT_NO_FATAL_FAILURE(StartActPendingObservation(first_future));
+
+  web_state->SetLoading(true);
+  NotifyControlledWebStateReloaded(web_state.get());
+  EXPECT_FALSE(HasPendingObservation());
+  web_state->SetLoading(false);
+  EXPECT_TRUE(HasPendingObservation());
+  task_environment_.FastForwardBy(GetActorTabObservationPageContextTimeout());
+  const std::vector<ActionResult>& first_results =
+      first_future.Get().action_results;
+  ASSERT_EQ(first_results.size(), 1u);
+  EXPECT_EQ(first_results[0].tool_result.code(),
+            mojom::ActionResultCode::kTaskPaused);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> second_actions;
+  second_actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> second_future;
+  task_->Act(std::move(second_actions), "Foo", second_future.GetCallback());
+  task_environment_.FastForwardBy(GetActorTabObservationPageContextTimeout());
+  const std::vector<ActionResult>& second_results =
+      second_future.Get().action_results;
+  ASSERT_EQ(second_results.size(), 1u);
+  EXPECT_EQ(second_results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+}
+
+// Tests that a reload notification followed by an empty `Act()` consumes the
+// notice without manufacturing a failed action result, waits for the reload,
+// returns an observation, and lets the next non-empty `Act()` succeed.
+TEST_F(ActorTaskTest, ControlledWebStateReloadEmptyActObservesWithoutFailure) {
+  web::FakeWebState web_state;
+  web_state.SetNavigationItemCount(1);
+  task_->AddControlledWebState(&web_state);
+  SetTaskState(ActorTaskState::kReflecting);
+
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+
+  base::test::TestFuture<PerformActionsResult> first_future;
+  task_->Act(/*actions=*/{}, "Foo", first_future.GetCallback());
+  FlushCurrentSequence();
+  EXPECT_FALSE(first_future.IsReady());
+
+  web_state.SetLoading(false);
+  const PerformActionsResult& first_result = first_future.Get();
+  EXPECT_TRUE(first_result.action_results.empty());
+  EXPECT_EQ(first_result.page_contexts.size(), 1u);
+  EXPECT_EQ(task_->GetState(), ActorTaskState::kReflecting);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> second_actions;
+  second_actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> second_future;
+  task_->Act(std::move(second_actions), "Bar", second_future.GetCallback());
+  const std::vector<ActionResult>& second_results =
+      second_future.Get().action_results;
+  ASSERT_EQ(second_results.size(), 1u);
+  EXPECT_EQ(second_results[0].tool_result.code(), mojom::ActionResultCode::kOk);
+}
+
+// Tests that the queued observation for an empty batch cannot reply after a
+// reload. The replacement observation supersedes both reload notices.
+TEST_F(ActorTaskTest, ReloadRestartsObservationForEmptyAct) {
+  web::FakeWebState web_state;
+  web_state.SetNavigationItemCount(1);
+  task_->AddControlledWebState(&web_state);
+  NotifyControlledWebStateReloaded(&web_state);
+  web_state.SetLoading(true);
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(/*actions=*/{}, "Foo", future.GetCallback());
+  FlushCurrentSequence();
+  web_state.SetLoading(false);
+  ASSERT_TRUE(HasPendingObservation());
+
+  web_state.SetLoading(true);
+  NotifyControlledWebStateReloaded(&web_state);
+  FlushCurrentSequence();
+  EXPECT_FALSE(future.IsReady());
+  web_state.SetLoading(false);
+  const PerformActionsResult& result = future.Get();
+  EXPECT_TRUE(result.action_results.empty());
+  EXPECT_EQ(result.page_contexts.size(), 1u);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> next;
+  task_->Act(std::move(actions), "Bar", next.GetCallback());
+  const std::vector<ActionResult>& results = next.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_TRUE(results[0].tool_result.IsOk());
+}
+
+// Tests that an interrupt error does not consume a reload notice, since the
+// client received no new observation to plan against.
+TEST_F(ActorTaskTest, ReloadDuringFailedInterruptSkipsNextBatch) {
+  web::FakeWebState web_state;
+  task_->AddControlledWebState(&web_state);
+  FakeActorTaskInterventionDelegate* delegate = SetFakeInterventionDelegate();
+  InterruptFuture interrupt;
+  task_->Interrupt(MakeConfirmation("Foo"), interrupt.GetCallback());
+  ASSERT_TRUE(delegate.hasPendingUserIntervention);
+
+  NotifyControlledWebStateReloaded(&web_state);
+  [delegate
+      failUserInterventionWithError:InterventionDelegateError::kUnsupported];
+  ASSERT_FALSE(interrupt.Get().has_value());
+  EXPECT_EQ(interrupt.Get().error(), InterventionError::kDelegateUnsupported);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(std::move(actions), "Bar", future.GetCallback());
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].tool_result.code(),
+            mojom::ActionResultCode::kFrameWentAway);
+}
+
+// Tests that an interrupt re-observes after a reload without losing the
+// user's answer or rejecting actions planned from the new observation.
+TEST_F(ActorTaskTest, ReloadRestartsInterruptObservation) {
+  std::unique_ptr<web::FakeWebState> web_state = AttachHangingWebState();
+  FakeActorTaskInterventionDelegate* delegate = SetFakeInterventionDelegate();
+  SetTaskState(ActorTaskState::kReflecting);
+  NotifyControlledWebStateReloaded(web_state.get());
+  InterruptFuture future;
+  ASSERT_NO_FATAL_FAILURE(
+      StartConfirmedInterruptPendingObservation(delegate, future));
+
+  web_state->SetLoading(true);
+  NotifyControlledWebStateReloaded(web_state.get());
+  EXPECT_FALSE(HasPendingObservation());
+  web_state->SetLoading(false);
+  EXPECT_TRUE(HasPendingObservation());
+  task_environment_.FastForwardBy(GetActorTabObservationPageContextTimeout());
+  const InterventionResult<InterruptTaskResult>& result = future.Get();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(InterruptResponse::kAnswered, result->reply.response());
+  ASSERT_TRUE(result->observation);
+  EXPECT_EQ(web_state->GetUniqueIdentifier(), result->observation->tab_id);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest());
+  base::test::TestFuture<PerformActionsResult> next;
+  task_->Act(std::move(actions), "Foo", next.GetCallback());
+  task_environment_.FastForwardBy(GetActorTabObservationPageContextTimeout());
+  const std::vector<ActionResult>& results = next.Get().action_results;
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_TRUE(results[0].tool_result.IsOk());
 }
 
 }  // namespace actor

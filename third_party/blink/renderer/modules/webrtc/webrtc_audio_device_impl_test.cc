@@ -211,7 +211,6 @@ class WebRtcAudioDeviceImplReleaseTest : public WebRtcAudioDeviceImplTest {
         /*client=*/nullptr,
         /*is_hidden=*/false,
         /*prerender_param=*/nullptr,
-        /*fenced_frame_mode=*/std::nullopt,
         /*compositing_enabled=*/false,
         /*widgets_never_composited=*/false,
         /*opener=*/nullptr, mojo::NullAssociatedReceiver(),
@@ -221,7 +220,8 @@ class WebRtcAudioDeviceImplReleaseTest : public WebRtcAudioDeviceImplTest {
         /*browsing_context_group_token=*/base::UnguessableToken::Create(),
         /*color_provider_colors=*/nullptr,
         /*history_index=*/-1,
-        /*history_length=*/0);
+        /*history_length=*/0,
+        /*is_persistent_widget=*/false);
 
     web_local_frame_ = blink::WebLocalFrame::CreateMainFrame(
         web_view_, &web_local_frame_client_, nullptr, mojo::NullRemote(),

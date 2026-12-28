@@ -14,11 +14,13 @@ source_set("android") {
     "tab_bottom_sheet_bridge.h",
     "tab_bottom_sheet_client_type.h",
   ]
-  deps = [
+  public_deps = [
     ":jni_headers",
+    "//chrome/browser/context_sharing/tab_bottom_sheet/public/android:jni_headers",
+  ]
+  deps = [
     "//base",
     "//chrome/browser/android:tabs_public",
-    "//chrome/browser/context_sharing/tab_bottom_sheet/public/android:jni_headers",
     "//components/zoom",
     "//content/public/browser",
     "//skia",
@@ -90,7 +92,6 @@ android_library("java") {
     "//base/version_info/android:version_constants_java",
     "//build/android:build_java",
     "//chrome/browser/android/intents:java",
-    "//chrome/browser/android/lifecycle:java",
     "//chrome/browser/bookmarks/android:java",
     "//chrome/browser/commerce/price_tracking/android:java",
     "//chrome/browser/context_sharing/tab_bottom_sheet/public/android:java",
@@ -158,7 +159,6 @@ robolectric_library("junit") {
     "//chrome/android:chrome_app_java_resources",
     "//chrome/android/javatests:common_unit_test_deps_java",
     "//chrome/browser/android/intents:java",
-    "//chrome/browser/android/lifecycle:java",
     "//chrome/browser/context_sharing/tab_bottom_sheet/public/android:java",
     "//chrome/browser/flags:java",
     "//chrome/browser/glic:public_java",

@@ -12,6 +12,7 @@
 #include "base/memory/weak_ptr.h"
 #include "components/webapps/browser/android/add_to_homescreen_installer.h"
 #include "components/webapps/browser/android/add_to_homescreen_params.h"
+#include "components/webapps/browser/android/webapps_jni_headers/AddToHomescreenMediator_shared_jni.h"
 #include "components/webapps/browser/installable/installable_logging.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -37,8 +38,8 @@ class AddToHomescreenMediator {
   // for a given WebContent.
   // After initialization, SetWebAppInfo and SetIcon should be called to update
   // the UI accordingly.
-  AddToHomescreenMediator(jni_zero::JavaRef<jobject> java_ref,
-                          jni_zero::JavaRef<jobject> java_web_contents);
+  AddToHomescreenMediator(jni_zero::JavaRef<JAddToHomescreenMediator> java_ref,
+                          jni_zero::JavaRef<JWebContents> java_web_contents);
 
   void StartForAppBanner(std::unique_ptr<AddToHomescreenParams> params,
                          AddToHomescreenEventCallback event_callback);
@@ -56,10 +57,10 @@ class AddToHomescreenMediator {
   void AddToHomescreen(JNIEnv* env, jni_zero::JavaRef<jstring> j_user_title);
 
   // Called from the Java side when the installation UI is dismissed.
-  void OnUiDismissed(JNIEnv* env);
+  void OnUiDismissed();
 
   // Called from the Java side when details for a native app are shown.
-  void OnNativeDetailsShown(JNIEnv* env);
+  void OnNativeDetailsShown();
 
   ~AddToHomescreenMediator();
 
@@ -75,7 +76,7 @@ class AddToHomescreenMediator {
                      AddToHomescreenParams::AppType app_type);
 
   // Points to the Java reference.
-  jni_zero::ScopedJavaGlobalRef<jobject> java_ref_;
+  jni_zero::ScopedJavaGlobalRef<JAddToHomescreenMediator> java_ref_;
 
   base::WeakPtr<content::WebContents> web_contents_;
 

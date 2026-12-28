@@ -673,8 +673,6 @@ should be able to be added at any place in this file.
       summary="For iOSPromoCredentialProviderExtension feature"/>
   <variant name="_iOSPromoDefaultBrowser"
       summary="For iOSPromoDefaultBrowser feature"/>
-  <variant name="_iOSPromoDefaultBrowserReminder"
-      summary="For iOSPromoDefaultBrowserReminder feature"/>
   <variant name="_iOSPromoEphemeralTheme"
       summary="For iOSPromoEphemeralTheme feature."/>
   <variant name="_iOSPromoGenericDefaultBrowser"
@@ -10762,16 +10760,16 @@ should be able to be added at any place in this file.
     Recorded alongside ContextualTasks.SearchJourney.Restored when an ABA search
     journey is restored in the Contextual Tasks side panel, for {JourneyType}.
     These slice actions are not mutually exclusive: a single restore may emit
-    CopyMatch, ContextMenuSearch, and multiple query hint actions simultaneously
-    if more than one applies.
+    CopyMatch2 (or PartialCopyMatch or ContextMenuSearch) and multiple query
+    hint actions simultaneously if more than one applies.
   </description>
   <token key="JourneyType">
     <variant name="ContextMenuSearch"
-        summary="journeys whose query matched text selected for a
+        summary="journeys whose query exactly matched text selected for a
                  context-menu search on the source tab"/>
-    <variant name="CopyMatch"
-        summary="journeys whose query matched text copied or selected for a
-                 context-menu search on the source tab"/>
+    <variant name="CopyMatch2"
+        summary="journeys whose query exactly matched text copied on the
+                 source tab (excludes context-menu searches)"/>
     <variant name="EduConceptual"
         summary="journeys labeled EduConceptual by the search results page"/>
     <variant name="EduHomework"
@@ -10780,6 +10778,9 @@ should be able to be added at any place in this file.
         summary="journeys labeled HowToWebApp by the search results page"/>
     <variant name="NoQueryHint"
         summary="journeys without a label from the search results page"/>
+    <variant name="PartialCopyMatch"
+        summary="journeys whose query partially matched text copied on the
+                 source tab (excludes context-menu searches)"/>
   </token>
 </action>
 
@@ -16480,16 +16481,6 @@ should be able to be added at any place in this file.
   <description>
     The user accepted the full screen default browser video promo, and was taken
     to the Settings app. iOS only.
-  </description>
-</action>
-
-<action name="IOS.DefaultBrowserVideoPromo.Fullscreen.RemindMeLater">
-  <owner>cheickcisse@google.com</owner>
-  <owner>sebsg@chromium.org</owner>
-  <owner>bling-pandamonium@google.com</owner>
-  <description>
-    The user asked to be reminded later on the full screen default browser video
-    promo. iOS only.
   </description>
 </action>
 
@@ -26966,6 +26957,14 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="MobileWebsiteSettingsOpenedFromContextualTasks">
+  <owner>jamesleung@google.com</owner>
+  <owner>mercerd@google.com</owner>
+  <description>
+    Page Info opened from the Contextual Tasks side panel toolbar.
+  </description>
+</action>
+
 <action name="MobileWebsiteSettingsOpenedFromMenu">
   <owner>tedchoc@chromium.org</owner>
   <description>Page Info opened via the menu.</description>
@@ -34197,6 +34196,15 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="Settings.GeminiSettings.GeminiManagePlan">
+  <owner>hamzamoh@google.com</owner>
+  <owner>bling-alchemy-eng@google.com</owner>
+  <description>
+    Reported when user taps Manage your Google AI plan row in Settings. iOS
+    only.
+  </description>
+</action>
+
 <action name="Settings.GeminiSettings.GeminiPersonalization">
   <owner>joepeplowski@google.com</owner>
   <owner>bling-alchemy@google.com</owner>
@@ -34917,15 +34925,6 @@ should be able to be added at any place in this file.
   <owner>bling-pandamonium@google.com</owner>
   <description>
     Reported when user navigates to the Site Settings page. iOS only.
-  </description>
-</action>
-
-<action name="Settings.SuggestionsFromGeminiHelpImprove">
-  <owner>alimariam@google.com</owner>
-  <owner>bling-transactions@google.com</owner>
-  <description>
-    Reported when user navigates to Suggestions from Gemini Help Improve Notice
-    UI. iOS only.
   </description>
 </action>
 
@@ -37418,6 +37417,15 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="Signin_Signin_FromAppSwitcherAISummarizationV2">
+  <owner>joemerramos@google.com</owner>
+  <owner>bling-mony-pod@google.com</owner>
+  <description>
+    Recorded when the user starts sign-in from the App Switcher AI Summarization
+    v2 entry point. iOS only.
+  </description>
+</action>
+
 <action name="Signin_Signin_FromAutofillDropdown">
   <owner>battre@chromium.org</owner>
   <description>
@@ -39511,24 +39519,6 @@ should be able to be added at any place in this file.
     User tapped on a suggestions tile while viewing the new tab page. This is
     recorded when 1) user clicks on most visited tiles; 2) long press on most
     visited tiles to open in a new incognito tab. Android-only.
-  </description>
-</action>
-
-<action name="SuggestionsFromGeminiHelpImproveBack">
-  <owner>alimariam@google.com</owner>
-  <owner>bling-transactions@google.com</owner>
-  <description>
-    Reported when the user goes back from Suggestions from Gemini Help Improve
-    Notice UI. iOS only.
-  </description>
-</action>
-
-<action name="SuggestionsFromGeminiHelpImproveClose">
-  <owner>alimariam@google.com</owner>
-  <owner>bling-transactions@google.com</owner>
-  <description>
-    Reported when Suggestions from Gemini Help Improve notice UI was dismissed.
-    iOS only.
   </description>
 </action>
 

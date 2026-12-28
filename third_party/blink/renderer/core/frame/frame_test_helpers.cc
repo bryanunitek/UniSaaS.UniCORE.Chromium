@@ -811,7 +811,6 @@ void WebViewHelper::InitializeWebView(WebViewClient* web_view_client,
   web_view_ = To<WebViewImpl>(WebView::Create(
       web_view_client,
       /*is_hidden=*/is_prerendering, std::move(prerender_param),
-      /*fenced_frame_mode=*/std::nullopt,
       /*compositing_enabled=*/true,
       /*widgets_never_composited=*/false,
       /*opener=*/opener, mojo::NullAssociatedReceiver(),
@@ -820,7 +819,8 @@ void WebViewHelper::InitializeWebView(WebViewClient* web_view_client,
       /*page_base_background_color=*/std::nullopt, browsing_context_group_token,
       /*color_provider_colors=*/nullptr,
       /*history_index=*/-1,
-      /*history_length=*/0));
+      /*history_length=*/0,
+      /*is_persistent_widget=*/false));
   // This property must be set at initialization time, it is not supported to be
   // changed afterward, and does nothing.
   web_view_->GetSettings()->SetViewportEnabled(viewport_enabled_);
@@ -854,8 +854,7 @@ WebViewImpl* WebViewHelper::CreateWebView(WebViewClient* web_view_client,
   return To<WebViewImpl>(WebView::Create(
       web_view_client,
       /*is_hidden=*/false,
-      /*prerender_param=*/nullptr,
-      /*fenced_frame_mode=*/std::nullopt, compositing_enabled,
+      /*prerender_param=*/nullptr, compositing_enabled,
       /*widgets_never_composited=*/false,
       /*opener=*/nullptr, mojo::NullAssociatedReceiver(),
       *agent_group_scheduler_,
@@ -864,7 +863,8 @@ WebViewImpl* WebViewHelper::CreateWebView(WebViewClient* web_view_client,
       /*browsing_context_group_token=*/base::UnguessableToken::Create(),
       /*color_provider_colors=*/nullptr,
       /*history_index=*/-1,
-      /*history_length=*/0));
+      /*history_length=*/0,
+      /*is_persistent_widget=*/false));
 }
 
 class TestWebFrameClient::ConsoleMessageObserver

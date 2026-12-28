@@ -703,11 +703,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//depot/chromium/components/page_content_annotations/content/page_embeddings_service.cc:PageEmbeddingsUsageMode) -->
 
-<variants name="PageTextDumpEvent">
-  <variant name="FinishedLoad" summary="finished load"/>
-  <variant name="FirstLayout" summary="first layout"/>
-</variants>
-
 <variants name="RequestContext">
   <variant name="BatchUpdateActiveTabs"
       summary="Batch update of hints for active tabs"/>
@@ -1430,7 +1425,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.ModelExecution.OnDeviceModelCompleted"
-    enum="InstalledModel" expires_after="2027-04-14">
+    enum="InstalledModel" expires_after="2027-06-20">
   <owner>zekunjiang@google.com</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1621,7 +1616,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceModelUninstallReason.{BaseModel}"
-    enum="OnDeviceModelUninstallReason" expires_after="2027-04-18">
+    enum="OnDeviceModelUninstallReason" expires_after="2027-06-20">
   <owner>zekunjiang@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -2221,17 +2216,16 @@ chromium-metrics-reviews@google.com.
     and `ManifestBrokerState::GetOnDeviceModelEligibilityAsync()`). Recorded at
     most once per broker lifetime, excluding administrative
     `OnDeviceModelControl` calls and legacy synchronous `OnDeviceCapability`
-    methods (`GetOnDeviceModelEligibility()`,
-    `AddOnDeviceModelAvailabilityChangeObserver()`, and `StartSession()`). Not
-    recorded if no qualifying consumer request occurs or if the browser shuts
-    down before initial `BrokerInit` completes (on desktop, compare against
+    methods (`GetOnDeviceModelEligibility()` and `StartSession()`). Not recorded
+    if no qualifying consumer request occurs or if the browser shuts down before
+    initial `BrokerInit` completes (on desktop, compare against
     `OptimizationGuide.OnDeviceModel.ManifestBrokerInstantiated` for total
     broker instantiations).
   </summary>
 </histogram>
 
 <histogram name="OptimizationGuide.OnDeviceModel.NewModelInstalled"
-    enum="InstalledModel" expires_after="2027-04-18">
+    enum="InstalledModel" expires_after="2027-06-20">
   <owner>zekunjiang@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3300,7 +3294,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="OptimizationGuide.PredictionModelDownloadManager.DownloadStatus"
     enum="OptimizationGuidePredictionModelDownloadStatus"
-    expires_after="2027-04-14">
+    expires_after="2027-06-20">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>

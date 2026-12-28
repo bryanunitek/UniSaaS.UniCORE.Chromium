@@ -24,7 +24,7 @@ namespace {
 
 struct GlobalState {
   GlobalState() {}
-  jni_zero::ScopedJavaGlobalRef<jobject> j_shell_manager;
+  jni_zero::ScopedJavaGlobalRef<JShellManager> j_shell_manager;
 };
 
 base::LazyInstance<GlobalState>::DestructorAtExit g_global_state =
@@ -34,19 +34,18 @@ base::LazyInstance<GlobalState>::DestructorAtExit g_global_state =
 
 namespace content {
 
-ScopedJavaLocalRef<jobject> CreateShellView(Shell* shell) {
+ScopedJavaLocalRef<JShell> CreateShellView(Shell* shell) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  return Java_ShellManager_createShell(
-      env, g_global_state.Get().j_shell_manager, jni_zero::MakeRaw(shell));
+  return g_global_state.Get().j_shell_manager->createShell(
+      env, jni_zero::MakeRaw(shell));
 }
 
-void RemoveShellView(JavaRef<jobject> shell_view) {
+void RemoveShellView(JavaRef<JShell> shell_view) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_ShellManager_removeShell(env, g_global_state.Get().j_shell_manager,
-                                shell_view);
+  g_global_state.Get().j_shell_manager->removeShell(env, shell_view);
 }
 
-static void JNI_ShellManager_Init(JNIEnv* env, JavaRef<jobject> obj) {
+static void JNI_ShellManager_Init(JavaRef<JShellManager> obj) {
   g_global_state.Get().j_shell_manager.Reset(obj);
 }
 
@@ -59,7 +58,7 @@ static void JNI_ShellManager_LaunchShell(JNIEnv* env, JavaRef<jstring> jurl) {
 
 void DestroyShellManager() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_ShellManager_destroy(env, g_global_state.Get().j_shell_manager);
+  g_global_state.Get().j_shell_manager->destroy(env);
 }
 
 }  // namespace content

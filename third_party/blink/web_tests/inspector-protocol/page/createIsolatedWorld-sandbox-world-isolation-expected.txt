@@ -19,6 +19,8 @@ try { document.querySelector.call({}, 'div') } catch (e) { [e.name, e instanceof
 try { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document), 'nodeType').get.call(globalThis) } catch (e) { [e.name, e instanceof TypeError, e.constructor.constructor('return this')() === globalThis] } => ["TypeError",true,true]
 try { document.querySelector('!!!') } catch (e) { [e.name, e instanceof TypeError, e.constructor.constructor('return this')() === globalThis] } => ["TypeError",true,true]
 try { document.getAttribute() } catch (e) { [e.name, e instanceof TypeError, e.constructor.constructor('return this')() === globalThis] } => ["TypeError",true,true]
+try { document.contains({}) } catch (e) { [e.name, e instanceof TypeError, e.constructor.constructor('return this')() === globalThis] } => ["TypeError",true,true]
+try { document.checkVisibility('invalid') } catch (e) { [e.name, e instanceof TypeError, e.constructor.constructor('return this')() === globalThis] } => ["TypeError",true,true]
 try { document.querySelector({toString() { throw new RangeError('from toString'); }}) } catch (e) { e.name } => "RangeError"
 
 Dynamic import is not available:
@@ -52,7 +54,18 @@ Each member of each sandbox world node returns a primitive, a sandbox world node
         if (descriptor.get) {
           value = descriptor.get.call(node);
         } else if (typeof descriptor.value === 'function') {
-          value = descriptor.value.call(node, '*');
+          if (key === 'elementFromPoint' || key === 'elementsFromPoint') {
+            value = descriptor.value.call(node, 0, 0);
+          } else if (key === 'contains') {
+            value = [
+              descriptor.value.call(node, node),
+              descriptor.value.call(node, null),
+            ];
+          } else if (key === 'checkVisibility') {
+            value = descriptor.value.call(node);
+          } else {
+            value = descriptor.value.call(node, '*');
+          }
         }
         if (!ok(value)) {
           bad.push(key);
@@ -60,7 +73,7 @@ Each member of each sandbox world node returns a primitive, a sandbox world node
       }
     }
     return {nodes: nodes.length, members: Object.getOwnPropertyNames(proto).length, bad};
-  })() => {"nodes":10,"members":27,"bad":[]}
+  })() => {"nodes":16,"members":84,"bad":[]}
 Main world state: {
     bodyHasExpando : false
     domUnchanged : true
@@ -107,7 +120,7 @@ Write attempts do not change the main world:
     Object.prototype.sandboxPollution = 'sandbox';
     globalThis.sandboxGlobal = 'sandbox';
     return {strictWritesThatThrew, strictWritesThatDidNotThrow, definePropertyCallsThatThrew};
-  })() => {"strictWritesThatThrew":180,"strictWritesThatDidNotThrow":0,"definePropertyCallsThatThrew":10}
+  })() => {"strictWritesThatThrew":1024,"strictWritesThatDidNotThrow":0,"definePropertyCallsThatThrew":16}
 document.querySelector('#target').textContent => "hello world"
 Object.getOwnPropertyNames(document.querySelector('#target')) => []
 Main world state: {

@@ -15,8 +15,10 @@ import org.chromium.base.CommandLine;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.LocaleUtils;
 import org.chromium.base.Log;
+import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ServiceLoaderUtil;
+import org.chromium.base.ThreadUtils;
 import org.chromium.base.task.AsyncTask;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
@@ -28,6 +30,7 @@ import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.embedder_support.util.UrlUtilities;
@@ -74,7 +77,7 @@ public class PartnerBrowserCustomizations {
     private @Nullable PartnerCustomizationsUma mPartnerCustomizationsUma;
 
     private final List<Runnable> mInitializeAsyncCallbacks;
-    private @Nullable PartnerHomepageListener mListener;
+    private @Nullable ObserverList<PartnerHomepageListener> mListeners;
 
     /** Provider of partner customizations. */
     public interface Provider extends CustomizationProviderDelegate {}
@@ -131,15 +134,17 @@ public class PartnerBrowserCustomizations {
     }
 
     /**
-     * Returns whether the partner homepage is disabled, i.e. DisablePartnerHomepageAndroid is
-     * enabled, the country is impacted and the bottom bar is not enabled.
+     * Returns whether the partner homepage is disabled for {@code profileToken}, i.e.
+     * DisablePartnerHomepageAndroid is enabled, the country is impacted and the bottom bar is not
+     * enabled.
      */
-    public static boolean isPartnerHomepageDisabled() {
+    public static boolean isPartnerHomepageDisabled(ProfileToken profileToken) {
         return ChromeFeatureList.sDisablePartnerHomepageAndroid.isEnabled()
                 && isCountryImpacted(
                         ChromeFeatureList.sDisablePartnerHomepageAndroidApplyToAllCountries
                                 .getValue())
-                && !BottomBarConfigUtils.isBottomBarEnabled(ContextUtils.getApplicationContext());
+                && !BottomBarConfigUtils.isBottomBarEnabled(
+                        ContextUtils.getApplicationContext(), profileToken);
     }
 
     /** Returns true if all countries are impacted, or the default country code is impacted. */
@@ -148,24 +153,27 @@ public class PartnerBrowserCustomizations {
     }
 
     /**
-     * @return True if the partner homepage content provider exists and enabled. Note that The data
-     *     this method reads is not initialized until the asynchronous initialization of this class
-     *     has been completed.
+     * @return True if the partner homepage content provider exists and enabled for {@code
+     *     profileToken}. Note that The data this method reads is not initialized until the
+     *     asynchronous initialization of this class has been completed.
      */
-    public boolean isHomepageProviderAvailableAndEnabled() {
+    public boolean isHomepageProviderAvailableAndEnabled(ProfileToken profileToken) {
         // Pretend this capability is not available if the partner homepage is disabled.
-        if (isPartnerHomepageDisabled()) {
+        if (isPartnerHomepageDisabled(profileToken)) {
             return false;
         }
         GURL homepageUrl = getHomePageUrl();
         return homepageUrl != null && !homepageUrl.isEmpty();
     }
 
-    /** {@link #isHomepageProviderAvailableAndEnabled()} but for zero tabs state decisions. */
-    public boolean isHomepageProviderAvailableAndEnabledForZeroTabs() {
+    /**
+     * {@link #isHomepageProviderAvailableAndEnabled(ProfileToken)} but for zero tabs state
+     * decisions.
+     */
+    public boolean isHomepageProviderAvailableAndEnabledForZeroTabs(ProfileToken profileToken) {
         // Pretend this capability is not available if the partner homepage is disabled for zero
         // tabs.
-        if (isPartnerHomepageDisabled()
+        if (isPartnerHomepageDisabled(profileToken)
                 && ChromeFeatureList.sDisablePartnerHomepageAndroidForZeroTabs.getValue()) {
             return false;
         }
@@ -182,13 +190,24 @@ public class PartnerBrowserCustomizations {
     }
 
     /**
-     * Set the listener that will receive updates when partner provided homepage changes.
+     * Adds a listener that will receive updates when partner provided homepage changes.
+     *
      * @param listener {@link PartnerHomepageListener} that will receive update when partner
-     *         provided homepage changes.
+     *     provided homepage changes.
      */
-    public void setPartnerHomepageListener(PartnerHomepageListener listener) {
-        assert mListener == null;
-        mListener = listener;
+    public void addPartnerHomepageListener(PartnerHomepageListener listener) {
+        ThreadUtils.assertOnUiThread();
+        if (mListeners == null) {
+            mListeners = new ObserverList<>();
+        }
+        mListeners.addObserver(listener);
+    }
+
+    /** Removes a previously added {@link PartnerHomepageListener}. */
+    public void removePartnerHomepageListener(PartnerHomepageListener listener) {
+        if (mListeners != null) {
+            mListeners.removeObserver(listener);
+        }
     }
 
     /**
@@ -309,8 +328,10 @@ public class PartnerBrowserCustomizations {
                         }
                         mInitializeAsyncCallbacks.clear();
 
-                        if (mHomepageUriChanged && mListener != null) {
-                            mListener.onHomepageUpdate();
+                        if (mHomepageUriChanged && mListeners != null) {
+                            for (PartnerHomepageListener listener : mListeners) {
+                                listener.onHomepageUpdate();
+                            }
                         }
                         partnerCustomizationsUma.logAsyncInitFinalized(mHomepageUriChanged);
                     }
@@ -447,7 +468,9 @@ public class PartnerBrowserCustomizations {
     private void destroyInternal() {
         mInitializeAsyncCallbacks.clear();
         mPartnerCustomizationsUma = null;
-        mListener = null;
+        if (mListeners != null) {
+            mListeners.clear();
+        }
     }
 
     /**

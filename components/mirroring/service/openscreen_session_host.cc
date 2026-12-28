@@ -278,9 +278,12 @@ OpenscreenSessionHost::OpenscreenSessionHost(
 
   // The Open Screen environment should not be set up until after the network
   // context is set up.
+  const openscreen::IPEndpoint local_endpoint =
+      session_params_.receiver_address.IsIPv6()
+          ? openscreen::IPEndpoint::kAnyV6()
+          : openscreen::IPEndpoint::kAnyV4();
   openscreen_environment_ = std::make_unique<openscreen::cast::Environment>(
-      openscreen::Clock::now, *openscreen_task_runner_,
-      openscreen::IPEndpoint::kAnyV4());
+      openscreen::Clock::now, *openscreen_task_runner_, local_endpoint);
 
   if (session_params->type != mojom::SessionType::AUDIO_ONLY &&
       io_task_runner) {
@@ -521,6 +524,7 @@ void OpenscreenSessionHost::OnNegotiated(
                             base::Unretained(this)));
     RecordBandwidthMetrics();
     video_sender_ = std::move(video_sender);
+    video_timestamp_offset_.reset();
     num_video_frames_dropped_ = 0;
     usable_bandwidth_before_backoff_ = 0;
     refresh_interval_ = mirror_settings_.refresh_interval();
@@ -684,6 +688,11 @@ void OpenscreenSessionHost::InsertVideoFrame(
                       "Missing REFERENCE_TIME.");
     return;
   }
+  if (!video_timestamp_offset_) {
+    video_timestamp_offset_ = video_frame->timestamp();
+  }
+  video_frame->set_timestamp(video_frame->timestamp() -
+                             *video_timestamp_offset_);
   expecting_a_refresh_frame_ = false;
   base::TimeTicks reference_time = *video_frame->metadata().reference_time;
   video_sender_->InsertRawVideoFrame(std::move(video_frame), reference_time);
@@ -899,6 +908,7 @@ void OpenscreenSessionHost::StopStreaming() {
   audio_sender_.reset();
   RecordBandwidthMetrics();
   video_sender_.reset();
+  video_timestamp_offset_.reset();
   refresh_timer_.Stop();
   remoting_stream_data_.reset();
 }

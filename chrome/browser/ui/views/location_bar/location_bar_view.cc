@@ -390,7 +390,7 @@ void LocationBarView::Init() {
     } else if (is_full_webui_omnibox_) {
       std::unique_ptr<OmniboxPopupHost> popup_host;
       if (omnibox::ShouldHostUnboundedOmniboxInLocationBar()) {
-        popup_host = std::make_unique<OmniboxPopupLocationBarHost>(
+        popup_host = OmniboxPopupLocationBarHost::Create(
             /*host_view=*/this, /*location_bar=*/this,
             omnibox_controller_.get());
       } else {
@@ -1072,6 +1072,11 @@ void LocationBarView::ChildPreferredSizeChanged(views::View* child) {
 
 bool LocationBarView::HasSecurityStateChanged() {
   return location_icon_view_->HasSecurityStateChanged();
+}
+
+bool LocationBarView::IsUserInputInProgress() const {
+  return omnibox_controller_ &&
+         omnibox_controller_->edit_model()->user_input_in_progress();
 }
 
 void LocationBarView::Update(WebContents* contents) {
@@ -2459,6 +2464,10 @@ bool LocationBarView::OpenContextMenu() {
 
     omnibox_context_menu_ = std::make_unique<OmniboxContextMenu>(
         GetWidget(), omnibox_popup_file_selector_.get(), web_contents);
+    if (omnibox_context_menu_->IsEmpty()) {
+      omnibox_context_menu_.reset();
+      return false;
+    }
     gfx::Point point(0, location_icon_view_->height());
     views::View::ConvertPointToScreen(location_icon_view_, &point);
     run_omnibox_context_menu_callback_.Run(omnibox_context_menu_.get(), point);

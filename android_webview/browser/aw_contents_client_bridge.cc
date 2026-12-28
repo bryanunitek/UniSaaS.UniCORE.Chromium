@@ -4,6 +4,8 @@
 
 #include "android_webview/browser/aw_contents_client_bridge.h"
 
+#include <stdint.h>
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -100,23 +102,22 @@ AwContentsClientBridge* AwContentsClientBridge::FromWebContents(
   return UserData::GetContents(web_contents);
 }
 
-AwContentsClientBridge::AwContentsClientBridge(JNIEnv* env,
-                                               JavaRef<jobject> obj)
+AwContentsClientBridge::AwContentsClientBridge(
+    JNIEnv* env,
+    JavaRef<JAwContentsClientBridge> obj)
     : java_ref_(env, obj) {
   DCHECK(obj);
-  Java_AwContentsClientBridge_setNativeContentsClientBridge(
-      env, obj, jni_zero::MakeRaw(this));
+  obj->setNativeContentsClientBridge(env, jni_zero::MakeRaw(this));
 }
 
 AwContentsClientBridge::~AwContentsClientBridge() {
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (obj) {
     // Clear the weak reference from the java peer to the native object since
     // it is possible that java object lifetime can exceed the AwContens.
-    Java_AwContentsClientBridge_setNativeContentsClientBridge(env, obj,
-                                                              nullptr);
+    obj->setNativeContentsClientBridge(env, nullptr);
   }
 
   // Ensure any pending dialogs are cleanly canceled so that the
@@ -132,21 +133,21 @@ void AwContentsClientBridge::AllowCertificateError(int cert_error,
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
   std::string_view der_string =
       net::x509_util::CryptoBufferAsStringPiece(cert->cert_buffer());
-  ScopedJavaLocalRef<jbyteArray> jcert =
+  ScopedJavaLocalRef<JArray<int8_t>> jcert =
       base::android::ToJavaByteArray(env, base::as_byte_span(der_string));
   // We need to add the callback before making the call to java side,
   // as it may do a synchronous callback prior to returning.
   int request_id = pending_cert_error_callbacks_.Add(
       std::make_unique<CertErrorCallback>(std::move(callback)));
-  *cancel_request = !Java_AwContentsClientBridge_allowCertificateError(
-      env, obj, cert_error, jcert, request_url.spec(), request_id);
+  *cancel_request = !obj->allowCertificateError(env, cert_error, jcert,
+                                                request_url.spec(), request_id);
   // if the request is cancelled, then cancel the stored callback
   if (*cancel_request) {
     pending_cert_error_callbacks_.Remove(request_id);
@@ -175,7 +176,7 @@ void AwContentsClientBridge::SelectClientCertificate(
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
@@ -186,20 +187,19 @@ void AwContentsClientBridge::SelectClientCertificate(
 
   int request_id =
       pending_client_cert_request_delegates_.Add(std::move(delegate));
-  Java_AwContentsClientBridge_selectClientCertificate(
-      env, obj, request_id, key_types, cert_request_info->cert_authorities,
-      cert_request_info->host_and_port.host(),
-      cert_request_info->host_and_port.port());
+  obj->selectClientCertificate(env, request_id, key_types,
+                               cert_request_info->cert_authorities,
+                               cert_request_info->host_and_port.host(),
+                               cert_request_info->host_and_port.port());
 }
 
 // This method is inspired by OnSystemRequestCompletion() in
 // components/browser_ui/client_certificate/android/
 // ssl_client_certificate_request.cc
 void AwContentsClientBridge::ProvideClientCertificateResponse(
-    JNIEnv* env,
     int request_id,
     const std::optional<std::vector<std::string>>& encoded_chain_strings,
-    JavaRef<jobject> private_key_ref) {
+    JavaRef<JPrivateKey> private_key_ref) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   std::unique_ptr<content::ClientCertificateDelegate> delegate =
@@ -247,7 +247,7 @@ void AwContentsClientBridge::RunJavaScriptDialog(
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     std::move(callback).Run(false, std::u16string());
     return;
@@ -260,23 +260,20 @@ void AwContentsClientBridge::RunJavaScriptDialog(
     case content::JAVASCRIPT_DIALOG_TYPE_ALERT: {
       devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
           "onJsAlert");
-      Java_AwContentsClientBridge_handleJsAlert(env, obj, origin_url.spec(),
-                                                message_text, callback_id);
+      obj->handleJsAlert(env, origin_url.spec(), message_text, callback_id);
       break;
     }
     case content::JAVASCRIPT_DIALOG_TYPE_CONFIRM: {
       devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
           "onJsConfirm");
-      Java_AwContentsClientBridge_handleJsConfirm(env, obj, origin_url.spec(),
-                                                  message_text, callback_id);
+      obj->handleJsConfirm(env, origin_url.spec(), message_text, callback_id);
       break;
     }
     case content::JAVASCRIPT_DIALOG_TYPE_PROMPT: {
       devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
           "onJsPrompt");
-      Java_AwContentsClientBridge_handleJsPrompt(
-          env, obj, origin_url.spec(), message_text, default_prompt_text,
-          callback_id);
+      obj->handleJsPrompt(env, origin_url.spec(), message_text,
+                          default_prompt_text, callback_id);
       break;
     }
     default:
@@ -290,7 +287,7 @@ void AwContentsClientBridge::RunBeforeUnloadDialog(
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     std::move(callback).Run(false, std::u16string());
     return;
@@ -305,8 +302,7 @@ void AwContentsClientBridge::RunBeforeUnloadDialog(
 
   devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
       "onJsBeforeUnload");
-  Java_AwContentsClientBridge_handleJsBeforeUnload(env, obj, origin_url.spec(),
-                                                   message_text, callback_id);
+  obj->handleJsBeforeUnload(env, origin_url.spec(), message_text, callback_id);
 }
 
 bool AwContentsClientBridge::ShouldOverrideUrlLoading(
@@ -318,7 +314,7 @@ bool AwContentsClientBridge::ShouldOverrideUrlLoading(
     bool* ignore_navigation) {
   *ignore_navigation = false;
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return true;
   }
@@ -330,8 +326,8 @@ bool AwContentsClientBridge::ShouldOverrideUrlLoading(
   ConvertRequestHeadersToVectors(request_headers, &header_names,
                                  &header_values);
 
-  *ignore_navigation = Java_AwContentsClientBridge_shouldOverrideUrlLoading(
-      env, obj, url, has_user_gesture, is_redirect, header_names, header_values,
+  *ignore_navigation = obj->shouldOverrideUrlLoading(
+      env, url, has_user_gesture, is_redirect, header_names, header_values,
       is_outermost_main_frame);
   if (HasException(env)) {
     // Tell the chromium message loop to not perform any tasks after the current
@@ -347,11 +343,11 @@ bool AwContentsClientBridge::ShouldOverrideUrlLoading(
 
 bool AwContentsClientBridge::SendBrowseIntent(const std::u16string& url) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return false;
   }
-  return Java_AwContentsClientBridge_sendBrowseIntent(env, obj, url);
+  return obj->sendBrowseIntent(env, url);
 }
 
 void AwContentsClientBridge::NewDownload(const GURL& url,
@@ -361,14 +357,13 @@ void AwContentsClientBridge::NewDownload(const GURL& url,
                                          int64_t content_length) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContentsClientBridge_newDownload(env, obj, url.spec(), user_agent,
-                                          content_disposition, mime_type,
-                                          content_length);
+  obj->newDownload(env, url.spec(), user_agent, content_disposition, mime_type,
+                   content_length);
 }
 
 void AwContentsClientBridge::NewLoginRequest(const std::string& realm,
@@ -376,14 +371,13 @@ void AwContentsClientBridge::NewLoginRequest(const std::string& realm,
                                              const std::string& args) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
   // The API expects nullptr rather than empty string if account is missing.
   const std::string* account_or_null = account.empty() ? nullptr : &account;
-  Java_AwContentsClientBridge_newLoginRequest(env, obj, realm, account_or_null,
-                                              args);
+  obj->newLoginRequest(env, realm, account_or_null, args);
 }
 
 void AwContentsClientBridge::OnReceivedError(
@@ -394,14 +388,14 @@ void AwContentsClientBridge::OnReceivedError(
   DCHECK(request.is_renderer_initiated.has_value());
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContentsClientBridge_onReceivedError(
-      env, obj, request, request.is_renderer_initiated.value_or(false),
-      error_code, net::ErrorToString(error_code), safebrowsing_hit,
+  obj->onReceivedError(
+      env, request, request.is_renderer_initiated.value_or(false), error_code,
+      net::ErrorToString(error_code), safebrowsing_hit,
       should_omit_notifications_for_safebrowsing_hit);
 }
 
@@ -414,13 +408,13 @@ void AwContentsClientBridge::OnSafeBrowsingHit(
 
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContentsClientBridge_onSafeBrowsingHit(
-      env, obj, request, static_cast<int>(threat_type), request_id);
+  obj->onSafeBrowsingHit(env, request, static_cast<int>(threat_type),
+                         request_id);
 }
 
 void AwContentsClientBridge::OnReceivedHttpError(
@@ -428,13 +422,13 @@ void AwContentsClientBridge::OnReceivedHttpError(
     std::unique_ptr<HttpErrorInfo> http_error_info) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContentsClientBridge_onReceivedHttpError(
-      env, obj, request, http_error_info->mime_type, http_error_info->encoding,
+  obj->onReceivedHttpError(
+      env, request, http_error_info->mime_type, http_error_info->encoding,
       http_error_info->status_code, http_error_info->status_text,
       http_error_info->response_header_names,
       http_error_info->response_header_values);
@@ -521,33 +515,33 @@ void AwContentsClientBridge::CancelPendingJsDialogs() {
 bool AwContentsClientBridge::IsScreenOrientationLockSupported() const {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return false;
   }
-  return Java_AwContentsClientBridge_isScreenOrientationLockSupported(env, obj);
+  return obj->isScreenOrientationLockSupported(env);
 }
 
 bool AwContentsClientBridge::LockScreenOrientation(
     device::mojom::ScreenOrientationLockType requested_orientation) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return false;
   }
-  return Java_AwContentsClientBridge_lockScreenOrientation(
-      env, obj, static_cast<int>(requested_orientation));
+  return obj->lockScreenOrientation(env,
+                                    static_cast<int>(requested_orientation));
 }
 
 void AwContentsClientBridge::UnlockScreenOrientation() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContentsClientBridge> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
-  Java_AwContentsClientBridge_unlockScreenOrientation(env, obj);
+  obj->unlockScreenOrientation(env);
 }
 
 }  // namespace android_webview

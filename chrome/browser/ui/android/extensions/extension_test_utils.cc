@@ -39,37 +39,34 @@ using base::FilePath;
 namespace extensions {
 
 static void JNI_ExtensionTestUtils_LoadUnpackedExtensionAsync(
-    JNIEnv* env,
     Profile* profile,
     const std::string& root_dir,
-    jni_zero::JavaRef<jobject> callback) {
+    jni_zero::JavaRef<JCallback<jstring>> callback) {
   ExtensionManagement::SetAllowUnpackedWithoutDeveloperModeForTesting(true);
   ChromeTestExtensionLoader loader(profile);
   loader.LoadUnpackedExtensionAsync(
       FilePath::FromUTF8Unsafe(root_dir),
       base::BindOnce(
-          [](jni_zero::JavaRef<jobject> callback, const Extension* extension) {
+          [](jni_zero::JavaRef<JCallback<jstring>> callback,
+             const Extension* extension) {
             base::android::RunStringCallbackAndroid(callback, extension->id());
           },
-          jni_zero::ScopedJavaGlobalRef<jobject>(callback)));
+          jni_zero::ScopedJavaGlobalRef<JCallback<jstring>>(callback)));
 }
 
 static void
 JNI_ExtensionTestUtils_SetAllowUnpackedWithoutDeveloperModeForTesting(
-    JNIEnv* env,
     bool allow) {
   ExtensionManagement::SetAllowUnpackedWithoutDeveloperModeForTesting(allow);
 }
 
 static void JNI_ExtensionTestUtils_EnableExtension(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id) {
   extensions::ExtensionRegistrar::Get(profile)->EnableExtension(extension_id);
 }
 
 static void JNI_ExtensionTestUtils_DisableExtension(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id) {
   extensions::ExtensionRegistrar::Get(profile)->DisableExtension(
@@ -77,7 +74,6 @@ static void JNI_ExtensionTestUtils_DisableExtension(
 }
 
 static void JNI_ExtensionTestUtils_UninstallExtension(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id) {
   extensions::ExtensionRegistrar::Get(profile)->UninstallExtension(
@@ -85,7 +81,6 @@ static void JNI_ExtensionTestUtils_UninstallExtension(
 }
 
 static jboolean JNI_ExtensionTestUtils_IsExtensionEnabled(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id) {
   return extensions::ExtensionRegistry::Get(profile)
@@ -94,7 +89,6 @@ static jboolean JNI_ExtensionTestUtils_IsExtensionEnabled(
 }
 
 static void JNI_ExtensionTestUtils_TriggerInstallSuccessForTesting(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id) {
   const extensions::Extension* extension =
@@ -106,7 +100,6 @@ static void JNI_ExtensionTestUtils_TriggerInstallSuccessForTesting(
 }
 
 static void JNI_ExtensionTestUtils_SetExtensionActionVisible(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id,
     bool visible) {
@@ -117,12 +110,11 @@ static void JNI_ExtensionTestUtils_SetExtensionActionVisible(
 }
 
 static std::vector<ToolbarActionsModel::ActionId>
-JNI_ExtensionTestUtils_GetPinnedActionIds(JNIEnv* env, Profile* profile) {
+JNI_ExtensionTestUtils_GetPinnedActionIds(Profile* profile) {
   return ToolbarActionsModel::Get(profile)->pinned_action_ids();
 }
 
 static jint JNI_ExtensionTestUtils_GetRenderFrameHostCount(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id) {
   return extensions::ProcessManager::Get(profile)
@@ -131,7 +123,6 @@ static jint JNI_ExtensionTestUtils_GetRenderFrameHostCount(
 }
 
 static void JNI_ExtensionTestUtils_SetWithholdHostPermissions(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id,
     jboolean withhold) {
@@ -144,7 +135,6 @@ static void JNI_ExtensionTestUtils_SetWithholdHostPermissions(
 }
 
 static void JNI_ExtensionTestUtils_AddHostAccessRequest(
-    JNIEnv* env,
     Profile* profile,
     content::WebContents* web_contents,
     const std::string& extension_id) {
@@ -157,7 +147,6 @@ static void JNI_ExtensionTestUtils_AddHostAccessRequest(
 }
 
 static jboolean JNI_ExtensionTestUtils_HasGrantedHostPermission(
-    JNIEnv* env,
     Profile* profile,
     const std::string& extension_id,
     const std::string& url) {
@@ -173,7 +162,6 @@ static jboolean JNI_ExtensionTestUtils_HasGrantedHostPermission(
 
 static std::string
 JNI_ExtensionTestUtils_InstallWebstoreExtensionWithWithheldPermissions(
-    JNIEnv* env,
     Profile* profile,
     const std::string& name,
     const std::string& host_permission) {

@@ -14,8 +14,8 @@ namespace base::android {
 ScopedServiceBindingBatch::ScopedServiceBindingBatch() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   // The Java method can return null if the feature is not activated.
-  jni_zero::ScopedJavaLocalRef<jobject> java_scoped_batch_update =
-      Java_ScopedServiceBindingBatch_scoped(env);
+  jni_zero::ScopedJavaLocalRef<JScopedServiceBindingBatch>
+      java_scoped_batch_update = ScopedServiceBindingBatchJni::scoped(env);
   if (java_scoped_batch_update) {
     java_object_.Reset(java_scoped_batch_update);
   }
@@ -26,7 +26,7 @@ ScopedServiceBindingBatch::~ScopedServiceBindingBatch() {
   // so there is no need to close it.
   if (java_object_) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_ScopedServiceBindingBatch_close(env, java_object_);
+    java_object_->close(env);
   }
 }
 

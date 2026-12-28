@@ -5,10 +5,9 @@
 #ifndef ANDROID_WEBVIEW_BROWSER_AW_PRECONNECTOR_H_
 #define ANDROID_WEBVIEW_BROWSER_AW_PRECONNECTOR_H_
 
-#include <jni.h>
-
 #include <memory>
 
+#include "android_webview/browser_jni_headers/AwPreconnector_shared_jni.h"
 #include "base/containers/lru_cache.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
@@ -78,9 +77,9 @@ class AwPreconnector : public content::PreconnectManager::Delegate,
   AwPreconnector& operator=(const AwPreconnector&) = delete;
 
   // Preconnects to the given URL. Returns false if the URL is invalid.
-  bool Preconnect(JNIEnv* env, const GURL& url);
+  bool Preconnect(const GURL& url);
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaAwPreconnector();
+  jni_zero::ScopedJavaLocalRef<JAwPreconnector> GetJavaAwPreconnector();
 
   // PreconnectManager::Delegate:
   void PreconnectInitiated(const GURL& url,
@@ -163,7 +162,7 @@ class AwPreconnector : public content::PreconnectManager::Delegate,
   // (`kWebViewPrewarmDictionaryOnPreconnectMaxEntries`) is exceeded.
   PrewarmedDictionaryMap prewarmed_shared_dictionaries_;
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaGlobalRef<JAwPreconnector> java_obj_;
   base::WeakPtrFactory<AwPreconnector> weak_factory_{this};
 };
 

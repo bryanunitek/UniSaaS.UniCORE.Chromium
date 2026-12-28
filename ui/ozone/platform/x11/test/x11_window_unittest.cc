@@ -4,15 +4,19 @@
 
 #include "ui/ozone/platform/x11/x11_window.h"
 
+#include <sys/socket.h>
+
 #include <algorithm>
 
 #include "base/command_line.h"
+#include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/task_environment.h"
+#include "base/threading/thread.h"
 #include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkPath.h"
@@ -232,12 +236,15 @@ class ActivationTrackingWindowDelegate : public TestPlatformWindowDelegate {
   ~ActivationTrackingWindowDelegate() override = default;
 
   bool active() const { return active_; }
+  int lost_capture_count() const { return lost_capture_count_; }
 
   // PlatformWindowDelegate:
   void OnActivationChanged(bool active) override { active_ = active; }
+  void OnLostCapture() override { ++lost_capture_count_; }
 
  private:
   bool active_ = false;
+  int lost_capture_count_ = 0;
 };
 
 // Returns the list of rectangles which describe |window|'s bounding region via
@@ -1274,6 +1281,9 @@ TEST_F(X11WindowTest, PointerFocusDeferredWhileCaptured) {
 // deactivated right away too, instead of when its FocusOut event is processed
 // later, which may be after the override-redirect window was closed.
 // https://crbug.com/372283580
+// Not on ChromeOS: there, windows are only override-redirect when
+// UseTestConfigForPlatformWindows() is set, so the bubble would be managed.
+#if !BUILDFLAG(IS_CHROMEOS)
 TEST_F(X11WindowTest, ActivatingOverrideRedirectWindowDeactivatesOthers) {
   ActivationTrackingWindowDelegate delegate;
   auto window =
@@ -1319,6 +1329,58 @@ TEST_F(X11WindowTest, ActivatingOverrideRedirectWindowDeactivatesOthers) {
   bubble.reset();
   dispatch_focus_event(x11_window, true);
   EXPECT_TRUE(delegate.active());
+
+  delegate.set_window(nullptr);
+}
+#endif  // !BUILDFLAG(IS_CHROMEOS)
+
+// Activating a window that the X server cannot focus (e.g. because the window
+// manager unmapped it) must not mark it active.
+TEST_F(X11WindowTest, ActivateUnviewableWindowDoesNotActivate) {
+  ActivationTrackingWindowDelegate delegate;
+  PlatformWindowInitProperties init_params(gfx::Rect(10, 10, 100, 100));
+  init_params.type = PlatformWindowType::kBubble;
+  auto window = std::make_unique<X11Window>(&delegate);
+  window->Initialize(std::move(init_params));
+  delegate.set_window(window.get());
+  const auto x11_window = static_cast<x11::Window>(delegate.widget());
+
+  window->Show(false);
+  x11::Connection::Get()->UnmapWindow({x11_window}).Sync();
+  window->Activate();
+  EXPECT_FALSE(delegate.active());
+  EXPECT_FALSE(window->IsActive());
+
+  delegate.set_window(nullptr);
+}
+
+// Unmapping a window must report the loss of activation and capture to the
+// delegate.
+TEST_F(X11WindowTest, UnmapNotifyDeactivatesAndReleasesCapture) {
+  ActivationTrackingWindowDelegate delegate;
+  auto window =
+      CreateX11Window(&delegate, gfx::Rect(10, 10, 100, 100), nullptr);
+  delegate.set_window(window.get());
+  const auto x11_window = static_cast<x11::Window>(delegate.widget());
+  ASSERT_NE(x11_window, x11::Window::None);
+
+  // The pointer enters the window while the PointerRoot is focused, then the
+  // window grabs the pointer.
+  DispatchCrossingEvent(x11_window, true, x11::NotifyMode::Normal,
+                        x11::NotifyDetail::Ancestor);
+  DispatchCrossingEvent(x11_window, true, x11::NotifyMode::Grab,
+                        x11::NotifyDetail::Nonlinear);
+  ASSERT_TRUE(delegate.active());
+  ASSERT_EQ(delegate.lost_capture_count(), 0);
+
+  x11::UnmapNotifyEvent unmap_event;
+  unmap_event.event = x11_window;
+  unmap_event.window = x11_window;
+  x11::Connection::Get()->DispatchEvent(
+      x11::Event(false, std::move(unmap_event)));
+  EXPECT_FALSE(delegate.active());
+  EXPECT_FALSE(window->IsActive());
+  EXPECT_EQ(delegate.lost_capture_count(), 1);
 
   delegate.set_window(nullptr);
 }
@@ -1447,5 +1509,37 @@ TEST_F(X11WindowTest, BubbleWithManagedParentUsesTransientFor) {
   bubble_delegate.set_window(nullptr);
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
+
+// Windows created after the X connection breaks must not be registered: every
+// XID generated on a broken connection is the same invalid value.
+TEST_F(X11WindowTest, InitializeOnBrokenConnection) {
+  base::Thread thread("BrokenX11Connection");
+  ASSERT_TRUE(thread.StartWithOptions(
+      base::Thread::Options(base::MessagePumpType::UI, 0)));
+  base::RunLoop run_loop;
+  thread.task_runner()->PostTaskAndReply(
+      FROM_HERE, base::BindOnce([] {
+        // The connection and event source are per-thread, so breaking this
+        // connection leaves the fixture's one usable.
+        auto* connection = x11::Connection::Get();
+        ASSERT_TRUE(connection->Ready());
+        // Start watching the fd while it's valid, as in production.
+        X11EventSource event_source(connection);
+        shutdown(connection->GetFd(), SHUT_RD);
+        connection->GetInputFocus().Sync();
+        ASSERT_FALSE(connection->Ready());
+
+        TestPlatformWindowDelegate delegate1;
+        TestPlatformWindowDelegate delegate2;
+        X11Window window1(&delegate1);
+        window1.Initialize(PlatformWindowInitProperties(gfx::Rect(100, 100)));
+        X11Window window2(&delegate2);
+        window2.Initialize(PlatformWindowInitProperties(gfx::Rect(100, 100)));
+        EXPECT_EQ(window1.GetWidget(), gfx::kNullAcceleratedWidget);
+        EXPECT_EQ(window2.GetWidget(), gfx::kNullAcceleratedWidget);
+      }),
+      run_loop.QuitClosure());
+  run_loop.Run();
+}
 
 }  // namespace ui

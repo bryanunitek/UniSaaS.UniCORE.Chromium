@@ -31,23 +31,24 @@ DataSharingNetworkLoaderAndroid::DataSharingNetworkLoaderAndroid(
     DataSharingNetworkLoader* data_sharing_network_loader)
     : data_sharing_network_loader_(data_sharing_network_loader) {
   JNIEnv* env = AttachCurrentThread();
-  java_obj_.Reset(env, Java_DataSharingNetworkLoaderImpl_create(
+  java_obj_.Reset(env, DataSharingNetworkLoaderImplJni::create(
                            env, reinterpret_cast<int64_t>(this)));
 }
 
 DataSharingNetworkLoaderAndroid::~DataSharingNetworkLoaderAndroid() {
-  Java_DataSharingNetworkLoaderImpl_clearNativePtr(AttachCurrentThread(),
-                                                   java_obj_);
+  java_obj_->clearNativePtr(AttachCurrentThread());
 }
 
 void DataSharingNetworkLoaderAndroid::LoadUrl(
     JNIEnv* env,
-    JavaRef<jobject> j_url,
-    JavaRef<jbyteArray> j_post_data,
+    JavaRef<JGURL> j_url,
+    JavaRef<JArray<int8_t>> j_post_data,
     int32_t j_data_sharing_request_type,
-    JavaRef<jobject> j_callback) {
+    JavaRef<JCallback<JDataSharingNetworkResult>> j_callback) {
   if (!data_sharing_network_loader_) {
-    OnResponseAvailable(ScopedJavaGlobalRef<jobject>(j_callback), nullptr);
+    OnResponseAvailable(
+        ScopedJavaGlobalRef<JCallback<JDataSharingNetworkResult>>(j_callback),
+        nullptr);
     return;
   }
   GURL url = url::GURLAndroid::ToNativeGURL(env, j_url);
@@ -60,18 +61,20 @@ void DataSharingNetworkLoaderAndroid::LoadUrl(
           j_data_sharing_request_type),
       base::BindOnce(&DataSharingNetworkLoaderAndroid::OnResponseAvailable,
                      weak_ptr_factory_.GetWeakPtr(),
-                     ScopedJavaGlobalRef<jobject>(j_callback)));
+                     ScopedJavaGlobalRef<JCallback<JDataSharingNetworkResult>>(
+                         j_callback)));
 }
 
-ScopedJavaLocalRef<jobject> DataSharingNetworkLoaderAndroid::GetJavaObject() {
-  return ScopedJavaLocalRef<jobject>(java_obj_);
+ScopedJavaLocalRef<JDataSharingNetworkLoaderImpl>
+DataSharingNetworkLoaderAndroid::GetJavaObject() {
+  return ScopedJavaLocalRef<JDataSharingNetworkLoaderImpl>(java_obj_);
 }
 
 void DataSharingNetworkLoaderAndroid::OnResponseAvailable(
-    ScopedJavaGlobalRef<jobject> j_callback,
+    ScopedJavaGlobalRef<JCallback<JDataSharingNetworkResult>> j_callback,
     std::unique_ptr<DataSharingNetworkLoader::LoadResult> response) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> result =
+  ScopedJavaLocalRef<JDataSharingNetworkResult> result =
       conversion::CreateDataSharingNetworkResult(env, response.get());
 
   base::android::RunObjectCallbackAndroid(j_callback, result);

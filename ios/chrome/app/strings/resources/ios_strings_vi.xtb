@@ -246,6 +246,7 @@
 <translation id="1676102443145105381">Vẽ, đánh dấu hoặc nhấn vào nội dung bất kỳ trên màn hình để tìm kiếm</translation>
 <translation id="1678855624321223424">Theo các chính sách của tổ chức bạn, tệp này có thể chứa thông tin nhạy cảm</translation>
 <translation id="1689333818294560261">Biệt hiệu</translation>
+<translation id="1689639016934054624">Giao lại</translation>
 <translation id="169048873465870056">Loại bỏ thẻ và xoá nhóm?</translation>
 <translation id="1692115862433274081">Sử dụng một tài khoản khác</translation>
 <translation id="1692775886887472370">Xem xét kế hoạch tự động duyệt web</translation>
@@ -441,6 +442,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Địa chỉ này sẽ bị xoá khỏi thiết bị này.}other{Các địa chỉ này sẽ bị xoá khỏi thiết bị này.}}</translation>
 <translation id="2297989278479054870">Sau khi bạn đăng xuất, dấu trang, mật khẩu và nhiều nội dung khác trong Tài khoản Google của bạn sẽ bị xoá khỏi thiết bị này.</translation>
 <translation id="2299218006564889602">Mật khẩu của bạn được mã hoá trên thiết bị trước khi lưu vào Trình quản lý mật khẩu của Google.</translation>
+<translation id="2306203494839222173">Giao lại nhiệm vụ</translation>
 <translation id="2306265833370324042">Hiện thông tin chi tiết về <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="2309265394777270359">Đóng thẻ</translation>
 <translation id="2310789833878085574">Lưu và tự động điền</translation>
@@ -495,7 +497,6 @@
 <translation id="2470654816840674524">Tôi có thể làm gì với Gemini trong Chrome?</translation>
 <translation id="2473876017985765807">Bạn đã lưu mật khẩu cho <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Bạn có thể đặt lời nhắc để xem lại trang này sau</translation>
-<translation id="2476554421818031422">Bạn đang góp phần cải thiện tính năng tự động điền nâng cao</translation>
 <translation id="2479148705183875116">Chuyển đến phần Cài đặt</translation>
 <translation id="2482878487686419369">Thông báo</translation>
 <translation id="2484459871750294497">Làm cách nào để bật tính năng này?</translation>
@@ -777,7 +778,6 @@
 <translation id="3407832712016477396">Gemini có thể sử dụng Trình quản lý mật khẩu của Google để đăng nhập thay bạn</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">Ngày 25 tháng 10 năm 2023</translation>
-<translation id="3419787211763835342">Góp phần cải thiện tính năng tự động điền nâng cao</translation>
 <translation id="3422958112451181446">Nhấn và giữ để ghim công cụ bạn yêu thích tại đây</translation>
 <translation id="3430407169377889553">Hãy sử dụng Gemini một cách thận trọng và can thiệp nếu cần. Bạn chịu trách nhiệm về những hành động mà Gemini thực hiện trong các nhiệm vụ.</translation>
 <translation id="3432601291244612633">Đóng trang</translation>
@@ -950,7 +950,6 @@
 <translation id="3955740319737378355">Xong</translation>
 <translation id="3955822496205734389">Bạn có mật khẩu yếu.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, gói thành viên của Google.</translation>
-<translation id="3958312024468322930">Kéo biểu tượng ứng dụng vào thanh dock ở cuối Màn hình chính</translation>
 <translation id="3962326069546168954">Lưu</translation>
 <translation id="3967327056943561740">Dấu trang</translation>
 <translation id="3967822245660637423">Đã tải xuống xong</translation>
@@ -1495,6 +1494,7 @@
 <translation id="565364728543769472">Quay video</translation>
 <translation id="5656431592348714536">Lịch nâng cao</translation>
 <translation id="5659593005791499971">Email</translation>
+<translation id="5662313186118174711">Bạn đang tiếp quản</translation>
 <translation id="5666313630530585305">Đăng nhập vào một trang web.</translation>
 <translation id="5669335982068190158">Bạn đã bị đăng xuất trong quá trình đặt lại iPhone. Nhấn vào Tiếp tục bên dưới để đăng nhập.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1739,7 @@
 <translation id="6406506848690869874">Đồng bộ hóa</translation>
 <translation id="6410390304316730527">Tính năng Duyệt web an toàn bảo vệ bạn trước những kẻ tấn công có thể đánh lừa bạn làm một việc gì đó nguy hiểm như cài đặt phần mềm độc hại hoặc tiết lộ thông tin cá nhân như mật khẩu, số điện thoại hoặc thẻ tín dụng. Nếu bạn tắt tính năng này, hãy cẩn thận khi duyệt các trang web lạ hoặc không có uy tín.</translation>
 <translation id="6410883413783534063">Mở các thẻ để truy cập vào nhiều trang cùng một lúc</translation>
+<translation id="6411025555607159333">Tiếp tục nhiệm vụ</translation>
 <translation id="6412195388778525440">Xoá thẻ</translation>
 <translation id="6417468503703810114">Chế độ mặc định</translation>
 <translation id="6418346271604475326">Đang chuẩn bị PDF</translation>
@@ -2517,6 +2518,7 @@ Bạn có thể bắt đầu lại bất cứ lúc nào.</translation>
 <translation id="8739546376441802490">Đã có trang web được ghim</translation>
 <translation id="8741627442233023406">{count,plural, =1{Xem lại thẻ…}other{Xem lại tất cả các thẻ…}}</translation>
 <translation id="8741995161408053644">Tài khoản Google có thể có các biểu mẫu nhật ký duyệt web khác tại <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">Trả lời</translation>
 <translation id="8748678031495824833">Mở các công cụ AI trên trang</translation>
 <translation id="8750037785291841318">Bạn sẽ thấy các thẻ ở đây</translation>
 <translation id="8751126814549746156">Nhật ký của bạn sẽ tự động bị xoá sau 18 tháng. Bạn có thể thay đổi khoảng thời gian này trong phần Cài đặt. Các cuộc trò chuyện mà nhà cung cấp dịch vụ đánh giá sẽ được tách biệt khỏi tài khoản của bạn và giữ lại tối đa 3 năm. Bạn có thể <ph name="BEGIN_LINK" />tắt<ph name="END_LINK" /> chế độ cài đặt Nhật ký bất cứ lúc nào.</translation>

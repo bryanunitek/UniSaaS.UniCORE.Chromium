@@ -29,11 +29,13 @@
 #include "base/test/bind.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/thread_annotations.h"
 #include "base/time/time.h"
+#include "media/base/audio_timestamp_helper.h"
 #include "media/base/container_names.h"
 #include "media/base/data_source.h"
 #include "media/base/decoder_buffer.h"
@@ -286,6 +288,22 @@ class SymphoniaDemuxerTest : public testing::Test, public ScopedFeatureState {
       ++packet_count;
     }
     EXPECT_GT(packet_count, 0);
+  }
+
+  // Reads the audio stream until end of stream and returns how many packets
+  // came before it.
+  int ReadPacketCountUntilEndOfStream() {
+    SymphoniaDemuxerStream* stream = GetStream(DemuxerStream::AUDIO);
+    CHECK(stream);
+    int packet_count = 0;
+    while (true) {
+      scoped_refptr<DecoderBuffer> buffer = ReadBuffer(stream);
+      CHECK(buffer);
+      if (buffer->end_of_stream()) {
+        return packet_count;
+      }
+      ++packet_count;
+    }
   }
 
   void Seek(base::TimeDelta time,
@@ -774,8 +792,6 @@ TEST_F(SymphoniaDemuxerTest, StopAbortsPendingRead) {
 // Like `FFmpegDemuxer`, a read error in the middle of the stream ends the
 // stream instead of failing playback, so a truncated file plays up to the point
 // where its data stops.
-// TODO(crbug.com/584374580): Also cover truncated FLAC, which Symphonia
-// currently reports as an empty stream.
 TEST_F(SymphoniaDemuxerTest, TruncatedFileEndsStreamAtReadError) {
   std::string contents;
   ASSERT_TRUE(
@@ -795,6 +811,91 @@ TEST_F(SymphoniaDemuxerTest, TruncatedFileEndsStreamAtReadError) {
   histogram_tester_.ExpectUniqueSample(
       "Media.Symphonia.Demuxer.ReadStatus.WAV",
       SymphoniaDemuxer::ReadOutcome::kTruncatedParseError, 1);
+}
+
+TEST_F(SymphoniaDemuxerTest, TruncatedFlacPlaysCompleteFrames) {
+  std::string contents;
+  ASSERT_TRUE(base::ReadFileToString(
+      GetTestDataFilePath("sine-s32-stereo.flac"), &contents));
+  // Cut the file in the third of its four frames. The first two frames are
+  // complete, so they should still play. A partial frame can't be decoded
+  // because its checksum is at the end, so it is dropped, like FFmpegDemuxer.
+  CreateDemuxerWithContents(
+      std::string_view(contents).substr(0, contents.size() * 2 / 3));
+
+  EXPECT_CALL(media_log_, DoAddLogRecordLogString(_)).Times(AnyNumber());
+  InitializeDemuxer();
+
+  SymphoniaDemuxerStream* stream = GetStream(DemuxerStream::AUDIO);
+  ASSERT_NE(stream, nullptr);
+  std::vector<base::TimeDelta> timestamps;
+  while (true) {
+    scoped_refptr<DecoderBuffer> buffer = ReadBuffer(stream);
+    ASSERT_NE(buffer, nullptr);
+    if (buffer->end_of_stream()) {
+      break;
+    }
+    timestamps.push_back(buffer->timestamp());
+  }
+  // `host_` is a `StrictMock`, so this also checks that no demuxer error is
+  // reported.
+  ASSERT_EQ(timestamps.size(), 2u);
+  EXPECT_EQ(timestamps[0], base::TimeDelta());
+  EXPECT_EQ(timestamps[1],
+            AudioTimestampHelper::FramesToTime(
+                4096, stream->audio_decoder_config().samples_per_second()));
+}
+
+// Going over the demuxer memory limit logs a message, ends the stream early
+// without reporting a demuxer error or marking the unread tail as buffered,
+// and records `ReadOutcome::kMemoryLimitExceeded`.
+TEST_F(SymphoniaDemuxerTest, MemoryLimitEndsStream) {
+  // Count every packet without a limit first.
+  CreateDemuxer("sfx_s16le.wav");
+  InitializeDemuxer();
+  const int all_packets = ReadPacketCountUntilEndOfStream();
+  demuxer_->Stop();
+  demuxer_.reset();
+  testing::Mock::VerifyAndClearExpectations(&host_);
+
+  // Any queued packet goes over this limit.
+  CreateDemuxer("sfx_s16le.wav");
+  demuxer_->SetMemoryLimitForTesting(base::ByteSize(1));
+  EXPECT_CALL(media_log_, DoAddLogRecordLogString(_)).Times(AnyNumber());
+  EXPECT_MEDIA_LOG(HasSubstr("memory limit exceeded"));
+  base::TimeDelta duration;
+  Ranges<base::TimeDelta> last_ranges;
+  EXPECT_CALL(host_, SetDuration(_))
+      .WillRepeatedly(testing::SaveArg<0>(&duration));
+  EXPECT_CALL(host_, OnBufferedTimeRangesChanged(_))
+      .WillRepeatedly(
+          [&](const Ranges<base::TimeDelta>& ranges) { last_ranges = ranges; });
+  base::test::TestFuture<PipelineStatus> status;
+  demuxer_->Initialize(&host_, status.GetCallback());
+  ASSERT_EQ(status.Get(), PIPELINE_OK);
+
+  // Take one packet, then let the demuxer read ahead with nobody reading, so
+  // packets queue up past the limit.
+  SymphoniaDemuxerStream* stream = GetStream(DemuxerStream::AUDIO);
+  ASSERT_NE(stream, nullptr);
+  scoped_refptr<DecoderBuffer> first_buffer = ReadBuffer(stream);
+  ASSERT_NE(first_buffer, nullptr);
+  ASSERT_FALSE(first_buffer->end_of_stream());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return histogram_tester_.GetBucketCount(
+               "Media.Symphonia.Demuxer.ReadStatus.WAV",
+               SymphoniaDemuxer::ReadOutcome::kMemoryLimitExceeded) == 1;
+  }));
+
+  // `host_` is a `StrictMock`, so this also checks that no demuxer error is
+  // reported.
+  const int limited_packets = 1 + ReadPacketCountUntilEndOfStream();
+  EXPECT_LT(limited_packets, all_packets);
+  ASSERT_EQ(last_ranges.size(), 1u);
+  EXPECT_LT(last_ranges.end(0), duration);
+  histogram_tester_.ExpectBucketCount(
+      "Media.Symphonia.Demuxer.ReadStatus.WAV",
+      SymphoniaDemuxer::ReadOutcome::kMemoryLimitExceeded, 1);
 }
 
 // A `DataSource::kReadError` during active packet demuxing must report

@@ -11,6 +11,7 @@
 
 #include "base/containers/circular_deque.h"
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/hash/hash.h"
 #include "base/lazy_instance.h"
@@ -58,6 +59,7 @@
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/frame/frame_owner_properties.mojom.h"
 #include "third_party/blink/public/mojom/messaging/transferable_message.mojom.h"
+#include "third_party/blink/public/mojom/navigation/initiator_navigation_state.mojom.h"
 #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
@@ -986,8 +988,10 @@ void RenderFrameProxyHost::OpenURL(blink::mojom::OpenURLParamsPtr params) {
 
   scoped_refptr<InitiatorNavigationState> initiator_navigation_state =
       BrowserContextImpl::From(current_rfh->GetBrowserContext())
-          ->GetInitiatorNavigationState(params->initiator_document_token,
-                                        params->initiator_state_token);
+          ->GetInitiatorNavigationState(
+              params->initiator_navigation_state_params
+                  ->initiator_document_token,
+              params->initiator_navigation_state_params->initiator_state_token);
 
   // A well behaving renderer should always have an InitiatorNavigationState
   // associated to its `initiator_document_token` and `initiator_state_token`.
@@ -1096,7 +1100,6 @@ void RenderFrameProxyHost::OpenURL(blink::mojom::OpenURLParamsPtr params) {
       std::move(params->source_location), params->user_gesture,
       params->is_form_submission, params->started_by_ad,
       params->actual_navigation_start, navigation_start_time,
-      /*is_embedder_initiated_fenced_frame_navigation=*/false,
       params->is_container_initiated, params->has_rel_opener,
       should_check_main_world_csp);
 }
@@ -1208,9 +1211,31 @@ void RenderFrameProxyHost::BindRemoteFrameInterfaces(
 
   remote_frame_.Bind(std::move(remote_frame));
   remote_frame_host_receiver_.Bind(std::move(remote_frame_host_receiver));
+  if (frame_tree_node_->IsPersistentWidgetRoot() &&
+      frame_tree_node_->render_manager()->GetProxyToOuterDelegate() == this) {
+    // `base::Unretained(this)` is safe because `remote_frame_host_receiver_` is
+    // owned by `this`.
+    remote_frame_host_receiver_.set_disconnect_handler(
+        base::BindOnce(&RenderFrameProxyHost::OnRemoteFrameHostDisconnected,
+                       base::Unretained(this)));
+  }
 
   if (g_observer_for_testing)
     g_observer_for_testing->OnRemoteFrameBound(this);
+}
+
+void RenderFrameProxyHost::OnRemoteFrameHostDisconnected() {
+  // If an active embedder renderer drops its RemoteFrameHost endpoint without
+  // calling Detach() (e.g. a buggy or compromised renderer), detach the outer
+  // delegate frame so the persistent widget is not left orphaned. When the
+  // embedder process is shutting down or has terminated, ProcessDied() cleans
+  // up the widget via PersistentWidgetManager instead.
+  if (frame_tree_node_->IsPersistentWidgetRoot() &&
+      frame_tree_node_->render_manager()->GetProxyToOuterDelegate() == this &&
+      GetProcess()->IsInitializedAndNotDead() &&
+      !GetProcess()->ShutdownRequested()) {
+    Detach();
+  }
 }
 
 void RenderFrameProxyHost::RebindRemoteFrameInterfaces(

@@ -16,23 +16,21 @@ namespace device {
 // static
 mojom::UsbInterfaceInfoPtr UsbInterfaceAndroid::Convert(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> usb_interface) {
-  ScopedJavaLocalRef<jobject> wrapper =
-      Java_ChromeUsbInterface_create(env, usb_interface);
+    jni_zero::JavaRef<JUsbInterface> usb_interface) {
+  ScopedJavaLocalRef<JChromeUsbInterface> wrapper =
+      ChromeUsbInterfaceJni::create(env, usb_interface);
 
-  uint8_t alternate_setting =
-      Java_ChromeUsbInterface_getAlternateSetting(env, wrapper);
+  uint8_t alternate_setting = wrapper->getAlternateSetting(env);
 
   auto interface = BuildUsbInterfaceInfoPtr(
-      Java_ChromeUsbInterface_getInterfaceNumber(env, wrapper),
-      alternate_setting,
-      Java_ChromeUsbInterface_getInterfaceClass(env, wrapper),
-      Java_ChromeUsbInterface_getInterfaceSubclass(env, wrapper),
-      Java_ChromeUsbInterface_getInterfaceProtocol(env, wrapper));
+      wrapper->getInterfaceNumber(env), alternate_setting,
+      wrapper->getInterfaceClass(env), wrapper->getInterfaceSubclass(env),
+      wrapper->getInterfaceProtocol(env));
 
-  ScopedJavaLocalRef<jobjectArray> endpoints_array =
-      Java_ChromeUsbInterface_getEndpoints(env, wrapper);
-  jni_zero::JArrayView<jobject> endpoints = endpoints_array.CreateView(env);
+  ScopedJavaLocalRef<JArray<JUsbEndpoint>> endpoints_array =
+      wrapper->getEndpoints(env);
+  jni_zero::JArrayView<JUsbEndpoint> endpoints =
+      endpoints_array.CreateView(env);
   interface->alternates[0]->endpoints.reserve(endpoints.size());
   for (auto endpoint : endpoints) {
     interface->alternates[0]->endpoints.push_back(

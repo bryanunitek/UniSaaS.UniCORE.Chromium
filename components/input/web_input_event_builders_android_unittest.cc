@@ -41,7 +41,7 @@ WebKeyboardEvent CreateFakeWebKeyboardEvent(JNIEnv* env,
                                             int key_code,
                                             int web_modifier,
                                             int unicode_character) {
-  ScopedJavaLocalRef<jobject> keydown_event =
+  ScopedJavaLocalRef<JKeyEvent> keydown_event =
       ui::events::android::CreateKeyEvent(env, 0, key_code);
 
   WebKeyboardEvent web_event = input::WebKeyboardEventBuilder::Build(
@@ -247,7 +247,7 @@ TEST(WebInputEventBuilderAndroidTest, WebMouseEventCoordinates) {
   const float kPixToDip = 0.5f;
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = JNI_MotionEvent::Java_MotionEvent_obtain(
+  ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
       env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
       /*metaState=*/AMETA_ALT_ON);
   auto motion_event = ui::MotionEventAndroidFactory::CreateFromJava(
@@ -311,11 +311,11 @@ TEST(WebInputEventBuilderAndroidTest, WebMouseWheelEventScrollDirection) {
                                          ui::MotionEvent::ToolType::MOUSE));
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = JNI_MotionEvent::Java_MotionEvent_obtain(
+  ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
       env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/10.f,
       /*y=*/20.f,
       /*metaState=*/0);
-  JNI_MotionEvent::Java_MotionEvent_setSource(env, obj, AINPUT_SOURCE_MOUSE);
+  obj->setSource(env, AINPUT_SOURCE_MOUSE);
   auto motion_event = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj, kPixToDip, kTicksX, kTicksY, kTickMultiplier, event_time,
       AMOTION_EVENT_ACTION_HOVER_MOVE,
@@ -364,11 +364,11 @@ TEST(WebInputEventBuilderAndroidTest,
                                          ui::MotionEvent::ToolType::FINGER));
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = JNI_MotionEvent::Java_MotionEvent_obtain(
+  ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
       env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/10.f,
       /*y=*/20.f,
       /*metaState=*/0);
-  JNI_MotionEvent::Java_MotionEvent_setSource(env, obj, AINPUT_SOURCE_MOUSE);
+  obj->setSource(env, AINPUT_SOURCE_MOUSE);
   auto motion_event = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj, kPixToDip, kTicksX, kTicksY, kTickMultiplier, event_time,
       AMOTION_EVENT_ACTION_HOVER_MOVE,
@@ -414,11 +414,11 @@ TEST(WebInputEventBuilderAndroidTest,
                                          ui::MotionEvent::ToolType::MOUSE));
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = JNI_MotionEvent::Java_MotionEvent_obtain(
+  ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
       env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/10.f,
       /*y=*/20.f,
       /*metaState=*/0);
-  JNI_MotionEvent::Java_MotionEvent_setSource(env, obj, AINPUT_SOURCE_TOUCHPAD);
+  obj->setSource(env, AINPUT_SOURCE_TOUCHPAD);
   auto motion_event = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj, kPixToDip, kTicksX, kTicksY, kTickMultiplier, event_time,
       AMOTION_EVENT_ACTION_HOVER_MOVE,
@@ -460,11 +460,11 @@ TEST(WebInputEventBuilderAndroidTest,
                                          ui::MotionEvent::ToolType::UNKNOWN));
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = JNI_MotionEvent::Java_MotionEvent_obtain(
+  ScopedJavaLocalRef<JMotionEvent> obj = MotionEventJni::obtain(
       env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/10.f,
       /*y=*/20.f,
       /*metaState=*/0);
-  JNI_MotionEvent::Java_MotionEvent_setSource(env, obj, AINPUT_SOURCE_MOUSE);
+  obj->setSource(env, AINPUT_SOURCE_MOUSE);
   auto motion_event = ui::MotionEventAndroidFactory::CreateFromJava(
       env, obj, kPixToDip, kTicksX, kTicksY, kTickMultiplier, event_time,
       AMOTION_EVENT_ACTION_SCROLL,

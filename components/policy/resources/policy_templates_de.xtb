@@ -241,6 +241,11 @@ Wenn diese Richtlinie aktiviert ist, ist die Remote Attestation der Identität g
 <translation id="1149841949061115313">„Kandidat für Langzeitsupport“-Kanal</translation>
 <translation id="1150742937785306405">Nutzer dürfen die <ph name="PRIVACY_SANDBOX_NAME" />-Einstellung für von Websites vorgeschlagene Werbung auf ihrem Gerät aktivieren oder deaktivieren.</translation>
 <translation id="1151353063931113432">Bilder auf diesen Websites zulassen</translation>
+<translation id="1151555469379944357">Mit dieser Richtlinie kannst du eine Liste mit URL-Mustern festlegen, durch die angegeben wird, welche Websites blockierbare (aktive) gemischte Inhalte (HTTP-Inhalte auf HTTPS-Websites) anzeigen dürfen und auf denen HTTPS-Upgrades für optional blockierbare gemischte Inhalte deaktiviert werden.
+
+          Ist diese Richtlinie nicht konfiguriert, werden blockierbare gemischte Inhalte gesperrt und optional blockierbare gemischte Inhalte auf HTTPS umgestellt. Nutzer auf Desktop-Plattformen können Ausnahmen für bestimmte Websites festlegen.
+
+          Ausführliche Informationen zu gültigen URL-Mustern findest du unter https://chromeenterprise.google/policies/url-patterns. Platzhalter wie „<ph name="WILDCARD_VALUE" />“ sind zulässig.</translation>
 <translation id="1151987132434751822">Authentifizierungsschemas, für die die Anmeldedaten in der Richtlinie angewendet werden können. Mögliche Werte:
             * basic
             * digest
@@ -703,6 +708,15 @@ Beachte, dass andere Einstellungen für Geräteupdates, z. B. das Festlegen der
 
       Falls die Richtlinie nicht konfiguriert ist, gilt der Standardwert "MultiProfileUserBehaviorMustBePrimary" für alle vom Unternehmen verwalteten Nutzer und "MultiProfileUserBehaviorUnrestricted" für nicht verwaltete Nutzer.</translation>
 <translation id="1465619815762735808">Click-to-Play</translation>
+<translation id="1466701484007313081">Aktiviert die Verwendung eines Standardsuchanbieters im Kontextmenü.
+
+          Wenn diese Richtlinie deaktiviert ist, ist die Suche mit deinem Standardsuchanbieter im Kontextmenü nicht verfügbar.
+
+          Wenn sie aktiviert oder nicht konfiguriert ist, ist dein Standardsuchanbieter im Kontextmenü verfügbar.
+
+          Der Richtlinienwert wird ausschließlich angewendet, wenn die Richtlinie „<ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" />“ aktiviert ist.
+
+          Unter <ph name="ANDROID_NAME" /> steuert diese Richtlinie das Element für die Websuche im Textauswahlmenü und gilt unabhängig davon, ob „<ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" />“ aktiviert ist.</translation>
 <translation id="1467633031685836974">Diese Funktion ermöglicht es Hyperlinks und URL-Navigationen in der Adressleiste, zu bestimmten Textfragmenten auf einer Webseite zu scrollen, sobald die Seite geladen ist.
 
 Wenn du diese Richtlinie aktivierst oder nicht konfigurierst, wird das Scrollen zu bestimmten Textfragmenten auf Webseiten via URL aktiviert.
@@ -2062,25 +2076,6 @@ Wenn die Richtlinie nicht konfiguriert oder deaktiviert ist, ist eine Dateiüber
 <translation id="225340736558643885">Warnmeldungen für nicht sichere Formulare aktivieren</translation>
 <translation id="2258126710006312594">Nutzern mit Remote-Zugriff die Übertragung von Dateien vom/zum Host gestatten</translation>
 <translation id="225830954785359083">Verhindern, dass Seiten beim Entfernen Pop-ups anzeigen</translation>
-<translation id="2260635608598936994">Konfiguriert Filter, um auszuwählen, welche Clientzertifikate in <ph name="PRODUCT_NAME" />-Sicherheitssignalberichte aufgenommen werden. Diese Berichte senden Informationen zum Browser- und Gerätestatus an <ph name="GOOGLE_WORKSPACE_PRODUCT_NAME" />. Administratoren können diese Informationen verwenden, um <ph name="GOOGLE_CONTEXT_AWARE_ACCESS" />-Regeln zu konfigurieren.
-
-Mit dieser Richtlinie kannst du Filter auf der Grundlage von Clientzertifikatattributen wie Distinguished Name von ISSUER und/oder SUBJECT definieren. <ph name="PRODUCT_NAME" /> berücksichtigt in den Signalberichten nur Zertifikate, die mindestens einem der angegebenen Filter entsprechen.
-
-     Beispiele für die Verwendung des Abschnitts <ph name="SELECTOR_PLACEHOLDER" />:
-
-      * Wenn für <ph name="SELECTOR_PLACEHOLDER" /> „<ph name="SECURITY_SIGNALS_CLIENT_CERTIFICATE_SELECTORS_FILTER_EXAMPLE" />“ festgelegt ist, werden nur Clientzertifikate ausgewählt, die über ein Zertifikat mit dem CommonName <ph name="ISSUER_CN_PLACEHOLDER" /> ausgestellt wurden.
-
-      * Wenn <ph name="SELECTOR_PLACEHOLDER" /> sowohl den Abschnitt <ph name="ISSUER_STRING_VALUE" /> als auch den Abschnitt <ph name="SUBJECT_STRING_VALUE" /> enthält, werden nur Clientzertifikate ausgewählt, die beide Bedingungen erfüllen.
-
-      * Wenn <ph name="SELECTOR_PLACEHOLDER" /> einen <ph name="SUBJECT_STRING_VALUE" />-Abschnitt mit dem Wert <ph name="FILTER_STRING_ORGANIZATION" /> enthält, muss ein Zertifikat mindestens eine Organisation haben, die mit dem angegebenen Wert übereinstimmt, um ausgewählt zu werden.
-
-      * Wenn <ph name="SELECTOR_PLACEHOLDER" /> einen <ph name="SUBJECT_STRING_VALUE" />-Abschnitt mit einem <ph name="FILTER_STRING_ORGANIZATIONAL_UNIT" />-Wert enthält, muss ein Zertifikat mindestens eine Organisationseinheit haben, die mit dem angegebenen Wert übereinstimmt, um ausgewählt zu werden.
-
-      * Wenn für <ph name="SELECTOR_PLACEHOLDER" /> „<ph name="EMPTY_DICTIONARY" />“ festgelegt ist, werden leere Details für diese Richtlinie ignoriert.
-
-      Wenn die Richtlinie nicht konfiguriert ist, werden bei der Signalberichterstellung keine Clientzertifikate ausgewählt.
-
-*Wichtig*: Diese Richtlinie ist nur wirksam, wenn die Richtlinie „<ph name="USER_SECURITY_SIGNALS_REPORTING_POLICY_NAME" />“ aktiviert ist, die die allgemeine Funktion zum Senden von Sicherheitssignalen aus Chrome steuert.</translation>
 <translation id="2261648512244797294">Veraltetes Drucken über Privet deaktivieren</translation>
 <translation id="2262701937800507517">Standardreihenfolge von <ph name="PRODUCT_OS_NAME" /> für Chiffren verwenden</translation>
 <translation id="2263881357524831360">Verwendung von Drittanbieter-Passwortmanagern in <ph name="PRODUCT_NAME" /> unter <ph name="ANDROID_NAME" /> erlauben</translation>
@@ -2802,9 +2797,6 @@ Wenn die Richtlinie auf „1“ (Aktiviert ohne Logos) festgelegt wird, ist die 
 Wenn die Richtlinie auf „2“ (Deaktiviert) festgelegt wird, ist die Einbindung des Google Developer Program in „<ph name="CHROME_DEVTOOLS_NAME" />“ nicht möglich.</translation>
 <translation id="268134026533587276">Der Bildschirmschoner für den Sperrbildschirm des Nutzers ist aktiviert.</translation>
 <translation id="268577405881275241">Funktion für Datenkomprimierungs-Proxy aktivieren</translation>
-<translation id="268695908564263739">Mit dieser Richtlinie wird die Einstellung „Modus für hohe Effizienz“ aktiviert oder deaktiviert. Die Einstellung bewirkt, dass Tabs nach einer bestimmten Zeit im Hintergrund geschlossen werden, um Arbeitsspeicher freizugeben.
-      Wenn die Richtlinie nicht konfiguriert ist, kann der Endnutzer diese Einstellung unter chrome://settings/performance verwalten.
-      </translation>
 <translation id="2687600966277668971">Der „SpeculationRules“-Prefetch kann nicht an von ServiceWorkers gesteuerte URLs gesendet werden (altes Verhalten).</translation>
 <translation id="2691668238491124549">Wenn die Richtlinie konfiguriert ist (als "nur empfohlene"), werden die empfohlenen Sprachen für eine verwaltete Sitzung an den Anfang der Liste verschoben. Sie werden in der Reihenfolge aufgeführt, in der sie in der Richtlinie vorkommen. Die erste empfohlene Sprache ist vorab ausgewählt.
 
@@ -4420,6 +4412,17 @@ Die Datenübertragung mit Datenexport muss ebenfalls aktiviert sein, damit die A
 <translation id="3711895659073496551">Suspend-Modus</translation>
 <translation id="3712861436661566358">Profiltrennung erzwingen</translation>
 <translation id="3719826155360621982">Startseite</translation>
+<translation id="3720566628264200106">Konfiguriere die Liste der Domains, in denen <ph name="PRODUCT_NAME" /> den <ph name="PASSWORD_MANAGER_NAME" /> deaktivieren soll. Dadurch werden die Workflows „Speichern“ und „Ausfüllen“ deaktiviert, sodass Passwörter für diese Websites nicht gespeichert oder automatisch in Webformularen ausgefüllt werden.
+
+Wenn eine Domain in der Liste aufgeführt ist, wird der <ph name="PASSWORD_MANAGER_NAME" /> für diese deaktiviert.
+
+Ist eine Domain nicht in der Liste enthalten, ist der <ph name="PASSWORD_MANAGER_NAME" /> für diese verfügbar.
+
+Wenn die Richtlinie nicht konfiguriert ist, ist der <ph name="PASSWORD_MANAGER_NAME" /> für alle Domains verfügbar.
+
+Weitere Informationen zu gültigen <ph name="URL_LABEL" />-Mustern findest du unter https://support.google.com/chrome/a?p=url_blocklist_filter_format.
+
+Unter <ph name="ANDROID_NAME" /> gilt diese Richtlinie nur für den integrierten <ph name="PASSWORD_MANAGER_NAME" />. Sie hat keine Auswirkungen, wenn Nutzer zu einem Passwortmanager eines Drittanbieters gewechselt sind. Dies kann durch die Richtlinie „<ph name="THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED_POLICY_NAME" />“ verhindert werden.</translation>
 <translation id="3724039569609354541">Standardverhalten anwenden, wenn festgelegt wird, ob Websites Anfragen an Netzwerkendpunkte senden können</translation>
 <translation id="3726715125055227414">Diese Richtlinie konfiguriert <ph name="PRODUCT_OS_NAME" /> so, dass bei Netzwerkanfragen vom Anmeldebildschirm aus die bevorzugten Algorithmen für Schlüsselvereinbarungen (unterstützte Gruppen) für TLS 1.3 so angeordnet werden, dass Algorithmen Vorrang erhalten, die von einer bestimmten Compliance-Regelung zugelassen sind.
 
@@ -8377,6 +8380,15 @@ Weitere Informationen zu gültigen <ph name="URL_LABEL" />-Mustern findest du un
 <translation id="6203715554101884845">Wenn diese Richtlinie konfiguriert ist, kann eine Liste mit Website-URLs erstellt werden, denen automatisch die Berechtigung für den Zugriff auf ein HID-Gerät mit den angegebenen Anbieter- und Produkt-IDs auf dem Anmeldebildschirm gewährt wird. Für jeden Eintrag sind die Felder „<ph name="DEVICES_FIELD_NAME" />“ und „<ph name="URLS_FIELD_NAME" />“ erforderlich, damit er gültig ist. Sonst wird er ignoriert. Für jeden Eintrag im Feld „<ph name="DEVICES_FIELD_NAME" />“ ist das Feld „<ph name="VENDOR_ID_FIELD_NAME" />“ erforderlich. „<ph name="PRODUCT_ID_FIELD_NAME" />“ ist optional. Wird das Feld „<ph name="PRODUCT_ID_FIELD_NAME" />“ weggelassen, wird eine Richtlinie erstellt, die für jedes Gerät mit der angegebenen Anbieter-ID gilt. Einträge, für die das Feld „<ph name="PRODUCT_ID_FIELD_NAME" />“ angegeben ist, „<ph name="VENDOR_ID_FIELD_NAME" />“ aber fehlt, sind ungültig und werden ignoriert.
 
 Ist diese Richtlinie nicht konfiguriert, wird für alle Websites der globale Standardwert verwendet (kein automatischer Zugriff).</translation>
+<translation id="6206931465239817290">Mit dieser Richtlinie wird die RTP-Header-Verschlüsselung gemäß RFC 9335 („Cryptex“) für WebRTC gesteuert.
+
+Wenn die Richtlinie aktiviert ist, wird die RTP-Header-Verschlüsselung für WebRTC ausgehandelt, es sei denn, die Website legt die Option „rtpHeaderEncryptionPolicy“ ihrer WebRTC-Konfiguration auf „disable“ fest.
+
+Wenn sie deaktiviert ist, wird die RTP-Header-Verschlüsselung für WebRTC weder angeboten noch akzeptiert, es sei denn, die Website legt die Option „rtpHeaderEncryptionPolicy“ ihrer WebRTC-Konfiguration auf „require“ fest.
+
+Ist die Richtlinie nicht konfiguriert, wird der Wert durch den standardmäßigen Einführungsprozess für die RTP-Header-Verschlüsselung für WebRTC festgelegt.
+
+Diese Richtlinie ist eine vorübergehende Maßnahme und wird in kommenden Versionen entfernt.</translation>
 <translation id="6207607210601267301">Authentifizierung ohne PIN für den Host für den Remote-Zugriff deaktivieren</translation>
 <translation id="6207673917710036736">Native Rezensionsaufforderungen und Bewertungslinks für Erweiterungen aktivieren</translation>
 <translation id="6219841576688651072">Fenstergruppierung für „Generative AI – Übersicht“ nicht zulassen.</translation>
@@ -11331,6 +11343,19 @@ Ist die Richtlinie festgelegt, können Nutzer sie in <ph name="PRODUCT_NAME" /> 
 
       Ist die Richtlinie aktiviert, können Nutzer <ph name="LACROS_NAME" /> verwenden.</translation>
 <translation id="8016036090567963459">Automatische Wiedergabe von Medien in Chrome nicht zulassen</translation>
+<translation id="8016154596000279074">Diese Richtlinie wurde eingestellt, da die Funktion „Tab Compare“ in M147 entfernt wurde und die Richtlinie keine Auswirkungen mehr hat.
+
+„Tab Compare“ ist ein KI-basiertes Tool, mit dem Informationen auf Tabs verglichen werden können. Beispielsweise kann diese Funktion dem Nutzer angeboten werden, wenn mehrere Tabs mit Produkten einer ähnlichen Kategorie geöffnet sind.
+
+„0“ = Die Funktion darf verwendet werden und Google darf relevante Daten nutzen, um seine KI-Modelle zu verbessern. Relevante Daten können je nach Funktion Prompts, Eingaben, Ausgaben, Quellmaterialien und schriftliches Feedback sein. Sie werden möglicherweise auch manuell überprüft, um KI-Modelle zu verbessern. „0“ ist der Standardwert, sofern unten nicht anders angegeben.
+
+„1“ = Die Funktion darf verwendet werden, Google darf aber keine Modelle mithilfe von Nutzerinhalten (einschließlich Prompts, Eingaben, Ausgaben, Quellmaterialien und schriftlichen Feedbacks) verbessern. „1“ ist der Standardwert für Unternehmensnutzer, die über die <ph name="GOOGLE_ADMIN_CONSOLE_PRODUCT_NAME" /> verwaltet werden, und für Konten einer Bildungseinrichtung, die über <ph name="GOOGLE_WORKSPACE_PRODUCT_NAME" /> verwaltet werden.
+
+„2“ = Die Funktion darf nicht verwendet werden.
+
+Wenn die Richtlinie nicht konfiguriert ist, wird das Verhalten der Funktion durch die Richtlinie „<ph name="GEN_AI_DEFAULT_SETTINGS_POLICY_NAME" />“ bestimmt.
+
+Weitere Informationen zur Datenverarbeitung bei auf generativer KI basierenden Funktionen findest du unter https://support.google.com/chrome/a?p=generative_ai_settings.</translation>
 <translation id="802147957407376460">Bildschirm um 0 Grad drehen</translation>
 <translation id="8021777486638359878">Nutzer wird während der Audiowiedergabe als inaktiv angesehen</translation>
 <translation id="8022597231371051452">Zulassungsliste für Berichte mit Telemetriedaten zu Websites</translation>
@@ -11610,6 +11635,11 @@ Wenn diese Richtlinie nicht konfiguriert ist, wird das Standardverhalten angewen
 <translation id="8202566089100454374">Google Maps (wird seit Version 135 unterstützt)</translation>
 <translation id="8202834945144737726">Attestierungsablauf <ph name="CHROME_ENTERPRISE_DEVICE_TRUST_CONNECTOR" /> für eine Liste von URLs auf dem Anmeldebildschirm aktivieren</translation>
 <translation id="8204634641358373241">Eingabeoptionen nicht in der Ablage anzeigen</translation>
+<translation id="8213451086496657736">Mit dieser Richtlinie kannst du eine Liste mit URL-Mustern erstellen, durch die angegeben wird, auf welchen Websites blockierbare (aktive) gemischte Inhalte (HTTP-Inhalte auf HTTPS-Websites) nicht angezeigt werden dürfen und auf welchen Websites optional blockierbare (passive) gemischte Inhalte auf HTTPS geändert werden.
+
+          Wenn du diese Richtlinie nicht konfigurierst, werden blockierbare gemischte Inhalte gesperrt und optional blockierbare gemischte Inhalte auf HTTPS geändert. Nutzer auf Desktop-Plattformen können jedoch Ausnahmen für bestimmte Websites festlegen.
+
+          Ausführliche Informationen zu gültigen URL-Mustern findest du unter https://chromeenterprise.google/policies/url-patterns. Platzhalter wie „<ph name="WILDCARD_VALUE" />“ sind zulässig.</translation>
 <translation id="8213770777756919897">Diese Richtlinie ist veraltet und wird in Version 85 von <ph name="PRODUCT_OS_NAME" /> entfernt. Bitte verwende stattdessen die Richtlinie "<ph name="POWER_MANAGEMENT_IDLE_SETTINGS_POLICY_NAME" />".
 
           Ist diese Richtlinie konfiguriert, wird damit festgelegt, was <ph name="PRODUCT_OS_NAME" /> tun soll, wenn der Nutzer für die Dauer der Inaktivitätsverzögerung inaktiv bleibt. Diese kann gesondert konfiguriert werden.
@@ -13064,6 +13094,13 @@ Das Festlegen einer Liste von URLs in dieser Richtlinie hat den gleichen Effekt 
 Diese Richtlinie wurde in M69 zugunsten von „OverrideSecurityRestrictionsOnInsecureOrigin“ eingestellt. Wenn beide Richtlinien vorhanden sind, wird diese Richtlinie durch „OverrideSecurityRestrictionsOnInsecureOrigin“ überschrieben.
 
 Weitere Informationen zu sicheren Kontexten findest du unter https://www.w3.org/TR/secure-contexts/.</translation>
+<translation id="9140568385854791765">Diese Richtlinie wurde eingestellt und hat ab M162 keine Auswirkungen mehr, da Nutzer verwalteter Profile jetzt beim Erstellen oder Öffnen eines Profils den Haftungsausschluss für Gerätesignale sehen, der den separaten Dialog zur Einholung von Einwilligungen ersetzt.
+
+Wenn die Richtlinie aktiviert (auf „True“ gesetzt) ist, darf <ph name="PRODUCT_NAME" /> vor der Freigabe von Gerätesignalen auf nicht verwalteten Geräten verwaltete Nutzer um Einwilligung bitten, um Zugriff zu erhalten.
+
+Ist die Richtlinie deaktiviert (auf „False“ gesetzt) oder nicht konfiguriert, darf <ph name="PRODUCT_NAME" /> keine Gerätesignale erfassen.
+
+Beispiele für Gerätesignale sind unter anderem Betriebssysteminformationen, Registry-Daten und ob bestimmte Dateien vorhanden sind.</translation>
 <translation id="9142561920976791097">Bei deaktivierten Formularsteuerelementen wird die neue Ereignisweiterleitung verwendet.</translation>
 <translation id="91459503271584213">Ausführbare Windows-Hosts für natives Messaging direkt starten</translation>
 <translation id="9146808643918146928">Hiermit wird festgelegt, ob Nutzer den Entwicklermodus unter chrome://extensions aktivieren können.

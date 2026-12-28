@@ -28,6 +28,7 @@
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/sync/base/features.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
@@ -49,7 +50,8 @@ class CrossDeviceSigninPromoManagerTest : public testing::Test {
   CrossDeviceSigninPromoManagerTest() {
     scoped_feature_list_.InitWithFeatures(
         {switches::kCrossDeviceSigninFromDesktop,
-         switches::kCrossDeviceSigninFromDesktopFollowup},
+         switches::kCrossDeviceSigninFromDesktopFollowup,
+         syncer::kCrossDeviceTabsInAppMenu},
         {});
   }
   ~CrossDeviceSigninPromoManagerTest() override = default;
@@ -182,16 +184,25 @@ class CrossDeviceSigninPromoManagerEntryPointTest
         SetSyncTypePreference(syncer::UserSelectableType::kPasswords,
                               /*enable_sync=*/true);
         break;
+      case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+        SetSyncTypePreference(syncer::UserSelectableType::kAutofill,
+                              /*enable_sync=*/true);
+        break;
+      case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
+        SetSyncTypePreference(syncer::UserSelectableType::kPayments,
+                              /*enable_sync=*/true);
+        break;
       case CrossDeviceSigninPromoEntryPoint::kProfileMenu:
       case CrossDeviceSigninPromoEntryPoint::kSendTabToSelf:
       case CrossDeviceSigninPromoEntryPoint::kWhatsNewPage:
+      case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
         break;
     }
   }
 };
 
 static_assert(CrossDeviceSigninPromoEntryPoint::kMaxValue ==
-                  CrossDeviceSigninPromoEntryPoint::kPasswordSave,
+                  CrossDeviceSigninPromoEntryPoint::kPaymentSave,
               "Add new entry points to the list below.");
 INSTANTIATE_TEST_SUITE_P(
     All,
@@ -202,7 +213,10 @@ INSTANTIATE_TEST_SUITE_P(
                     CrossDeviceSigninPromoEntryPoint::kWhatsNewPage,
                     CrossDeviceSigninPromoEntryPoint::kForeignTabs,
                     CrossDeviceSigninPromoEntryPoint::kBookmarkSave,
-                    CrossDeviceSigninPromoEntryPoint::kPasswordSave),
+                    CrossDeviceSigninPromoEntryPoint::kPasswordSave,
+                    CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu,
+                    CrossDeviceSigninPromoEntryPoint::kAddressSave,
+                    CrossDeviceSigninPromoEntryPoint::kPaymentSave),
     [](const testing::TestParamInfo<CrossDeviceSigninPromoEntryPoint>& info) {
       return std::string(GetEntryPointHistogramSuffixForTesting(info.param));
     });
@@ -284,11 +298,13 @@ TEST_P(CrossDeviceSigninPromoManagerEntryPointTest,
             syncer::DeviceInfo::OsType::kAndroid);
   EnableEntryPointDataTypeRequirement();
 
-  // The What's New page and Send Tab To Self entry points skip the mobile
-  // device check, so signed-in users are eligible even if they already have a
-  // phone.
+  // The What's New page, Send Tab To Self, and Other Device Tabs menu entry
+  // points skip the mobile device check, so signed-in users are eligible even
+  // if they already have a phone.
   if (entry_point() == CrossDeviceSigninPromoEntryPoint::kWhatsNewPage ||
-      entry_point() == CrossDeviceSigninPromoEntryPoint::kSendTabToSelf) {
+      entry_point() == CrossDeviceSigninPromoEntryPoint::kSendTabToSelf ||
+      entry_point() ==
+          CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu) {
     EXPECT_TRUE(
         ShouldStartShowingCrossDeviceSigninPromo(entry_point(), profile()));
     EXPECT_TRUE(
@@ -1087,6 +1103,52 @@ TEST_F(CrossDeviceSigninPromoManagerTest,
   EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "android-campaign",
                                          &campaign_val));
   EXPECT_EQ(campaign_val, "XDeviceForeignTabs");
+
+  std::string email_val;
+  EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "email", &email_val));
+  EXPECT_EQ(email_val, "user+test@gmail.com");
+}
+
+// Verifies that OpenSigninToPhoneQrCodeBubble generates the expected URL with
+// the OtherDeviceTabsMenu campaign and forwards the OtherDeviceTabsMenu entry
+// point.
+TEST_F(CrossDeviceSigninPromoManagerTest,
+       OpenSigninToPhoneQrCodeBubble_OtherDeviceTabsMenu) {
+  base::HistogramTester histogram_tester;
+
+  identity_test_env()->MakePrimaryAccountAvailable(
+      "user+test@gmail.com", signin::ConsentLevel::kSignin);
+
+  MockBrowserWindowInterface browser_window;
+  EXPECT_CALL(browser_window, GetProfile())
+      .WillRepeatedly(testing::Return(profile()));
+
+  MockSigninUiDelegate mock_delegate;
+  base::AutoReset<signin_ui_util::SigninUiDelegate*> delegate_reset =
+      signin_ui_util::SetSigninUiDelegateForTesting(&mock_delegate);
+
+  GURL captured_url;
+  EXPECT_CALL(mock_delegate,
+              ShowCrossDeviceSigninQrBubble(
+                  &browser_window, testing::_, testing::_,
+                  CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu,
+                  testing::_))
+      .WillOnce(testing::SaveArg<1>(&captured_url));
+
+  OpenSigninToPhoneQrCodeBubble(
+      &browser_window, CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu,
+      base::DoNothing());
+  histogram_tester.ExpectBucketCount(
+      "Signin.CrossDeviceSigninPromo.OpenedQrCodeBubble",
+      CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu, 1);
+
+  std::string campaign_val;
+  EXPECT_TRUE(
+      net::GetValueForKeyInQuery(captured_url, "ios-campaign", &campaign_val));
+  EXPECT_EQ(campaign_val, "XDeviceOtherDeviceTabsMenu");
+  EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "android-campaign",
+                                         &campaign_val));
+  EXPECT_EQ(campaign_val, "XDeviceOtherDeviceTabsMenu");
 
   std::string email_val;
   EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "email", &email_val));
@@ -1934,6 +1996,190 @@ TEST_F(CrossDeviceSigninPromoManagerTest,
 }
 
 TEST_F(CrossDeviceSigninPromoManagerTest,
+       AddressSavePromo_EligibilityFlagsCapsAndCampaign) {
+  base::HistogramTester histogram_tester;
+  identity_test_env()->MakePrimaryAccountAvailable(
+      "user+test@gmail.com", signin::ConsentLevel::kSignin);
+  AddDevice("local_device_guid", /*is_local=*/true);
+
+  SetSyncTypePreference(syncer::UserSelectableType::kAutofill, false);
+  EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+      CrossDeviceSigninPromoEntryPoint::kAddressSave, profile()));
+  histogram_tester.ExpectUniqueSample(
+      "Signin.CrossDeviceSigninPromo.ShouldShowResult.AddressSave",
+      CrossDeviceSigninPromoShouldShowResult::kDataTypeNotEnabled, 1);
+
+  SetSyncTypePreference(syncer::UserSelectableType::kAutofill, true);
+  {
+    base::test::ScopedFeatureList param_disabled;
+    param_disabled.InitAndEnableFeatureWithParameters(
+        switches::kCrossDeviceSigninFromDesktopFollowup,
+        {{"address_save", "false"}});
+    EXPECT_FALSE(IsCrossDeviceSigninPromoEntryPointEnabled(
+        CrossDeviceSigninPromoEntryPoint::kAddressSave));
+    EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+        CrossDeviceSigninPromoEntryPoint::kAddressSave, profile()));
+  }
+  EXPECT_TRUE(IsCrossDeviceSigninPromoEntryPointEnabled(
+      CrossDeviceSigninPromoEntryPoint::kAddressSave));
+
+  MockBrowserWindowInterface browser_window;
+  EXPECT_CALL(browser_window, GetProfile())
+      .WillRepeatedly(testing::Return(profile()));
+  MockSigninUiDelegate mock_delegate;
+  base::AutoReset<signin_ui_util::SigninUiDelegate*> delegate_reset =
+      signin_ui_util::SetSigninUiDelegateForTesting(&mock_delegate);
+
+  GURL captured_url;
+  base::OnceClosure close_callback;
+  base::OnceClosure explicit_dismissal_callback;
+  EXPECT_CALL(mock_delegate,
+              ShowCrossDeviceSigninQrBubble(
+                  &browser_window, testing::_, testing::_,
+                  CrossDeviceSigninPromoEntryPoint::kAddressSave, testing::_))
+      .WillOnce([&](BrowserWindowInterface*, GURL url,
+                    base::OnceClosure on_closed,
+                    CrossDeviceSigninPromoEntryPoint,
+                    base::OnceClosure on_explicit_dismissal) {
+        captured_url = std::move(url);
+        close_callback = std::move(on_closed);
+        explicit_dismissal_callback = std::move(on_explicit_dismissal);
+      });
+
+  EXPECT_TRUE(MaybeShowCrossDeviceSigninQrPromo(
+      &browser_window, CrossDeviceSigninPromoEntryPoint::kAddressSave));
+  std::string campaign_val;
+  EXPECT_TRUE(
+      net::GetValueForKeyInQuery(captured_url, "ios-campaign", &campaign_val));
+  EXPECT_EQ(campaign_val, "XDeviceAddressSave");
+  EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "android-campaign",
+                                         &campaign_val));
+  EXPECT_EQ(campaign_val, "XDeviceAddressSave");
+
+  ASSERT_TRUE(explicit_dismissal_callback);
+  std::move(explicit_dismissal_callback).Run();
+  std::move(close_callback).Run();
+  EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+      CrossDeviceSigninPromoEntryPoint::kAddressSave, profile()));
+  histogram_tester.ExpectBucketCount(
+      "Signin.CrossDeviceSigninPromo.ShouldShowResult.AddressSave",
+      CrossDeviceSigninPromoShouldShowResult::kCooldownActive, 1);
+
+  // After the 7-day cooldown expires, reaching the 6-impression global cap
+  // across dismissible surfaces caps `AddressSave` too.
+  FastForwardBy(base::Days(7));
+  for (int i = 0; i < 5; ++i) {
+    OnCrossDeviceSigninPromoShown(
+        CrossDeviceSigninPromoEntryPoint::kPasswordSave, profile());
+  }
+  EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+      CrossDeviceSigninPromoEntryPoint::kAddressSave, profile()));
+  histogram_tester.ExpectBucketCount(
+      "Signin.CrossDeviceSigninPromo.ShouldShowResult.AddressSave",
+      CrossDeviceSigninPromoShouldShowResult::kGlobalShownLimitReached, 1);
+}
+
+TEST_F(CrossDeviceSigninPromoManagerTest,
+       PaymentSavePromo_EligibilityFlagsCapsAndCrossSurfaceGlobalDismissal) {
+  base::HistogramTester histogram_tester;
+  identity_test_env()->MakePrimaryAccountAvailable(
+      "user+test@gmail.com", signin::ConsentLevel::kSignin);
+  AddDevice("local_device_guid", /*is_local=*/true);
+
+  SetSyncTypePreference(syncer::UserSelectableType::kPayments, false);
+  EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+      CrossDeviceSigninPromoEntryPoint::kPaymentSave, profile()));
+  histogram_tester.ExpectUniqueSample(
+      "Signin.CrossDeviceSigninPromo.ShouldShowResult.PaymentSave",
+      CrossDeviceSigninPromoShouldShowResult::kDataTypeNotEnabled, 1);
+
+  SetSyncTypePreference(syncer::UserSelectableType::kPayments, true);
+  {
+    base::test::ScopedFeatureList param_disabled;
+    param_disabled.InitAndEnableFeatureWithParameters(
+        switches::kCrossDeviceSigninFromDesktopFollowup,
+        {{"payment_save", "false"}});
+    EXPECT_FALSE(IsCrossDeviceSigninPromoEntryPointEnabled(
+        CrossDeviceSigninPromoEntryPoint::kPaymentSave));
+    EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+        CrossDeviceSigninPromoEntryPoint::kPaymentSave, profile()));
+  }
+  EXPECT_TRUE(IsCrossDeviceSigninPromoEntryPointEnabled(
+      CrossDeviceSigninPromoEntryPoint::kPaymentSave));
+
+  MockBrowserWindowInterface browser_window;
+  EXPECT_CALL(browser_window, GetProfile())
+      .WillRepeatedly(testing::Return(profile()));
+  MockSigninUiDelegate mock_delegate;
+  base::AutoReset<signin_ui_util::SigninUiDelegate*> delegate_reset =
+      signin_ui_util::SetSigninUiDelegateForTesting(&mock_delegate);
+
+  // Explicitly dismiss BookmarkSave, PasswordSave, AddressSave, and PaymentSave
+  // once each across 7-day cooldown windows (4 total explicit dismissals across
+  // the 4 post-save surfaces).
+  SetBookmarksSyncingPreference(true);
+  SetSyncTypePreference(syncer::UserSelectableType::kPasswords, true);
+  SetSyncTypePreference(syncer::UserSelectableType::kAutofill, true);
+
+  for (CrossDeviceSigninPromoEntryPoint entry_point :
+       {CrossDeviceSigninPromoEntryPoint::kBookmarkSave,
+        CrossDeviceSigninPromoEntryPoint::kPasswordSave,
+        CrossDeviceSigninPromoEntryPoint::kAddressSave,
+        CrossDeviceSigninPromoEntryPoint::kPaymentSave}) {
+    GURL captured_url;
+    base::OnceClosure close_callback;
+    base::OnceClosure explicit_dismissal_callback;
+    EXPECT_CALL(mock_delegate, ShowCrossDeviceSigninQrBubble(
+                                   &browser_window, testing::_, testing::_,
+                                   entry_point, testing::_))
+        .WillOnce([&](BrowserWindowInterface*, GURL url,
+                      base::OnceClosure on_closed,
+                      CrossDeviceSigninPromoEntryPoint,
+                      base::OnceClosure on_explicit_dismissal) {
+          captured_url = std::move(url);
+          close_callback = std::move(on_closed);
+          explicit_dismissal_callback = std::move(on_explicit_dismissal);
+        });
+
+    EXPECT_TRUE(
+        MaybeShowCrossDeviceSigninQrPromo(&browser_window, entry_point));
+    if (entry_point == CrossDeviceSigninPromoEntryPoint::kPaymentSave) {
+      std::string campaign_val;
+      EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "ios-campaign",
+                                             &campaign_val));
+      EXPECT_EQ(campaign_val, "XDevicePaymentSave");
+      EXPECT_TRUE(net::GetValueForKeyInQuery(captured_url, "android-campaign",
+                                             &campaign_val));
+      EXPECT_EQ(campaign_val, "XDevicePaymentSave");
+    }
+    ASSERT_TRUE(explicit_dismissal_callback);
+    std::move(explicit_dismissal_callback).Run();
+    std::move(close_callback).Run();
+    if (entry_point == CrossDeviceSigninPromoEntryPoint::kBookmarkSave) {
+      // Explicit dismissal on one surface starts the 7-day global cooldown
+      // across other dismissible surfaces too.
+      EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+          CrossDeviceSigninPromoEntryPoint::kPaymentSave, profile()));
+      histogram_tester.ExpectBucketCount(
+          "Signin.CrossDeviceSigninPromo.ShouldShowResult.PaymentSave",
+          CrossDeviceSigninPromoShouldShowResult::kCooldownActive, 1);
+    }
+    FastForwardBy(base::Days(7));
+  }
+
+  // Even after cooldowns expire, all dismissible promos (including HistoryPage)
+  // are globally suppressed by the 4-dismissal cap.
+  FastForwardBy(base::Days(8));
+  SetHistoryAndTabsSyncingPreference(true);
+  base::HistogramTester global_cap_histograms;
+  EXPECT_FALSE(ShouldStartShowingCrossDeviceSigninPromo(
+      CrossDeviceSigninPromoEntryPoint::kHistoryPage, profile()));
+  global_cap_histograms.ExpectUniqueSample(
+      "Signin.CrossDeviceSigninPromo.ShouldShowResult.HistoryPage",
+      CrossDeviceSigninPromoShouldShowResult::kGlobalDismissalLimitReached, 1);
+}
+
+TEST_F(CrossDeviceSigninPromoManagerTest,
        MaybeShowCrossDeviceSigninQrPromo_PromoClosedCallback) {
   identity_test_env()->MakePrimaryAccountAvailable(
       "user@gmail.com", signin::ConsentLevel::kSignin);
@@ -2029,4 +2275,23 @@ TEST_F(CrossDeviceSigninPromoManagerTest,
       base::BindLambdaForTesting([&] { ++promo_closed_count; })));
   EXPECT_EQ(promo_closed_count, 1);
   EXPECT_FALSE(IsCrossDeviceSigninPromoBubbleOpen(profile()));
+}
+
+TEST_F(CrossDeviceSigninPromoManagerTest,
+       OtherDeviceTabsMenuRespectsFeatureFlag) {
+  EXPECT_TRUE(IsCrossDeviceSigninPromoEntryPointEnabled(
+      CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu));
+  {
+    base::test::ScopedFeatureList disabled;
+    disabled.InitAndDisableFeature(syncer::kCrossDeviceTabsInAppMenu);
+    EXPECT_FALSE(IsCrossDeviceSigninPromoEntryPointEnabled(
+        CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu));
+  }
+  {
+    base::test::ScopedFeatureList followup_disabled;
+    followup_disabled.InitAndDisableFeature(
+        switches::kCrossDeviceSigninFromDesktopFollowup);
+    EXPECT_TRUE(IsCrossDeviceSigninPromoEntryPointEnabled(
+        CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu));
+  }
 }

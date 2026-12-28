@@ -866,6 +866,14 @@
       status: "stable",
     },
     {
+      // Defer the focus fixup for a focused element that becomes unfocusable
+      // through the hidden/tabindex/contenteditable/disabled attributes to
+      // rendering timing, instead of blurring it synchronously from the
+      // attribute change. https://crbug.com/40888574
+      name: "AsyncFocusFixup",
+      status: "experimental",
+    },
+    {
       // The transition to "running" after construction happens asynchronously.
       // Same for the transition to "suspended" after suspend() is called.
       // https://webaudio.github.io/web-audio-api/#AudioContext-constructors
@@ -1049,12 +1057,6 @@
       },
     },
     {
-      // Removes special layout code from customizable select which was
-      // preventing it from growing in the inline direction.
-      name: "BaseAppearanceInlineSizing",
-      status: "stable",
-    },
-    {
       // closest-corner/farthest-corner in circle()/ellipse().
       // crbug.com/361617757
       name: "BasicShapeCornerRadius",
@@ -1153,6 +1155,13 @@
     {
       name: "BufferedBytesConsumerLimitSize",
       status: "stable",
+    },
+    {
+      // Exposes the experimental BuiltInAI Chrome DevTools Protocol domain for
+      // emulating Built-in AI availability states and download progress.
+      // Non-web-exposed; enabled via command-line flag.
+      // https://crbug.com/561247134
+      name: "BuiltInAICDP",
     },
     {
       // Bypasses the enforcement of the Page Embedded Permission Control
@@ -1766,6 +1775,19 @@
       public: true,
     },
     {
+      // The browser validates this trial from the embedding document's
+      // Origin-Trial response header. Tokens delivered via <meta> are not
+      // supported and are reported as kTrialNotAllowed. The base feature is
+      // only a kill switch; renderer runtime state does not enable embedded
+      // enforcement.
+      // Tracking: https://chromestatus.com/feature/5199775795380224
+      name: "CSPEmbeddedEnforcementTrustedTypes",
+      origin_trial_feature_name: "CSPEmbeddedEnforcementTrustedTypes",
+      base_feature: "CSPEmbeddedEnforcementTrustedTypesOriginTrial",
+      base_feature_status: "enabled",
+      copied_from_base_feature_if: "overridden",
+    },
+    {
       // When enabled, allowlisting script urls and scripts used in eval via
       // hashes will be supported in script-src. This is a no-op if the
       // network::features::kCSPScriptSrcHashesInV1 flag is off, since it
@@ -1959,6 +1981,11 @@
       // https://drafts.csswg.org/css-images-4/#cross-fade-function
       name: "CSSCrossFade",
       status: "experimental",
+    },
+    {
+      // https://crbug.com/406935603
+      name: "CSSCursorHotspotCalc",
+      status: "stable",
     },
     {
       // Custom Highlight API Extensions.
@@ -2788,6 +2815,13 @@
       status: "stable",
     },
     {
+      // Kill-switch for always running EventDispatcher::Dispatch for discrete
+      // pointer events (pointerdown, pointerup, pointercancel) even when no
+      // pointer event listeners are registered.
+      name: "DispatchDiscretePointerEvents",
+      status: "stable",
+    },
+    {
       // `kHidden` and `kHiddenButPainting` visibility states are treated as
       // hidden in the sense of `document.visibilityState`.  However, they are
       // handled differently internally.  For example, video playback should
@@ -3246,7 +3280,7 @@
       name: "ExtendedTextMetrics",
       origin_trial_feature_name: "ExtendedTextMetrics",
       origin_trial_allows_third_party: true,
-      status: "experimental",
+      status: "stable",
     },
     {
       // Delete exact UTF-16 code units in
@@ -3466,12 +3500,6 @@
       // For <input type=file>, names files dropped on the input by their
       // display names instead of their paths' basenames.
       name: "FileInputDropUsesDisplayName",
-      status: "stable",
-    },
-    {
-      // For <input type=file>, fires change event when same file is chosen
-      // again, and retains files when cancel is pressed.
-      name: "FilePickerEventsFix",
       status: "stable",
     },
     {
@@ -3917,16 +3945,6 @@
       },
       base_feature: "none",
     },
-    // When a Web application calls getDisplayMedia(), allow a hint to be
-    // provided as to whether the Web application prefers prioritizing audio
-    // capture.
-    //
-    // https://w3c.github.io/mediacapture-screen-share/#dom-displaymediastreamoptions-audioselection
-    {
-      name: "GetDisplayMediaAudioSelection",
-      depends_on: ["GetDisplayMedia"],
-      status: "stable",
-    },
     {
       name: "GetDisplayMediaRequiresUserActivation",
       depends_on: ["GetDisplayMedia"],
@@ -4167,6 +4185,12 @@
       status: "stable",
     },
     {
+      // Killswitch for crbug.com/595873313: enable CDATA tokenization inside
+      // <svg> and <math> in HTMLMetaCharsetParser.
+      name: "HTMLMetaCharsetParserForeignContentCDATA",
+      status: "stable",
+    },
+    {
       // Uses a parser-scoped direct-mapped cache for repeated attribute values
       // (17..64 chars) and unknown attribute QualifiedNames in AtomicHTMLToken.
       // https://crbug.com/592597065
@@ -4199,7 +4223,22 @@
       status: "experimental",
     },
     {
+      // Maps short newline-and-whitespace pending text segments directly to the
+      // static table and moves non-whitespace pending text out via
+      // StringBuilder::ReleaseString() on flush.
+      // https://crbug.com/599322771
+      name: "HTMLParserReleasePendingText",
+      status: "test",
+    },
+    {
       name: "HTMLParserSearchIsSpecialElement",
+      status: "stable",
+    },
+    {
+      // Killswitch for crbug.com/589673101: also increment the parser's
+      // document's throw-on-dynamic-markup-insertion counter when parsing
+      // into an element moved to another document.
+      name: "HTMLParserThrowOnDynamicMarkupInsertionInParserDocument",
       status: "stable",
     },
     {
@@ -5439,15 +5478,6 @@
       status: "stable",
     },
     {
-      // Makes option elements match :enabled or :disabled based on whether
-      // their ancestor select element is disabled.
-      // https://github.com/w3c/csswg-drafts/issues/13383
-      // https://issues.chromium.org/issues/490082172
-      // Enabled in M149, modified in M151, safe to remove in M153.
-      name: "OptionDisablednessCheckAncestors",
-      status: "stable",
-    },
-    {
       name: "OrientationEvent",
       status: {"Android": "stable"},
       // Install bindings per context because DevTools mobile emulation can
@@ -5585,14 +5615,6 @@
     },
     {
       name: "OutlineDrawAutoStyleZeroWidth",
-      status: "stable",
-    },
-    {
-      // Improves the performance of the global overlay:none!important UA style
-      // rule by replacing the normal UA style rule with other things which
-      // result in the same behavior. Added in M147, should be safe to remove
-      // in M150.
-      name: "OverlayGlobalRuleRemoval",
       status: "stable",
     },
     {
@@ -5786,13 +5808,6 @@
     {
       // https://crbug.com/404479704
       name: "PointerRawUpdateOnlyInSecureContext",
-      status: "stable",
-    },
-    {
-      // Makes showPopover() throw an exception instead of just logging a console
-      // message when calling showPopover() within another popover hide/show
-      // operation. https://crbug.com/527495812
-      name: "PopoverHintNestedShowException",
       status: "stable",
     },
     {
@@ -6012,6 +6027,12 @@
       base_feature: "none",
     },
     {
+      // Applies CullRect::ChangedEnough() hysteresis to repaint-triggered
+      // proactive cull rect updates while still allowing proactive shrinking
+      // when the cull rect shrinks beyond the hysteresis distance.
+      name: "ProactiveCullRectUpdateHysteresis",
+    },
+    {
       // Validates ProcessingInstruction attribute names/values and
       // Document.createProcessingInstruction() targets against XML 1.0 Fifth
       // Edition Name and Char productions.
@@ -6170,15 +6191,6 @@
       public: true,
       name: "RegionCapture",
       status: {"Android": "experimental", "iOS": "", "default": "stable"},
-    },
-    {
-      name: "RelatedWebsitePartitionAPI",
-      base_feature: "none",
-
-      // No status because this blink runtime feature doesn't work by itself.
-      // It's controlled by the corresponding Chromium feature,
-      // net::features::kRelatedWebsitePartitionAPI, which needs to be
-      // enabled to make the whole feature work.
     },
     {
       name: "RelOpenerBcgDependencyHint",
@@ -6363,6 +6375,13 @@
       // boundaries.
       // crbug.com/515272369
       name: "RetargetEventsInPointerEventLists",
+      status: "stable",
+    },
+    {
+      // Prevent CommandEvent, InterestEvent, ToggleEvent, and NavigateEvent
+      // source getters from leaking detached shadow DOM nodes.
+      // https://crbug.com/591885440. Added in M162, remove after M165.
+      name: "RetargetEventSourceGetters",
       status: "stable",
     },
     {
@@ -6941,14 +6960,6 @@
       status: "stable",
     },
     {
-      // Removes the forced overflow:hidden rules on the select element's
-      // InnerElement unless the author specifies text-overflow:ellipsis. May
-      // cause text to overlap with the dropdown indicator.
-      // https://issues.chromium.org/issues/40805967
-      name: "SelectRemoveOverflowHidden",
-      status: "stable",
-    },
-    {
       // Makes <select> discover its options, optgroups, separators, and
       // customizable trigger button through the flat tree.
       // See https://chromestatus.com/feature/5127427618635776
@@ -6964,6 +6975,13 @@
       // This was added in M145 and can be removed after M147.
       // https://issues.chromium.org/issues/40150299
       name: "SendSlotChangeSignalAfterNodeInserted",
+      status: "stable",
+    },
+    {
+      // Tracks when a form control has been filled with a sensitive value
+      // (such as a password, payment instrument, or one-time code) so
+      // downstream redaction consumers can protect it.
+      name: "SensitiveValueFilledTracking",
       status: "stable",
     },
     {
@@ -8503,6 +8521,10 @@
       public: true,
     },
     {
+      name: "WebAuthenticationReplacedCredentials",
+      status: "experimental",
+    },
+    {
       // Reflects the HTML `autocorrect` content attribute's used autocorrection
       // state to the platform IME: autocorrection is On by default and forced
       // Off for URL/Email/Password inputs (and an `autocorrect=off` form owner).
@@ -8682,8 +8704,9 @@
       status: "stable",
     },
     {
-      // Imperative WebMCP: `document.modelContext` and its tool
-      // registration/execution APIs. See also `DeclarativeWebMCP`.
+      // Legacy imperative WebMCP: `document.modelContext` and its tool
+      // registration/execution APIs. See also `DeclarativeWebMCP`, `WebMCPv2`,
+      // and `WebMCPShared`.
       name: "WebMCP",
       origin_trial_feature_name: "WebMCP",
       origin_trial_allows_third_party: true,
@@ -8694,8 +8717,7 @@
       implied_by: [
         "WebMCPContinuations",
         "WebMCPDeclarativeFileInput",
-        "WebMCPFormAssociatedCustomElements",
-        "WebMCPv2"
+        "WebMCPFormAssociatedCustomElements"
       ],
       status: "experimental",
     },
@@ -8717,9 +8739,28 @@
       status: "experimental",
     },
     {
-      // The WebMCP APIs on `window` that will replace `document.modelContext`.
-      // Implies `WebMCP` (see `implied_by` there).
+      // Shared web-exposed surface used by both WebMCP v2 (`WebMCPv2`) and
+      // legacy WebMCP (`WebMCP`): `Tool` and the `tool-composition` permissions
+      // policy. Enabled whenever either `WebMCP` (via flag or the "WebMCP"
+      // origin trial) or `WebMCPv2` is enabled.
+      name: "WebMCPShared",
+      origin_trial_feature_name: "WebMCP",
+      origin_trial_allows_third_party: true,
+      base_feature: "none",
+      implied_by: [
+        "WebMCP",
+        "WebMCPv2"
+      ],
+    },
+    {
+      // The WebMCP v2 APIs (`window.toolManager`, `ToolSource`,
+      // `Tool.prototype.execute()`, `ToolExecutionError`) that will replace
+      // `document.modelContext`. Decoupled from `WebMCP` so v2 can ship on
+      // stable while legacy `document.modelContext` stays experimental/OT.
       name: "WebMCPv2",
+      public: true,
+      base_feature_status: "enabled",
+      copied_from_base_feature_if: "overridden",
       status: "experimental",
     },
     {

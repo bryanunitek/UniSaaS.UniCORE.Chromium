@@ -19,6 +19,7 @@
 #include "base/i18n/language_tag.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/path_service.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
@@ -202,7 +203,8 @@ class SafariDataImporterTest : public testing::Test {
 #if BUILDFLAG(IS_IOS)
     auto parser = MakeBookmarkParser();
 #else
-    auto parser = std::make_unique<ContentBookmarkParser>();
+    auto parser = std::make_unique<ContentBookmarkParser>(
+        ContentBookmarkParser::SafariReadingList::kSeparate);
     parser->SetServiceForTesting(
         html_parser_receiver_.BindNewPipeAndPassRemote());
 #endif  // BUILDFLAG(IS_IOS)
@@ -303,9 +305,26 @@ class SafariDataImporterTest : public testing::Test {
   }
 
   // Executes the import, using selected_ids to resolve password conflicts.
-  void CompleteImport(const std::vector<int>& selected_ids) {
-    importer_->CompleteImport(selected_ids);
-    Synchronize();
+  // Only the data types in `selection` are imported.
+  void CompleteImport(const std::vector<int>& selected_ids,
+                      const ImportSelection& selection = {}) {
+    StartCompleteImport(selected_ids, selection);
+    WaitForCompleteImport();
+  }
+
+  // The two steps of `CompleteImport()`, for tests which need to know what
+  // happens before the importer returns.
+  void StartCompleteImport(const std::vector<int>& selected_ids,
+                           const ImportSelection& selection = {}) {
+    importer_->CompleteImport(selected_ids, selection);
+  }
+  void WaitForCompleteImport() { Synchronize(); }
+
+  void DestroyImporter() { importer_.reset(); }
+
+  // Returns the passwords which are saved, as the password importer sees them.
+  std::vector<password_manager::CredentialUIEntry> GetSavedCredentials() const {
+    return presenter_.GetSavedCredentials();
   }
 
   void PreparePaymentCards(std::vector<PaymentCardEntry> payment_cards) {
@@ -508,15 +527,53 @@ class SafariDataImporterTest : public testing::Test {
   }
 
   // Helper to set up common expectations for the "Imported" phase of an
-  // end-to-end file import.
-  void SetUpEndToEndCompleteExpectations() {
+  // end-to-end file import, in which only the data types in `selection` are
+  // imported.
+  void SetUpEndToEndCompleteExpectations(
+      const ImportSelection& selection = {}) {
     EXPECT_CALL(client_, OnPasswordsImported(AllOf(
-                             Field(&ImportResults::number_imported, 3u),
+                             Field(&ImportResults::number_imported,
+                                   selection.passwords ? 3u : 0u),
                              Field(&ImportResults::number_to_import, 0u))));
 
-    EXPECT_CALL(client_, OnBookmarksImported(5u));
-    EXPECT_CALL(client_, OnPaymentCardsImported(3u));
-    EXPECT_CALL(client_, OnHistoryImported(7u));  // Actual.
+    EXPECT_CALL(client_, OnBookmarksImported(selection.bookmarks ? 5u : 0u));
+    EXPECT_CALL(client_,
+                OnPaymentCardsImported(selection.payment_cards ? 3u : 0u));
+    EXPECT_CALL(client_,
+                OnHistoryImported(selection.history ? 7u : 0u));  // Actual.
+  }
+
+  // Helper to set up the expectations for completing an import a second time,
+  // without preparing it again. Any number of items may be imported, other
+  // than for the data types which have their own expectation.
+  void ExpectAnyNumberOfImportedItems() {
+    testing::Mock::VerifyAndClearExpectations(&client_);
+    EXPECT_CALL(client_, OnPasswordsImported(_)).Times(testing::AnyNumber());
+    EXPECT_CALL(client_, OnBookmarksImported(_)).Times(testing::AnyNumber());
+    EXPECT_CALL(client_, OnReadingListImported(_)).Times(testing::AnyNumber());
+    EXPECT_CALL(client_, OnPaymentCardsImported(_)).Times(testing::AnyNumber());
+    EXPECT_CALL(client_, OnHistoryImported(_)).Times(testing::AnyNumber());
+  }
+
+  // Returns the number of passwords saved in both stores. Logins are grouped
+  // by sign-on realm, so the individual logins are counted.
+  size_t GetStoredPasswordCount() {
+    size_t password_count = 0;
+    for (password_manager::TestPasswordStore* store :
+         {profile_store(), account_store()}) {
+      for (const auto& [realm, logins] : GetAllLoginsSync(store)) {
+        password_count += logins.size();
+      }
+    }
+    return password_count;
+  }
+
+  // Returns the payment cards which are stored.
+  std::vector<const autofill::CreditCard*> GetStoredPaymentCards() {
+    return autofill_client()
+        ->GetPersonalDataManager()
+        .payments_data_manager()
+        .GetCreditCards();
   }
 
   ReadingListModel* GetReadingListModel() { return reading_list_model_.get(); }
@@ -779,10 +836,15 @@ TEST_F(SafariDataImporterTest, Bookmarks_Folders) {
 #endif  // BUILDFLAG(IS_IOS)
 }
 
-#if BUILDFLAG(IS_IOS)
 TEST_F(SafariDataImporterTest, Bookmarks_ReadingList) {
   ExpectBookmarksReady(IsOkAndHolds(1u));
+  // Unlike the content parser, the iOS parser also provides the folder which
+  // holds the Reading List.
+#if BUILDFLAG(IS_IOS)
   ExpectReadingListReady(IsOkAndHolds(3u));
+#else
+  ExpectReadingListReady(IsOkAndHolds(2u));
+#endif  // BUILDFLAG(IS_IOS)
 
   PrepareBookmarks(
       R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -800,16 +862,22 @@ TEST_F(SafariDataImporterTest, Bookmarks_ReadingList) {
 
   EXPECT_EQ(GetPendingBookmarks().size(), 1u);
 
-  ASSERT_EQ(GetPendingReadingList().size(), 3u);
+  std::vector<ImportedBookmarkEntry> reading_list = GetPendingReadingList();
+#if BUILDFLAG(IS_IOS)
+  ASSERT_EQ(reading_list.size(), 3u);
 
-  ImportedBookmarkEntry entry = GetPendingReadingList()[0];
-  EXPECT_TRUE(entry.is_folder);
-  EXPECT_EQ(entry.title, u"Reading List");
-  EXPECT_EQ(entry.creation_time, base::Time::Now());
-  EXPECT_TRUE(entry.url.is_empty());
-  EXPECT_THAT(entry.path, IsEmpty());
+  ImportedBookmarkEntry folder = reading_list[0];
+  EXPECT_TRUE(folder.is_folder);
+  EXPECT_EQ(folder.title, u"Reading List");
+  EXPECT_EQ(folder.creation_time, base::Time::Now());
+  EXPECT_TRUE(folder.url.is_empty());
+  EXPECT_THAT(folder.path, IsEmpty());
 
-  entry = GetPendingReadingList()[1];
+  reading_list.erase(reading_list.begin());
+#endif  // BUILDFLAG(IS_IOS)
+  ASSERT_EQ(reading_list.size(), 2u);
+
+  ImportedBookmarkEntry entry = reading_list[0];
   EXPECT_FALSE(entry.is_folder);
   EXPECT_EQ(entry.title, u"The Beach Boys");
   // No timestamp maps to current time.
@@ -817,15 +885,19 @@ TEST_F(SafariDataImporterTest, Bookmarks_ReadingList) {
   EXPECT_EQ(entry.url, GURL("https://en.wikipedia.org/wiki/The_Beach_Boys"));
   EXPECT_THAT(entry.path, ElementsAre(u"Reading List"));
 
-  entry = GetPendingReadingList()[2];
+  entry = reading_list[1];
   EXPECT_FALSE(entry.is_folder);
   EXPECT_EQ(entry.title, u"Brian Wilson");
+#if BUILDFLAG(IS_IOS)
   EXPECT_EQ(entry.creation_time,
             base::Time::FromSecondsSinceUnixEpoch(-868878000));
+#else
+  // The content parser maps a timestamp before 1970 to current time.
+  EXPECT_EQ(entry.creation_time, base::Time::Now());
+#endif  // BUILDFLAG(IS_IOS)
   EXPECT_EQ(entry.url, GURL("https://en.wikipedia.org/wiki/Brian_Wilson"));
   EXPECT_THAT(entry.path, ElementsAre(u"Reading List"));
 }
-#endif  // BUILDFLAG(IS_IOS)
 
 TEST_F(SafariDataImporterTest, Bookmarks_MiscJunk) {
   ExpectBookmarksReady(IsOkAndHolds(2u));
@@ -1162,6 +1234,317 @@ TEST_F(SafariDataImporterWithHistoryDatabaseTest,
               testing::Contains(GURL("https://www.whatsmydns.net/")));
 }
 
+// Tests that a default-constructed selection imports every data type. Also
+// verifies that imported bookmarks, history, passwords and payment cards are
+// observable through the accessors which the tests below use to check that
+// deselected data types are not imported.
+TEST_F(SafariDataImporterWithHistoryDatabaseTest,
+       ImportSelectionDefaultImportsEverything) {
+  SetUpEndToEndPrepareExpectations();
+  SetUpEndToEndCompleteExpectations();
+
+  PrepareImportFromFile();
+  CompleteImport({}, ImportSelection());
+
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), testing::Not(IsEmpty()));
+  EXPECT_THAT(GetHistoryUrls(), SizeIs(7));
+  // Which store the passwords are imported to depends on the sync state.
+  EXPECT_EQ(GetStoredPasswordCount(), 3u);
+  EXPECT_THAT(GetStoredPaymentCards(), SizeIs(3));
+}
+
+// Tests that bookmarks are not imported when they are not selected, and that
+// the other data types are unaffected.
+TEST_F(SafariDataImporterTest, ImportSelectionWithoutBookmarks) {
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  const ImportSelection selection{.bookmarks = false};
+  SetUpEndToEndCompleteExpectations(selection);
+  CompleteImport({}, selection);
+
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
+  EXPECT_THAT(GetPendingBookmarks(), IsEmpty());
+
+  // The bookmarks were discarded, rather than kept for a later import.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_, OnBookmarksImported(0));
+  CompleteImport({});
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
+}
+
+// Tests that Reading List entries are imported when bookmarks, which are
+// parsed from the same file, are not selected.
+TEST_F(SafariDataImporterTest, ImportSelectionWithoutBookmarksButReadingList) {
+  base::HistogramTester histogram_tester;
+
+  ExpectBookmarksReady(IsOkAndHolds(2u));
+  ExpectReadingListReady(IsOkAndHolds(3u));
+  PrepareTwoBookmarksAndThreeReadingListEntries();
+
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(0));
+  EXPECT_CALL(client_, OnPaymentCardsImported(0));
+  EXPECT_CALL(client_, OnBookmarksImported(0));
+  EXPECT_CALL(client_, OnReadingListImported(3u));
+  CompleteImport({}, {.bookmarks = false});
+
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
+  EXPECT_EQ(GetReadingListModel()->GetKeys().size(), 3u);
+  histogram_tester.ExpectTotalCount("UserDataImporter.Safari.Bookmarks.Outcome",
+                                    0);
+  histogram_tester.ExpectTotalCount(
+      "UserDataImporter.Safari.ReadingList.Outcome", 1);
+
+  // The bookmarks were discarded, rather than kept for a later import.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_, OnBookmarksImported(0));
+  CompleteImport({});
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
+}
+
+// Tests that Reading List entries are not imported when they are not selected,
+// and that bookmarks, which are parsed from the same file, still are.
+TEST_F(SafariDataImporterTest, ImportSelectionWithoutReadingList) {
+  base::HistogramTester histogram_tester;
+
+  ExpectBookmarksReady(IsOkAndHolds(2u));
+  ExpectReadingListReady(IsOkAndHolds(3u));
+  PrepareTwoBookmarksAndThreeReadingListEntries();
+
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(0));
+  EXPECT_CALL(client_, OnPaymentCardsImported(0));
+  EXPECT_CALL(client_, OnBookmarksImported(2u));
+  EXPECT_CALL(client_, OnReadingListImported(0));
+  CompleteImport({}, {.reading_list = false});
+
+  ASSERT_EQ(GetOtherBookmarkNode()->children().size(), 1u);
+  EXPECT_EQ(GetOtherBookmarkNode()->children()[0]->children().size(), 2u);
+  EXPECT_TRUE(GetReadingListModel()->GetKeys().empty());
+  EXPECT_THAT(GetPendingReadingList(), IsEmpty());
+  histogram_tester.ExpectTotalCount("UserDataImporter.Safari.Bookmarks.Outcome",
+                                    1);
+  histogram_tester.ExpectTotalCount(
+      "UserDataImporter.Safari.ReadingList.Outcome", 0);
+
+  // The Reading List entries were discarded, rather than kept for a later
+  // import.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_, OnReadingListImported(0));
+  CompleteImport({});
+  EXPECT_TRUE(GetReadingListModel()->GetKeys().empty());
+}
+
+// Tests that history is not imported when it is not selected, and that the
+// other data types are unaffected.
+TEST_F(SafariDataImporterWithHistoryDatabaseTest,
+       ImportSelectionWithoutHistory) {
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  const ImportSelection selection{.history = false};
+  SetUpEndToEndCompleteExpectations(selection);
+  CompleteImport({}, selection);
+
+  EXPECT_THAT(GetHistoryUrls(), IsEmpty());
+
+  // The history was discarded, rather than kept for a later import.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_, OnHistoryImported(0));
+  CompleteImport({});
+  EXPECT_THAT(GetHistoryUrls(), IsEmpty());
+}
+
+// Tests that passwords are not imported when they are not selected, and that
+// the other data types are unaffected.
+TEST_F(SafariDataImporterTest, ImportSelectionWithoutPasswords) {
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  const ImportSelection selection{.passwords = false};
+  SetUpEndToEndCompleteExpectations(selection);
+  CompleteImport({}, selection);
+
+  EXPECT_EQ(GetStoredPasswordCount(), 0u);
+
+  // The passwords were discarded, rather than kept for a later import.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_, OnPasswordsImported(
+                           AllOf(Field(&ImportResults::number_imported, 0u),
+                                 Field(&ImportResults::number_to_import, 0u))));
+  CompleteImport({});
+  EXPECT_EQ(GetStoredPasswordCount(), 0u);
+}
+
+// Tests that passwords which conflict with a saved password are not imported
+// when passwords are not selected, even if the conflicts are selected.
+TEST_F(SafariDataImporterTest, ImportSelectionWithoutPasswordsWithConflicts) {
+  constexpr char kTestCSVInput[] =
+      "Url,Username,Password,Note\n"
+      "http://example1.com,username1,password1,note1\n"
+      "http://example2.com,username1,password2,note2\n";
+
+  constexpr char kTestCSVConflicts[] =
+      "Url,Username,Password,Note\n"
+      "http://example1.com,username1,password3,note1\n"
+      "http://example2.com,username1,password4,note2\n";
+
+  // Import 2 passwords.
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  PreparePasswords(kTestCSVInput);
+  EXPECT_CALL(client_,
+              OnPasswordsImported(Field(&ImportResults::number_imported, 2u)));
+  EXPECT_CALL(client_, OnBookmarksImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(_));
+  EXPECT_CALL(client_, OnPaymentCardsImported(_));
+  CompleteImport({});
+  ASSERT_EQ(GetStoredPasswordCount(), 2u);
+  const auto saved_passwords = GetSavedCredentials();
+
+  // Attempt to import 2 conflicting passwords, which should return conflicts.
+  EXPECT_CALL(client_,
+              OnPasswordsReady(Property(
+                  &base::expected<ImportResults, ImportPreparationError>::value,
+                  Field(&ImportResults::displayed_entries,
+                        Property(&std::vector<ImportEntry>::size, 2u)))));
+  PreparePasswords(kTestCSVConflicts);
+
+  // Both conflicts are selected, but passwords are not.
+  EXPECT_CALL(client_, OnPasswordsImported(
+                           AllOf(Field(&ImportResults::number_imported, 0u),
+                                 Field(&ImportResults::number_to_import, 0u))));
+  EXPECT_CALL(client_, OnBookmarksImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(_));
+  EXPECT_CALL(client_, OnPaymentCardsImported(_));
+  CompleteImport({0, 1}, {.passwords = false});
+
+  // The saved passwords were not replaced.
+  EXPECT_EQ(GetSavedCredentials(), saved_passwords);
+
+  // The conflicting passwords were discarded, rather than kept for a later
+  // import in which the conflicts are selected.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_,
+              OnPasswordsImported(Field(&ImportResults::number_imported, 0u)));
+  CompleteImport({0, 1});
+  EXPECT_EQ(GetSavedCredentials(), saved_passwords);
+}
+
+// Tests that payment cards are not imported when they are not selected, and
+// that the other data types are unaffected.
+TEST_F(SafariDataImporterTest, ImportSelectionWithoutPaymentCards) {
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  const ImportSelection selection{.payment_cards = false};
+  SetUpEndToEndCompleteExpectations(selection);
+  CompleteImport({}, selection);
+
+  EXPECT_THAT(GetStoredPaymentCards(), IsEmpty());
+
+  // The payment cards were discarded, rather than kept for a later import.
+  ExpectAnyNumberOfImportedItems();
+  EXPECT_CALL(client_, OnPaymentCardsImported(0));
+  CompleteImport({});
+  EXPECT_THAT(GetStoredPaymentCards(), IsEmpty());
+}
+
+// Tests that nothing is imported when no data type is selected, and that the
+// import flow still completes exactly once.
+TEST_F(SafariDataImporterWithHistoryDatabaseTest,
+       ImportSelectionWithNothingSelected) {
+  base::HistogramTester histogram_tester;
+
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  const ImportSelection selection{.bookmarks = false,
+                                  .reading_list = false,
+                                  .history = false,
+                                  .passwords = false,
+                                  .payment_cards = false};
+  SetUpEndToEndCompleteExpectations(selection);
+  CompleteImport({}, selection);
+
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
+  EXPECT_TRUE(GetReadingListModel()->GetKeys().empty());
+  EXPECT_THAT(GetHistoryUrls(), IsEmpty());
+  EXPECT_EQ(GetStoredPasswordCount(), 0u);
+  EXPECT_THAT(GetStoredPaymentCards(), IsEmpty());
+
+  histogram_tester.ExpectTotalCount("UserDataImporter.Safari.FlowDuration", 1);
+  // A data type which is not selected is not attempted, so neither an outcome
+  // nor a duration is recorded for its import.
+  for (const char* data_type :
+       {"Bookmarks", "ReadingList", "History", "Passwords", "PaymentCards"}) {
+    SCOPED_TRACE(data_type);
+    histogram_tester.ExpectTotalCount(
+        base::StrCat({"UserDataImporter.Safari.", data_type, ".Outcome"}), 0);
+    histogram_tester.ExpectTotalCount(
+        base::StrCat(
+            {"UserDataImporter.Safari.", data_type, ".ImportDuration"}),
+        0);
+  }
+}
+
+// Tests that the client is only informed about the data types which are not
+// selected once `CompleteImport()` has returned, like it is for the data types
+// which are imported.
+TEST_F(SafariDataImporterTest, ImportSelectionInformsClientAsynchronously) {
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  bool complete_import_returned = false;
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(0));
+  EXPECT_CALL(client_, OnBookmarksImported(0)).WillOnce([&]() {
+    EXPECT_TRUE(complete_import_returned);
+  });
+  EXPECT_CALL(client_, OnReadingListImported(0)).WillOnce([&]() {
+    EXPECT_TRUE(complete_import_returned);
+  });
+  EXPECT_CALL(client_, OnPaymentCardsImported(0)).WillOnce([&]() {
+    EXPECT_TRUE(complete_import_returned);
+  });
+
+  StartCompleteImport({}, {.bookmarks = false,
+                           .reading_list = false,
+                           .history = false,
+                           .passwords = false,
+                           .payment_cards = false});
+  complete_import_returned = true;
+  WaitForCompleteImport();
+}
+
+// Tests that the client can destroy the importer when it is informed about
+// the last data type, and that the end of the import is still recorded.
+TEST_F(SafariDataImporterTest, ImportSelectionClientCanDestroyImporter) {
+  SetUpEndToEndPrepareExpectations();
+  PrepareImportFromFile();
+
+  base::HistogramTester histogram_tester;
+
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(0));
+  EXPECT_CALL(client_, OnBookmarksImported(0));
+  bool importer_destroyed = false;
+  EXPECT_CALL(client_, OnPaymentCardsImported(0)).WillOnce([&]() {
+    DestroyImporter();
+    importer_destroyed = true;
+  });
+
+  StartCompleteImport({}, {.bookmarks = false,
+                           .reading_list = false,
+                           .history = false,
+                           .passwords = false,
+                           .payment_cards = false});
+  WaitForCompleteImport();
+
+  EXPECT_TRUE(importer_destroyed);
+  histogram_tester.ExpectTotalCount("UserDataImporter.Safari.FlowDuration", 1);
+}
+
 // Smoke test to make sure that PrepareImport is idempotent(ish).
 TEST_F(SafariDataImporterTest, PrepareImportFileTwice) {
   // Despite running twice, the results should be identical both times.
@@ -1300,11 +1683,15 @@ TEST_F(SafariDataImporterTest, ImportsEmptyFolder) {
                            ElementsAre(IsFolder(u"Empty Folder", IsEmpty())))));
 }
 
-// Tests that the reading lists are imported into the Reading List model on iOS.
-#if BUILDFLAG(IS_IOS)
+// Tests that the reading lists are imported into the Reading List model.
 TEST_F(SafariDataImporterTest, ImportsMultipleReadingListItems) {
   ExpectBookmarksReady(IsOkAndHolds(0u));
+#if BUILDFLAG(IS_IOS)
+  // The iOS parser also counts the Reading List folder.
   ExpectReadingListReady(IsOkAndHolds(5u));
+#else
+  ExpectReadingListReady(IsOkAndHolds(4u));
+#endif
   PrepareBookmarks(
       R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
                           <DL>
@@ -1346,8 +1733,12 @@ TEST_F(SafariDataImporterTest, ImportsMultipleReadingListItems) {
       model->GetEntryByURL(GURL("https://www.item3.com/")).get();
   ASSERT_TRUE(entry3);
   EXPECT_EQ(entry3->Title(), "Third Item");
+
+#if !BUILDFLAG(IS_IOS)
+  // The Reading List entries are not imported as bookmarks.
+  EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
+#endif  // !BUILDFLAG(IS_IOS)
 }
-#endif  // BUILDFLAG(IS_IOS)
 
 // Tests that the client is informed of the bookmarks and of the Reading List
 // entries separately, when they are ready and when they are imported.
@@ -1612,7 +2003,6 @@ TEST_F(SafariDataImporterTest, ImportBookmarksBlockedByPolicy) {
   EXPECT_THAT(GetOtherBookmarkNode()->children(), IsEmpty());
 }
 
-#if BUILDFLAG(IS_IOS)
 // Tests that reading list import is blocked when disabled by enterprise policy.
 TEST_F(SafariDataImporterTest, ImportReadingListBlockedByPolicy) {
   pref_service_.SetManagedPref(bookmarks::prefs::kEditBookmarksEnabled,
@@ -1638,7 +2028,6 @@ TEST_F(SafariDataImporterTest, ImportReadingListBlockedByPolicy) {
 
   EXPECT_TRUE(GetReadingListModel()->GetKeys().empty());
 }
-#endif  // BUILDFLAG(IS_IOS)
 
 // Tests that payment card import is blocked when disabled by enterprise policy.
 TEST_F(SafariDataImporterTest, ImportPaymentCardsBlockedByPolicy) {

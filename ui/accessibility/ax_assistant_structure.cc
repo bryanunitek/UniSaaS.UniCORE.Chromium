@@ -469,6 +469,19 @@ const char* AXRoleToAndroidClassName(ax::mojom::Role role, bool has_parent) {
       return features::IsAccessibilityMapToNewLandmarkClassNamesEnabled()
                  ? kAXBannerClassname
                  : kAXViewClassname;
+    case ax::mojom::Role::kBlockquote:
+      return features::IsAccessibilityMapToNewTextFormattingClassNamesEnabled()
+                 ? kAXBlockquoteClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kCode:
+      return features::IsAccessibilityMapToNewTextFormattingClassNamesEnabled()
+                 ? kAXCodeClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kComment:
+      return features::
+                     IsAccessibilityMapToNewEditorialAnnotationsClassNamesEnabled()
+                 ? kAXCommentClassname
+                 : kAXViewClassname;
     case ax::mojom::Role::kComplementary:
       return features::IsAccessibilityMapToNewLandmarkClassNamesEnabled()
                  ? kAXComplementaryClassname
@@ -486,6 +499,10 @@ const char* AXRoleToAndroidClassName(ax::mojom::Role role, bool has_parent) {
     case ax::mojom::Role::kContentInfo:
       return features::IsAccessibilityMapToNewLandmarkClassNamesEnabled()
                  ? kAXContentInfoClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kEmphasis:
+      return features::IsAccessibilityMapToNewTextFormattingClassNamesEnabled()
+                 ? kAXEmphasisClassname
                  : kAXViewClassname;
     // <header> scoped to <body> maps to the same className as role="banner".
     case ax::mojom::Role::kHeader:
@@ -517,10 +534,31 @@ const char* AXRoleToAndroidClassName(ax::mojom::Role role, bool has_parent) {
       return features::IsAccessibilityMapToNewLandmarkClassNamesEnabled()
                  ? kAXMainContentClassname
                  : kAXViewClassname;
+    case ax::mojom::Role::kRegion:
+      return features::IsAccessibilityMapToNewLandmarkClassNamesEnabled()
+                 ? kAXRegionClassname
+                 : kAXViewClassname;
     case ax::mojom::Role::kNote:
       return features::
                      IsAccessibilityMapToNewDocumentStructureClassNamesEnabled()
                  ? kAXNoteClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kStrong:
+      return features::IsAccessibilityMapToNewTextFormattingClassNamesEnabled()
+                 ? kAXStrongClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kSubscript:
+      return features::IsAccessibilityMapToNewTextFormattingClassNamesEnabled()
+                 ? kAXSubscriptSpanClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kSuggestion:
+      return features::
+                     IsAccessibilityMapToNewEditorialAnnotationsClassNamesEnabled()
+                 ? kAXSuggestionClassname
+                 : kAXViewClassname;
+    case ax::mojom::Role::kSuperscript:
+      return features::IsAccessibilityMapToNewTextFormattingClassNamesEnabled()
+                 ? kAXSuperscriptSpanClassname
                  : kAXViewClassname;
     case ax::mojom::Role::kTerm:
       return features::

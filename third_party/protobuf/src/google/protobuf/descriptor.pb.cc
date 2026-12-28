@@ -118,6 +118,7 @@ class UninterpretedOption_NamePart::_Internal {
     return ((has_bits[0] & 0x00000003) ^ 0x00000003) != 0;
   }
 
+  static constexpr auto GenerateParseTableData();
   static constexpr UninterpretedOption_NamePart::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -128,28 +129,28 @@ class UninterpretedOption_NamePart::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr UninterpretedOption_NamePart::ParseTableT_ UninterpretedOption_NamePart::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto UninterpretedOption_NamePart::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<1, 2,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(UninterpretedOption_NamePart, _impl_._has_bits_),
       0, // no _extensions_
       2, 8,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967292,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       2,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // required bool is_extension = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(UninterpretedOption_NamePart, _impl_.is_extension_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption_NamePart, _impl_.is_extension_)}},
       // required string name_part = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption_NamePart, _impl_.name_part_)}},
     }}, {{
@@ -160,9 +161,17 @@ constexpr UninterpretedOption_NamePart::ParseTableT_ UninterpretedOption_NamePar
       // required bool is_extension = 2;
       {PROTOBUF_FIELD_OFFSET(UninterpretedOption_NamePart, _impl_.is_extension_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     }},
-    // no aux_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kUninterpretedOption_NamePart_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<UninterpretedOption_NamePart>();
+}  // namespace
+constexpr UninterpretedOption_NamePart::ParseTableT_ UninterpretedOption_NamePart::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kUninterpretedOption_NamePart_globals_table_data_.header, class_data}
   };
 }
 
@@ -244,6 +253,7 @@ class SourceCodeInfo_Location::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr SourceCodeInfo_Location::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -254,45 +264,45 @@ class SourceCodeInfo_Location::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr SourceCodeInfo_Location::ParseTableT_ SourceCodeInfo_Location::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto SourceCodeInfo_Location::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 5,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_._has_bits_),
       0, // no _extensions_
       6, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967248,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       5,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated int32 path = 1 [packed = true];
-      {::_pbi::TcParser::FastV32P1,
+      {::_pbi::TcParseFunction::kFastV32P1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.path_)}},
       // repeated int32 span = 2 [packed = true];
-      {::_pbi::TcParser::FastV32P1,
+      {::_pbi::TcParseFunction::kFastV32P1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.span_)}},
       // optional string leading_comments = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 3, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.leading_comments_)}},
       // optional string trailing_comments = 4;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {34, 4, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.trailing_comments_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated string leading_detached_comments = 6;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {50, 2, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.leading_detached_comments_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -307,9 +317,17 @@ constexpr SourceCodeInfo_Location::ParseTableT_ SourceCodeInfo_Location::_Intern
       // repeated string leading_detached_comments = 6;
       {PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.leading_detached_comments_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcRepeated | ::_fl::kBytes | ::_fl::kRepSString)},
     }},
-    // no aux_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kSourceCodeInfo_Location_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<SourceCodeInfo_Location>();
+}  // namespace
+constexpr SourceCodeInfo_Location::ParseTableT_ SourceCodeInfo_Location::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kSourceCodeInfo_Location_globals_table_data_.header, class_data}
   };
 }
 
@@ -408,6 +426,7 @@ class GeneratedCodeInfo_Annotation::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr GeneratedCodeInfo_Annotation::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -418,45 +437,45 @@ class GeneratedCodeInfo_Annotation::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr GeneratedCodeInfo_Annotation::ParseTableT_ GeneratedCodeInfo_Annotation::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto GeneratedCodeInfo_Annotation::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 5,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_._has_bits_),
       0, // no _extensions_
       5, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967264,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       5,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated int32 path = 1 [packed = true];
-      {::_pbi::TcParser::FastV32P1,
+      {::_pbi::TcParseFunction::kFastV32P1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.path_)}},
       // optional string source_file = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.source_file_)}},
       // optional int32 begin = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(GeneratedCodeInfo_Annotation, _impl_.begin_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {24, 2, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.begin_)}},
       // optional int32 end = 4;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(GeneratedCodeInfo_Annotation, _impl_.end_), 3>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {32, 3, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.end_)}},
       // optional .google.protobuf.GeneratedCodeInfo.Annotation.Semantic semantic = 5;
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {40, 4, 2,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.semantic_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -472,10 +491,18 @@ constexpr GeneratedCodeInfo_Annotation::ParseTableT_ GeneratedCodeInfo_Annotatio
       {PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.semantic_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kEnumRange)},
     }},
     {{
-        {0, 2},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kGeneratedCodeInfo_Annotation_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<GeneratedCodeInfo_Annotation>();
+}  // namespace
+constexpr GeneratedCodeInfo_Annotation::ParseTableT_ GeneratedCodeInfo_Annotation::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kGeneratedCodeInfo_Annotation_globals_table_data_.header, class_data}, {{
+      {0, 2},
+    }}
   };
 }
 
@@ -564,6 +591,7 @@ class FieldOptions_FeatureSupport::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FieldOptions_FeatureSupport::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -574,45 +602,45 @@ class FieldOptions_FeatureSupport::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FieldOptions_FeatureSupport::ParseTableT_ FieldOptions_FeatureSupport::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FieldOptions_FeatureSupport::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 5,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_._has_bits_),
       0, // no _extensions_
       5, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967264,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       5,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.Edition edition_introduced = 1;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {8, 2, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.edition_introduced_)}},
       // optional .google.protobuf.Edition edition_deprecated = 2;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {16, 3, 1,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.edition_deprecated_)}},
       // optional string deprecation_warning = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.deprecation_warning_)}},
       // optional .google.protobuf.Edition edition_removed = 4;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {32, 4, 2,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.edition_removed_)}},
       // optional string removal_error = 5;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {42, 1, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.removal_error_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -628,12 +656,20 @@ constexpr FieldOptions_FeatureSupport::ParseTableT_ FieldOptions_FeatureSupport:
       {PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.removal_error_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kBytes | ::_fl::kRepAString)},
     }},
     {{
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFieldOptions_FeatureSupport_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FieldOptions_FeatureSupport>();
+}  // namespace
+constexpr FieldOptions_FeatureSupport::ParseTableT_ FieldOptions_FeatureSupport::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFieldOptions_FeatureSupport_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+    }}
   };
 }
 
@@ -720,6 +756,7 @@ class FieldOptions_EditionDefault::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FieldOptions_EditionDefault::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -730,28 +767,28 @@ class FieldOptions_EditionDefault::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FieldOptions_EditionDefault::ParseTableT_ FieldOptions_EditionDefault::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FieldOptions_EditionDefault::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<1, 2,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_._has_bits_),
       0, // no _extensions_
       3, 8,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967289,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       2,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional string value = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_.value_)}},
       // optional .google.protobuf.Edition edition = 3;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {24, 1, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_.edition_)}},
     }}, {{
@@ -763,10 +800,18 @@ constexpr FieldOptions_EditionDefault::ParseTableT_ FieldOptions_EditionDefault:
       {PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_.edition_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kEnum)},
     }},
     {{
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFieldOptions_EditionDefault_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FieldOptions_EditionDefault>();
+}  // namespace
+constexpr FieldOptions_EditionDefault::ParseTableT_ FieldOptions_EditionDefault::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFieldOptions_EditionDefault_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+    }}
   };
 }
 
@@ -845,6 +890,7 @@ PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_EXPORT
 class FeatureSet_VisibilityFeature::_Internal {
  public:
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FeatureSet_VisibilityFeature::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -855,29 +901,38 @@ class FeatureSet_VisibilityFeature::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FeatureSet_VisibilityFeature::ParseTableT_ FeatureSet_VisibilityFeature::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FeatureSet_VisibilityFeature::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<0, 0,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FeatureSet_VisibilityFeature,
                             _impl_._cached_size_),  // no hasbits
       0, // no _extensions_
       0, 0,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967295,  // skipmap
-      offsetof(ParseTableT_, field_names),  // no field_entries
+      offsetof(ParseTableDataT_, field_names),  // no field_entries
       0,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
-    }}, // no field_entries, or aux_entries
+    }}, // no field_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kFeatureSet_VisibilityFeature_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FeatureSet_VisibilityFeature>();
+}  // namespace
+constexpr FeatureSet_VisibilityFeature::ParseTableT_ FeatureSet_VisibilityFeature::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFeatureSet_VisibilityFeature_globals_table_data_.header, class_data}
   };
 }
 
@@ -946,6 +1001,7 @@ PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_EXPORT
 class FeatureSet_ProtoLimitsFeature::_Internal {
  public:
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FeatureSet_ProtoLimitsFeature::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -956,29 +1012,38 @@ class FeatureSet_ProtoLimitsFeature::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FeatureSet_ProtoLimitsFeature::ParseTableT_ FeatureSet_ProtoLimitsFeature::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FeatureSet_ProtoLimitsFeature::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<0, 0,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FeatureSet_ProtoLimitsFeature,
                             _impl_._cached_size_),  // no hasbits
       0, // no _extensions_
       0, 0,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967295,  // skipmap
-      offsetof(ParseTableT_, field_names),  // no field_entries
+      offsetof(ParseTableDataT_, field_names),  // no field_entries
       0,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
-    }}, // no field_entries, or aux_entries
+    }}, // no field_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kFeatureSet_ProtoLimitsFeature_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FeatureSet_ProtoLimitsFeature>();
+}  // namespace
+constexpr FeatureSet_ProtoLimitsFeature::ParseTableT_ FeatureSet_ProtoLimitsFeature::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFeatureSet_ProtoLimitsFeature_globals_table_data_.header, class_data}
   };
 }
 
@@ -1050,6 +1115,7 @@ class FeatureSet::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FeatureSet::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1060,65 +1126,65 @@ class FeatureSet::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FeatureSet::ParseTableT_ FeatureSet::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FeatureSet::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<4, 9,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_._extensions_),
       9, 120,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294966784,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       9,  // num_field_entries
-      9,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.FeatureSet.FieldPresence field_presence = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {8, 0, 3,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.field_presence_)}},
       // optional .google.protobuf.FeatureSet.EnumType enum_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {16, 1, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enum_type_)}},
       // optional .google.protobuf.FeatureSet.RepeatedFieldEncoding repeated_field_encoding = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {24, 2, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.repeated_field_encoding_)}},
       // optional .google.protobuf.FeatureSet.Utf8Validation utf8_validation = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {32, 3, 3,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.utf8_validation_)}},
       // optional .google.protobuf.FeatureSet.MessageEncoding message_encoding = 5 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {40, 4, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.message_encoding_)}},
       // optional .google.protobuf.FeatureSet.JsonFormat json_format = 6 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {48, 5, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.json_format_)}},
       // optional .google.protobuf.FeatureSet.EnforceNamingStyle enforce_naming_style = 7 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, targets = TARGET_TYPE_EXTENSION_RANGE, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_ENUM_ENTRY, targets = TARGET_TYPE_SERVICE, targets = TARGET_TYPE_METHOD, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {56, 6, 3,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enforce_naming_style_)}},
       // optional .google.protobuf.FeatureSet.VisibilityFeature.DefaultSymbolVisibility default_symbol_visibility = 8 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {64, 7, 4,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.default_symbol_visibility_)}},
       // optional .google.protobuf.FeatureSet.ProtoLimitsFeature.EnforceProtoLimits enforce_proto_limits = 9 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {72, 8, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enforce_proto_limits_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -1142,18 +1208,26 @@ constexpr FeatureSet::ParseTableT_ FeatureSet::_Internal::GenerateParseTable(con
       {PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enforce_proto_limits_), _Internal::kHasBitsOffset + 8, 8, (0 | ::_fl::kFcOptional | ::_fl::kEnumRange)},
     }},
     {{
-        {0, 3},
-        {0, 2},
-        {0, 2},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::FeatureSet_Utf8Validation_internal_data_},
-        {0, 2},
-        {0, 2},
-        {0, 3},
-        {0, 4},
-        {0, 2},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFeatureSet_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FeatureSet>();
+}  // namespace
+constexpr FeatureSet::ParseTableT_ FeatureSet::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFeatureSet_globals_table_data_.header, class_data}, {{
+      {0, 3},
+      {0, 2},
+      {0, 2},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::FeatureSet_Utf8Validation_internal_data_},
+      {0, 2},
+      {0, 2},
+      {0, 3},
+      {0, 4},
+      {0, 2},
+    }}
   };
 }
 
@@ -1240,6 +1314,7 @@ class ExtensionRangeOptions_Declaration::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr ExtensionRangeOptions_Declaration::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1250,45 +1325,45 @@ class ExtensionRangeOptions_Declaration::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr ExtensionRangeOptions_Declaration::ParseTableT_ ExtensionRangeOptions_Declaration::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto ExtensionRangeOptions_Declaration::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 5,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_._has_bits_),
       0, // no _extensions_
       6, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967240,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       5,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional int32 number = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(ExtensionRangeOptions_Declaration, _impl_.number_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 2, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.number_)}},
       // optional string full_name = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.full_name_)}},
       // optional string type = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 1, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.type_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool reserved = 5;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(ExtensionRangeOptions_Declaration, _impl_.reserved_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {40, 3, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.reserved_)}},
       // optional bool repeated = 6;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(ExtensionRangeOptions_Declaration, _impl_.repeated_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {48, 4, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.repeated_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -1303,9 +1378,17 @@ constexpr ExtensionRangeOptions_Declaration::ParseTableT_ ExtensionRangeOptions_
       // optional bool repeated = 6;
       {PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.repeated_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     }},
-    // no aux_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kExtensionRangeOptions_Declaration_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<ExtensionRangeOptions_Declaration>();
+}  // namespace
+constexpr ExtensionRangeOptions_Declaration::ParseTableT_ ExtensionRangeOptions_Declaration::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kExtensionRangeOptions_Declaration_globals_table_data_.header, class_data}
   };
 }
 
@@ -1392,6 +1475,7 @@ class EnumDescriptorProto_EnumReservedRange::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr EnumDescriptorProto_EnumReservedRange::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1402,28 +1486,28 @@ class EnumDescriptorProto_EnumReservedRange::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr EnumDescriptorProto_EnumReservedRange::ParseTableT_ EnumDescriptorProto_EnumReservedRange::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto EnumDescriptorProto_EnumReservedRange::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<1, 2,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_._has_bits_),
       0, // no _extensions_
       2, 8,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967292,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       2,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional int32 end = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnumDescriptorProto_EnumReservedRange, _impl_.end_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_.end_)}},
       // optional int32 start = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnumDescriptorProto_EnumReservedRange, _impl_.start_), 0>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_.start_)}},
     }}, {{
@@ -1434,9 +1518,17 @@ constexpr EnumDescriptorProto_EnumReservedRange::ParseTableT_ EnumDescriptorProt
       // optional int32 end = 2;
       {PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_.end_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
     }},
-    // no aux_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kEnumDescriptorProto_EnumReservedRange_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<EnumDescriptorProto_EnumReservedRange>();
+}  // namespace
+constexpr EnumDescriptorProto_EnumReservedRange::ParseTableT_ EnumDescriptorProto_EnumReservedRange::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kEnumDescriptorProto_EnumReservedRange_globals_table_data_.header, class_data}
   };
 }
 
@@ -1516,6 +1608,7 @@ class DescriptorProto_ReservedRange::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr DescriptorProto_ReservedRange::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1526,28 +1619,28 @@ class DescriptorProto_ReservedRange::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr DescriptorProto_ReservedRange::ParseTableT_ DescriptorProto_ReservedRange::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto DescriptorProto_ReservedRange::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<1, 2,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_._has_bits_),
       0, // no _extensions_
       2, 8,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967292,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       2,  // num_field_entries
-      0,  // num_aux_entries
-      offsetof(ParseTableT_, field_names),  // no aux_entries
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional int32 end = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ReservedRange, _impl_.end_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_.end_)}},
       // optional int32 start = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ReservedRange, _impl_.start_), 0>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 0, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_.start_)}},
     }}, {{
@@ -1558,9 +1651,17 @@ constexpr DescriptorProto_ReservedRange::ParseTableT_ DescriptorProto_ReservedRa
       // optional int32 end = 2;
       {PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_.end_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
     }},
-    // no aux_entries
     {{
     }},
+  };
+}
+namespace {
+constexpr auto kDescriptorProto_ReservedRange_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<DescriptorProto_ReservedRange>();
+}  // namespace
+constexpr DescriptorProto_ReservedRange::ParseTableT_ DescriptorProto_ReservedRange::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kDescriptorProto_ReservedRange_globals_table_data_.header, class_data}
   };
 }
 
@@ -1640,6 +1741,7 @@ class UninterpretedOption::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr UninterpretedOption::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1650,49 +1752,49 @@ class UninterpretedOption::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr UninterpretedOption::ParseTableT_ UninterpretedOption::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto UninterpretedOption::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 7,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_._has_bits_),
       0, // no _extensions_
       8, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967041,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       7,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional string aggregate_value = 8;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {66, 3, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.aggregate_value_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption.NamePart name = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.name_)}},
       // optional string identifier_value = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 1, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.identifier_value_)}},
       // optional uint64 positive_int_value = 4;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(UninterpretedOption, _impl_.positive_int_value_), 4>(),
+      {::_pbi::TcParseFunction::kFastV64S1,
        {32, 4, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.positive_int_value_)}},
       // optional int64 negative_int_value = 5;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(UninterpretedOption, _impl_.negative_int_value_), 5>(),
+      {::_pbi::TcParseFunction::kFastV64S1,
        {40, 5, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.negative_int_value_)}},
       // optional double double_value = 6;
-      {::_pbi::TcParser::FastF64S1,
+      {::_pbi::TcParseFunction::kFastF64S1,
        {49, 6, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.double_value_)}},
       // optional bytes string_value = 7;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {58, 2, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.string_value_)}},
     }}, {{
@@ -1714,10 +1816,18 @@ constexpr UninterpretedOption::ParseTableT_ UninterpretedOption::_Internal::Gene
       {PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.aggregate_value_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kBytes | ::_fl::kRepAString)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_NamePart_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kUninterpretedOption_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<UninterpretedOption>();
+}  // namespace
+constexpr UninterpretedOption::ParseTableT_ UninterpretedOption::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kUninterpretedOption_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_NamePart_globals_},
+    }}
   };
 }
 
@@ -1812,6 +1922,7 @@ class SourceCodeInfo::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(SourceCodeInfo, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr SourceCodeInfo::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1822,24 +1933,24 @@ class SourceCodeInfo::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr SourceCodeInfo::ParseTableT_ SourceCodeInfo::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto SourceCodeInfo::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<0, 1,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(SourceCodeInfo, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(SourceCodeInfo, _impl_._extensions_),
       1, 0,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967294,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       1,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
       // repeated .google.protobuf.SourceCodeInfo.Location location = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo, _impl_.location_)}},
     }}, {{
@@ -1849,10 +1960,18 @@ constexpr SourceCodeInfo::ParseTableT_ SourceCodeInfo::_Internal::GenerateParseT
       {PROTOBUF_FIELD_OFFSET(SourceCodeInfo, _impl_.location_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::SourceCodeInfo_Location_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kSourceCodeInfo_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<SourceCodeInfo>();
+}  // namespace
+constexpr SourceCodeInfo::ParseTableT_ SourceCodeInfo::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kSourceCodeInfo_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::SourceCodeInfo_Location_globals_},
+    }}
   };
 }
 
@@ -1935,6 +2054,7 @@ class GeneratedCodeInfo::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr GeneratedCodeInfo::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -1945,24 +2065,24 @@ class GeneratedCodeInfo::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr GeneratedCodeInfo::ParseTableT_ GeneratedCodeInfo::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto GeneratedCodeInfo::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<0, 1,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo, _impl_._has_bits_),
       0, // no _extensions_
       1, 0,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967294,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       1,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // repeated .google.protobuf.GeneratedCodeInfo.Annotation annotation = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo, _impl_.annotation_)}},
     }}, {{
@@ -1972,10 +2092,18 @@ constexpr GeneratedCodeInfo::ParseTableT_ GeneratedCodeInfo::_Internal::Generate
       {PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo, _impl_.annotation_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::GeneratedCodeInfo_Annotation_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kGeneratedCodeInfo_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<GeneratedCodeInfo>();
+}  // namespace
+constexpr GeneratedCodeInfo::ParseTableT_ GeneratedCodeInfo::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kGeneratedCodeInfo_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::GeneratedCodeInfo_Annotation_globals_},
+    }}
   };
 }
 
@@ -2058,6 +2186,7 @@ class FeatureSetDefaults_FeatureSetEditionDefault::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FeatureSetDefaults_FeatureSetEditionDefault::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -2068,33 +2197,33 @@ class FeatureSetDefaults_FeatureSetEditionDefault::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FeatureSetDefaults_FeatureSetEditionDefault::ParseTableT_ FeatureSetDefaults_FeatureSetEditionDefault::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FeatureSetDefaults_FeatureSetEditionDefault::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 3,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_._has_bits_),
       0, // no _extensions_
       5, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967267,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       3,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.FeatureSet overridable_features = 4;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {34, 0, 0,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.overridable_features_)}},
       // optional .google.protobuf.FeatureSet fixed_features = 5;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {42, 1, 1,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.fixed_features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.Edition edition = 3;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {24, 2, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.edition_)}},
     }}, {{
@@ -2108,12 +2237,20 @@ constexpr FeatureSetDefaults_FeatureSetEditionDefault::ParseTableT_ FeatureSetDe
       {PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.fixed_features_), _Internal::kHasBitsOffset + 1, 1, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFeatureSetDefaults_FeatureSetEditionDefault_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FeatureSetDefaults_FeatureSetEditionDefault>();
+}  // namespace
+constexpr FeatureSetDefaults_FeatureSetEditionDefault::ParseTableT_ FeatureSetDefaults_FeatureSetEditionDefault::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFeatureSetDefaults_FeatureSetEditionDefault_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+    }}
   };
 }
 
@@ -2194,6 +2331,7 @@ class ServiceOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr ServiceOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -2204,33 +2342,33 @@ class ServiceOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr ServiceOptions::ParseTableT_ ServiceOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto ServiceOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 3,
+                              0, 12>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_._extensions_),
       999, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967295,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       3,  // num_field_entries
-      2,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 33 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {648, 2, 0,
         PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.FeatureSet features = 34;
-      {::_pbi::TcParser::FastMcS2,
+      {::_pbi::TcParseFunction::kFastMcS2,
        {658, 1, 0,
         PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.features_)}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 1,
         PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -2248,11 +2386,19 @@ constexpr ServiceOptions::ParseTableT_ ServiceOptions::_Internal::GenerateParseT
       {PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 0, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kServiceOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<ServiceOptions>();
+}  // namespace
+constexpr ServiceOptions::ParseTableT_ ServiceOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kServiceOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+    }}
   };
 }
 
@@ -2337,6 +2483,7 @@ class OneofOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr OneofOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -2347,30 +2494,30 @@ class OneofOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr OneofOptions::ParseTableT_ OneofOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto OneofOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 2,
+                              0, 7>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_._extensions_),
       999, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967294,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       2,  // num_field_entries
-      2,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.FeatureSet features = 1;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {10, 1, 0,
         PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_.features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 1,
         PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -2384,11 +2531,19 @@ constexpr OneofOptions::ParseTableT_ OneofOptions::_Internal::GenerateParseTable
       {PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 0, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kOneofOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<OneofOptions>();
+}  // namespace
+constexpr OneofOptions::ParseTableT_ OneofOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kOneofOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+    }}
   };
 }
 
@@ -2472,6 +2627,7 @@ class MethodOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr MethodOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -2482,40 +2638,40 @@ class MethodOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr MethodOptions::ParseTableT_ MethodOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto MethodOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 4,
+                              0, 12>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_._extensions_),
       999, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967295,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       4,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 33 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {648, 2, 0,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.MethodOptions.IdempotencyLevel idempotency_level = 34 [default = IDEMPOTENCY_UNKNOWN];
-      {::_pbi::TcParser::FastEr0S2,
+      {::_pbi::TcParseFunction::kFastEr0S2,
        {656, 3, 2,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.idempotency_level_)}},
       // optional .google.protobuf.FeatureSet features = 35;
-      {::_pbi::TcParser::FastMcS2,
+      {::_pbi::TcParseFunction::kFastMcS2,
        {666, 1, 0,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 1,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -2535,12 +2691,20 @@ constexpr MethodOptions::ParseTableT_ MethodOptions::_Internal::GenerateParseTab
       {PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 0, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
-        {0, 2},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kMethodOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<MethodOptions>();
+}  // namespace
+constexpr MethodOptions::ParseTableT_ MethodOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kMethodOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+      {0, 2},
+    }}
   };
 }
 
@@ -2626,6 +2790,7 @@ class MessageOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr MessageOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -2636,43 +2801,43 @@ class MessageOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr MessageOptions::ParseTableT_ MessageOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto MessageOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 7,
+                              0, 7>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_._extensions_),
       999, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294964152,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       7,  // num_field_entries
-      2,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool message_set_wire_format = 1 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.message_set_wire_format_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.message_set_wire_format_)}},
       // optional bool no_standard_descriptor_accessor = 2 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.no_standard_descriptor_accessor_), 2>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.no_standard_descriptor_accessor_)}},
       // optional bool deprecated = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.deprecated_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 3, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.FeatureSet features = 12;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {98, 0, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool map_entry = 7;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.map_entry_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {56, 4, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.map_entry_)}},
     }}, {{
@@ -2696,11 +2861,19 @@ constexpr MessageOptions::ParseTableT_ MessageOptions::_Internal::GenerateParseT
       {PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 6, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kMessageOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<MessageOptions>();
+}  // namespace
+constexpr MessageOptions::ParseTableT_ MessageOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kMessageOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+    }}
   };
 }
 
@@ -2789,6 +2962,7 @@ class FileOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FileOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FileOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -2799,103 +2973,103 @@ class FileOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FileOptions::ParseTableT_ FileOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FileOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<5, 21,
+                              0, 12>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FileOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(FileOptions, _impl_._extensions_),
       999, 248,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       3149166718,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       21,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string java_package = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_package_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string java_outer_classname = 8;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {66, 1, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_outer_classname_)}},
       // optional .google.protobuf.FileOptions.OptimizeMode optimize_for = 9 [default = SPEED];
-      {::_pbi::TcParser::FastEr1S1,
+      {::_pbi::TcParseFunction::kFastEr1S1,
        {72, 18, 3,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.optimize_for_)}},
       // optional bool java_multiple_files = 10 [default = false, feature_support = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FileOptions, _impl_.java_multiple_files_), 11>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {80, 11, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_multiple_files_)}},
       // optional string go_package = 11;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {90, 2, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.go_package_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool cc_generic_services = 16 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {384, 12, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.cc_generic_services_)}},
       // optional bool java_generic_services = 17 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {392, 13, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_generic_services_)}},
       // optional bool py_generic_services = 18 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {400, 14, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.py_generic_services_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool java_generate_equals_and_hash = 20 [deprecated = true];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {416, 15, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_generate_equals_and_hash_)}},
       // optional string csharp_namespace = 37;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {682, 4, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.csharp_namespace_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 23 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {440, 16, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.deprecated_)}},
       // optional string php_class_prefix = 40;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {706, 6, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.php_class_prefix_)}},
       // optional string php_namespace = 41;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {714, 7, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.php_namespace_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool java_string_check_utf8 = 27 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {472, 17, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_string_check_utf8_)}},
       // optional string php_metadata_namespace = 44;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {738, 8, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.php_metadata_namespace_)}},
       // optional string ruby_package = 45;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {746, 9, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.ruby_package_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool cc_enable_arenas = 31 [default = true, feature_support = {
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {504, 19, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.cc_enable_arenas_)}},
     }}, {{
@@ -2949,12 +3123,20 @@ constexpr FileOptions::ParseTableT_ FileOptions::_Internal::GenerateParseTable(c
       {PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 20, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
-        {1, 3},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFileOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FileOptions>();
+}  // namespace
+constexpr FileOptions::ParseTableT_ FileOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFileOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+      {1, 3},
+    }}
   };
 }
 
@@ -3077,6 +3259,7 @@ class FieldOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FieldOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -3087,66 +3270,66 @@ class FieldOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FieldOptions::ParseTableT_ FieldOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FieldOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<4, 14,
+                              0, 7>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_._extensions_),
       999, 120,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4290919880,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       14,  // num_field_entries
-      8,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
       // optional bool debug_redact = 16 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {384, 11, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.debug_redact_)}},
       // optional .google.protobuf.FieldOptions.CType ctype = 1 [default = STRING];
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {8, 4, 2,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.ctype_)}},
       // optional bool packed = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.packed_), 5>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 5, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.packed_)}},
       // optional bool deprecated = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.deprecated_), 6>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 6, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.deprecated_)}},
       // repeated .google.protobuf.FieldOptions.EditionDefault edition_defaults = 20;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {418, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.edition_defaults_)}},
       // optional bool lazy = 5 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.lazy_), 7>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {40, 7, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.lazy_)}},
       // optional .google.protobuf.FieldOptions.JSType jstype = 6 [default = JS_NORMAL];
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {48, 9, 2,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.jstype_)}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 1, 3,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.uninterpreted_option_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool weak = 10 [default = false, deprecated = true];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.weak_), 8>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {80, 8, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.weak_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool unverified_lazy = 15 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.unverified_lazy_), 10>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {120, 10, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.unverified_lazy_)}},
     }}, {{
@@ -3184,17 +3367,25 @@ constexpr FieldOptions::ParseTableT_ FieldOptions::_Internal::GenerateParseTable
       {PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 1, 3, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_EditionDefault_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_FeatureSupport_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
-        {0, 2},
-        {0, 2},
-        {0, 2},
-        {0, 9},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFieldOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FieldOptions>();
+}  // namespace
+constexpr FieldOptions::ParseTableT_ FieldOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFieldOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_EditionDefault_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_FeatureSupport_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+      {0, 2},
+      {0, 2},
+      {0, 2},
+      {0, 9},
+    }}
   };
 }
 
@@ -3298,6 +3489,7 @@ class FeatureSetDefaults::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FeatureSetDefaults::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -3308,28 +3500,28 @@ class FeatureSetDefaults::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FeatureSetDefaults::ParseTableT_ FeatureSetDefaults::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FeatureSetDefaults::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<1, 3,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_._has_bits_),
       0, // no _extensions_
       5, 8,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967270,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       3,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.Edition minimum_edition = 4;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {32, 1, 1,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_.minimum_edition_)}},
       // repeated .google.protobuf.FeatureSetDefaults.FeatureSetEditionDefault defaults = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_.defaults_)}},
     }}, {{
@@ -3343,12 +3535,20 @@ constexpr FeatureSetDefaults::ParseTableT_ FeatureSetDefaults::_Internal::Genera
       {PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_.maximum_edition_), _Internal::kHasBitsOffset + 2, 2, (0 | ::_fl::kFcOptional | ::_fl::kEnum)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSetDefaults_FeatureSetEditionDefault_globals_},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFeatureSetDefaults_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FeatureSetDefaults>();
+}  // namespace
+constexpr FeatureSetDefaults::ParseTableT_ FeatureSetDefaults::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFeatureSetDefaults_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSetDefaults_FeatureSetEditionDefault_globals_},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+    }}
   };
 }
 
@@ -3433,6 +3633,7 @@ class ExtensionRangeOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr ExtensionRangeOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -3443,37 +3644,37 @@ class ExtensionRangeOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr ExtensionRangeOptions::ParseTableT_ ExtensionRangeOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto ExtensionRangeOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 4,
+                              0, 12>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_._extensions_),
       999, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967289,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       4,  // num_field_entries
-      4,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.ExtensionRangeOptions.Declaration declaration = 2 [retention = RETENTION_SOURCE];
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.declaration_)}},
       // optional .google.protobuf.ExtensionRangeOptions.VerificationState verification = 3 [default = UNVERIFIED, retention = RETENTION_SOURCE];
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {24, 3, 1,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.verification_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 1, 2,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -3493,13 +3694,21 @@ constexpr ExtensionRangeOptions::ParseTableT_ ExtensionRangeOptions::_Internal::
       {PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 1, 2, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::ExtensionRangeOptions_Declaration_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
-        {0, 1},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kExtensionRangeOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<ExtensionRangeOptions>();
+}  // namespace
+constexpr ExtensionRangeOptions::ParseTableT_ ExtensionRangeOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kExtensionRangeOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::ExtensionRangeOptions_Declaration_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+      {0, 1},
+    }}
   };
 }
 
@@ -3589,6 +3798,7 @@ class EnumValueOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr EnumValueOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -3599,43 +3809,43 @@ class EnumValueOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr EnumValueOptions::ParseTableT_ EnumValueOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto EnumValueOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 5,
+                              0, 7>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_._extensions_),
       999, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967280,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       5,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 1 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumValueOptions, _impl_.deprecated_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {8, 3, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.FeatureSet features = 2;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.features_)}},
       // optional bool debug_redact = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumValueOptions, _impl_.debug_redact_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 4, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.debug_redact_)}},
       // optional .google.protobuf.FieldOptions.FeatureSupport feature_support = 4;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {34, 2, 1,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.feature_support_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 2,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -3655,12 +3865,20 @@ constexpr EnumValueOptions::ParseTableT_ EnumValueOptions::_Internal::GeneratePa
       {PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 0, 2, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_FeatureSupport_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kEnumValueOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<EnumValueOptions>();
+}  // namespace
+constexpr EnumValueOptions::ParseTableT_ EnumValueOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kEnumValueOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_FeatureSupport_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+    }}
   };
 }
 
@@ -3747,6 +3965,7 @@ class EnumOptions::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr EnumOptions::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -3757,40 +3976,40 @@ class EnumOptions::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr EnumOptions::ParseTableT_ EnumOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto EnumOptions::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 5,
+                              0, 7>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_._extensions_),
       999, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967193,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       5,  // num_field_entries
-      2,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool allow_alias = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumOptions, _impl_.allow_alias_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.allow_alias_)}},
       // optional bool deprecated = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumOptions, _impl_.deprecated_), 2>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 2, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.deprecated_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated_legacy_json_field_conflicts = 6 [deprecated = true];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumOptions, _impl_.deprecated_legacy_json_field_conflicts_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {48, 3, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.deprecated_legacy_json_field_conflicts_)}},
       // optional .google.protobuf.FeatureSet features = 7;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {58, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.features_)}},
     }}, {{
@@ -3810,11 +4029,19 @@ constexpr EnumOptions::ParseTableT_ EnumOptions::_Internal::GenerateParseTable(c
       {PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.uninterpreted_option_), _Internal::kHasBitsOffset + 4, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kEnumOptions_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<EnumOptions>();
+}  // namespace
+constexpr EnumOptions::ParseTableT_ EnumOptions::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kEnumOptions_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FeatureSet_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::UninterpretedOption_globals_},
+    }}
   };
 }
 
@@ -3901,6 +4128,7 @@ class OneofDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr OneofDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -3911,28 +4139,28 @@ class OneofDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr OneofDescriptorProto::ParseTableT_ OneofDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto OneofDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<1, 2,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       2, 8,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967292,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       2,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.OneofOptions options = 2;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_.options_)}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_.name_)}},
     }}, {{
@@ -3944,10 +4172,18 @@ constexpr OneofDescriptorProto::ParseTableT_ OneofDescriptorProto::_Internal::Ge
       {PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_.options_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::OneofOptions_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kOneofDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<OneofDescriptorProto>();
+}  // namespace
+constexpr OneofDescriptorProto::ParseTableT_ OneofDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kOneofDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::OneofOptions_globals_},
+    }}
   };
 }
 
@@ -4029,6 +4265,7 @@ class MethodDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr MethodDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4039,48 +4276,48 @@ class MethodDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr MethodDescriptorProto::ParseTableT_ MethodDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto MethodDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 6,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       6, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967232,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       6,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.name_)}},
       // optional string input_type = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.input_type_)}},
       // optional string output_type = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 2, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.output_type_)}},
       // optional .google.protobuf.MethodOptions options = 4;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {34, 3, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.options_)}},
       // optional bool client_streaming = 5 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MethodDescriptorProto, _impl_.client_streaming_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {40, 4, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.client_streaming_)}},
       // optional bool server_streaming = 6 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MethodDescriptorProto, _impl_.server_streaming_), 5>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {48, 5, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.server_streaming_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -4098,10 +4335,18 @@ constexpr MethodDescriptorProto::ParseTableT_ MethodDescriptorProto::_Internal::
       {PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.server_streaming_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::MethodOptions_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kMethodDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<MethodDescriptorProto>();
+}  // namespace
+constexpr MethodDescriptorProto::ParseTableT_ MethodDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kMethodDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::MethodOptions_globals_},
+    }}
   };
 }
 
@@ -4191,6 +4436,7 @@ class FieldDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FieldDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4201,68 +4447,68 @@ class FieldDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FieldDescriptorProto::ParseTableT_ FieldDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FieldDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<4, 11,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       17, 120,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294900736,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       11,  // num_field_entries
-      3,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.name_)}},
       // optional string extendee = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.extendee_)}},
       // optional int32 number = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(FieldDescriptorProto, _impl_.number_), 6>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {24, 6, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.number_)}},
       // optional .google.protobuf.FieldDescriptorProto.Label label = 4;
-      {::_pbi::TcParser::FastEr1S1,
+      {::_pbi::TcParseFunction::kFastEr1S1,
        {32, 9, 3,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.label_)}},
       // optional .google.protobuf.FieldDescriptorProto.Type type = 5;
-      {::_pbi::TcParser::FastEr1S1,
+      {::_pbi::TcParseFunction::kFastEr1S1,
        {40, 10, 18,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.type_)}},
       // optional string type_name = 6;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {50, 2, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.type_name_)}},
       // optional string default_value = 7;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {58, 3, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.default_value_)}},
       // optional .google.protobuf.FieldOptions options = 8;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {66, 5, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.options_)}},
       // optional int32 oneof_index = 9;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(FieldDescriptorProto, _impl_.oneof_index_), 7>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {72, 7, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.oneof_index_)}},
       // optional string json_name = 10;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {82, 4, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.json_name_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -4290,12 +4536,20 @@ constexpr FieldDescriptorProto::ParseTableT_ FieldDescriptorProto::_Internal::Ge
       {PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.proto3_optional_), _Internal::kHasBitsOffset + 8, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_globals_},
-        {1, 3},
-        {1, 18},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFieldDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FieldDescriptorProto>();
+}  // namespace
+constexpr FieldDescriptorProto::ParseTableT_ FieldDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFieldDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldOptions_globals_},
+      {1, 3},
+      {1, 18},
+    }}
   };
 }
 
@@ -4394,6 +4648,7 @@ class EnumValueDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr EnumValueDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4404,33 +4659,33 @@ class EnumValueDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr EnumValueDescriptorProto::ParseTableT_ EnumValueDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto EnumValueDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 3,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       3, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967288,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       3,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.name_)}},
       // optional int32 number = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnumValueDescriptorProto, _impl_.number_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.number_)}},
       // optional .google.protobuf.EnumValueOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.options_)}},
     }}, {{
@@ -4444,10 +4699,18 @@ constexpr EnumValueDescriptorProto::ParseTableT_ EnumValueDescriptorProto::_Inte
       {PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.options_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumValueOptions_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kEnumValueDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<EnumValueDescriptorProto>();
+}  // namespace
+constexpr EnumValueDescriptorProto::ParseTableT_ EnumValueDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kEnumValueDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumValueOptions_globals_},
+    }}
   };
 }
 
@@ -4530,6 +4793,7 @@ class DescriptorProto_ExtensionRange::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr DescriptorProto_ExtensionRange::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4540,33 +4804,33 @@ class DescriptorProto_ExtensionRange::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr DescriptorProto_ExtensionRange::ParseTableT_ DescriptorProto_ExtensionRange::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto DescriptorProto_ExtensionRange::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 3,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_._has_bits_),
       0, // no _extensions_
       3, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967288,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       3,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional int32 start = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ExtensionRange, _impl_.start_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.start_)}},
       // optional int32 end = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ExtensionRange, _impl_.end_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.end_)}},
       // optional .google.protobuf.ExtensionRangeOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 0, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.options_)}},
     }}, {{
@@ -4580,10 +4844,18 @@ constexpr DescriptorProto_ExtensionRange::ParseTableT_ DescriptorProto_Extension
       {PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.options_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::ExtensionRangeOptions_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kDescriptorProto_ExtensionRange_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<DescriptorProto_ExtensionRange>();
+}  // namespace
+constexpr DescriptorProto_ExtensionRange::ParseTableT_ DescriptorProto_ExtensionRange::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kDescriptorProto_ExtensionRange_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::ExtensionRangeOptions_globals_},
+    }}
   };
 }
 
@@ -4664,6 +4936,7 @@ class ServiceDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr ServiceDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4674,33 +4947,33 @@ class ServiceDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr ServiceDescriptorProto::ParseTableT_ ServiceDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto ServiceDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<2, 3,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       3, 24,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967288,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       3,  // num_field_entries
-      2,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 1, 0,
         PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.name_)}},
       // repeated .google.protobuf.MethodDescriptorProto method = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.method_)}},
       // optional .google.protobuf.ServiceOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 2, 1,
         PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.options_)}},
     }}, {{
@@ -4714,11 +4987,19 @@ constexpr ServiceDescriptorProto::ParseTableT_ ServiceDescriptorProto::_Internal
       {PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.options_), _Internal::kHasBitsOffset + 2, 1, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::MethodDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::ServiceOptions_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kServiceDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<ServiceDescriptorProto>();
+}  // namespace
+constexpr ServiceDescriptorProto::ParseTableT_ ServiceDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kServiceDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::MethodDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::ServiceOptions_globals_},
+    }}
   };
 }
 
@@ -4805,6 +5086,7 @@ class EnumDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr EnumDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4815,48 +5097,48 @@ class EnumDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr EnumDescriptorProto::ParseTableT_ EnumDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto EnumDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<3, 6,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       6, 56,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967232,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       6,  // num_field_entries
-      4,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 3, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.name_)}},
       // repeated .google.protobuf.EnumValueDescriptorProto value = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.value_)}},
       // optional .google.protobuf.EnumOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 4, 1,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.options_)}},
       // repeated .google.protobuf.EnumDescriptorProto.EnumReservedRange reserved_range = 4;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {34, 1, 2,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.reserved_range_)}},
       // repeated string reserved_name = 5;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {42, 2, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.reserved_name_)}},
       // optional .google.protobuf.SymbolVisibility visibility = 6;
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {48, 5, 2,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.visibility_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -4874,13 +5156,21 @@ constexpr EnumDescriptorProto::ParseTableT_ EnumDescriptorProto::_Internal::Gene
       {PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.visibility_), _Internal::kHasBitsOffset + 5, 3, (0 | ::_fl::kFcOptional | ::_fl::kEnumRange)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumValueDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumOptions_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumDescriptorProto_EnumReservedRange_globals_},
-        {0, 2},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kEnumDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<EnumDescriptorProto>();
+}  // namespace
+constexpr EnumDescriptorProto::ParseTableT_ EnumDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kEnumDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumValueDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumOptions_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumDescriptorProto_EnumReservedRange_globals_},
+      {0, 2},
+    }}
   };
 }
 
@@ -4978,6 +5268,7 @@ class DescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr DescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -4988,71 +5279,71 @@ class DescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr DescriptorProto::ParseTableT_ DescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto DescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<4, 11,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       11, 120,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294965248,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       11,  // num_field_entries
-      9,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 8, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.name_)}},
       // repeated .google.protobuf.FieldDescriptorProto field = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.field_)}},
       // repeated .google.protobuf.DescriptorProto nested_type = 3;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {26, 1, 1,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.nested_type_)}},
       // repeated .google.protobuf.EnumDescriptorProto enum_type = 4;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {34, 2, 2,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.enum_type_)}},
       // repeated .google.protobuf.DescriptorProto.ExtensionRange extension_range = 5;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {42, 3, 3,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.extension_range_)}},
       // repeated .google.protobuf.FieldDescriptorProto extension = 6;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {50, 4, 4,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.extension_)}},
       // optional .google.protobuf.MessageOptions options = 7;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {58, 9, 5,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.options_)}},
       // repeated .google.protobuf.OneofDescriptorProto oneof_decl = 8;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {66, 5, 6,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.oneof_decl_)}},
       // repeated .google.protobuf.DescriptorProto.ReservedRange reserved_range = 9;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {74, 6, 7,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.reserved_range_)}},
       // repeated string reserved_name = 10;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {82, 7, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.reserved_name_)}},
       // optional .google.protobuf.SymbolVisibility visibility = 11;
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {88, 10, 2,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.visibility_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -5080,18 +5371,26 @@ constexpr DescriptorProto::ParseTableT_ DescriptorProto::_Internal::GeneratePars
       {PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.visibility_), _Internal::kHasBitsOffset + 10, 8, (0 | ::_fl::kFcOptional | ::_fl::kEnumRange)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_ExtensionRange_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::MessageOptions_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::OneofDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_ReservedRange_globals_},
-        {0, 2},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<DescriptorProto>();
+}  // namespace
+constexpr DescriptorProto::ParseTableT_ DescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_ExtensionRange_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::MessageOptions_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::OneofDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_ReservedRange_globals_},
+      {0, 2},
+    }}
   };
 }
 
@@ -5214,6 +5513,7 @@ class FileDescriptorProto::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FileDescriptorProto::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -5224,78 +5524,78 @@ class FileDescriptorProto::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FileDescriptorProto::ParseTableT_ FileDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FileDescriptorProto::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<4, 14,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_._has_bits_),
       0, // no _extensions_
       15, 120,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294938624,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       14,  // num_field_entries
-      7,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 8, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.name_)}},
       // optional string package = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 9, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.package_)}},
       // repeated string dependency = 3;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {26, 0, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.dependency_)}},
       // repeated .google.protobuf.DescriptorProto message_type = 4;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {34, 1, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.message_type_)}},
       // repeated .google.protobuf.EnumDescriptorProto enum_type = 5;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {42, 2, 1,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.enum_type_)}},
       // repeated .google.protobuf.ServiceDescriptorProto service = 6;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {50, 3, 2,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.service_)}},
       // repeated .google.protobuf.FieldDescriptorProto extension = 7;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {58, 4, 3,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.extension_)}},
       // optional .google.protobuf.FileOptions options = 8;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {66, 11, 4,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.options_)}},
       // optional .google.protobuf.SourceCodeInfo source_code_info = 9;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {74, 12, 5,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.source_code_info_)}},
       // repeated int32 public_dependency = 10;
-      {::_pbi::TcParser::FastV32R1,
+      {::_pbi::TcParseFunction::kFastV32R1,
        {80, 5, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.public_dependency_)}},
       // repeated int32 weak_dependency = 11;
-      {::_pbi::TcParser::FastV32R1,
+      {::_pbi::TcParseFunction::kFastV32R1,
        {88, 6, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.weak_dependency_)}},
       // optional string syntax = 12;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {98, 10, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.syntax_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.Edition edition = 14;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {112, 13, 6,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.edition_)}},
       // repeated string option_dependency = 15;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {122, 7, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.option_dependency_)}},
     }}, {{
@@ -5331,16 +5631,24 @@ constexpr FileDescriptorProto::ParseTableT_ FileDescriptorProto::_Internal::Gene
       {PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.option_dependency_), _Internal::kHasBitsOffset + 7, 0, (0 | ::_fl::kFcRepeated | ::_fl::kBytes | ::_fl::kRepSString)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::ServiceDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldDescriptorProto_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FileOptions_globals_},
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::SourceCodeInfo_globals_},
-        {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFileDescriptorProto_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FileDescriptorProto>();
+}  // namespace
+constexpr FileDescriptorProto::ParseTableT_ FileDescriptorProto::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFileDescriptorProto_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::DescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::EnumDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::ServiceDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FieldDescriptorProto_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FileOptions_globals_},
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::SourceCodeInfo_globals_},
+      {::_pbi::FieldAuxEnumData{}, ::google::protobuf::Edition_internal_data_},
+    }}
   };
 }
 
@@ -5470,6 +5778,7 @@ class FileDescriptorSet::_Internal {
   static constexpr ::int32_t kHasBitsOffset =
       8 * PROTOBUF_FIELD_OFFSET(FileDescriptorSet, _impl_._has_bits_);
 
+  static constexpr auto GenerateParseTableData();
   static constexpr FileDescriptorSet::ParseTableT_ GenerateParseTable(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
@@ -5480,24 +5789,24 @@ class FileDescriptorSet::_Internal {
   static constexpr auto NewImpl();
 };
 
-constexpr FileDescriptorSet::ParseTableT_ FileDescriptorSet::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto FileDescriptorSet::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      ::google::protobuf::internal::TcParseTableData<0, 1,
+                              0, 2>;
+  return ParseTableDataT_{
     {
       PROTOBUF_FIELD_OFFSET(FileDescriptorSet, _impl_._has_bits_),
       PROTOBUF_FIELD_OFFSET(FileDescriptorSet, _impl_._extensions_),
       1, 0,  // max_field_number, fast_idx_mask
-      offsetof(ParseTableT_, field_lookup_table),
+      offsetof(ParseTableDataT_, field_lookup_table),
       4294967294,  // skipmap
-      offsetof(ParseTableT_, field_entries),
+      offsetof(ParseTableDataT_, field_entries),
       1,  // num_field_entries
-      1,  // num_aux_entries
-      offsetof(ParseTableT_, aux_entries),
-      class_data,
-      nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      false,  // has_post_loop_handler
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
       // repeated .google.protobuf.FileDescriptorProto file = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorSet, _impl_.file_)}},
     }}, {{
@@ -5507,10 +5816,18 @@ constexpr FileDescriptorSet::ParseTableT_ FileDescriptorSet::_Internal::Generate
       {PROTOBUF_FIELD_OFFSET(FileDescriptorSet, _impl_.file_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvClassData)},
     }},
     {{
-        {::_pbi::FieldAuxClassData(), &::google::protobuf::FileDescriptorProto_globals_},
     }},
-    {{
-    }},
+  };
+}
+namespace {
+constexpr auto kFileDescriptorSet_globals_table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<FileDescriptorSet>();
+}  // namespace
+constexpr FileDescriptorSet::ParseTableT_ FileDescriptorSet::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&kFileDescriptorSet_globals_table_data_.header, class_data}, {{
+      {::_pbi::FieldAuxClassData(), &::google::protobuf::FileDescriptorProto_globals_},
+    }}
   };
 }
 

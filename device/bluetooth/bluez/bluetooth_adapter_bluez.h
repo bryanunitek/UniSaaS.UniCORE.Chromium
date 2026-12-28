@@ -18,6 +18,8 @@
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/power_monitor/power_observer.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -49,6 +51,7 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 namespace base {
+class PowerMonitor;
 class TimeDelta;
 }  // namespace base
 
@@ -90,6 +93,7 @@ class BluetoothPairingBlueZ;
 // BluetoothBlueZTest, Shutdown.
 class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterBlueZ final
     : public device::BluetoothAdapter,
+      public base::PowerSuspendObserver,
       public bluez::BluetoothAdapterClient::Observer,
       public bluez::BluetoothAdminPolicyClient::Observer,
       public bluez::BluetoothBatteryClient::Observer,
@@ -330,6 +334,9 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterBlueZ final
   // Init will get asynchronouly called once we know if Object Manager is
   // supported.
   void Init();
+
+  // base::PowerSuspendObserver:
+  void OnSuspend() override;
 
   // bluez::BluetoothAdapterClient::Observer override.
   void AdapterAdded(const dbus::ObjectPath& object_path) override;
@@ -572,6 +579,9 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterBlueZ final
   // Set in |Shutdown()|, makes IsPresent()| return false.
   bool dbus_is_shutdown_;
 
+  // Whether BlueZ's agent manager has been added, i.e. BlueZ is running.
+  bool agent_manager_present_ = false;
+
   // List of queued requests to add new discovery sessions. While there is a
   // pending request to BlueZ to start or stop discovery, many requests from
   // within Chrome to start or stop discovery sessions may occur. We only
@@ -648,6 +658,9 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterBlueZ final
   base::queue<std::unique_ptr<BluetoothAdvertisementMonitorServiceProvider>>
       pending_advertisement_monitors_;
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+  base::ScopedObservation<base::PowerMonitor, base::PowerSuspendObserver>
+      power_monitor_observation_{this};
 
   // Note: This should remain the last member so it'll be destroyed and
   // invalidate its weak pointers before any other members are destroyed.

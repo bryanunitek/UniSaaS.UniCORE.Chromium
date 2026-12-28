@@ -7,6 +7,7 @@
 #import <vector>
 
 #import "base/apple/foundation_util.h"
+#import "ios/chrome/browser/shared/public/commands/popup_menu_commands.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/shared/ui/util/vertical_bar_util.h"
@@ -16,10 +17,16 @@
 #import "ios/chrome/browser/toolbar/ui/buttons/toolbar_button_constants.h"
 #import "ios/chrome/browser/toolbar/ui/buttons/toolbar_button_factory.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_constants.h"
+#import "ios/chrome/browser/toolbar/ui/toolbar_height_delegate.h"
+#import "ios/chrome/browser/toolbar/ui/toolbar_mutator.h"
+#import "ios/chrome/common/ui/util/constraints_ui_util.h"
+#import "ios/chrome/grit/ios_branded_strings.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/app/uikit_test_util.h"
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
+#import "third_party/ocmock/OCMock/OCMock.h"
+#import "third_party/ocmock/gtest_support.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 
 namespace {
@@ -72,14 +79,34 @@ class ToolbarViewControllerTest : public PlatformTest {
     [bottom_view_controller_ setHasOmnibox:NO];
   }
 
+  void TearDown() override {
+    for (UIView* view in [window_.subviews copy]) {
+      [view removeFromSuperview];
+    }
+    window_ = nil;
+    PlatformTest::TearDown();
+  }
+
+  // Attaches `views` to an unshown `UIWindow` of `size` and returns it.
+  // Attached views are detached in `TearDown()`.
+  UIWindow* AttachToWindow(CGSize size, NSArray<UIView*>* views) {
+    window_ = [[UIWindow alloc]
+        initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+    for (UIView* view in views) {
+      [window_ addSubview:view];
+    }
+    return window_;
+  }
+
   // Returns a loaded toolbar view controller with the size classes of the
   // iPhone Duo folded posture, the only one with a vertical sidebar.
-  ToolbarViewController* CreateViewController(bool top_position) {
+  ToolbarViewController* CreateViewController(bool top_position,
+                                              bool incognito = false) {
     ToolbarViewController* view_controller =
-        [[ToolbarViewController alloc] initInIncognito:NO
+        [[ToolbarViewController alloc] initInIncognito:incognito
                                            topPosition:top_position];
     view_controller.buttonFactory =
-        [[ToolbarButtonFactory alloc] initWithIncognito:NO];
+        [[ToolbarButtonFactory alloc] initWithIncognito:incognito];
     view_controller.buttonActions = button_actions_;
     view_controller.layoutGuideCenter = layout_guide_center_;
     view_controller.traitOverrides.horizontalSizeClass =
@@ -138,6 +165,7 @@ class ToolbarViewControllerTest : public PlatformTest {
   ToolbarButtonActions* button_actions_;
   ToolbarViewController* top_view_controller_;
   ToolbarViewController* bottom_view_controller_;
+  UIWindow* window_;
   // The control buttons that the vertical sidebar shows instead of the toolbar.
   NSArray<NSString*>* control_button_identifiers_ = @[
     kToolbarBackButtonIdentifier, kToolbarForwardButtonIdentifier,
@@ -206,17 +234,40 @@ TEST_F(ToolbarViewControllerTest, HidesControlButtonsForVerticalSidebar) {
   }
 }
 
+// Tests that the toolbar doesn't keep the actions alive, so that tapping its
+// tools menu button once the actions' owner released them doesn't reach the
+// popup menu handler, which may be gone by then.
+TEST_F(ToolbarViewControllerTest,
+       ToolsMenuButtonStopsActingOnceActionsReleased) {
+  id mock_popup_menu_handler = OCMProtocolMock(@protocol(PopupMenuCommands));
+  __weak ToolbarButtonActions* weak_actions;
+  ToolbarViewController* view_controller;
+  @autoreleasepool {
+    button_actions_ = [[ToolbarButtonActions alloc] init];
+    button_actions_.popupMenuHandler = mock_popup_menu_handler;
+    weak_actions = button_actions_;
+    view_controller = CreateViewController(/*top_position=*/true);
+    button_actions_ = nil;
+  }
+  ASSERT_FALSE(weak_actions);
+  UIView* tools_menu =
+      Button(view_controller, kToolbarToolsMenuButtonIdentifier);
+  ASSERT_TRUE(tools_menu);
+
+  OCMReject([mock_popup_menu_handler showToolsMenuPopup]);
+  [base::apple::ObjCCastStrict<UIControl>(tools_menu)
+      sendActionsForControlEvents:UIControlEventTouchUpInside];
+  EXPECT_OCMOCK_VERIFY(mock_popup_menu_handler);
+}
+
 // Tests that while control buttons are hidden for the vertical sidebar,
 // `kToolsMenuGuide` follows the toolbar with the omnibox, and the toolbar
 // keeps the back/forward guides released until shown again.
 TEST_F(ToolbarViewControllerTest, KeepsGuidesReleasedWhenOmniboxMoves) {
   NSArray<GuideName*>* control_button_guides =
       @[ kBackButtonGuide, kForwardButtonGuide ];
-  UIWindow* window = [[UIWindow alloc]
-      initWithFrame:CGRectMake(0, 0, kPortraitScreenSize.width,
-                               kPortraitScreenSize.height)];
-  [window addSubview:top_view_controller_.view];
-  [window addSubview:bottom_view_controller_.view];
+  AttachToWindow(kPortraitScreenSize,
+                 @[ top_view_controller_.view, bottom_view_controller_.view ]);
   [top_view_controller_ setCanGoForward:YES];
   [bottom_view_controller_ setCanGoForward:YES];
   UIView* top_tools_menu =
@@ -284,8 +335,6 @@ TEST_F(ToolbarViewControllerTest, KeepsGuidesReleasedWhenOmniboxMoves) {
             [layout_guide_center_ referencedViewUnderName:kBackButtonGuide]);
   EXPECT_EQ(Button(top_view_controller_, kToolbarForwardButtonIdentifier),
             [layout_guide_center_ referencedViewUnderName:kForwardButtonGuide]);
-  [top_view_controller_.view removeFromSuperview];
-  [bottom_view_controller_.view removeFromSuperview];
 }
 
 // Tests that in folded landscape (compact height), where the toolbar would
@@ -294,11 +343,7 @@ TEST_F(ToolbarViewControllerTest, KeepsGuidesReleasedWhenOmniboxMoves) {
 // state changes, and shows them again afterwards. The omnibox has no share
 // button, so the toolbar keeps its own.
 TEST_F(ToolbarViewControllerTest, HidesShareAndReloadForSidebarInLandscape) {
-  // The window lets the toolbar update its layout guides; it isn't shown.
-  UIWindow* window = [[UIWindow alloc]
-      initWithFrame:CGRectMake(0, 0, kLandscapeScreenSize.width,
-                               kLandscapeScreenSize.height)];
-  [window addSubview:top_view_controller_.view];
+  AttachToWindow(kLandscapeScreenSize, @[ top_view_controller_.view ]);
   top_view_controller_.traitOverrides.verticalSizeClass =
       UIUserInterfaceSizeClassCompact;
   [top_view_controller_.view layoutIfNeeded];
@@ -334,18 +379,13 @@ TEST_F(ToolbarViewControllerTest, HidesShareAndReloadForSidebarInLandscape) {
     EXPECT_EQ(shown[i], IsShownIn(buttons[i], top_view_controller_.view))
         << buttons[i].accessibilityIdentifier.UTF8String;
   }
-  [top_view_controller_.view removeFromSuperview];
 }
 
 // Tests that in folded portrait, the toolbar keeps its leading share button,
 // and the share guide, while the control buttons are hidden, as the omnibox has
 // no share button.
 TEST_F(ToolbarViewControllerTest, KeepsLeadingShareButtonForVerticalSidebar) {
-  // The window lets the toolbar update its layout guides; it isn't shown.
-  UIWindow* window = [[UIWindow alloc]
-      initWithFrame:CGRectMake(0, 0, kPortraitScreenSize.width,
-                               kPortraitScreenSize.height)];
-  [window addSubview:top_view_controller_.view];
+  AttachToWindow(kPortraitScreenSize, @[ top_view_controller_.view ]);
   [top_view_controller_.view layoutIfNeeded];
   NSArray<UIView*>* share_buttons = ShareButtons();
   ExpectShownShareButtonOwnsGuide(share_buttons);
@@ -355,7 +395,6 @@ TEST_F(ToolbarViewControllerTest, KeepsLeadingShareButtonForVerticalSidebar) {
 
   [top_view_controller_ setControlButtonsHiddenForVerticalSidebar:NO];
   ExpectShownShareButtonOwnsGuide(share_buttons);
-  [top_view_controller_.view removeFromSuperview];
 }
 
 // Tests that the assistant button updates its active highlight view and
@@ -468,4 +507,162 @@ TEST_F(ToolbarViewControllerTest,
 
   [top_view_controller_ updateForFullscreenProgress:1.0];
   EXPECT_EQ(tab_group_indicator.alpha, 1.0);
+}
+
+// Tests that resetting NTP scroll progress before the NTP becomes visible
+// still hides the toolbar once `-setNTPVisible:YES` arrives.
+TEST_F(ToolbarViewControllerTest,
+       HidesToolbarWhenNTPScrollResetsBeforeVisible) {
+  [top_view_controller_ setNTPVisible:YES isLoading:NO loadingProgress:0.0];
+  [top_view_controller_ setNTPScrollProgress:1.0];
+  ASSERT_FALSE(top_view_controller_.view.hidden);
+  ASSERT_EQ(top_view_controller_.view.alpha, 1.0);
+
+  // Leaving the NTP resets visibility, then returning sends scroll progress 0.0
+  // before `-setNTPVisible:YES`.
+  [top_view_controller_ setNTPVisible:NO isLoading:NO loadingProgress:0.0];
+  [top_view_controller_ setNTPScrollProgress:0.0];
+  [top_view_controller_ setNTPVisible:YES isLoading:NO loadingProgress:0.0];
+
+  EXPECT_TRUE(top_view_controller_.view.hidden);
+  EXPECT_EQ(top_view_controller_.view.alpha, 0.0);
+}
+
+// Tests that NTP scroll progress recorded while the NTP is not visible is
+// applied when the NTP becomes visible.
+TEST_F(ToolbarViewControllerTest,
+       AppliesNTPScrollProgressRecordedBeforeVisible) {
+  [bottom_view_controller_ setNTPScrollProgress:1.0];
+  [bottom_view_controller_ setNTPVisible:YES isLoading:NO loadingProgress:0.0];
+  EXPECT_FALSE(bottom_view_controller_.view.hidden);
+  EXPECT_EQ(bottom_view_controller_.view.alpha, 1.0);
+
+  // Leaving and re-entering the NTP reapplies partial scroll progress.
+  [bottom_view_controller_ setNTPScrollProgress:0.5];
+  [bottom_view_controller_ setNTPVisible:NO isLoading:NO loadingProgress:0.0];
+  EXPECT_EQ(bottom_view_controller_.view.alpha, 1.0);
+  [bottom_view_controller_ setNTPVisible:YES isLoading:NO loadingProgress:0.0];
+  EXPECT_FALSE(bottom_view_controller_.view.hidden);
+  EXPECT_EQ(bottom_view_controller_.view.alpha, 0.5);
+}
+
+// Tests that scrolling to progress 1.0 unhides a toolbar that was hidden with
+// alpha 1.0 after a compact size-class transition on the NTP.
+TEST_F(ToolbarViewControllerTest,
+       UnhidesToolbarWhenNTPScrollsAfterSizeClassChange) {
+  [top_view_controller_ setNTPVisible:YES isLoading:NO loadingProgress:0.0];
+  [top_view_controller_ setNTPScrollProgress:0.0];
+  top_view_controller_.traitOverrides.horizontalSizeClass =
+      UIUserInterfaceSizeClassRegular;
+  [top_view_controller_ updateTraitsIfNeeded];
+  top_view_controller_.traitOverrides.horizontalSizeClass =
+      UIUserInterfaceSizeClassCompact;
+  [top_view_controller_ updateTraitsIfNeeded];
+  ASSERT_TRUE(top_view_controller_.view.hidden);
+  ASSERT_EQ(top_view_controller_.view.alpha, 1.0);
+
+  [top_view_controller_ setNTPScrollProgress:1.0];
+  EXPECT_FALSE(top_view_controller_.view.hidden);
+  EXPECT_EQ(top_view_controller_.view.alpha, 1.0);
+}
+
+// Tests that an incognito toolbar stays visible on the NTP regardless of scroll
+// progress.
+TEST_F(ToolbarViewControllerTest, IncognitoToolbarStaysVisibleOnNTP) {
+  ToolbarViewController* incognito_view_controller =
+      CreateViewController(/*top_position=*/true, /*incognito=*/true);
+  [incognito_view_controller setHasOmnibox:YES];
+
+  [incognito_view_controller setNTPVisible:YES
+                                 isLoading:NO
+                           loadingProgress:0.0];
+  [incognito_view_controller setNTPScrollProgress:0.0];
+
+  EXPECT_FALSE(incognito_view_controller.view.hidden);
+  EXPECT_EQ(incognito_view_controller.view.alpha, 1.0);
+}
+
+// Tests that the promo banner keeps its minimum height at a small text size,
+// and grows at an accessibility text size so that the two lines of its text
+// fit, telling the toolbar height delegate and the mutator about it.
+TEST_F(ToolbarViewControllerTest, BannerPromoFitsTextWithDynamicType) {
+  id height_delegate = OCMProtocolMock(@protocol(ToolbarHeightDelegate));
+  id mutator = OCMProtocolMock(@protocol(ToolbarMutator));
+  top_view_controller_.toolbarHeightDelegate = height_delegate;
+  top_view_controller_.mutator = mutator;
+  UIView* view = top_view_controller_.view;
+  UIWindow* window = AttachToWindow(kPortraitScreenSize, @[ view ]);
+  AddSameConstraintsToSides(
+      view, window,
+      LayoutSides::kLeading | LayoutSides::kTrailing | LayoutSides::kTop);
+  top_view_controller_.traitOverrides.preferredContentSizeCategory =
+      UIContentSizeCategoryExtraSmall;
+  [top_view_controller_ updateTraitsIfNeeded];
+  [top_view_controller_ showBannerPromo];
+  [window layoutIfNeeded];
+  EXPECT_EQ(kToolbarPromoBannerHeight, top_view_controller_.bannerPromoHeight);
+
+  OCMExpect([height_delegate toolbarsHeightChanged]);
+  OCMExpect([mutator bannerPromoHeightDidChange]);
+  top_view_controller_.traitOverrides.preferredContentSizeCategory =
+      UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
+  [top_view_controller_ updateTraitsIfNeeded];
+  [window layoutIfNeeded];
+  EXPECT_OCMOCK_VERIFY(height_delegate);
+  EXPECT_OCMOCK_VERIFY(mutator);
+  EXPECT_GT(top_view_controller_.bannerPromoHeight, kToolbarPromoBannerHeight);
+
+  UILabel* text = chrome_test_util::FindLabelWithText(
+      view, l10n_util::GetNSString(IDS_IOS_DEFAULT_BROWSER_BANNER_PROMO_TEXT));
+  ASSERT_NE(text, nil);
+  CGFloat text_height =
+      [text sizeThatFits:CGSizeMake(CGRectGetWidth(text.bounds), CGFLOAT_MAX)]
+          .height;
+  EXPECT_GE(CGRectGetHeight(text.superview.bounds), text_height);
+  EXPECT_GE(CGRectGetHeight(text.bounds), text_height);
+}
+
+// Tests that changing the preferred content size category while the promo
+// banner is hidden updates `bannerPromoHeight` without notifying delegates, and
+// that changing between two categories capped to the same height while visible
+// also skips notifications.
+TEST_F(ToolbarViewControllerTest,
+       BannerPromoSkipsNotificationWhenHiddenOrHeightUnchanged) {
+  id height_delegate = OCMProtocolMock(@protocol(ToolbarHeightDelegate));
+  id mutator = OCMProtocolMock(@protocol(ToolbarMutator));
+  top_view_controller_.toolbarHeightDelegate = height_delegate;
+  top_view_controller_.mutator = mutator;
+
+  top_view_controller_.traitOverrides.preferredContentSizeCategory =
+      UIContentSizeCategoryExtraSmall;
+  [top_view_controller_ updateTraitsIfNeeded];
+  EXPECT_EQ(kToolbarPromoBannerHeight, top_view_controller_.bannerPromoHeight);
+
+  OCMReject([height_delegate toolbarsHeightChanged]);
+  OCMReject([mutator bannerPromoHeightDidChange]);
+  top_view_controller_.traitOverrides.preferredContentSizeCategory =
+      UIContentSizeCategoryExtraExtraExtraLarge;
+  [top_view_controller_ updateTraitsIfNeeded];
+  const CGFloat capped_height = top_view_controller_.bannerPromoHeight;
+  EXPECT_GT(capped_height, kToolbarPromoBannerHeight);
+  EXPECT_OCMOCK_VERIFY(height_delegate);
+  EXPECT_OCMOCK_VERIFY(mutator);
+
+  // Showing the banner notifies the height delegate, so reset the mocks before
+  // checking the capped-category change.
+  height_delegate = OCMProtocolMock(@protocol(ToolbarHeightDelegate));
+  mutator = OCMProtocolMock(@protocol(ToolbarMutator));
+  top_view_controller_.toolbarHeightDelegate = height_delegate;
+  top_view_controller_.mutator = mutator;
+  AttachToWindow(kPortraitScreenSize, @[ top_view_controller_.view ]);
+  [top_view_controller_ showBannerPromo];
+
+  OCMReject([height_delegate toolbarsHeightChanged]);
+  OCMReject([mutator bannerPromoHeightDidChange]);
+  top_view_controller_.traitOverrides.preferredContentSizeCategory =
+      UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
+  [top_view_controller_ updateTraitsIfNeeded];
+  EXPECT_EQ(capped_height, top_view_controller_.bannerPromoHeight);
+  EXPECT_OCMOCK_VERIFY(height_delegate);
+  EXPECT_OCMOCK_VERIFY(mutator);
 }

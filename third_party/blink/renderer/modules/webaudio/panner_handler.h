@@ -108,14 +108,6 @@ class PannerHandler final : public AudioHandler {
   gfx::Point3F GetPosition() const;
   gfx::Vector3dF Orientation() const;
 
-  // Returns a combined gain attenuation for azimuth and elevation.
-  void CalculateAzimuthElevation(double* out_azimuth,
-                                 double* out_elevation,
-                                 const gfx::Point3F& position,
-                                 const gfx::Point3F& listener_position,
-                                 const gfx::Vector3dF& listener_forward,
-                                 const gfx::Vector3dF& listener_up);
-
   // Returns a combined gain attenuation for distance and sound cone.
   float CalculateDistanceConeGain(const gfx::Point3F& position,
                                   const gfx::Vector3dF& orientation,
@@ -150,12 +142,12 @@ class PannerHandler final : public AudioHandler {
   float cached_distance_cone_gain_ = 1.0f;
   bool is_distance_cone_gain_dirty_ = true;
 
-  scoped_refptr<AudioParamHandler> position_x_;
-  scoped_refptr<AudioParamHandler> position_y_;
-  scoped_refptr<AudioParamHandler> position_z_;
-  scoped_refptr<AudioParamHandler> orientation_x_;
-  scoped_refptr<AudioParamHandler> orientation_y_;
-  scoped_refptr<AudioParamHandler> orientation_z_;
+  const scoped_refptr<AudioParamHandler> position_x_;
+  const scoped_refptr<AudioParamHandler> position_y_;
+  const scoped_refptr<AudioParamHandler> position_z_;
+  const scoped_refptr<AudioParamHandler> orientation_x_;
+  const scoped_refptr<AudioParamHandler> orientation_y_;
+  const scoped_refptr<AudioParamHandler> orientation_z_;
 
   scoped_refptr<AudioListenerHandler> listener_handler_;
 

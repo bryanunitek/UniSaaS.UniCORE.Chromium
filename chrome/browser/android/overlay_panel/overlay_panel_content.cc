@@ -41,7 +41,7 @@ void OverlayPanelContent::OnPhysicalBackingSizeChanged(
 void OverlayPanelContent::SetWebContents(
     JNIEnv* env,
     content::WebContents* web_contents,
-    JavaRef<jobject> jweb_contents_delegate) {
+    JavaRef<JWebContentsDelegateAndroid> jweb_contents_delegate) {
   // NOTE(pedrosimonetti): Takes ownership of the WebContents. This is to make
   // sure that the WebContens and the Compositor are in the same process.
   // TODO(pedrosimonetti): Confirm with dtrainor@ if the comment above
@@ -72,7 +72,7 @@ void OverlayPanelContent::DestroyWebContents() {
 
 void OverlayPanelContent::SetInterceptNavigationDelegate(
     JNIEnv* env,
-    JavaRef<jobject> delegate,
+    JavaRef<JInterceptNavigationDelegate> delegate,
     content::WebContents* web_contents) {
   navigation_interception::InterceptNavigationDelegate::Associate(
       web_contents,

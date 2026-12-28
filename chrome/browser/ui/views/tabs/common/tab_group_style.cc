@@ -14,7 +14,6 @@
 #include "cc/paint/paint_shader.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
-#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
@@ -31,6 +30,7 @@
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/skia_conversions.h"
@@ -50,7 +50,11 @@ constexpr int kFocusedInnerCornerRadius = 2;
 constexpr int kVerticalCornerRadius = 8;
 constexpr int kVerticalHeaderHorizontalInset = 8;
 constexpr int kTabGroupOverlapAdjustment = 2;
-constexpr gfx::Insets kFocusedHeaderInsets = gfx::Insets::TLBR(6, 12, 6, 10);
+constexpr int kFocusedHeadersGap = 2;
+// Vertical insets are intentionally 0 so `TabGroupHeaderView`'s title label
+// uses the full chip height without clipping tall glyphs; icons stay centered
+// via the container's cross-axis alignment.
+constexpr gfx::Insets kFocusedHeaderInsets = gfx::Insets::TLBR(0, 12, 0, 10);
 constexpr gfx::Insets kFocusedUnfocusButtonInsets =
     gfx::Insets::TLBR(2, 10, 2, 10);
 
@@ -91,8 +95,7 @@ float GetTrailingSeparatorOpacity(bool is_collapsed,
   }
 
   // Do not show separators if the tab strip is in a decluttered state.
-  if (features::IsTabStripDeclutterEnabled() &&
-      tab_count >= TabStyle::kTabStripDeclutterMinTabsForSeparatorHide) {
+  if (tab_count >= TabStyle::kTabStripDeclutterMinTabsForSeparatorHide) {
     return 0.0f;
   }
 
@@ -308,6 +311,38 @@ int TabGroupStyle::GetLeadingGroupHeaderPadding() {
 // static
 int TabGroupStyle::GetTrailingGroupHeaderPadding() {
   return GetLeadingGroupHeaderPadding();
+}
+
+// static
+int TabGroupStyle::GetHeaderHorizontalHitMargin() {
+  return TabStyle::Get()->GetTabOverlap() / 2 - GetOverlapAdjustment();
+}
+
+// static
+int TabGroupStyle::GetFocusedHeadersGap() {
+  return kFocusedHeadersGap;
+}
+
+// static
+gfx::Rect TabGroupStyle::GetHorizontalHeaderHitBounds(const views::View& view,
+                                                      bool is_frame_condensed,
+                                                      int leading_margin,
+                                                      int trailing_margin) {
+  if (view.size().IsEmpty() || !view.parent()) {
+    return gfx::Rect();
+  }
+  const int top_in_parent =
+      is_frame_condensed ? 0
+                         : GetLayoutConstant(LayoutConstant::kTabStripPadding);
+  const int height = view.parent()->height() - top_in_parent;
+  if (height <= 0) {
+    return gfx::Rect();
+  }
+  const bool is_rtl = base::i18n::IsRTL();
+  const int left_margin = is_rtl ? trailing_margin : leading_margin;
+  const int right_margin = is_rtl ? leading_margin : trailing_margin;
+  return gfx::Rect(-left_margin, top_in_parent - view.y(),
+                   view.width() + left_margin + right_margin, height);
 }
 
 // static

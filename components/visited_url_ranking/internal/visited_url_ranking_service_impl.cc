@@ -5,7 +5,6 @@
 #include "components/visited_url_ranking/internal/visited_url_ranking_service_impl.h"
 
 #include <array>
-#include <cmath>
 #include <map>
 #include <memory>
 #include <queue>
@@ -179,8 +178,6 @@ void SortScoredAggregatesAndCallback(
     }
   }
 
-  base::UmaHistogramCounts100("VisitedURLRanking.Rank.NumVisits",
-                              scored_visits.size());
   std::move(callback).Run(ResultStatus::kSuccess, std::move(scored_visits));
 }
 
@@ -393,7 +390,6 @@ void VisitedURLRankingServiceImpl::RecordAction(
   DCHECK(!visit_id.empty());
   VLOG(2) << "visited_url_ranking: RecordAction for " << visit_id << " "
           << static_cast<int>(action);
-  base::UmaHistogramEnumeration("VisitedURLRanking.ScoredURLAction", action);
   if (!visited_url_ranking::features::kVisitedURLRankingRecordActions.Get()) {
     return;
   }
@@ -480,13 +476,6 @@ void VisitedURLRankingServiceImpl::TransformVisitsAndCallback(
     base::Time start_time,
     URLVisitAggregatesTransformer::Status status,
     std::vector<URLVisitAggregate> aggregates) {
-  if (transform_type != URLVisitAggregatesTransformType::kUnspecified) {
-    base::UmaHistogramBoolean(
-        base::StringPrintf("VisitedURLRanking.TransformType.%s.Success",
-                           URLVisitAggregatesTransformTypeName(transform_type)),
-        status == URLVisitAggregatesTransformer::Status::kSuccess);
-  }
-
   if (status == URLVisitAggregatesTransformer::Status::kError) {
     std::move(callback).Run(ResultStatus::kError,
                             std::move(url_visits_metadata), {});
@@ -494,14 +483,6 @@ void VisitedURLRankingServiceImpl::TransformVisitsAndCallback(
   }
 
   if (previous_aggregates_count > 0) {
-    base::UmaHistogramCustomCounts(
-        base::StringPrintf("VisitedURLRanking.TransformType.%s.InOutPercentage",
-                           URLVisitAggregatesTransformTypeName(transform_type)),
-        std::round((static_cast<float>(aggregates.size()) /
-                    previous_aggregates_count) *
-                   100),
-        1, 100, 100);
-
     base::UmaHistogramMediumTimes(
         base::StringPrintf("VisitedURLRanking.TransformType.%s.Latency",
                            URLVisitAggregatesTransformTypeName(transform_type)),
@@ -518,10 +499,6 @@ void VisitedURLRankingServiceImpl::TransformVisitsAndCallback(
   transform_type_queue.pop();
   const auto it = transformers_.find(transform_type);
   if (it == transformers_.end()) {
-    base::UmaHistogramBoolean(
-        base::StringPrintf("VisitedURLRanking.TransformType.%s.Success",
-                           URLVisitAggregatesTransformTypeName(transform_type)),
-        false);
     std::move(callback).Run(ResultStatus::kError, url_visits_metadata, {});
     return;
   }

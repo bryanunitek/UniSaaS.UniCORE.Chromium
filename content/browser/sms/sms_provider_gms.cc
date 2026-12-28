@@ -50,13 +50,13 @@ SmsProviderGms::SmsProviderGms() {
   // initialization via SmsFetcher::Get() for SharingService, or on the first
   // WebOTP request).
   JNIEnv* env = AttachCurrentThread();
-  j_sms_provider_.Reset(Java_SmsProviderGms_create(
+  j_sms_provider_.Reset(SmsProviderGmsJni::create(
       env, reinterpret_cast<intptr_t>(this), static_cast<int>(backend)));
 }
 
 SmsProviderGms::~SmsProviderGms() {
   JNIEnv* env = AttachCurrentThread();
-  Java_SmsProviderGms_destroy(env, j_sms_provider_);
+  j_sms_provider_->destroy(env);
 }
 
 void SmsProviderGms::Retrieve(RenderFrameHost* render_frame_host,
@@ -72,15 +72,14 @@ void SmsProviderGms::Retrieve(RenderFrameHost* render_frame_host,
         base::NotFatalUntil::M160);
   WebContents* web_contents =
       WebContents::FromRenderFrameHost(render_frame_host);
-  jni_zero::ScopedJavaLocalRef<jobject> j_window = nullptr;
+  jni_zero::ScopedJavaLocalRef<JWindowAndroid> j_window = nullptr;
 
   if (web_contents && web_contents->GetTopLevelNativeWindow()) {
     j_window = web_contents->GetTopLevelNativeWindow()->GetJavaObject();
   }
 
   JNIEnv* env = AttachCurrentThread();
-  Java_SmsProviderGms_listen(env, j_sms_provider_, j_window,
-                             fetch_type == SmsFetchType::kLocal);
+  j_sms_provider_->listen(env, j_window, fetch_type == SmsFetchType::kLocal);
 }
 
 void SmsProviderGms::OnReceive(JNIEnv* env,
@@ -95,24 +94,23 @@ void SmsProviderGms::OnReceive(JNIEnv* env,
   NotifyReceive(sms, consent_requirement);
 }
 
-void SmsProviderGms::OnTimeout(JNIEnv* env) {
+void SmsProviderGms::OnTimeout() {
   NotifyFailure(SmsFetchFailureType::kPromptTimeout);
 }
 
-void SmsProviderGms::OnCancel(JNIEnv* env) {
+void SmsProviderGms::OnCancel() {
   NotifyFailure(SmsFetchFailureType::kPromptCancelled);
 }
 
-void SmsProviderGms::OnNotAvailable(JNIEnv* env) {
+void SmsProviderGms::OnNotAvailable() {
   NotifyFailure(SmsFetchFailureType::kBackendNotAvailable);
 }
 
 void SmsProviderGms::SetClientAndWindowForTesting(
-    jni_zero::JavaRef<jobject> j_fake_client,
-    jni_zero::JavaRef<jobject> j_window) {
+    jni_zero::JavaRef<JWrappers_SmsRetrieverClientWrapper> j_fake_client,
+    jni_zero::JavaRef<JWindowAndroid> j_window) {
   JNIEnv* env = AttachCurrentThread();
-  Java_SmsProviderGms_setClientAndWindow(env, j_sms_provider_, j_fake_client,
-                                         j_window);
+  j_sms_provider_->setClientAndWindow(env, j_fake_client, j_window);
 }
 
 }  // namespace content

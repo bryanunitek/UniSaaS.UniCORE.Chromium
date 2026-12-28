@@ -453,8 +453,7 @@ struct SameSizeAsDocumentLoader
   Member<PrefetchedSignedExchangeManager> prefetched_signed_exchange_manager;
   ukm::SourceId ukm_source_id;
   UseCounterImpl use_counter;
-  raw_ptr<const base::TickClock, UnprotectedInRelease | DanglingUntriaged>
-      clock;
+  raw_ptr<const base::TickClock, DanglingUntriaged> clock;
   const Vector<mojom::blink::OriginTrialFeature>
       initiator_origin_trial_features;
   const Vector<String> force_enabled_origin_trials;
@@ -470,12 +469,9 @@ struct SameSizeAsDocumentLoader
       pending_code_cache_host_for_background;
   HashMap<KURL, EarlyHintsPreloadEntry> early_hints_preloaded_resources;
   Vector<DocumentLoader::Preconnect> preconnects;
-  std::optional<Vector<KURL>> ad_auction_components;
   std::unique_ptr<ExtraData> extra_data;
   network::mojom::NavigationDeliveryType navigation_delivery_type;
   std::optional<ViewTransitionState> view_transition_state;
-  std::optional<FencedFrame::RedactedFencedFrameProperties>
-      fenced_frame_properties;
   net::StorageAccessApiStatus storage_access_api_status;
   mojom::blink::ParentResourceTimingAccess parent_resource_timing_access;
   const std::optional<base::UnguessableToken> browsing_context_group_token;
@@ -734,24 +730,9 @@ DocumentLoader::DocumentLoader(
 
   CHECK_EQ(IsBackForwardOrRestore(params_->frame_load_type), !!history_item_);
 
-  if (params_->ad_auction_components) {
-    ad_auction_components_.emplace();
-    for (const WebURL& url : *params_->ad_auction_components) {
-      ad_auction_components_->emplace_back(KURL(url));
-    }
-  }
-
   if (service_worker_network_provider_) {
     service_worker_initial_controller_mode_ =
         service_worker_network_provider_->GetControllerServiceWorkerMode();
-  }
-
-  if (params_->fenced_frame_properties) {
-    fenced_frame_properties_ = std::move(params_->fenced_frame_properties);
-    if (frame_->GetPage()) {
-      frame_->GetPage()->SetDeprecatedFencedFrameMode(
-          fenced_frame_properties_->mode());
-    }
   }
 
   frame_->SetAncestorOrSelfHasCSPEE(params_->ancestor_or_self_has_cspee);
@@ -836,12 +817,6 @@ DocumentLoader::CreateWebNavigationParamsToCloneDocument() {
     info.as = pair.value.as;
     info.cross_origin = pair.value.cross_origin;
     params->early_hints_preloaded_resources.push_back(std::move(info));
-  }
-  if (ad_auction_components_) {
-    params->ad_auction_components.emplace();
-    for (const KURL& url : *ad_auction_components_) {
-      params->ad_auction_components->emplace_back(KURL(url));
-    }
   }
   params->navigation_delivery_type = navigation_delivery_type_;
   params->load_with_storage_access = storage_access_api_status_;
@@ -1568,11 +1543,13 @@ void DocumentLoader::FinishedLoading(base::TimeTicks finish_time) {
     return;
   }
 
-  CHECK(commit_reason_ == CommitReason::kInitialization ||
-            !frame_->GetPage()->Paused() ||
-            MainThreadDebugger::Instance(frame_->DomWindow()->GetIsolate())
-                ->IsPaused(),
-        base::NotFatalUntil::M165);
+  // TODO(crbug.com/593060265): Empty-document (about:blank) commits can still
+  // reach FinishedLoading() while the page is paused (e.g., during
+  // beforeprint/afterprint handlers or nested print/debugger run loops).
+  DCHECK(commit_reason_ == CommitReason::kInitialization ||
+         !frame_->GetPage()->Paused() ||
+         MainThreadDebugger::Instance(frame_->DomWindow()->GetIsolate())
+             ->IsPaused());
 
   if (loading_main_document_from_mhtml_archive_ && state_ < kCommitted) {
     // The browser process should block any navigation to an MHTML archive
@@ -3288,9 +3265,8 @@ void DocumentLoader::CommitNavigation() {
     // PermissionsPolicy and DocumentPolicy require SecurityOrigin and origin
     // trials to be initialized.
     // TODO(iclelland): Add Permissions-Policy-Report-Only to Origin Policy.
-    security_init.ApplyPermissionsPolicy(*frame_.Get(), response_,
-                                         frame_policy_, isolated_app_policy_,
-                                         FencedFrameProperties(), url_);
+    security_init.ApplyPermissionsPolicy(
+        *frame_.Get(), response_, frame_policy_, isolated_app_policy_, url_);
 
     // |document_policy_| is parsed in document loader because it is
     // compared with |frame_policy.required_document_policy| to decide

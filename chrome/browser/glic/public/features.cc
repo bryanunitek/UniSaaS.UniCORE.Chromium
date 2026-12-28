@@ -390,8 +390,6 @@ BASE_FEATURE(kGlicShowNotTellTutorials, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<int> kGlicShowNotTellTutorialsArm{
     &kGlicShowNotTellTutorials, "tutorials_arm", 0};
 
-BASE_FEATURE(kGlicActivityHub, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // TODO(b/55358603): Remove, together with the legacy
 // IDS_ACTOR_EXPERIMENTAL_TRIGGERING_NOTIFICATION_* strings, once launched.
 BASE_FEATURE(kGlicExperimentalTriggeringOsNotificationUpdatedStrings,
@@ -470,6 +468,12 @@ BASE_FEATURE_ENUM_PARAM(GlicWayfindingEntryPoints,
 BASE_FEATURE(kGlicExperimentalTriggeringKeepInstanceOnUnbind,
              // Enabled on all platforms including BUILDFLAG(IS_ANDROID);
              // cpp_feature_parser requires a literal FeatureState constant.
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Default-enabled platforms: all (killswitch for returning NotReady from
+// GlicEnabling::GetExperimentalTriggeringSyncInfo() during transient startup
+// states; see b/595179508).
+BASE_FEATURE(kGlicLatchExperimentalTriggeringSyncInfo,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicConversationSharing, base::FEATURE_DISABLED_BY_DEFAULT);

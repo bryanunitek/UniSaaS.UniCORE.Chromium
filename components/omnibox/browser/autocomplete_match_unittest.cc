@@ -44,6 +44,7 @@
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_IOS)
+#include "components/omnibox/browser/vector_icons.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/ui_base_features.h"
@@ -1390,14 +1391,8 @@ TEST_F(AutocompleteMatchTest, ValidateGetVectorIcons) {
     SCOPED_TRACE(rounded_icons ? "rounded icons enabled"
                                : "rounded icons disabled");
     base::test::ScopedFeatureList scoped_feature_list;
-    if (rounded_icons) {
-      scoped_feature_list.InitAndEnableFeature(features::kRoundedIcons);
-    } else {
-      scoped_feature_list.InitWithFeatures(
-          /*enabled_features=*/{},
-          /*disabled_features=*/{features::kRoundedIcons,
-                                 features::kDesktopGlowUp});
-    }
+    scoped_feature_list.InitWithFeatureState(features::kRoundedIcons,
+                                             rounded_icons);
     EXPECT_EQ(features::IsRoundedIconsEnabled(), rounded_icons);
 
     AutocompleteMatch match;
@@ -1462,6 +1457,15 @@ TEST_F(AutocompleteMatchTest, ValidateGetVectorIcons) {
           template_match.GetVectorIcon(/*is_bookmark=*/false));
     }
   }
+}
+
+TEST_F(AutocompleteMatchTest, GetVectorIconForCurvedArrowRight) {
+  AutocompleteMatch match;
+  match.suggest_template = omnibox::SuggestTemplateInfo();
+  match.suggest_template->set_type_icon(
+      omnibox::SuggestTemplateInfo::CURVED_ARROW_RIGHT);
+  EXPECT_STREQ(match.GetVectorIcon(/*is_bookmark=*/false).name,
+               omnibox::kReplyRotated180CustomIcon.name);
 }
 #endif
 

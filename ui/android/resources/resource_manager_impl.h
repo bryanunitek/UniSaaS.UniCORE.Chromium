@@ -40,7 +40,7 @@ class UI_ANDROID_EXPORT ResourceManagerImpl
   void Init(cc::UIResourceManager* ui_resource_manager);
 
   // ResourceManager implementation.
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() override;
+  jni_zero::ScopedJavaLocalRef<JResourceManager> GetJavaObject() override;
   Resource* GetResource(AndroidResourceType res_type, int res_id) override;
   Resource* GetStaticResourceWithTint(
       int res_id, SkColor tint_color) override;
@@ -56,16 +56,15 @@ class UI_ANDROID_EXPORT ResourceManagerImpl
 
   // Called from Java
   // ----------------------------------------------------------
-  void OnResourceReady(JNIEnv* env,
-                       int32_t res_type,
+  void OnResourceReady(int32_t res_type,
                        int32_t res_id,
                        SkBitmap bitmap,
                        int32_t width,
                        int32_t height,
                        int64_t native_resource);
-  void RemoveResource(JNIEnv* env, int32_t res_type, int32_t res_id);
-  void ClearTintedResourceCache(JNIEnv* env);
-  void AssertResourceExists(JNIEnv* env, int32_t res_type, int32_t res_id);
+  void RemoveResource(int32_t res_type, int32_t res_id);
+  void ClearTintedResourceCache();
+  void AssertResourceExists(int32_t res_type, int32_t res_id);
 
   // base::trace_event::MemoryDumpProvider implementation.
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
@@ -100,7 +99,7 @@ class UI_ANDROID_EXPORT ResourceManagerImpl
 
   absl::flat_hash_map<int, SkColor> tinted_resources_to_keep_;
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaGlobalRef<JResourceManager> java_obj_;
 
   base::WeakPtrFactory<ResourceManagerImpl> weak_ptr_factory_{this};
 };

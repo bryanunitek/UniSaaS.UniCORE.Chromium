@@ -229,7 +229,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BackForwardCache.AllSites.HistoryNavigationOutcome"
-    enum="BackForwardCacheHistoryNavigationOutcome" expires_after="2027-04-18">
+    enum="BackForwardCacheHistoryNavigationOutcome" expires_after="2027-06-20">
   <owner>fergal@chromium.org</owner>
   <owner>bfcache-dev@chromium.org</owner>
   <summary>
@@ -441,7 +441,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BackForwardCache.HistoryNavigationOutcome"
-    enum="BackForwardCacheHistoryNavigationOutcome" expires_after="2027-04-18">
+    enum="BackForwardCacheHistoryNavigationOutcome" expires_after="2027-06-20">
   <owner>fergal@chromium.org</owner>
   <owner>bfcache-dev@chromium.org</owner>
   <summary>
@@ -529,7 +529,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BackForwardCache.HistoryNavigationOutcome.NotRestoredReason"
-    enum="BackForwardCacheNotRestoredReason" expires_after="2027-04-18">
+    enum="BackForwardCacheNotRestoredReason" expires_after="2027-06-20">
   <owner>fergal@chromium.org</owner>
   <owner>bfcache-dev@chromium.org</owner>
   <summary>
@@ -605,7 +605,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BackForwardCache.Pruning.NumberOfBackForwardCacheEntries"
-    units="count" expires_after="2027-02-28">
+    units="count" expires_after="2027-06-20">
   <owner>leimy@chromium.org</owner>
   <owner>bfcache-dev@chromium.org</owner>
   <summary>
@@ -1202,18 +1202,21 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Navigation.GestureTransition.Screenshot.SharedImageReceived"
-    enum="BooleanReceived" expires_after="2027-06-24">
+<histogram
+    name="Navigation.GestureTransition.Screenshot.SharedImageResult.{NavigationType}"
+    enum="CopyOutputResultError" expires_after="2027-06-24">
   <owner>acondor@google.com</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
-    Records whether a shared image was received from the GPU process when
-    caching a screenshot for navigation transitions. This can happen if the
-    surface is deleted before the CopyOutputRequest is satisfied. Recorded each
-    time a shared image is received for caching. This is recorded on Android
-    only, when the predictive back gesture for web content, using shared images,
-    is enabled.
+    Records the result (success or CopyOutputResult::Error reason) when caching
+    a shared image screenshot from the GPU process for navigation transitions
+    during a {NavigationType} navigation. Recorded on Android only, each time
+    the screenshot copy callback runs while the tab is still alive.
   </summary>
+  <token key="NavigationType">
+    <variant name="CrossDocument" summary="cross-document"/>
+    <variant name="SameDocument" summary="same-document"/>
+  </token>
 </histogram>
 
 <histogram name="Navigation.GetFrameHostForNavigation" units="ms"
@@ -1652,7 +1655,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.OnBeforeUnloadOverheadTime" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>clamy@chromium.org</owner>
   <owner>nasko@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1758,7 +1761,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.OriginAgentCluster.AdTagReadyAtProcessSelection"
-    enum="Boolean" expires_after="2027-04-18">
+    enum="Boolean" expires_after="2027-06-20">
   <owner>lbrady@google.com</owner>
   <owner>chrome-security-architecture@google.com</owner>
   <summary>
@@ -3175,7 +3178,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="NavigationPredictor.SearchEnginePreconnector.ConsecutiveFailures"
-    units="Consecutive failures" expires_after="2027-04-18">
+    units="Consecutive failures" expires_after="2027-06-20">
   <owner>suzukikeita@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3188,7 +3191,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="NavigationPredictor.SearchEnginePreconnector.PreconnectAttemptInterval"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>suzukikeita@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3199,7 +3202,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NavigationPredictor.SearchEnginePreconnector.PreconnectDelay"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>suzukikeita@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3273,7 +3276,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NavigationPredictor.SearchEnginePreconnector.TriggerEvent"
-    enum="PreconnectTriggerEvent" expires_after="2027-04-18">
+    enum="PreconnectTriggerEvent" expires_after="2027-06-20">
   <owner>suzukikeita@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3849,7 +3852,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Prerender.Experimental.Search.ResponseReuseCount"
-    units="count" expires_after="2027-04-18">
+    units="count" expires_after="2027-06-20">
   <owner>lingqi@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3943,9 +3946,6 @@ chromium-metrics-reviews@google.com.
   </summary>
   <token key="PrerenderSource">
     <variant name="" summary="All prerenders."/>
-    <variant name="none_"
-        summary="No origin; in the case of prefetch TTFCP this is when no
-                 prefetch was involved."/>
     <variant name="webcross_"
         summary="Link triggered prerender, rel=prerender, cross domain."/>
     <variant name="websame_"

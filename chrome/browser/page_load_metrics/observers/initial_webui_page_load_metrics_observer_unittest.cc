@@ -13,8 +13,8 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
@@ -394,8 +394,9 @@ TEST_F(InitialWebUIPageLoadMetricsObserverTest,
   InitialWebUIWindowMetricsManager manager(&mock_browser);
   manager.SkipStartupForTesting();
   webui::SetBrowserWindowInterface(web_contents(), &mock_browser);
-  manager.SetWindowCreationInfo(waap::NewWindowCreationSource::kNewEmptyWindow,
-                                base::TimeTicks::Now());
+  manager.SetWindowCreationInfo(
+      initial_webui::NewWindowCreationSource::kNewEmptyWindow,
+      base::TimeTicks::Now());
 
   NavigateAndCommit(GURL(kTestWebUIUrl));
 
@@ -441,8 +442,9 @@ TEST_F(InitialWebUIPageLoadMetricsObserverTest,
   // Simulate window creation consuming the prewarmed WebContents prior to show
   // and first paint.
   webui::SetBrowserWindowInterface(web_contents(), &mock_browser);
-  manager.SetWindowCreationInfo(waap::NewWindowCreationSource::kNewEmptyWindow,
-                                base::TimeTicks::Now());
+  manager.SetWindowCreationInfo(
+      initial_webui::NewWindowCreationSource::kNewEmptyWindow,
+      base::TimeTicks::Now());
 
   page_load_metrics::mojom::PageLoadTiming timing;
   page_load_metrics::InitPageLoadTimingForTest(&timing);

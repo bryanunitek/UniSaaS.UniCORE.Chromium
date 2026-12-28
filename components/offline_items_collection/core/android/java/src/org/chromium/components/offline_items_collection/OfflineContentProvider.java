@@ -6,8 +6,8 @@ package org.chromium.components.offline_items_collection;
 
 import org.chromium.base.Callback;
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -28,7 +28,7 @@ public interface OfflineContentProvider {
         void onItemRemoved(ContentId id);
 
         /** See OfflineContentProvider::Observer::OnItemUpdated(...). */
-        void onItemUpdated(OfflineItem item, UpdateDelta updateDelta);
+        void onItemUpdated(OfflineItem item, @Nullable UpdateDelta updateDelta);
     }
 
     /** See OfflineContentProvider::OpenItem(...). */
@@ -56,7 +56,7 @@ public interface OfflineContentProvider {
      * See OfflineContentProvider::GetAllItems(). Returns at most 1000 items: active downloads
      * first, then the newest others.
      */
-    void getAllItems(Callback<ArrayList<OfflineItem>> callback);
+    void getAllItems(Callback<List<OfflineItem>> callback);
 
     /** See OfflineContentProvider::GetVisualsForItem(...). */
     void getVisualsForItem(ContentId id, VisualsCallback callback);

@@ -41,19 +41,10 @@ BASE_FEATURE(kAndroidSelectPasswordContextMenu,
 BASE_FEATURE(kApplyClientsideModelPredictionsForPasswordTypes,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kAutoApproveSharedPasswordUpdatesFromSameSender,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kAutofillPersonalizationAndTrustPasswordSurvey,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kBiometricTouchToFill, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kCallOnAddPasswordFillDataAsynchronously,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kCheckIfSubmittedFormIdenticalToObserved,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kClearUndecryptablePasswords,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_IOS)
@@ -94,9 +85,6 @@ BASE_RUNTIME_MUTABLE_FEATURE(kPasskeyUnlockPromo,
                              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
-BASE_FEATURE(kFallbackNoPreviewForCrossDomainCredentials,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kFetchChangePasswordUrlForPasswordChange,
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
              // Desktop only since password change is not available on mobile.
@@ -110,40 +98,19 @@ BASE_FEATURE(kFillOnAccountSelect,
              "fill-on-account-select",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if BUILDFLAG(IS_IOS)
-BASE_FEATURE(kIosCleanupHangingPasswordFormExtractionRequests,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-const base::FeatureParam<int> kIosPasswordFormExtractionRequestsTimeoutMs = {
-    &kIosCleanupHangingPasswordFormExtractionRequests,
-    /*name=*/"period-ms", /*default_value=*/250};
-#endif  // IS_IOS
-
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 BASE_FEATURE(kTrustedVaultDesktopUnlock, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
 BASE_FEATURE(kMarkAllCredentialsAsLeaked, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kOtpPhishGuard, base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kPasswordBlockCertErrorExceptions,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPasswordBlockInsecureContent, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kPasswordBlockOpaqueOrigins, base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kPasswordCheckFillingEnabledBeforeFill,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-#if BUILDFLAG(IS_ANDROID)
-BASE_FEATURE(kPassDeletionOriginToAndroidBackend,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-const base::FeatureParam<int> kPassDeletionOriginMinGmsVersion = {
-    &kPassDeletionOriginToAndroidBackend, "min_gms_version", 261630000};
-#endif  // BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 BASE_FEATURE(kManagePasswordsBubbleScrollableList,
@@ -232,9 +199,6 @@ BASE_FEATURE(kPreventNonHttpSuggestionsInHttpManualFallbackFlows,
 BASE_FEATURE(kPreventPasswordManagerOnFederatedLogin,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Remove in or after M155.
-BASE_FEATURE(kRecordPasswordReadiness, base::FEATURE_ENABLED_BY_DEFAULT);
-
 #if !BUILDFLAG(IS_IOS)
 BASE_FEATURE(kRequireAcceptedGenerationForPresave,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -274,9 +238,6 @@ BASE_FEATURE(kTouchToFillPasswordInputProtection,
 BASE_FEATURE(kTouchToFillSheetShowsFrameOrigin,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
-
-BASE_FEATURE(kTriggerPasswordResyncWhenUndecryptablePasswordsDetected,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kUseProcessBoundPasswordString, base::FEATURE_DISABLED_BY_DEFAULT);
 

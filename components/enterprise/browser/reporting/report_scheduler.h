@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_ENTERPRISE_BROWSER_REPORTING_REPORT_SCHEDULER_H_
 #define COMPONENTS_ENTERPRISE_BROWSER_REPORTING_REPORT_SCHEDULER_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,6 +73,9 @@ class ReportScheduler : public ReportUploader::Listener {
     bool UseCookiesInUploads();
     // Invoked when security signals was uploaded by a report.
     void OnSecuritySignalsUploaded();
+    // Returns a monotonically increasing count of Gaia sign-in cookie
+    // insertions observed by the user security signals service, or 0 if none.
+    uint64_t GetCookieChangeGeneration() const;
 
     // Returns true if the current profile is an isolated profile.
     virtual bool IsIsolatedProfile() const = 0;
@@ -160,6 +164,14 @@ class ReportScheduler : public ReportUploader::Listener {
   // Abandons the report being generated or uploaded, if any.
   void AbandonActiveReport();
 
+  // Clears the per-report snapshots of inputs tracked to decide whether a
+  // queued `kTriggerSecurity` should be kept after upload.
+  void ResetActiveSignalsSnapshots();
+
+  // Initializes `report_uploader_` if none is currently active, popping a
+  // queued test uploader first when present.
+  void EnsureReportUploader();
+
   // Stop the timer if there is any and reschedule the next report based on
   // latest report frequency.
   void RestartReportTimer();
@@ -208,6 +220,11 @@ class ReportScheduler : public ReportUploader::Listener {
   // of the attempted upload.
   void OnReportUploaded(ReportUploader::ReportStatus status);
 
+  // Returns true if an already-queued `kTriggerSecurity` should be preserved
+  // after an active signals report finishes with `status`.
+  bool ShouldKeepPendingSecurityTrigger(
+      ReportUploader::ReportStatus status) const;
+
   // Initiates report generation for any triggers that arrived during generation
   // of another report.
   void RunPendingTriggers();
@@ -248,6 +265,12 @@ class ReportScheduler : public ReportUploader::Listener {
   // The start time of the active report generation/upload process.
   base::TimeTicks report_generation_start_time_;
 
+  // True once the active report cycle has sent an upload. Keeps
+  // `RecordUploadTrigger()` and `kLastSignalsUploadAttemptTimestamp` to one
+  // record per cycle (even when the first upload follows a challenge retry),
+  // and tells `ReportUploader::ScheduleRetry()` whether the cycle uploaded.
+  bool has_recorded_upload_attempt_ = false;
+
   // The security signals included in the report that is currently being
   // uploaded, if any. Promoted to `last_uploaded_signals_` once the upload
   // succeeds.
@@ -256,6 +279,18 @@ class ReportScheduler : public ReportUploader::Listener {
   // The security signals included in the last report that was successfully
   // uploaded, if any. Kept in memory only, as they contain device identifiers.
   std::optional<base::DictValue> last_uploaded_signals_;
+
+  // Snapshots of the inputs that decide whether a queued `kTriggerSecurity`
+  // still needs a follow-up report, kept while the active report has
+  // `security_signals_mode != SecuritySignalsMode::kNoSignals`. Both are
+  // captured when each report attempt starts. The selectors are refreshed when
+  // `ContinueGenerateAndUploadReport()` commits to them (a non-empty challenge,
+  // or no usable selector left). The cookie-change generation is refreshed
+  // right before an upload that uses cookies, because such an upload attaches
+  // the profile's cookies when it is sent. Both are reset whenever the active
+  // report ends or is abandoned.
+  std::optional<base::ListValue> active_cert_selectors_;
+  std::optional<uint64_t> active_cookie_change_generation_;
 
   // The set of triggers that have fired while processing a report (a bitfield
   // of ReportTrigger values). They will be handled following completion of the

@@ -28,6 +28,7 @@
 #include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/ui/post_save_compromised_helper.h"
 #include "components/prefs/pref_service.h"
+#include "components/signin/public/base/signin_buildflags.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "google_apis/gaia/core_account_id.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
@@ -221,7 +222,7 @@ class ManagePasswordsUIController
   void OnDialogHidden() override;
   void AuthenticateUserWithMessage(const std::u16string& message,
                                    AvailabilityCallback callback) override;
-  void MaybeShowIOSPasswordPromo() override;
+  void MaybeShowCrossDevicePasswordPromo() override;
   void RelaunchChrome() override;
   void NavigateToPasswordChangeSettings() override;
   void OnMouseEntered() override;
@@ -381,8 +382,10 @@ class ManagePasswordsUIController
   void CompleteSavePasswordAfterErrorResolution();
 
   // Saves the pending password currently held in the form manager and performs
-  // post-save actions.
-  void SavePendingPassword();
+  // post-save actions. When `may_show_cross_device_signin_promo` is true, the
+  // caller then attempts the cross-device sign-in QR promo (see
+  // `MaybeShowCrossDevicePasswordPromo()`), which replaces the post-save IPH.
+  void SavePendingPassword(bool may_show_cross_device_signin_promo = false);
 
   // Returns the timeout for the manual save fallback.
   static base::TimeDelta GetTimeoutForSaveFallback();
@@ -416,6 +419,13 @@ class ManagePasswordsUIController
   void OnTriggerPostSaveCompromisedBubble(
       password_manager::PostSaveCompromisedHelper::BubbleType type,
       size_t count_compromised_passwords_);
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  // Called right before a password save in this tab opens the cross-device
+  // sign-in QR promo bubble. Hands this controller's `BubbleManager` slot and
+  // `kActionShowPasswordsBubbleOrPage` off to the QR promo bubble.
+  void PrepareForCrossDeviceSigninQrPromo();
+#endif
 
   void OnMovePasswordToAccountStoreComplete(
       std::list<std::unique_ptr<
@@ -508,6 +518,13 @@ class ManagePasswordsUIController
   bool was_biometric_authentication_for_filling_promo_shown_ = false;
 #endif
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  // Whether the most recent password save that may show the cross-device
+  // sign-in QR promo targeted account storage (or legacy Sync-the-feature),
+  // rather than updating a profile-store-only credential.
+  bool last_saved_to_account_or_sync_ = false;
+#endif
+
   base::CallbackListSubscription tab_will_detach_subscription_;
 
   ui::ScopedUnownedUserData<ManagePasswordsUIController>
@@ -525,7 +542,9 @@ class ManagePasswordsUIController
   base::WeakPtrFactory<ManagePasswordsUIController> weak_ptr_factory_{this};
 
   // Invalidated only on `Cleanup()` and destruction (not bubble detachment).
-  base::WeakPtrFactory<ManagePasswordsUIController> auth_weak_ptr_factory_{
+  // Used for async callbacks (such as device auth) and synchronous
+  // destruction/cleanup guards across re-entrant calls.
+  base::WeakPtrFactory<ManagePasswordsUIController> lifecycle_weak_ptr_factory_{
       this};
 };
 

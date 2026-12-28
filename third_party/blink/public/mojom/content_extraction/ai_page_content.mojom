@@ -4,7 +4,6 @@
 
 module blink.mojom;
 
-import "third_party/blink/public/mojom/content_extraction/script_tools.mojom";
 import "third_party/blink/public/mojom/forms/form_control_type.mojom";
 import "third_party/blink/public/mojom/tokens/tokens.mojom";
 import "ui/accessibility/ax_enums.mojom";
@@ -466,9 +465,6 @@ struct AIPageContentFrameData {
   // if the document was checked.
   bool? contains_paid_content;
 
-  // The set of tools supported by this Document.
-  array<ScriptTool> script_tools;
-
   // The opened popup window that is visible on this page, if one exists. Has
   // its own AIPageContentNode tree.
   AIPageContentPopup? popup;
@@ -577,6 +573,9 @@ enum AIPageContentRedactionDecision {
   // Is a password-like input detected by heuristic redaction based on a
   // JavaScript-masked value (e.g. mostly bullet-like masking characters).
   kRedacted_CustomPassword_JS,
+  // Is a form control filled with a sensitive value (such as a password,
+  // payment instrument, or one-time code).
+  kRedacted_SensitiveValueFilled,
 };
 
 // Explicit `aria-autocomplete` attribute values for a form control.
@@ -840,7 +839,7 @@ struct AIPageContentOptions {
   // Whether to include data for detected OTP (one-time pin) fields.
   bool include_otps_for_redaction = false;
 };
-// LINT.ThenChange(//ios/chrome/browser/intelligence/proto_wrappers/resources/page_content_types.ts:AIPageContentMojomTypes)
+// LINT.ThenChange(//components/content_extraction/core/resources/page_content_types.ts:AIPageContentMojomTypes)
 
 // Result containing extracted image bytes and associated metadata. Supports
 // normal images (e.g. <img>, <picture>), content images with
@@ -854,7 +853,7 @@ struct AIPageContentImageBytesResult {
 // Used to obtain the AIPageContent representation for Documents. Lives in the
 // renderer process and called by the browser process to pull data for a
 // Document.
-// The interface is only available for the outermost main frame.
+// The interface is only available for LocalFrameRoot frames.
 interface AIPageContentAgent {
   // Provides the AIPageContent representation for this LocalFrame and all
   // LocalFrames accessible from the LocalFrameRoot.
@@ -862,7 +861,12 @@ interface AIPageContentAgent {
       => (AIPageContent? page_content);
 
   // Gets the raw encoded image bytes (e.g., JPEG, PNG) for a specific image by
-  // its DOM node ID. Returns null if the node is not found or is not an image.
-  GetImageBytes(int32 dom_node_id)
+  // its DOM node ID. Because `AIPageContentAgent` is registered only on
+  // LocalFrameRoots rather than per-frame, the browser passes the target
+  // document's `document_token` (guaranteed same-process with this local root)
+  // to scope the lookup to that exact document. Returns null if the node is not
+  // found, does not belong to the document identified by `document_token`, or
+  // is not an image.
+  GetImageBytes(int32 dom_node_id, blink.mojom.DocumentToken document_token)
       => (AIPageContentImageBytesResult? result);
 };

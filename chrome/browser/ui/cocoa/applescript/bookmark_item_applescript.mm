@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 
 #include "base/strings/sys_string_conversions.h"
+#include "base/uuid.h"
 #import "chrome/browser/app_controller_mac.h"
 #import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -15,6 +16,7 @@
 #include "url/gurl.h"
 
 using bookmarks::BookmarkModel;
+using bookmarks::BookmarkNode;
 
 @interface BookmarkItemAppleScript ()
 
@@ -30,8 +32,8 @@ using bookmarks::BookmarkModel;
 
 @synthesize tempURL = _tempURL;
 
-- (instancetype)init {
-  if ((self = [super init])) {
+- (instancetype)initWithBookmarkGUID:(const base::Uuid&)bookmarkGUID {
+  if ((self = [super initWithBookmarkGUID:bookmarkGUID])) {
     self.tempURL = @"";
   }
   return self;
@@ -51,9 +53,16 @@ using bookmarks::BookmarkModel;
 }
 
 - (void)setURL:(NSString*)url {
+  if (!self.bookmarkModel) {
+    return;
+  }
+
   // If a scripter sets a URL before the node is added, the URL is saved at a
   // temporary location.
-  if (!self.bookmarkNode) {
+  const BookmarkNode* bookmarkNode = self.bookmarkModel->GetNodeByUuid(
+      self.bookmarkGUID,
+      BookmarkModel::NodeTypeForUuidLookup::kLocalOrSyncableNodes);
+  if (!bookmarkNode) {
     self.tempURL = url;
     return;
   }
@@ -64,12 +73,7 @@ using bookmarks::BookmarkModel;
     return;
   }
 
-  BookmarkModel* model = self.bookmarkModel;
-  if (!model) {
-    return;
-  }
-
-  model->SetURL(self.bookmarkNode, gurl,
+  self.bookmarkModel->SetURL(bookmarkNode, gurl,
                 bookmarks::metrics::BookmarkEditSource::kOther);
 }
 

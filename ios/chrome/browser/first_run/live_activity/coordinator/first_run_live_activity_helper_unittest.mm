@@ -14,11 +14,10 @@
 #import "components/prefs/testing_pref_service.h"
 #import "components/signin/public/identity_manager/identity_test_environment.h"
 #import "components/web_resource/web_resource_pref_names.h"
+#import "ios/chrome/browser/first_run/live_activity/model/fake_first_run_live_activity_controller.h"
 #import "ios/chrome/browser/first_run/live_activity/model/first_run_live_activity_service.h"
 #import "ios/chrome/browser/first_run/live_activity/public/features.h"
 #import "ios/chrome/browser/first_run/live_activity/public/first_run_live_activity_constants.h"
-#import "ios/chrome/browser/live_activity/model/fake_live_activity_handler.h"
-#import "ios/chrome/browser/live_activity/model/ios_chrome_live_activity_manager.h"
 #import "ios/chrome/browser/live_activity/public/features.h"
 #import "ios/chrome/browser/screen/ui_bundled/screen_provider+protected.h"
 #import "ios/chrome/browser/screen/ui_bundled/screen_provider.h"
@@ -28,25 +27,6 @@
 #import "ui/base/device_form_factor.h"
 
 namespace {
-
-// Test subclass allowing unit tests to inject a rehydrated step.
-class TestFirstRunLiveActivityService : public FirstRunLiveActivityService {
- public:
-  explicit TestFirstRunLiveActivityService(
-      IOSChromeLiveActivityManager* live_activity_manager)
-      : FirstRunLiveActivityService(live_activity_manager) {}
-
-  void SetRehydratedStep(FirstRunLiveActivityStep step) {
-    rehydrated_step_ = step;
-  }
-
-  FirstRunLiveActivityStep GetRehydratedStep() override {
-    return rehydrated_step_;
-  }
-
- private:
-  FirstRunLiveActivityStep rehydrated_step_ = FirstRunLiveActivityStep::kNone;
-};
 
 // Returns a baseline eligible screen sequence matching the current device form
 // factor, terminated by `ScreenType::kStepsCompleted`.
@@ -66,35 +46,35 @@ class FirstRunLiveActivityHelperTest : public PlatformTest {
   void SetUp() override {
     PlatformTest::SetUp();
     local_state_.registry()->RegisterBooleanPref(prefs::kEulaAccepted, false);
-    live_activity_manager_.emplace([[FakeLiveActivityHandler alloc] init]);
-    live_activity_service_.emplace(&*live_activity_manager_);
+    controller_ = [[FakeFirstRunLiveActivityController alloc] init];
+    first_run_live_activity_service_.emplace(controller_);
   }
 
   void TearDown() override {
-    live_activity_service_->Shutdown();
-    live_activity_service_.reset();
-    live_activity_manager_->Shutdown();
-    live_activity_manager_.reset();
+    first_run_live_activity_service_->Shutdown();
+    first_run_live_activity_service_.reset();
+    controller_ = nil;
     PlatformTest::TearDown();
   }
 
   // Creates a `FirstRunLiveActivityHelper` backed by `screen_provider` and the
-  // fixture's `live_activity_service_`, `identity_test_env_`, and
+  // fixture's `first_run_live_activity_service_`, `identity_test_env_`, and
   // `local_state_`.
   FirstRunLiveActivityHelper* CreateHelper(ScreenProvider* screen_provider) {
     return [[FirstRunLiveActivityHelper alloc]
-        initWithLiveActivityService:&*live_activity_service_
+        initWithLiveActivityService:&*first_run_live_activity_service_
                      screenProvider:screen_provider
                     identityManager:identity_test_env_.identity_manager()
                          localState:&local_state_];
   }
 
-  // Starts a fresh `FirstRunLiveActivityHelper` with `step` as the rehydrated
-  // step and `provider` (defaulting to a fresh `EligibleScreens()` provider),
-  // returns the resulting `-nextScreenType`, and disconnects the helper.
+  // Starts a fresh `FirstRunLiveActivityHelper` with `step` as the restored
+  // previous-session step and `provider` (defaulting to a fresh
+  // `EligibleScreens()` provider), returns the resulting `-nextScreenType`,
+  // and disconnects the helper.
   ScreenType StartResumption(FirstRunLiveActivityStep step,
                              ScreenProvider* provider = nil) {
-    live_activity_service_->SetRehydratedStep(step);
+    controller_.previousSessionStep = std::to_underlying(step);
     ScreenProvider* active_provider =
         provider ?: [[ScreenProvider alloc] initWithScreens:EligibleScreens()];
     FirstRunLiveActivityHelper* helper = CreateHelper(active_provider);
@@ -113,14 +93,14 @@ class FirstRunLiveActivityHelperTest : public PlatformTest {
   base::test::TaskEnvironment task_environment_;
   TestingPrefServiceSimple local_state_;
   signin::IdentityTestEnvironment identity_test_env_;
-  std::optional<IOSChromeLiveActivityManager> live_activity_manager_;
-  std::optional<TestFirstRunLiveActivityService> live_activity_service_;
+  FakeFirstRunLiveActivityController* controller_;
+  std::optional<FirstRunLiveActivityService> first_run_live_activity_service_;
 };
 
-// Tests that `-start` skips ahead to each rehydrated post-sign-in step when
+// Tests that `-start` skips ahead to each restored post-sign-in step when
 // `prefs::kEulaAccepted` and step-specific prerequisites are satisfied.
 TEST_F(FirstRunLiveActivityHelperTest,
-       StartAdvancesToRehydratedStepWhenPrerequisitesMet) {
+       StartAdvancesToRestoredStepWhenPrerequisitesMet) {
   local_state_.SetBoolean(prefs::kEulaAccepted, true);
   EXPECT_EQ(StartResumption(FirstRunLiveActivityStep::kDefaultBrowserPromo),
             ScreenType::kDefaultBrowserPromo);
@@ -139,7 +119,7 @@ TEST_F(FirstRunLiveActivityHelperTest,
 }
 
 // Tests that `-start` leaves the screen cursor at `ScreenType::kSignIn` when
-// there is no rehydrated step, when `kHistorySync` lacks a signed-in account,
+// there is no restored step, when `kHistorySync` lacks a signed-in account,
 // or when `prefs::kEulaAccepted` is false for any post-sign-in step.
 TEST_F(FirstRunLiveActivityHelperTest,
        StartRefusesResumptionWithoutPrerequisites) {

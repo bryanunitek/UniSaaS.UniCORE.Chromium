@@ -13,20 +13,21 @@ namespace external_intents {
 
 static void JNI_InterceptNavigationDelegateImpl_AssociateWithWebContents(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jdelegate,
-    jni_zero::JavaRef<jobject> jweb_contents) {
+    jni_zero::JavaRef<JInterceptNavigationDelegateImpl> jdelegate,
+    jni_zero::JavaRef<JWebContents> jweb_contents) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
+  // Upcast because generated JNI mirror types have a flat hierarchy.
   navigation_interception::InterceptNavigationDelegate::Associate(
       web_contents,
       std::make_unique<navigation_interception::InterceptNavigationDelegate>(
-          env, jdelegate, /*escape_external_handler_value=*/true));
+          env, jdelegate.As<JInterceptNavigationDelegate>(),
+          /*escape_external_handler_value=*/true));
 }
 
 static void JNI_InterceptNavigationDelegateImpl_ClearWebContentsAssociation(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents) {
+    jni_zero::JavaRef<JWebContents> jweb_contents) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
@@ -39,8 +40,8 @@ static void JNI_InterceptNavigationDelegateImpl_ClearWebContentsAssociation(
 
 static void JNI_InterceptNavigationDelegateImpl_OnSubframeAsyncActionTaken(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents,
-    jni_zero::JavaRef<jobject> j_gurl) {
+    jni_zero::JavaRef<JWebContents> jweb_contents,
+    jni_zero::JavaRef<JGURL> j_gurl) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
   navigation_interception::InterceptNavigationDelegate* delegate =

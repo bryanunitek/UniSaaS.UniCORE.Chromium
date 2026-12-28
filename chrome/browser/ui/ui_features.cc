@@ -15,7 +15,6 @@
 #include "components/webui/flags/feature_entry.h"
 #include "content/public/common/content_features.h"
 #include "extensions/buildflags/buildflags.h"
-#include "ui/base/ui_base_features.h"
 
 namespace features {
 
@@ -48,10 +47,6 @@ BASE_FEATURE(kBookmarkBarAreaKeyboardNavigation,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCtrlTabMru, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Skip the UI update coalescing delay when the favicon arrives after a
-// navigation. Kill switch for crbug.com/554464784.
-BASE_FEATURE(kFastFaviconDisplay, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables showing the identity provider's account management page, privacy
 // policy and terms of service links in the FedCM modal permission dialog on
@@ -113,7 +108,6 @@ BASE_FEATURE(kKeyboardLockHeldEscExitsTabFullscreen,
 BASE_FEATURE(kLinuxPerProfileAppId, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
 
-BASE_FEATURE(kTabStripDeclutter, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripDeclutterFollowUp, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(bool,
                    kTabStripDeclutterActiveTabCloseHideEnabled,
@@ -127,22 +121,6 @@ BASE_FEATURE_PARAM(int,
                    kTabStripDeclutterMaxTabWidthForCloseHide,
                    &kTabStripDeclutterFollowUp,
                    100);
-BASE_FEATURE(kToolbarGlowUp, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE_PARAM(bool,
-                   kToolbarGlowUpReloadEnabled,
-                   &kToolbarGlowUp,
-                   "reload",
-                   true);
-BASE_FEATURE_PARAM(bool,
-                   kToolbarGlowUpBackForwardEnabled,
-                   &kToolbarGlowUp,
-                   "back-forward",
-                   true);
-BASE_FEATURE_PARAM(bool,
-                   kToolbarGlowUpBookmarkEnabled,
-                   &kToolbarGlowUp,
-                   "bookmark",
-                   true);
 BASE_FEATURE(kMenuSimplification, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(bool,
                    kMenuSimplificationGlicSearchAboveSaveAndPrint,
@@ -190,53 +168,26 @@ BASE_FEATURE_PARAM(double,
                    "min_score",
                    0.60);
 
-bool IsTabStripDeclutterEnabled() {
-  return base::FeatureList::IsEnabled(kDesktopGlowUp) ||
-         base::FeatureList::IsEnabled(kTabStripDeclutter);
-}
-
 bool IsTabStripDeclutterActiveTabCloseHideEnabled() {
-  return IsTabStripDeclutterEnabled() &&
-         base::FeatureList::IsEnabled(kTabStripDeclutterFollowUp) &&
+  return base::FeatureList::IsEnabled(kTabStripDeclutterFollowUp) &&
          kTabStripDeclutterActiveTabCloseHideEnabled.Get();
 }
 
 bool IsTabStripDeclutterInactiveTabCloseHideEnabled() {
-  return IsTabStripDeclutterEnabled() &&
-         base::FeatureList::IsEnabled(kTabStripDeclutterFollowUp) &&
+  return base::FeatureList::IsEnabled(kTabStripDeclutterFollowUp) &&
          kTabStripDeclutterInactiveTabCloseHideEnabled.Get();
 }
 
-bool IsToolbarGlowUpEnabled() {
-  return base::FeatureList::IsEnabled(kDesktopGlowUp) ||
-         base::FeatureList::IsEnabled(kToolbarGlowUp);
-}
-
-bool IsToolbarGlowUpReloadEnabled() {
-  return IsToolbarGlowUpEnabled() && kToolbarGlowUpReloadEnabled.Get();
-}
-
-bool IsToolbarGlowUpBackForwardEnabled() {
-  return IsToolbarGlowUpEnabled() && kToolbarGlowUpBackForwardEnabled.Get();
-}
-
-bool IsToolbarGlowUpBookmarkEnabled() {
-  return IsToolbarGlowUpEnabled() && kToolbarGlowUpBookmarkEnabled.Get();
-}
-
 bool IsMenuSimplificationEnabled() {
-  return base::FeatureList::IsEnabled(kDesktopGlowUp) ||
-         base::FeatureList::IsEnabled(kMenuSimplification);
+  return base::FeatureList::IsEnabled(kMenuSimplification);
 }
 
 bool IsWebuiRefresh2026Enabled() {
-  return base::FeatureList::IsEnabled(kDesktopGlowUp) ||
-         base::FeatureList::IsEnabled(kWebuiRefresh2026);
+  return base::FeatureList::IsEnabled(kWebuiRefresh2026);
 }
 
 bool IsSettingsRefresh2026Enabled() {
-  return (base::FeatureList::IsEnabled(kDesktopGlowUp) ||
-          base::FeatureList::IsEnabled(kWebuiRefresh2026)) &&
+  return IsWebuiRefresh2026Enabled() &&
          base::FeatureList::IsEnabled(kSettingsRefresh2026);
 }
 
@@ -246,8 +197,7 @@ bool IsSettingsSearch2026Enabled() {
 }
 
 bool IsHistoryPageRefreshEnabled() {
-  return (base::FeatureList::IsEnabled(kDesktopGlowUp) ||
-          base::FeatureList::IsEnabled(kWebuiRefresh2026)) &&
+  return IsWebuiRefresh2026Enabled() &&
          base::FeatureList::IsEnabled(kHistoryPageRefresh);
 }
 

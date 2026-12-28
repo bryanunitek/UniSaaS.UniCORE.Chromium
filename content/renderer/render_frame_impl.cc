@@ -151,7 +151,6 @@
 #include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
 #include "third_party/blink/public/common/context_menu_data/untrustworthy_context_menu_params.h"
 #include "third_party/blink/public/common/features.h"
-#include "third_party/blink/public/common/fenced_frame/fenced_frame_utils.h"
 #include "third_party/blink/public/common/global_privacy_control/global_privacy_control_util.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/loader/loader_constants.h"
@@ -182,6 +181,7 @@
 #include "third_party/blink/public/mojom/loader/referrer.mojom.h"
 #include "third_party/blink/public/mojom/loader/request_context_frame_type.mojom.h"
 #include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
+#include "third_party/blink/public/mojom/navigation/initiator_navigation_state.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
 #include "third_party/blink/public/mojom/page/widget.mojom.h"
 #include "third_party/blink/public/mojom/permissions/permission.mojom.h"
@@ -563,6 +563,15 @@ void FillNavigationParamsRequest(
   } else {
     navigation_params->fallback_base_url = WebURL();
   }
+}
+
+blink::mojom::InitiatorNavigationStateParamsPtr
+ToMojomInitiatorNavigationStateParams(
+    std::optional<blink::WebInitiatorNavigationStateParams> params) {
+  CHECK(params);
+  return blink::mojom::InitiatorNavigationStateParams::New(
+      params->initiator_state_token, params->initiator_document_token,
+      std::move(params->keep_alive_ref));
 }
 
 blink::mojom::CommonNavigationParamsPtr MakeCommonNavigationParams(
@@ -1017,27 +1026,6 @@ void FillMiscNavigationParams(
             *entry_arrays->previous_entry);
   }
 
-  if (commit_params.fenced_frame_properties) {
-    navigation_params->fenced_frame_properties =
-        commit_params.fenced_frame_properties;
-
-    if (commit_params.fenced_frame_properties->nested_urn_config_pairs() &&
-        commit_params.fenced_frame_properties->nested_urn_config_pairs()
-            ->potentially_opaque_value.has_value()) {
-      const auto& nested_urn_config_pairs_value =
-          commit_params.fenced_frame_properties->nested_urn_config_pairs()
-              ->potentially_opaque_value.value();
-      DCHECK_EQ(blink::kMaxAdAuctionAdComponents,
-                nested_urn_config_pairs_value.size());
-      navigation_params->ad_auction_components.emplace();
-      for (const auto& nested_urn_config_pair : nested_urn_config_pairs_value) {
-        const GURL& urn = nested_urn_config_pair.first;
-        DCHECK(urn.SchemeIs(url::kUrnScheme));
-        navigation_params->ad_auction_components->push_back(blink::WebURL(urn));
-      }
-    }
-  }
-
   navigation_params->ancestor_or_self_has_cspee =
       commit_params.ancestor_or_self_has_cspee;
 
@@ -1210,8 +1198,9 @@ void InitializeFrameWidgetForFrame(
   const bool is_main_frame = !frame.Parent();
   CHECK(is_main_frame || !is_for_nested_main_frame);
 
-  const bool is_for_scalable_page =
-      is_main_frame && !frame.View()->IsFencedFrameRoot();
+  const bool is_for_scalable_page = is_main_frame &&
+                                    !frame.View()->IsFencedFrameRoot() &&
+                                    !frame.View()->IsPersistentWidgetRoot();
 
   const auto frame_sink_id = viz::FrameSinkId(
       RenderThread::Get()->GetClientId(), widget_params->routing_id);
@@ -1528,7 +1517,8 @@ RenderFrameImpl* RenderFrameImpl::CreateMainFrame(
       std::move(params->widget_params->widget),
       viz::FrameSinkId(RenderThread::Get()->GetClientId(),
                        params->widget_params->routing_id),
-      is_for_nested_main_frame, /*is_for_scalable_page=*/true,
+      is_for_nested_main_frame,
+      /*is_for_scalable_page=*/!web_view->IsPersistentWidgetRoot(),
       /*hidden=*/true);
   mojo::PendingRemote<viz::mojom::CompositorFrameSink> initial_frame_sink;
   mojo::PendingReceiver<viz::mojom::CompositorFrameSinkClient>
@@ -4182,9 +4172,9 @@ void RenderFrameImpl::AbortClientNavigationImpl(bool for_new_navigation) {
   navigation_client_impl_.reset();
 }
 
-void RenderFrameImpl::OnOverlayPopupAdDetected() {
+void RenderFrameImpl::OnOverlayPopupAdDetected(bool is_prestitial) {
   for (auto& observer : observers_) {
-    observer.OnOverlayPopupAdDetected();
+    observer.OnOverlayPopupAdDetected(is_prestitial);
   }
 }
 
@@ -5522,12 +5512,10 @@ void RenderFrameImpl::OpenURL(std::unique_ptr<blink::WebNavigationInfo> info) {
       GetWebView()->HistoryBackListCount() +
           GetWebView()->HistoryForwardListCount() + 1;
   params->user_gesture = info->has_transient_user_activation;
-  params->initiator_navigation_state_keep_alive_handle =
-      std::move(info->initiator_navigation_state_keep_alive_handle);
-
   params->initiator_frame_token = info->initiator_frame_token;
-  params->initiator_state_token = info->initiator_state_token;
-  params->initiator_document_token = info->initiator_document_token;
+  params->initiator_navigation_state_params =
+      ToMojomInitiatorNavigationStateParams(
+          std::move(info->initiator_navigation_state_params));
 
   // TODO(antoniosartori): Consider plumbing in the source location also for
   // navigations performed via OpenURL.
@@ -5790,8 +5778,7 @@ void RenderFrameImpl::BeginNavigationInternal(
 
   blink::mojom::BeginNavigationParamsPtr begin_params =
       blink::mojom::BeginNavigationParams::New(
-          info->initiator_frame_token, info->initiator_state_token,
-          info->initiator_document_token,
+          info->initiator_frame_token,
           blink::GetWebURLRequestHeadersAsString(info->url_request).Latin1(),
           load_flags, info->url_request.GetSkipServiceWorker(),
           blink::GetRequestContextTypeForWebURLRequest(info->url_request),
@@ -5818,12 +5805,12 @@ void RenderFrameImpl::BeginNavigationInternal(
       current_frame_has_download_sandbox_flag;
   bool from_ad_frame = info->initiator_frame_is_ad || frame_->IsAdFrame();
 
-  mojo::PendingRemote<blink::mojom::NavigationStateKeepAliveHandle>
-      initiator_navigation_state_keep_alive_handle =
-          std::move(info->initiator_navigation_state_keep_alive_handle);
-
   network::mojom::RequestDestination request_destination =
       blink::GetRequestDestinationForWebURLRequest(info->url_request);
+
+  blink::mojom::InitiatorNavigationStateParamsPtr
+      initiator_navigation_state_params = ToMojomInitiatorNavigationStateParams(
+          std::move(info->initiator_navigation_state_params));
 
   mojo::PendingReceiver<blink::mojom::NavigationResumeDeferredCommitListener>
       resume_defer_commit_listener(
@@ -5972,8 +5959,8 @@ void RenderFrameImpl::BeginNavigationInternal(
 
   GetFrameHost()->BeginNavigation(
       std::move(common_params), std::move(begin_params),
-      std::move(blob_url_token), std::move(navigation_client_remote),
-      std::move(initiator_navigation_state_keep_alive_handle),
+      std::move(initiator_navigation_state_params), std::move(blob_url_token),
+      std::move(navigation_client_remote),
       std::move(renderer_cancellation_listener_receiver),
       std::move(renderer_ignore_duplicate_navigation_listener_receiver),
       std::move(resume_defer_commit_listener));

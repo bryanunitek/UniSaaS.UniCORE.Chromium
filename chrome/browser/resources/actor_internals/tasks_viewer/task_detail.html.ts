@@ -10,71 +10,78 @@ export function getHtml(this: ActorTaskDetailElement) {
   return html`
 <section id="detailView">
   <div id="detailHeader">
-    <cr-icon-button id="backButton" iron-icon="cr:arrow-back" aria-label="Back"
-        title="Back" @click="${this.onBackButtonClick_}">
-    </cr-icon-button>
-    <h2 id="detailTitle">${this.view_.title}</h2>
+    <div class="detail-title-group">
+      <cr-icon-button id="backButton" iron-icon="cr:arrow-back"
+          aria-label="Back" title="Back" @click="${this.onBackButtonClick_}">
+      </cr-icon-button>
+      <h2 id="detailTitle">${this.view_.title}</h2>
+    </div>
+    ${this.view_.showOpenTab ? html`
+      <cr-button id="openTabButton" @click="${this.onOpenTabButtonClick_}">
+        Open in tab
+      </cr-button>
+    ` : ''}
   </div>
   <div class="detail-section">
     <h3 class="detail-section-title">Overview</h3>
     <section id="detailOverview" class="detail-card">
-      <dl id="overviewList">
+      <div id="overviewList">
         <div class="overview-row">
-          <dt>Status</dt>
-          <dd>
+          <span class="overview-label">Status</span>
+          <span class="overview-value">
             <span class="status-pill" data-tone="${this.view_.statusTone}">
               <span class="status-dot" aria-hidden="true"></span>
               <span class="lifecycle-badge">${this.view_.lifecycleLabel}</span>
             </span>
-          </dd>
+          </span>
         </div>
         ${this.view_.callerId ? html`
           <div class="overview-row">
-            <dt>Run by</dt>
-            <dd>
+            <span class="overview-label">Run by</span>
+            <span class="overview-value">
               <span class="caller-id">${this.view_.callerId}</span>
-            </dd>
+            </span>
           </div>
         ` : ''}
         <div class="overview-row">
-          <dt>Started</dt>
-          <dd>
+          <span class="overview-label">Started</span>
+          <span class="overview-value">
             <time class="start-time"
                 datetime="${this.view_.startTimeIso || nothing}"
                 title="${this.view_.startTimeIso || nothing}">
               ${this.view_.startTimeText}
             </time>
-          </dd>
+          </span>
         </div>
         <div class="overview-row">
-          <dt>Surface</dt>
-          <dd>
+          <span class="overview-label">Surface</span>
+          <span class="overview-value">
             <span class="surface-badge">${this.view_.surfaceLabel}</span>
-          </dd>
+          </span>
         </div>
         <div class="overview-row">
-          <dt>UI ID</dt>
-          <dd>
+          <span class="overview-label">UI ID</span>
+          <span class="overview-value">
             <span class="ui-id">${this.view_.taskId}</span>
-          </dd>
+          </span>
         </div>
         ${this.view_.phase ? html`
           <div class="overview-row">
-            <dt>Phase</dt>
-            <dd>
+            <span class="overview-label">Phase</span>
+            <span class="overview-value">
               <span class="phase">${this.view_.phase}</span>
-            </dd>
+            </span>
           </div>
         ` : ''}
         ${this.view_.outcomeCode ? html`
           <div class="overview-row">
-            <dt>Outcome</dt>
-            <dd>
+            <span class="overview-label">Outcome</span>
+            <span class="overview-value">
               <span class="outcome-code">${this.view_.outcomeCode}</span>
-            </dd>
+            </span>
           </div>
         ` : ''}
-      </dl>
+      </div>
       ${this.view_.hasUserRequest ? html`
         <div class="user-request">
           <span class="meta-label">

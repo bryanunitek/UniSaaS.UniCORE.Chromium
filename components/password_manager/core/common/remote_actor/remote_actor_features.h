@@ -21,6 +21,8 @@ BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingSaveNewCredential);
 BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingUploadNewCredential);
 BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingRequireUserActivation);
 #if !BUILDFLAG(IS_IOS)
+BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingOriginIsolation);
+BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingSearchIframe);
 BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingSkipReauthAlreadyConsented);
 BASE_DECLARE_FEATURE(kRemoteActorManualAuthentication);
 BASE_DECLARE_FEATURE(kRemoteActorManualAuthenticationSearch);
@@ -63,15 +65,34 @@ bool RemoteActorCredentialSharingSaveNewCredentialEnabled();
 // platforms where the feature is not available.
 bool RemoteActorCredentialSharingUploadNewCredentialEnabled();
 
-// Returns whether transient/popup user activation is required for remote actor
-// credential sharing requests (`chrome.requestAgentAuthentication()`). Disabled
-// by default; returns true on platforms where the feature is not available.
+// Returns whether transient/popup user activation is required for primary
+// main-frame remote actor credential sharing requests
+// (`chrome.requestAgentAuthentication()`). Search subframes always require
+// transient user activation (checked without consuming) regardless of this
+// flag. Disabled by default; returns true on platforms where the feature is not
+// available.
 bool RemoteActorCredentialSharingRequireUserActivationEnabled();
 
-// Returns whether device reauthentication should be skipped during
+// Returns whether hardcoded remote actor origins should be isolated in
+// dedicated processes on Desktop
+// (`kRemoteActorCredentialSharingOriginIsolation`). Always returns false on
+// Android and iOS.
+bool RemoteActorCredentialSharingOriginIsolationEnabled();
+
+// Returns whether `https://search.google.com` direct child iframes embedded in
+// `https://www.google.com` are allowed to use
+// `chrome.requestAgentAuthentication()` and
+// `chrome.requestAgentManualAuthentication()` on Desktop (the latter is still
+// separately gated by `RemoteActorManualAuthenticationSearchEnabled()`).
+// Requires Search credential sharing, remote actor origin isolation, and
+// `kRemoteActorCredentialSharingSearchIframe` to all be enabled. Always returns
+// false on Android and iOS.
+bool RemoteActorCredentialSharingSearchIframeEnabled();
+
+// Kill switch controlling whether device reauthentication is skipped during
 // pre-consented remote actor credential sharing on Desktop
-// (`kRemoteActorCredentialSharingSkipReauthAlreadyConsented`). Always returns
-// false on platforms where the feature is not available.
+// (`kRemoteActorCredentialSharingSkipReauthAlreadyConsented`, enabled by
+// default). Always returns false on Android and iOS.
 bool RemoteActorCredentialSharingSkipReauthAlreadyConsentedEnabled();
 
 // Returns whether remote actor manual authentication is enabled for Gemini
@@ -85,9 +106,11 @@ bool RemoteActorManualAuthenticationGeminiEnabled();
 bool RemoteActorManualAuthenticationSearchEnabled();
 
 // Returns whether transient/popup user activation is required and consumed for
-// `chrome.requestAgentManualAuthentication()`
-// (`kRemoteActorManualAuthenticationRequireUserActivation`). Enabled by
-// default; returns true on platforms where the feature is not available.
+// primary main-frame `chrome.requestAgentManualAuthentication()` calls
+// (`kRemoteActorManualAuthenticationRequireUserActivation`). Search subframes
+// always require and consume transient user activation regardless of this flag.
+// Enabled by default; returns true on platforms where the feature is not
+// available.
 bool RemoteActorManualAuthenticationRequireUserActivationEnabled();
 }  // namespace password_manager::features
 

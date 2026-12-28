@@ -22,8 +22,6 @@ extern NSString* const kDefaultBrowserInstructionsViewDarkAnimationViewId;
 // Creates the view with specified `titleText` based on provided parameters.
 // If `titleText` is nil, default title will be used.
 - (instancetype)initWithDismissButton:(BOOL)hasDismissButton
-                     hasRemindMeLater:(BOOL)hasRemindMeLater
-            useDefaultAppsDestination:(BOOL)useDefaultAppsDestination
                              hasSteps:(BOOL)hasSteps
                             titleText:(NSString*)titleText;
 

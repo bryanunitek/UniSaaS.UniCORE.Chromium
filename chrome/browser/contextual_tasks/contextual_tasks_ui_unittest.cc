@@ -14,6 +14,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/uuid.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_cookie_synchronizer.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/contextual_tasks/mock_contextual_tasks_page.h"
 #include "chrome/browser/contextual_tasks/mock_contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/mock_contextual_tasks_ui_service.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/signin/chrome_signin_client_factory.h"
@@ -70,6 +72,7 @@
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/base/list_accounts_test_utils.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
@@ -87,6 +90,7 @@
 #include "google_apis/gaia/gaia_auth_test_util.h"
 #include "google_apis/gaia/gaia_constants.h"
 #include "google_apis/gaia/gaia_urls.h"
+#include "google_apis/gaia/google_service_auth_error.h"
 #include "net/base/url_util.h"
 #include "net/cookies/canonical_cookie.h"
 #include "net/cookies/cookie_options.h"
@@ -338,7 +342,6 @@ class MockToolbarPage : public contextual_tasks_toolbar::mojom::Page {
       (override));
   MOCK_METHOD(void, SetExpandButtonEnabled, (bool enabled), (override));
   MOCK_METHOD(void, SetThreadTitle, (const std::string&), (override));
-  MOCK_METHOD(void, OnSidePanelStateChanged, (), (override));
   MOCK_METHOD(void, SetProfileAvatarUrl, (const GURL& avatar_url), (override));
   MOCK_METHOD(void,
               SetAccountInfo,
@@ -1754,82 +1757,6 @@ TEST_F(ContextualTasksUiTest, DidFinishNavigation_UpdatesThemeFromCsParam) {
             blink::mojom::PreferredColorScheme::kDark);
 }
 
-TEST_F(ContextualTasksUiTest, CanExpandToFullTab_CobrowseEligible) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(contextual_tasks::kContextualTasks);
-
-  FakeContextualTasksEligibilityManager eligibility_manager;
-  eligibility_manager.SetIsEligible(true);
-  EXPECT_CALL(*service_for_nav_, GetEligibilityManager())
-      .WillRepeatedly(Return(&eligibility_manager));
-
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  ContextualTasksUI controller(&web_ui);
-
-  controller.SetIsAiPage(true);
-  EXPECT_TRUE(controller.CanExpandToFullTab());
-}
-
-TEST_F(ContextualTasksUiTest, CanExpandToFullTab_NotCobrowseEligible) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(contextual_tasks::kContextualTasks);
-
-  FakeContextualTasksEligibilityManager eligibility_manager;
-  eligibility_manager.SetIsEligible(false);
-  EXPECT_CALL(*service_for_nav_, GetEligibilityManager())
-      .WillRepeatedly(Return(&eligibility_manager));
-
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  ContextualTasksUI controller(&web_ui);
-
-  controller.SetIsAiPage(true);
-  EXPECT_FALSE(controller.CanExpandToFullTab());
-}
-
-TEST_F(ContextualTasksUiTest, CanExpandToFullTab_BecomesEligibleMidSession) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(contextual_tasks::kContextualTasks);
-
-  FakeContextualTasksEligibilityManager eligibility_manager;
-  eligibility_manager.SetIsEligible(false);
-  EXPECT_CALL(*service_for_nav_, GetEligibilityManager())
-      .WillRepeatedly(Return(&eligibility_manager));
-
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  ContextualTasksUI controller(&web_ui);
-
-  // Initially ineligible on load.
-  controller.SetIsAiPage(true);
-  EXPECT_FALSE(controller.CanExpandToFullTab());
-
-  // Dynamic eligibility change mid-session to eligible.
-  eligibility_manager.SetIsEligible(true);
-
-  // The cached eligibility value should remain false, keeping the button
-  // hidden.
-  EXPECT_FALSE(controller.CanExpandToFullTab());
-}
-
-TEST_F(ContextualTasksUiTest, CanExpandToFullTab_FeatureDisabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(contextual_tasks::kContextualTasks);
-
-  FakeContextualTasksEligibilityManager eligibility_manager;
-  eligibility_manager.SetIsEligible(true);
-  EXPECT_CALL(*service_for_nav_, GetEligibilityManager())
-      .WillRepeatedly(Return(&eligibility_manager));
-
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  ContextualTasksUI controller(&web_ui);
-
-  controller.SetIsAiPage(true);
-  EXPECT_FALSE(controller.CanExpandToFullTab());
-}
-
 TEST_F(ContextualTasksUiTest, IsCoBrowseOmniboxAction_True) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
@@ -2412,7 +2339,7 @@ TEST_F(ContextualTasksUiTest,
   run_loop.Run();
 }
 
-TEST_F(ContextualTasksUiTest, OnSidePanelStateChanged_DispatchesToToolbarPage) {
+TEST_F(ContextualTasksUiTest, OnSidePanelStateChanged_DispatchesToLegacyPage) {
   content::TestWebUI web_ui;
   web_ui.set_web_contents(embedded_web_contents_.get());
   ContextualTasksUI controller(&web_ui);
@@ -2425,74 +2352,11 @@ TEST_F(ContextualTasksUiTest, OnSidePanelStateChanged_DispatchesToToolbarPage) {
   controller.CreatePageHandler(legacy_page.BindAndGetRemote(),
                                std::move(legacy_handler_receiver));
 
-  testing::NiceMock<MockContextualTasksToolbarPage> toolbar_page;
-  mojo::PendingRemote<contextual_tasks_toolbar::mojom::PageHandler>
-      handler_remote;
-  auto handler_receiver = handler_remote.InitWithNewPipeAndPassReceiver();
-  controller.CreatePageHandler(toolbar_page.BindAndGetRemote(),
-                               std::move(handler_receiver));
-
   base::RunLoop run_loop;
-  EXPECT_CALL(toolbar_page, OnSidePanelStateChanged()).WillOnce([&run_loop]() {
+  EXPECT_CALL(legacy_page, OnSidePanelStateChanged()).WillOnce([&run_loop]() {
     run_loop.Quit();
   });
   controller.OnSidePanelStateChanged();
-  run_loop.Run();
-}
-
-TEST_F(ContextualTasksUiTest,
-       OnSidePanelStateChanged_DispatchesToBothLegacyAndToolbarPages) {
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  ContextualTasksUI controller(&web_ui);
-
-  testing::NiceMock<MockContextualTasksPage> legacy_page;
-  mojo::PendingRemote<contextual_tasks::mojom::PageHandler>
-      legacy_handler_remote;
-  auto legacy_handler_receiver =
-      legacy_handler_remote.InitWithNewPipeAndPassReceiver();
-  controller.CreatePageHandler(legacy_page.BindAndGetRemote(),
-                               std::move(legacy_handler_receiver));
-
-  testing::NiceMock<MockContextualTasksToolbarPage> toolbar_page;
-  mojo::PendingRemote<contextual_tasks_toolbar::mojom::PageHandler>
-      toolbar_handler_remote;
-  auto toolbar_handler_receiver =
-      toolbar_handler_remote.InitWithNewPipeAndPassReceiver();
-  controller.CreatePageHandler(toolbar_page.BindAndGetRemote(),
-                               std::move(toolbar_handler_receiver));
-
-  base::RunLoop run_loop;
-  int call_count = 0;
-  auto quit_on_both = [&run_loop, &call_count]() {
-    if (++call_count == 2) {
-      run_loop.Quit();
-    }
-  };
-
-  EXPECT_CALL(legacy_page, OnSidePanelStateChanged()).WillOnce(quit_on_both);
-  EXPECT_CALL(toolbar_page, OnSidePanelStateChanged()).WillOnce(quit_on_both);
-  controller.OnSidePanelStateChanged();
-  run_loop.Run();
-}
-
-TEST_F(ContextualTasksUiTest, OnSidePanelStateChanged_PostRearchitecture) {
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  ContextualTasksUIPostRearchitecture controller(&web_ui);
-
-  testing::NiceMock<MockContextualTasksToolbarPage> toolbar_page;
-  mojo::PendingRemote<contextual_tasks_toolbar::mojom::PageHandler>
-      handler_remote;
-  auto handler_receiver = handler_remote.InitWithNewPipeAndPassReceiver();
-  controller.CreatePageHandler(toolbar_page.BindAndGetRemote(),
-                               std::move(handler_receiver));
-
-  base::RunLoop run_loop;
-  EXPECT_CALL(toolbar_page, OnSidePanelStateChanged()).WillOnce([&run_loop]() {
-    run_loop.Quit();
-  });
-  controller.NotifySidePanelStateChanged();
   run_loop.Run();
 }
 
@@ -5207,7 +5071,7 @@ TEST_F(ContextualTasksUiTest,
       .WillByDefault(Return(ContextualTask(base::Uuid::GenerateRandomV4())));
 
   contextual_search::TabInfo restored_tab;
-  restored_tab.tab_id = 99;
+  restored_tab.tab_id = SessionID::FromSerializedValue(99);
   restored_tab.url = GURL("https://example.com");
   mock_session_handle.SetRestoredTabs({restored_tab});
   expect_promo(1);
@@ -5227,7 +5091,8 @@ TEST_F(ContextualTasksUiTest,
 
   ON_CALL(mock_session_handle, GetSubmittedContextFileInfos())
       .WillByDefault(Return(std::vector<contextual_search::FileInfo>{}));
-  mock_session_handle.AddPendingDelayedTab(1, GURL("https://example.com"),
+  mock_session_handle.AddPendingDelayedTab(SessionID::FromSerializedValue(1),
+                                           GURL("https://example.com"),
                                            "Example");
   expect_promo(1);
   controller.MaybeTriggerPinningPromo();
@@ -6305,88 +6170,54 @@ TEST_F(ContextualTasksUiTest,
       true);
 }
 
+// The legacy zero state greets the user by the Chrome profile's GAIA name.
+// That name sticks around after the user signs out of Google on the web
+// (Chrome may keep the primary account signed in, possibly in a paused state),
+// so the greeting must follow the web sign-in state instead, or a panel rebuilt
+// after a web sign-out would still greet the signed-out user by name.
 TEST_F(ContextualTasksUiTest,
-       MoveTaskUiToNewTab_PostRearchitecture_CallsUiService) {
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  TestContextualTasksUIBase controller(&web_ui);
+       GetContextualTasksLoadTimeData_ZeroStateGreetingFollowsWebSignIn) {
+  ProfileAttributesEntry* entry =
+      testing_profile_manager_->profile_attributes_storage()
+          ->GetProfileAttributesWithPath(profile_->GetPath());
+  ASSERT_NE(entry, nullptr);
+  entry->SetGAIAGivenName(u"Josh");
 
-  testing::NiceMock<MockContextualTasksPanelController> mock_panel_controller;
-  controller.set_panel_controller(&mock_panel_controller);
+  // Signed in to Chrome, and the primary account is signed in on the web.
+  AccountInfo account_info = identity_test_env()->MakePrimaryAccountAvailable(
+      "user@example.com", signin::ConsentLevel::kSignin);
+  identity_test_env()->SetCookieAccounts(
+      {{std::string(account_info.GetEmail()), account_info.GetGaiaId()}});
+  base::DictValue dict =
+      ContextualTasksUI::GetContextualTasksLoadTimeData(profile_);
+  ASSERT_NE(dict.FindString("friendlyZeroStateGaiaName"), nullptr);
+  EXPECT_EQ(*dict.FindString("friendlyZeroStateGaiaName"), "Josh");
 
-  std::unique_ptr<content::WebContents> active_web_contents =
-      content::WebContentsTester::CreateTestWebContents(profile_, nullptr);
-  GURL active_url("https://www.google.com/search?udm=50&q=hello");
-  content::WebContentsTester::For(active_web_contents.get())
-      ->SetLastCommittedURL(active_url);
-  EXPECT_CALL(mock_panel_controller, GetActiveWebContents())
-      .WillRepeatedly(Return(active_web_contents.get()));
+  // The user signed out of Google on the web: Gaia lists the account in the
+  // cookie jar as signed out, while the Chrome profile keeps its GAIA name.
+  identity_test_env()->SetCookieAccounts(
+      {{std::string(account_info.GetEmail()), account_info.GetGaiaId(),
+        /*signed_out=*/true}});
+  dict = ContextualTasksUI::GetContextualTasksLoadTimeData(profile_);
+  ASSERT_NE(dict.FindString("friendlyZeroStateGaiaName"), nullptr);
+  EXPECT_TRUE(dict.FindString("friendlyZeroStateGaiaName")->empty());
+  ASSERT_NE(dict.FindString("friendlyZeroStateTitle"), nullptr);
+  EXPECT_EQ(*dict.FindString("friendlyZeroStateTitle"),
+            l10n_util::GetStringUTF8(
+                IDS_AI_MODE_FRIENDLY_ZERO_STATE_TITLE_WITHOUT_NAME));
 
-  base::Uuid task_id = base::Uuid::GenerateRandomV4();
-  EXPECT_CALL(mock_panel_controller, GetCurrentTask())
-      .WillRepeatedly(Return(ContextualTask(task_id)));
-
-  EXPECT_CALL(*service_for_nav_, MoveTaskUiToNewTab(task_id, _, active_url))
-      .Times(1);
-
-  controller.MoveTaskUiToNewTab();
-}
-
-TEST_F(ContextualTasksUiTest,
-       CanExpandToFullTab_PostRearchitecture_NotifiesPanelController) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {contextual_tasks::kContextualTasksSidePanelRearchitecture,
-       contextual_tasks::
-           kContextualTasksSidePanelRearchitectureExpandToFullTab},
-      {});
-
-  FakeContextualTasksEligibilityManager eligibility_manager;
-  eligibility_manager.SetIsEligible(true);
-  EXPECT_CALL(*service_for_nav_, GetEligibilityManager())
-      .WillRepeatedly(Return(&eligibility_manager));
-
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  TestContextualTasksUIBase controller(&web_ui);
-
-  testing::NiceMock<MockContextualTasksPanelController> mock_panel_controller;
-  controller.set_panel_controller(&mock_panel_controller);
-
-  EXPECT_FALSE(controller.CanExpandToFullTab());
-  EXPECT_CALL(mock_panel_controller, NotifyExpandToFullTabStateChanged())
-      .Times(1);
-  controller.SetIsAiPage(true);
-  EXPECT_TRUE(controller.CanExpandToFullTab());
-}
-
-TEST_F(ContextualTasksUiTest,
-       CanExpandToFullTab_PostRearchitecture_FalseWithoutExpandToFullTabFlag) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {contextual_tasks::kContextualTasks,
-       contextual_tasks::kContextualTasksSidePanelRearchitecture},
-      {contextual_tasks::
-           kContextualTasksSidePanelRearchitectureExpandToFullTab});
-
-  FakeContextualTasksEligibilityManager eligibility_manager;
-  eligibility_manager.SetIsEligible(true);
-  EXPECT_CALL(*service_for_nav_, GetEligibilityManager())
-      .WillRepeatedly(Return(&eligibility_manager));
-
-  content::TestWebUI web_ui;
-  web_ui.set_web_contents(embedded_web_contents_.get());
-  TestContextualTasksUIBase controller(&web_ui);
-
-  testing::NiceMock<MockContextualTasksPanelController> mock_panel_controller;
-  controller.set_panel_controller(&mock_panel_controller);
-
-  controller.SetIsAiPage(true);
-  EXPECT_FALSE(controller.CanExpandToFullTab());
-  EXPECT_EQ(
-      ContextualTasksUIBase::GetContextualTasksLoadTimeData(profile_).FindBool(
-          "expandButtonEnabled"),
-      false);
+  // The primary account's credentials were invalidated (sign-in paused), even
+  // though the cookie jar still lists it as signed in.
+  identity_test_env()->SetCookieAccounts(
+      {{std::string(account_info.GetEmail()), account_info.GetGaiaId()}});
+  identity_test_env()->UpdatePersistentErrorOfRefreshTokenForAccount(
+      account_info.GetAccountId(),
+      GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+          GoogleServiceAuthError::InvalidGaiaCredentialsReason::
+              CREDENTIALS_REJECTED_BY_CLIENT));
+  dict = ContextualTasksUI::GetContextualTasksLoadTimeData(profile_);
+  ASSERT_NE(dict.FindString("friendlyZeroStateGaiaName"), nullptr);
+  EXPECT_TRUE(dict.FindString("friendlyZeroStateGaiaName")->empty());
 }
 
 TEST_F(ContextualTasksUiTest, TrackedElementsRegistered_PostRearchitecture) {

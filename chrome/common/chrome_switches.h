@@ -454,11 +454,17 @@ static_assert(std::string_view(kIncognito) ==
 inline constexpr char kInitIsolateAsForeground[] = "init-isolate-as-foreground";
 
 #if !BUILDFLAG(IS_ANDROID)
-// Expands to the InitialWebUI feature list defined in
+// Expands to the InitialWebUI and startup optimization feature lists defined in
 // chrome/browser/ui/webui/webui_toolbar/initial_webui_features_switch.h:
-// - "enabled": enables the rollout features and parameters (leaving the
-//   umbrella `WebUIToolbar` flag and unlaunched controls like
-//   `WebUILocationBar` at their defaults).
+// - "enabled": enables all rollout features (InitialWebUI and general startup
+//   optimizations) and parameters (leaving the umbrella `WebUIToolbar` flag and
+//   unlaunched controls like `WebUILocationBar` at their defaults).
+// - "startup-optimizations": enables only the general startup-optimization
+//   subset of `WebUIReloadButtonStudy` while disabling all
+//   InitialWebUI-specific rollout features as well as `WebUIToolbar` and
+//   `WebUILocationBar`.
+//   TODO(crbug.com/458578081): Remove once these startup optimizations launch
+//   or fold into default browser startup.
 // - "disabled": forces a Views baseline by disabling all rollout features
 //   as well as `WebUIToolbar` and `WebUILocationBar`.
 inline constexpr char kInitialWebUIFeatures[] = "initial-webui-features";
@@ -1125,20 +1131,6 @@ inline constexpr char kGlicAdminRedirectPatterns[] =
 // Whether to show web actuation toggle in the Chrome AI settings page.
 inline constexpr char kGlicAlwaysShowWebActuationToggle[] =
     "glic-always-show-web-actuation-toggle";
-
-// Configure preset guest URLs for manual testing. These are saved to local
-// state prefs and can be selected to override the default glic guest URL
-// through corresponding entries in chrome://flags.
-inline constexpr char kGlicGuestUrlPresetAutopush[] =
-    "glic-guest-url-preset-autopush";
-
-inline constexpr char kGlicGuestUrlPresetStaging[] =
-    "glic-guest-url-preset-staging";
-
-inline constexpr char kGlicGuestUrlPresetPreprod[] =
-    "glic-guest-url-preset-preprod";
-
-inline constexpr char kGlicGuestUrlPresetProd[] = "glic-guest-url-preset-prod";
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // Writes open and installed web apps for each profile to the specified file

@@ -27,6 +27,7 @@
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/pwc/privileged_web_contents.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -37,9 +38,9 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/agents/agent_buttons_container_interface.h"
 #include "chrome/browser/ui/views/agents/agent_shared_tabs_chip.h"
 #include "chrome/browser/ui/views/agents/agent_shared_tabs_controller.h"
-#include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
@@ -50,12 +51,14 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -78,6 +81,7 @@
 #include "ui/views/vector_icons.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -116,7 +120,12 @@ std::unique_ptr<views::ImageButton> CreateHeaderButton(
 // popups to the hosting browser window while keeping the pane docked, supports
 // file pickers, media access, and keyboard shortcuts, and explicitly clears its
 // delegate and hides the `WebContents` on detach or swap.
-class AgentPaneWebView : public views::WebView {
+//
+// A pane hosted in a `pwc::PrivilegedWebContents` keeps that object as its
+// `content::WebContentsDelegate`, since it enforces the pane's isolation there.
+// This view is its embedder delegate instead, and doesn't support media access.
+class AgentPaneWebView : public views::WebView,
+                         public pwc::PrivilegedWebContents::EmbedderDelegate {
   METADATA_HEADER(AgentPaneWebView, views::WebView)
 
  public:
@@ -133,17 +142,22 @@ class AgentPaneWebView : public views::WebView {
                           const extensions::ExtensionId& agent_id) {
     if (web_contents() != wc) {
       if (content::WebContents* old_wc = web_contents()) {
-        if (old_wc->GetDelegate() == this) {
-          old_wc->SetDelegate(nullptr);
-        }
+        DetachDelegate(old_wc);
         old_wc->WasHidden();
       }
+      const bool was_hidden =
+          wc && wc->GetVisibility() == content::Visibility::HIDDEN;
       agent_id_ = agent_id;
       SetWebContents(wc);
       if (wc) {
-        wc->SetDelegate(this);
+        AttachDelegate(wc);
         if (GetWidget()) {
           wc->WasShown();
+          if (was_hidden && HasFocus() && web_contents() == wc) {
+            // `SetWebContents()` runs `OnFocus()` before `WasShown()`, and
+            // `FocusManager` ignores a repeat `RequestFocus()` on this view.
+            OnFocus();
+          }
         }
       }
     } else {
@@ -153,10 +167,26 @@ class AgentPaneWebView : public views::WebView {
 
   void ClearPaneWebContents() {
     if (content::WebContents* old_wc = web_contents()) {
-      if (old_wc->GetDelegate() == this) {
-        old_wc->SetDelegate(nullptr);
-      }
+      DetachDelegate(old_wc);
       old_wc->WasHidden();
+      // Clear focus before `SetWebContents(nullptr)` switches focus behavior to
+      // `NEVER` and runs `AdvanceFocus(false)`, which would push focus out of
+      // `SidePanel` before `SidePanelCoordinator::Close()` checks whether the
+      // panel held focus. `ClearFocus()` preserves the stored focus view.
+      if (HasFocus()) {
+        if (views::Widget* widget = GetWidget();
+            widget && !widget->IsClosed()) {
+          if (views::FocusManager* focus_manager = GetFocusManager()) {
+            if (widget->IsActive()) {
+              focus_manager->ClearFocus();
+            } else {
+              // Avoid `ClearNativeFocus()` (which calls `::SetFocus()` on
+              // Windows) when clearing a view focused without activation.
+              focus_manager->SetFocusedView(nullptr);
+            }
+          }
+        }
+      }
       SetWebContents(nullptr);
     }
     agent_id_.clear();
@@ -206,30 +236,7 @@ class AgentPaneWebView : public views::WebView {
       return nullptr;
     }
 
-    content::OpenURLParams modified_params = params;
-    modified_params.frame_tree_node_id = content::FrameTreeNodeId();
-    switch (modified_params.disposition) {
-      case ui::mojom::WindowOpenDisposition::kNewForegroundTab:
-      case ui::mojom::WindowOpenDisposition::kNewBackgroundTab:
-      case ui::mojom::WindowOpenDisposition::kNewPopup:
-      case ui::mojom::WindowOpenDisposition::kNewWindow:
-        break;
-      default:
-        modified_params.disposition =
-            ui::mojom::WindowOpenDisposition::kNewForegroundTab;
-        break;
-    }
-
-    if (content::WebContents* active_contents = GetActiveTabWebContents()) {
-      if (content::WebContentsDelegate* tab_delegate =
-              active_contents->GetDelegate()) {
-        return tab_delegate->OpenURLFromTab(
-            active_contents, modified_params,
-            std::move(navigation_handle_callback));
-      }
-    }
-    return browser_->OpenURL(modified_params,
-                             std::move(navigation_handle_callback));
+    return OpenOutsidePane(params, std::move(navigation_handle_callback));
   }
 
   content::WebContents* AddNewContents(
@@ -289,6 +296,11 @@ class AgentPaneWebView : public views::WebView {
       content::WebContents* web_contents,
       const content::MediaStreamRequest& request,
       content::MediaResponseCallback callback) override {
+    if (IsShowingPrivilegedWebContents()) {
+      EmbedderDelegate::RequestMediaAccessPermission(web_contents, request,
+                                                     std::move(callback));
+      return;
+    }
     MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
         web_contents, request, std::move(callback), /*extension=*/nullptr);
   }
@@ -296,6 +308,10 @@ class AgentPaneWebView : public views::WebView {
   bool CheckMediaAccessPermission(content::RenderFrameHost* render_frame_host,
                                   const url::Origin& security_origin,
                                   blink::mojom::MediaStreamType type) override {
+    if (IsShowingPrivilegedWebContents()) {
+      return EmbedderDelegate::CheckMediaAccessPermission(
+          render_frame_host, security_origin, type);
+    }
     return MediaCaptureDevicesDispatcher::GetInstance()
         ->CheckMediaAccessPermission(render_frame_host, security_origin, type);
   }
@@ -332,7 +348,83 @@ class AgentPaneWebView : public views::WebView {
     return false;
   }
 
+  // pwc::PrivilegedWebContents::EmbedderDelegate:
+  // TODO(crbug.com/593046030): Override CanDragEnter() to allow dropping files,
+  // which a `PrivilegedWebContents` refuses by default.
+  //
+  // Unlike other panes, a `PrivilegedWebContents` never creates related
+  // windows, so its popups and new-tab links arrive here instead of at
+  // `AddNewContents()`. They open without an opener.
+  bool HandleWindowCreation(content::RenderFrameHost* opener,
+                            const GURL& target_url,
+                            ui::mojom::WindowOpenDisposition disposition,
+                            const blink::mojom::WindowFeatures& features,
+                            bool user_gesture,
+                            const url::Origin& initiator_origin) override {
+    if (!opener || !user_gesture || !target_url.is_valid() ||
+        !target_url.SchemeIsHTTPOrHTTPS() || !web_contents() ||
+        web_contents()->GetVisibility() == content::Visibility::HIDDEN) {
+      return false;
+    }
+    OpenOutsidePane(
+        pwc::PrivilegedWebContents::CreateUnrelatedWindowParams(
+            *opener, target_url, disposition, user_gesture, initiator_origin),
+        /*navigation_handle_callback=*/{});
+    return true;
+  }
+
  private:
+  bool IsShowingPrivilegedWebContents() const {
+    return pwc::PrivilegedWebContents::FromWebContents(web_contents()) !=
+           nullptr;
+  }
+
+  void AttachDelegate(content::WebContents* wc) {
+    if (auto* pwc = pwc::PrivilegedWebContents::FromWebContents(wc)) {
+      pwc->SetEmbedderDelegate(this);
+    } else {
+      wc->SetDelegate(this);
+    }
+  }
+
+  void DetachDelegate(content::WebContents* wc) {
+    if (auto* pwc = pwc::PrivilegedWebContents::FromWebContents(wc)) {
+      if (pwc->embedder_delegate() == this) {
+        pwc->SetEmbedderDelegate(nullptr);
+      }
+    } else if (wc->GetDelegate() == this) {
+      wc->SetDelegate(nullptr);
+    }
+  }
+
+  // Opens `params` in a new tab or window of `browser_`, never in the pane.
+  content::WebContents* OpenOutsidePane(
+      content::OpenURLParams params,
+      base::OnceCallback<void(content::NavigationHandle&)>
+          navigation_handle_callback) {
+    params.frame_tree_node_id = content::FrameTreeNodeId();
+    switch (params.disposition) {
+      case ui::mojom::WindowOpenDisposition::kNewForegroundTab:
+      case ui::mojom::WindowOpenDisposition::kNewBackgroundTab:
+      case ui::mojom::WindowOpenDisposition::kNewPopup:
+      case ui::mojom::WindowOpenDisposition::kNewWindow:
+        break;
+      default:
+        params.disposition =
+            ui::mojom::WindowOpenDisposition::kNewForegroundTab;
+        break;
+    }
+
+    if (content::WebContents* active_contents = GetActiveTabWebContents()) {
+      if (content::WebContentsDelegate* tab_delegate =
+              active_contents->GetDelegate()) {
+        return tab_delegate->OpenURLFromTab(
+            active_contents, params, std::move(navigation_handle_callback));
+      }
+    }
+    return browser_->OpenURL(params, std::move(navigation_handle_callback));
+  }
+
   content::WebContents* GetActiveTabWebContents() const {
     if (browser_->IsDeleteScheduled()) {
       return nullptr;
@@ -460,6 +552,25 @@ class AgentSidePanelView : public views::View {
 
   AgentSharedTabsChip* shared_tabs_chip() { return shared_tabs_chip_; }
 
+  void RequestFocus() override {
+    if (web_view_) {
+      web_view_->RequestFocus();
+    }
+  }
+
+  void StoreFocus() {
+    // TODO(crbug.com/593046030): After a tab switch in an inactive window
+    // (such as `CreatePaneFromTab()` or `BindToTabs()` detaching an active
+    // `tab` pane) or a window's first `Show()`, `BrowserView` restores the
+    // selected tab's `ChromeWebContentsViewFocusHelper` over `FocusManager`'s
+    // stored view on activation. Mirror and cancel deferred pane focus on that
+    // helper per tab and binding (and on activation) once tracked.
+    if (views::FocusManager* focus_manager = GetFocusManager();
+        focus_manager && web_view_) {
+      focus_manager->SetStoredFocusView(web_view_);
+    }
+  }
+
   void ClearCallbacks() {
     on_open_in_pip_.Reset();
     on_open_in_tab_.Reset();
@@ -523,8 +634,9 @@ class AgentSidePanelCoordinator::PaneHost final : public AgentPaneHost {
   void DetachPaneWebContents(content::WebContents* web_contents) override {
     coordinator_->DetachPaneWebContents(web_contents);
   }
-  void SyncSidePanelToActiveTab() override {
-    coordinator_->SyncSidePanelToActiveTab();
+  void SyncSidePanelToActiveTab(
+      AgentPaneFocusBehavior focus_behavior) override {
+    coordinator_->SyncSidePanelToActiveTab(focus_behavior);
   }
   bool IsDisplayingPane(std::string_view pane_id) const override {
     return coordinator_->IsDisplayingPane(pane_id);
@@ -648,7 +760,8 @@ void AgentSidePanelCoordinator::ClearDisplayedPaneView() {
   }
 }
 
-void AgentSidePanelCoordinator::SyncSidePanelToActiveTab() {
+void AgentSidePanelCoordinator::SyncSidePanelToActiveTab(
+    AgentPaneFocusBehavior focus_behavior) {
   if (browser_->IsDeleteScheduled() ||
       browser_->GetTabStripModel()->closing_all()) {
     is_hiding_ = false;
@@ -689,6 +802,11 @@ void AgentSidePanelCoordinator::SyncSidePanelToActiveTab() {
     std::string closing_pane_id = std::move(*pending_user_close_pane_id_);
     pending_user_close_pane_id_.reset();
     if (pane_manager_->ClosePaneFromUserAction(closing_pane_id)) {
+      // `ClosePaneInternal()` re-syncs with `kPreserve` (and skips syncing if
+      // the closing pane already left this window), so re-run to apply the
+      // caller's `focus_behavior` and handle any teardown that happened during
+      // the close.
+      SyncSidePanelToActiveTab(focus_behavior);
       return;
     }
   }
@@ -701,6 +819,13 @@ void AgentSidePanelCoordinator::SyncSidePanelToActiveTab() {
 
   const SidePanelEntryKey key(SidePanelEntryId::kAgentPane);
   if (desired_wc) {
+    const bool was_showing = side_panel_ui->IsSidePanelEntryShowing(key);
+    const bool had_other_entry =
+        !was_showing && side_panel_ui->IsSidePanelShowing();
+    const bool was_hiding = is_hiding_;
+    const bool should_focus = focus_behavior == AgentPaneFocusBehavior::kFocus;
+    ui::BaseWindow* base_window = browser_->GetWindow();
+    const bool is_window_active = base_window && base_window->IsActive();
     displayed_pane_ = std::move(bound_pane);
     displayed_web_contents_ = desired_wc;
     shadowed_pane_ids_.erase(displayed_pane_->pane_id);
@@ -708,10 +833,24 @@ void AgentSidePanelCoordinator::SyncSidePanelToActiveTab() {
       UpdateHeaderForPane(*displayed_pane_);
       view_->SetWebContents(desired_wc, displayed_pane_->agent_id);
     }
-    if (!side_panel_ui->IsSidePanelEntryShowing(key) || is_hiding_) {
-      side_panel_ui->Show(SidePanelEntryId::kAgentPane,
-                          SidePanelOpenTrigger::kExtension,
-                          /*suppress_animations=*/false);
+    if (!was_showing || was_hiding) {
+      SidePanelUI::ShowOptions show_options(SidePanelOpenTrigger::kExtension);
+      // Avoid calling `RequestFocus()` on an inactive window, which calls
+      // `Widget::Activate()` (including on macOS when the app is active) and
+      // raises background windows without a user gesture.
+      show_options.focus_on_show = should_focus && is_window_active;
+      side_panel_ui->Show(SidePanelEntryId::kAgentPane, show_options);
+    }
+    if (should_focus && view_ && side_panel_ui->IsSidePanelEntryShowing(key) &&
+        !is_hiding_) {
+      if (!is_window_active) {
+        view_->StoreFocus();
+      } else if (was_showing || had_other_entry) {
+        // `SidePanelCoordinator::Show()` only requests focus when opening from
+        // a closed state, so forward focus here when replacing another entry,
+        // cancelling an in-progress close, or updating an already-showing pane.
+        view_->RequestFocus();
+      }
     }
     UpdateToolbarActiveAgent(displayed_pane_->agent_id);
     return;
@@ -760,7 +899,7 @@ void AgentSidePanelCoordinator::OnTabStripModelChanged(
     return;
   }
   if (selection.active_tab_changed()) {
-    SyncSidePanelToActiveTab();
+    SyncSidePanelToActiveTab(AgentPaneFocusBehavior::kPreserve);
   }
 }
 
@@ -859,19 +998,16 @@ void AgentSidePanelCoordinator::UpdateToolbarActiveAgent(
     const extensions::ExtensionId& agent_id) {
   ToolbarButtonProvider* provider =
       ToolbarButtonProvider::From(&browser_.get());
-  AgentToolbarButtonsContainer* container =
+  AgentButtonsContainerInterface* container =
       provider ? provider->GetAgentToolbarButtonsContainer() : nullptr;
   if (!container) {
     return;
   }
-  if (!highlighted_toolbar_agent_id_.empty() &&
-      highlighted_toolbar_agent_id_ != agent_id) {
-    container->ClearActiveSidePanelExtensionId(highlighted_toolbar_agent_id_);
-  }
-  if (container->HasButtonFor(agent_id)) {
+  if (agent_service_->GetAgent(agent_id) != nullptr) {
     container->SetActiveSidePanelExtensionId(agent_id);
     highlighted_toolbar_agent_id_ = agent_id;
-  } else {
+  } else if (!highlighted_toolbar_agent_id_.empty()) {
+    container->ClearActiveSidePanelExtensionId(highlighted_toolbar_agent_id_);
     highlighted_toolbar_agent_id_.clear();
   }
 }
@@ -882,7 +1018,7 @@ void AgentSidePanelCoordinator::ClearToolbarActiveAgent() {
   }
   ToolbarButtonProvider* provider =
       ToolbarButtonProvider::From(&browser_.get());
-  AgentToolbarButtonsContainer* container =
+  AgentButtonsContainerInterface* container =
       provider ? provider->GetAgentToolbarButtonsContainer() : nullptr;
   if (container) {
     container->ClearActiveSidePanelExtensionId(highlighted_toolbar_agent_id_);

@@ -5,20 +5,39 @@
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_location_bar_host.h"
 
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/check.h"
 #include "base/check_deref.h"
+#include "base/check_is_test.h"
+#include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
+#include "base/memory/ptr_util.h"
+#include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
+#include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_full_popup_webui_content.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_content_config.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_popup_presenter_delegate.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_full_webui.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_base_content.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_pool_client.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_pool_host.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
+#include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
+#include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
+#include "chrome/browser/ui/webui/top_chrome/webui_contents_wrapper.h"
+#include "components/omnibox/common/omnibox_metrics_utils.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/compositor/compositor.h"
 #include "ui/gfx/presentation_feedback.h"
@@ -30,26 +49,26 @@
 #include "content/public/browser/render_widget_host_view.h"
 #endif
 
-OmniboxPopupLocationBarHost::OmniboxPopupLocationBarHost(
+// static
+std::unique_ptr<OmniboxPopupLocationBarHost>
+OmniboxPopupLocationBarHost::Create(
     views::View* host_view,
     LocationBar* location_bar,
     OmniboxController* controller,
-    base::RepeatingCallback<views::View*()> on_blurred_by_deactivation)
-    : host_view_(CHECK_DEREF(host_view)),
-      controller_(CHECK_DEREF(controller)),
-      on_blurred_by_deactivation_(std::move(on_blurred_by_deactivation)) {
-  CHECK(location_bar);
-  content_ =
-      host_view_->AddChildView(std::make_unique<OmniboxFullPopupWebUIContent>(
-          this, /*sizer=*/nullptr,
-          OmniboxPopupContentConfig::ForFullInLocationBar(), location_bar,
-          controller));
-  content_->SetVisible(false);
-  content_observation_.Observe(content_);
-  host_view_observation_.Observe(host_view);
+    base::RepeatingCallback<views::View*()> on_blurred_by_deactivation) {
+  auto host = base::WrapUnique(
+      new OmniboxPopupLocationBarHost(host_view, location_bar, controller,
+                                      std::move(on_blurred_by_deactivation)));
+  host->Initialize();
+  return host;
 }
 
 OmniboxPopupLocationBarHost::~OmniboxPopupLocationBarHost() {
+  // Destroy `pool_client_` before clearing `content_` so `RemoveHost()` can
+  // park an idle popup or see whether this host closed holding the last popup
+  // of its kind.
+  pool_client_.reset();
+  Observe(nullptr);
   content_observation_.Reset();
   host_view_observation_.Reset();
   if (OmniboxFullPopupWebUIContent* content = content_) {
@@ -58,15 +77,37 @@ OmniboxPopupLocationBarHost::~OmniboxPopupLocationBarHost() {
   }
 }
 
+base::ScopedClosureRunner
+OmniboxPopupLocationBarHost::BlockReleaseForTesting() {
+  CHECK_IS_TEST();
+  release_blockers_for_testing_++;
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](base::WeakPtr<OmniboxPopupLocationBarHost> host) {
+        if (host) {
+          host->release_blockers_for_testing_--;
+        }
+      },
+      weak_factory_.GetWeakPtr()));
+}
+
+OmniboxPopupWebUIBaseContent*
+OmniboxPopupLocationBarHost::GetOrCreateWebUIContentForTesting() {
+  CHECK_IS_TEST();
+  EnsureWebUIContent();
+  return content_;
+}
+
 void OmniboxPopupLocationBarHost::Show() {
-  if (!content_) {
-    return;
-  }
+  EnsureWebUIContent();
   const bool was_shown = IsShown();
   content_->SetVisible(true);
   if (!was_shown) {
+    is_content_presented_ = false;
+    const base::TimeTicks show_request_time = base::TimeTicks::Now();
     // Reloads a crashed page and reattaches the WebContents detached on hide.
     content_->ShowUI();
+    // Re-observe in case `ShowUI()` replaced a crashed `WebContents`.
+    Observe(content_->GetWrappedWebContents());
     // As `OmniboxPopupPresenterBase::ShowWidget()` does, report the content as
     // presented only once the compositor shows it, so that a pending context
     // menu (see `OmniboxFullPopupWebUIContent::ShowPendingContextMenuIfReady()`)
@@ -74,11 +115,15 @@ void OmniboxPopupLocationBarHost::Show() {
     views::Widget* widget = host_view_->GetWidget();
     if (ui::Compositor* compositor =
             widget ? widget->GetCompositor() : nullptr) {
-      compositor->RequestPresentationTimeForNextFrame(
-          base::BindOnce(&OmniboxPopupLocationBarHost::OnContentPresented,
-                         presentation_weak_factory_.GetWeakPtr()));
+      compositor->RequestPresentationTimeForNextFrame(base::BindOnce(
+          &OmniboxPopupLocationBarHost::OnContentPresented,
+          presentation_weak_factory_.GetWeakPtr(), show_request_time));
     } else {
+      is_content_presented_ = true;
       content_->OnPopupWidgetPresentedChanged(true);
+      if (pool_client_) {
+        pool_client_->OnPopupPresented();
+      }
     }
   }
   content_->UpdateAimButtonVisibility();
@@ -96,10 +141,26 @@ void OmniboxPopupLocationBarHost::Show() {
 }
 
 void OmniboxPopupLocationBarHost::OnContentPresented(
+    base::TimeTicks show_request_time,
     const gfx::PresentationFeedback& feedback) {
-  if (IsShown()) {
-    content_->OnPopupWidgetPresentedChanged(true);
+  if (!IsShown()) {
+    return;
   }
+  is_content_presented_ = true;
+  content_->OnPopupWidgetPresentedChanged(true);
+  if (pool_client_) {
+    pool_client_->OnPopupPresented();
+  }
+  if (feedback.failed()) {
+    return;
+  }
+  const bool is_first_show = !has_logged_first_paint_;
+  has_logged_first_paint_ = true;
+  omnibox::RecordPopupShowToPaintDuration(
+      GetPopupMetricPrefix(), feedback.timestamp - show_request_time,
+      is_first_show,
+      pool_client_ ? std::optional<bool>(content_taken_from_other_window_)
+                   : std::nullopt);
 }
 
 void OmniboxPopupLocationBarHost::Hide() {
@@ -109,12 +170,21 @@ void OmniboxPopupLocationBarHost::Hide() {
   }
   // Always drop a pending context menu request and reset the presented state,
   // even when not shown, so neither can carry over to a later show.
+  is_content_presented_ = false;
   content_->CancelPendingContextMenuRequest();
   content_->OnPopupWidgetPresentedChanged(false);
   if (IsShown()) {
     ClearFocusFromContent();
+    // Clearing focus can synchronously blur the omnibox and re-enter `Hide()`
+    // via `SetPopupState(kNone)`.
+    if (!IsShown()) {
+      return;
+    }
     content_->SetVisible(false);
     content_->HideUI();
+    if (pool_client_) {
+      pool_client_->OnPopupHidden();
+    }
   }
 }
 
@@ -137,11 +207,6 @@ bool OmniboxPopupLocationBarHost::IsShown() const {
   return content_ && content_->GetVisible();
 }
 
-views::Widget* OmniboxPopupLocationBarHost::GetBrowserWidget() {
-  views::Widget* widget = host_view_->GetWidget();
-  return widget ? widget->GetTopLevelWidget() : nullptr;
-}
-
 bool OmniboxPopupLocationBarHost::IsBrowserOrPopupActive() {
   views::Widget* browser_widget = GetBrowserWidget();
   return browser_widget && browser_widget->IsActive();
@@ -149,6 +214,22 @@ bool OmniboxPopupLocationBarHost::IsBrowserOrPopupActive() {
 
 OmniboxPopupWebUIBaseContent* OmniboxPopupLocationBarHost::GetWebUIContent() {
   return content_;
+}
+
+void OmniboxPopupLocationBarHost::OnOmniboxFocused() {
+  if (content_) {
+    return;
+  }
+  // Take or create a page when this window has none (e.g. skipped prewarming,
+  // another window took its popup, or the pool dropped it), waiting if another
+  // window's popup is still loading.
+  if (pool_client_) {
+    pool_client_->RequestWebUIContents(
+        base::BindOnce(&OmniboxPopupLocationBarHost::EnsureWebUIContent,
+                       weak_factory_.GetWeakPtr()));
+    return;
+  }
+  CreateContent(/*contents=*/nullptr);
 }
 
 void OmniboxPopupLocationBarHost::SetPermissionPromptShowing(bool showing) {}
@@ -171,6 +252,62 @@ void OmniboxPopupLocationBarHost::DeactivateAndKillFocus() {
 
 bool OmniboxPopupLocationBarHost::DeferReshowPopup() {
   return false;
+}
+
+OmniboxPopupState OmniboxPopupLocationBarHost::GetSharedPopupKind() const {
+  return OmniboxPopupState::kFull;
+}
+
+std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+OmniboxPopupLocationBarHost::ReleaseWebUIContents() {
+  return ReleaseWebUIContentsInternal(/*notify_delegate=*/true);
+}
+
+std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+OmniboxPopupLocationBarHost::ReleaseWebUIContentsForClose() {
+  return ReleaseWebUIContentsInternal(/*notify_delegate=*/false);
+}
+
+bool OmniboxPopupLocationBarHost::CanReleaseWebUIContents() {
+  return content_ && !IsShown() && !IsClosePrevented() &&
+         release_blockers_for_testing_ == 0 &&
+         content_->CanReleaseContentsWrapper();
+}
+
+OmniboxPopupWebUIBaseContent* OmniboxPopupLocationBarHost::AdoptWebUIContents(
+    std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents) {
+  CHECK(contents);
+  CHECK(!content_);
+  // Popups are shared within a profile.
+  CHECK_EQ(webui::GetUserProfile(contents->web_contents()),
+           location_bar_->GetProfile());
+  TRACE_EVENT0("omnibox", "OmniboxPopupLocationBarHost::AdoptWebUIContents");
+  CreateContent(std::move(contents));
+  // The page may have painted in its previous window, which told only that
+  // window's delegate.
+  if (CompletedFirstVisuallyNonEmptyPaint()) {
+    if (OmniboxPopupPresenterDelegate* delegate =
+            location_bar_->GetPresenterDelegate()) {
+      delegate->OnPopupFirstVisuallyNonEmptyPaint();
+    }
+  }
+  return content_;
+}
+
+views::Widget* OmniboxPopupLocationBarHost::GetBrowserWidget() const {
+  views::Widget* widget = host_view_->GetWidget();
+  return widget ? widget->GetTopLevelWidget() : nullptr;
+}
+
+std::string_view OmniboxPopupLocationBarHost::GetPopupMetricPrefix() const {
+  return kFullWebUIPopupMetricPrefix;
+}
+
+void OmniboxPopupLocationBarHost::DidStopLoading() {
+  if (pool_client_) {
+    pool_client_->OnWebUIContentsLoaded(/*can_schedule_spare=*/!IsShown() ||
+                                        is_content_presented_);
+  }
 }
 
 bool OmniboxPopupLocationBarHost::ShouldReceiveFocus() const {
@@ -210,7 +347,7 @@ void OmniboxPopupLocationBarHost::OnViewBlurred(views::View* observed_view) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(&OmniboxPopupLocationBarHost::BlurIfFocusLeftOmnibox,
-                       weak_factory_.GetWeakPtr()));
+                       focus_weak_factory_.GetWeakPtr()));
     return;
   }
   BlurForFocusLoss();
@@ -227,7 +364,32 @@ void OmniboxPopupLocationBarHost::OnViewFocused(views::View* observed_view) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&OmniboxPopupLocationBarHost::ClearFocusFromHiddenContent,
-                     weak_factory_.GetWeakPtr()));
+                     focus_weak_factory_.GetWeakPtr()));
+}
+
+OmniboxPopupLocationBarHost::OmniboxPopupLocationBarHost(
+    views::View* host_view,
+    LocationBar* location_bar,
+    OmniboxController* controller,
+    base::RepeatingCallback<views::View*()> on_blurred_by_deactivation)
+    : host_view_(CHECK_DEREF(host_view)),
+      location_bar_(CHECK_DEREF(location_bar)),
+      controller_(CHECK_DEREF(controller)),
+      on_blurred_by_deactivation_(std::move(on_blurred_by_deactivation)) {
+  host_view_observation_.Observe(host_view);
+}
+
+void OmniboxPopupLocationBarHost::Initialize() {
+  // Join the profile's pool before prewarming so prewarming can see other
+  // windows' popups.
+  pool_client_ = OmniboxPopupWebUIPoolClient::CreateIfSharingEnabled(
+      *this, location_bar_->GetProfile());
+  if (!pool_client_ || !pool_client_->SkipPrewarmIfSharedContentExists()) {
+    CreateContent(/*contents=*/nullptr);
+    if (pool_client_) {
+      pool_client_->OnWebUIContentCreated();
+    }
+  }
 }
 
 void OmniboxPopupLocationBarHost::ClearFocusFromHiddenContent() {
@@ -268,7 +430,7 @@ void OmniboxPopupLocationBarHost::BlurForFocusLoss() {
         FROM_HERE,
         base::BindOnce(
             &OmniboxPopupLocationBarHost::StoreLocationBarForReactivation,
-            weak_factory_.GetWeakPtr()));
+            focus_weak_factory_.GetWeakPtr()));
   }
 }
 
@@ -288,7 +450,7 @@ void OmniboxPopupLocationBarHost::BlurIfWindowInactive() {
             *browser_widget,
             base::BindRepeating(
                 &OmniboxPopupLocationBarHost::BlurIfWindowInactiveSoon,
-                weak_factory_.GetWeakPtr()));
+                focus_weak_factory_.GetWeakPtr()));
     return;
   }
   // Closing the popup and hiding `content_` clear stored focus on them (see
@@ -298,7 +460,7 @@ void OmniboxPopupLocationBarHost::BlurIfWindowInactive() {
   const bool is_window_active = IsBrowserOrPopupActive();
   views::FocusManager* focus_manager = host_view_->GetFocusManager();
   const bool should_store_focus =
-      !is_window_active && focus_manager &&
+      !is_window_active && content_ && focus_manager &&
       focus_manager->GetStoredFocusView() == content_;
   OmniboxPopupViewFullWebUI::BlurOmnibox(*controller_, is_window_active,
                                          /*should_keep_popup_open=*/false,
@@ -312,7 +474,7 @@ void OmniboxPopupLocationBarHost::BlurIfWindowInactiveSoon() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&OmniboxPopupLocationBarHost::BlurIfWindowInactive,
-                     weak_factory_.GetWeakPtr()));
+                     focus_weak_factory_.GetWeakPtr()));
 }
 #endif  // BUILDFLAG(IS_LINUX)
 
@@ -333,7 +495,8 @@ views::View* OmniboxPopupLocationBarHost::OnBlurredByDeactivation() {
 
 void OmniboxPopupLocationBarHost::StoreLocationBarForReactivation() {
   views::FocusManager* focus_manager = host_view_->GetFocusManager();
-  if (!focus_manager || focus_manager->GetStoredFocusView() != content_) {
+  if (!content_ || !focus_manager ||
+      focus_manager->GetStoredFocusView() != content_) {
     return;
   }
   if (IsBrowserOrPopupActive()) {
@@ -405,6 +568,36 @@ void OmniboxPopupLocationBarHost::ClearFocusFromContent() {
 #endif
 }
 
+void OmniboxPopupLocationBarHost::EnsureWebUIContent() {
+  if (content_) {
+    return;
+  }
+  if (pool_client_ &&
+      pool_client_->TakeAndAdoptIdleWebUIContents(
+          OmniboxPopupWebUIPoolClient::ContentSource::kTakenOnDemand)) {
+    return;
+  }
+  CreateContent(/*contents=*/nullptr);
+  if (pool_client_) {
+    pool_client_->OnWebUIContentCreated();
+  }
+}
+
+void OmniboxPopupLocationBarHost::CreateContent(
+    std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents) {
+  CHECK(!content_);
+  const bool adopted = contents != nullptr;
+  content_ =
+      host_view_->AddChildView(std::make_unique<OmniboxFullPopupWebUIContent>(
+          this, /*sizer=*/nullptr,
+          OmniboxPopupContentConfig::ForFullInLocationBar(),
+          &location_bar_.get(), &controller_.get(), std::move(contents)));
+  content_->SetVisible(false);
+  content_observation_.Observe(content_);
+  Observe(content_->GetWrappedWebContents());
+  content_taken_from_other_window_ = adopted;
+}
+
 void OmniboxPopupLocationBarHost::UpdateLayout() {
   const gfx::Rect bounds = host_view_->GetLocalBounds();
   if (!content_ || bounds.width() == 0) {
@@ -413,4 +606,36 @@ void OmniboxPopupLocationBarHost::UpdateLayout() {
   // Keep `content_` above children that `host_view_` adds later.
   host_view_->ReorderChildView(content_, -1);
   content_->SetBoundsRect(bounds);
+}
+
+std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+OmniboxPopupLocationBarHost::ReleaseWebUIContentsInternal(
+    bool notify_delegate) {
+  CHECK(content_);
+  CHECK(!IsShown());
+  TRACE_EVENT0("omnibox", "OmniboxPopupLocationBarHost::ReleaseWebUIContents");
+  // Stop observing `content_` before clearing focus so `ClearFocus()` cannot
+  // re-enter `OnViewBlurred()`. Clearing focus before removal releases native
+  // focus (such as Cocoa first responder on macOS) as well as Views focus.
+  content_observation_.Reset();
+  ClearFocusFromContent();
+  Observe(nullptr);
+  is_content_presented_ = false;
+  presentation_weak_factory_.InvalidateWeakPtrs();
+  focus_weak_factory_.InvalidateWeakPtrs();
+#if BUILDFLAG(IS_LINUX)
+  deferred_blur_subscriptions_.clear();
+#endif  // BUILDFLAG(IS_LINUX)
+  OmniboxFullPopupWebUIContent* content = content_;
+  content_ = nullptr;
+  std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents =
+      content->ReleaseContentsWrapper();
+  host_view_->RemoveChildViewT(content);
+  if (notify_delegate) {
+    if (OmniboxPopupPresenterDelegate* delegate =
+            location_bar_->GetPresenterDelegate()) {
+      delegate->OnPopupWebUIContentsReleased();
+    }
+  }
+  return contents;
 }

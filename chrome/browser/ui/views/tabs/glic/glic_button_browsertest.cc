@@ -21,6 +21,7 @@
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
+#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
@@ -69,6 +70,8 @@
 #include "ui/events/event_constants.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/color_utils.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/gfx/vector_icon_types.h"
@@ -77,6 +80,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/mouse_watcher.h"
 #include "ui/views/test/views_test_utils.h"
+#include "ui/views/view.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 
@@ -212,6 +216,23 @@ IN_PROC_BROWSER_TEST_F(GlicButtonTest, UnpinCommand) {
 
   glic_button()->ExecuteCommand(IDC_GLIC_TOGGLE_PIN, ui::EF_NONE);
   EXPECT_FALSE(profile_prefs->GetBoolean(glic::prefs::kGlicPinnedToTabstrip));
+}
+
+IN_PROC_BROWSER_TEST_F(GlicButtonTest, GetAnchorBoundsInScreenExcludesInsets) {
+  TabStripGlicButton* button = glic_button();
+  ASSERT_TRUE(button);
+  views::test::RunScheduledLayout(
+      BrowserView::GetBrowserViewForBrowser(browser()));
+
+  const gfx::Insets insets = button->GetInsets();
+  ASSERT_FALSE(insets.IsEmpty());
+
+  const views::View* view = button;
+  gfx::Rect expected = view->GetBoundsInScreen();
+  expected.Inset(insets);
+  ASSERT_FALSE(expected.IsEmpty());
+  EXPECT_EQ(view->GetAnchorBoundsInScreen(), expected);
+  EXPECT_NE(view->GetAnchorBoundsInScreen(), view->GetBoundsInScreen());
 }
 
 std::optional<size_t> FindMenuItemIndex(const ui::MenuModel* menu_model,

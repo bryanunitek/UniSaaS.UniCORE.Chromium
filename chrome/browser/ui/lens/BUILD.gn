@@ -46,6 +46,7 @@ source_set("backend_logic_impl") {
   public_deps = [
     ":backend_logic_public",
     "//base",
+    "//base/i18n:language_tag",
     "//chrome/browser/lens/core/mojom:mojo_bindings",
     "//components/endpoint_fetcher",
     "//components/lens",
@@ -55,9 +56,7 @@ source_set("backend_logic_impl") {
     "//url",
   ]
   deps = [
-    "//base/i18n:language_tag",
     "//chrome/browser:browser_process",
-    "//chrome/browser:global_features",
     "//chrome/browser/autocomplete:aim_eligibility_service",
     "//chrome/browser/lens:lens_sapisid_generator",
     "//chrome/browser/profiles:profile",
@@ -66,7 +65,6 @@ source_set("backend_logic_impl") {
     "//chrome/browser/ui/omnibox",
     "//chrome/common",
     "//chrome/common:channel_info",
-    "//components/application_locale_storage",
     "//components/base32",
     "//components/google/core/common",
     "//components/language/core/common",
@@ -76,7 +74,6 @@ source_set("backend_logic_impl") {
     "//components/omnibox/browser",
     "//components/search_engines",
     "//components/signin/public/identity_manager",
-    "//components/variations/service",
     "//components/version_info:channel",
     "//google_apis",
     "//google_apis/common",
@@ -95,7 +92,6 @@ if (!is_android) {
     # The public interface is intentionally minimal. There should be a small
     # number of entry points and publicly used headers.
     public = [
-      "lens_composebox_controller.h",
       "lens_keyed_service.h",
       "lens_keyed_service_factory.h",
       "lens_media_link_handler.h",
@@ -117,7 +113,6 @@ if (!is_android) {
       "//chrome/browser/glic/selection:interactive_ui_tests",
     ]
     sources = [
-      "lens_composebox_handler.h",
       "lens_help_menu_utils.h",
       "lens_keyed_service.cc",
       "lens_keyed_service.h",
@@ -130,7 +125,6 @@ if (!is_android) {
       "lens_overlay_side_panel_coordinator.h",
       "lens_overlay_side_panel_web_view.h",
       "lens_overlay_theme_utils.h",
-      "lens_overlay_translate_options.h",
       "lens_permission_bubble_controller.h",
       "lens_preselection_bubble.h",
       "lens_results_panel_router.h",
@@ -176,7 +170,6 @@ if (!is_android) {
       "//ui/base/mojom:ui_base_types",
       "//ui/base/unowned_user_data",
       "//ui/views",
-      "//ui/webui/resources/cr_components/composebox:mojo_bindings",
       "//ui/webui/resources/cr_components/search:mojo_bindings",
     ]
 
@@ -191,8 +184,6 @@ if (!is_android) {
 
   source_set("impl") {
     sources = [
-      "lens_composebox_controller.cc",
-      "lens_composebox_handler.cc",
       "lens_help_menu_utils.cc",
       "lens_media_link_handler.cc",
       "lens_overlay_blur_layer_delegate.cc",
@@ -249,6 +240,7 @@ if (!is_android) {
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/color:color_headers",
       "//chrome/browser/ui/contextual_search",
+      "//chrome/browser/ui/fullscreen",
       "//chrome/browser/ui/hats",
       "//chrome/browser/ui/omnibox",
       "//chrome/browser/ui/search",
@@ -465,6 +457,13 @@ if (!is_android) {
     if (is_mac) {
       deps += [ "//chrome/browser/renderer_host:delegate_options" ]
     }
+    if (is_chromeos) {
+      deps += [
+        "//ash",
+        "//chrome/browser/ui/chromeos/locked_state",
+        "//chrome/common:chrome_features",
+      ]
+    }
 
     # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
     # enable the diagnostic by removing this line.
@@ -554,14 +553,21 @@ if (!is_android) {
       "//chrome/browser/sync",
       "//chrome/browser/themes",
       "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui:toolbar_controller_util",
       "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/actions:actions_headers",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/interaction",
       "//chrome/browser/ui/location_bar",
       "//chrome/browser/ui/tabs:tabs_public",
+      "//chrome/browser/ui/toolbar/pinned_toolbar",
       "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/frame:toolbar_button_provider",
       "//chrome/browser/ui/views/location_bar",
       "//chrome/browser/ui/views/page_action:page_action_test_support",
+      "//chrome/browser/ui/views/toolbar",
       "//chrome/browser/ui/views/toolbar:test_support",
+      "//chrome/browser/ui/views/user_education",
       "//chrome/test:test_support",
       "//chrome/test/base:browser_test_waiters",
       "//chrome/test/user_education:impl",
@@ -574,12 +580,15 @@ if (!is_android) {
       "//components/omnibox/common:features",
       "//components/prefs",
       "//components/search_engines",
+      "//components/user_education/common",
       "//components/user_education/views",
       "//content/test:test_support",
       "//testing/gtest",
       "//third_party/blink/public/common:headers",
       "//ui/base",
       "//ui/base/clipboard:clipboard_test_support",
+      "//ui/views",
+      "//ui/views:test_support",
       "//ui/views/controls/webview",
     ]
     if (enable_pdf) {
@@ -601,15 +610,17 @@ if (!is_android) {
       "lens_query_flow_router_unittest.cc",
       "lens_search_controller_unittest.cc",
       "lens_searchbox_controller_unittest.cc",
+      "lens_string_utils_unittest.cc",
     ]
     deps = [
       ":backend_logic_impl",
       ":lens",
       ":test_support",
       "//base",
+      "//base/i18n:language_tag",
       "//base/test:test_support",
+      "//chrome/app:branded_strings",
       "//chrome/browser:browser_process",
-      "//chrome/browser/bookmarks",
       "//chrome/browser/contextual_search",
       "//chrome/browser/contextual_tasks:test_support",
       "//chrome/browser/contextual_tasks:ui",
@@ -629,7 +640,6 @@ if (!is_android) {
       "//chrome/test:test_support",
       "//chrome/test/base:chrome_render_view_host_test_harness",
       "//components/base32",
-      "//components/bookmarks/browser",
       "//components/contextual_search:test_support",
       "//components/contextual_tasks/public",
       "//components/contextual_tasks/public:test_support",
@@ -647,7 +657,6 @@ if (!is_android) {
       "//content/test:test_support",
       "//google_apis/common",
       "//mojo/public/cpp/bindings",
-      "//mojo/public/cpp/test_support:test_utils",
       "//net",
       "//net/traffic_annotation",
       "//testing/gmock",
@@ -658,11 +667,9 @@ if (!is_android) {
       "//third_party/omnibox_proto",
       "//third_party/zlib/google:compression_utils",
       "//third_party/zstd:compress",
-      "//ui/base/mojom",
       "//ui/gfx",
       "//ui/gfx/codec",
       "//ui/gfx/geometry",
-      "//ui/webui/resources/cr_components/composebox:mojo_bindings",
       "//url",
     ]
 

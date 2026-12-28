@@ -440,6 +440,11 @@ class TestAutofillClientTemplate : public T {
     is_tab_in_actor_mode_ = is_in_actor_mode;
   }
 
+  bool IsActorTaskActive() const override { return is_actor_task_active_; }
+  void set_is_actor_task_active(bool is_actor_task_active) {
+    is_actor_task_active_ = is_actor_task_active;
+  }
+
   bool IsAutofillEnabled() const override {
     if (IsAutofillProfileEnabled() ||
         AutofillClient::GetPaymentsAutofillClient()
@@ -910,9 +915,7 @@ class TestAutofillClientTemplate : public T {
           testing::NiceMock<MockAutofillOptimizationGuideDecider>>();
   std::unique_ptr<::testing::NiceMock<MockAutofillAiManager>>
       mock_autofill_ai_delegate_ =
-          std::make_unique<testing::NiceMock<MockAutofillAiManager>>(
-              this,
-              /*strike_database=*/nullptr);
+          std::make_unique<testing::NiceMock<MockAutofillAiManager>>(this);
   ::testing::NiceMock<MockAutocompleteHistoryManager>
       mock_autocomplete_history_manager_;
   std::unique_ptr<one_time_tokens::SmsOtpService> injected_sms_otp_service_;
@@ -961,6 +964,7 @@ class TestAutofillClientTemplate : public T {
   bool is_credit_card_upload_enabled_ = true;
 
   bool is_tab_in_actor_mode_ = false;
+  bool is_actor_task_active_ = false;
   bool is_soft_keyboard_visible_ = false;
 
   personal_context::TestPersonalContextFirstRunService

@@ -6,6 +6,8 @@
 
 #include <utility>
 
+#include "base/check.h"
+#include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/enterprise/browser_management/browser_management_service.h"
@@ -34,17 +36,26 @@
 #include "components/policy/core/common/cloud/machine_level_user_cloud_policy_manager.h"
 #include "components/prefs/pref_service.h"
 #include "components/strings/grit/components_strings.h"
+#include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/message.h"
 #include "net/base/url_util.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/webui/web_ui_util.h"
 #include "ui/color/color_provider.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia_rep_default.h"
 #include "ui/gfx/paint_vector_icon.h"
+#include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/menu/menu_types.h"
+#include "ui/views/widget/widget.h"
 #include "url/url_constants.h"
 
 NewTabFooterHandler::NewTabFooterHandler(
@@ -54,17 +65,22 @@ NewTabFooterHandler::NewTabFooterHandler(
         pending_document,
     base::WeakPtr<TopChromeWebUIController::Embedder> embedder,
     NtpCustomBackgroundService* ntp_custom_background_service,
-    content::WebContents* web_contents)
+    content::WebContents* web_contents,
+    bool is_inline)
     : embedder_(embedder),
       profile_(Profile::FromBrowserContext(web_contents->GetBrowserContext())),
       web_contents_(web_contents),
       ntp_custom_background_service_(ntp_custom_background_service),
       theme_provider_(&ThemeService::GetThemeProviderForProfile(profile_)),
       feature_promo_helper_{std::make_unique<NewTabPageFeaturePromoHelper>()},
+      is_inline_(is_inline),
       document_(std::move(pending_document)),
       handler_{this, std::move(pending_handler)} {
-  extension_registry_observation_.Observe(
-      extensions::ExtensionRegistry::Get(profile_));
+  CHECK(!is_inline_ || !embedder_);
+  if (!is_inline_) {
+    extension_registry_observation_.Observe(
+        extensions::ExtensionRegistry::Get(profile_));
+  }
   management_observation_.Observe(
       policy::ManagementServiceFactory::GetForProfile(profile_));
   if (ntp_custom_background_service_) {
@@ -72,10 +88,17 @@ NewTabFooterHandler::NewTabFooterHandler(
         ntp_custom_background_service_);
   }
   profile_pref_change_registrar_.Init(profile_->GetPrefs());
-  profile_pref_change_registrar_.Add(
-      prefs::kNTPFooterExtensionAttributionEnabled,
-      base::BindRepeating(&NewTabFooterHandler::UpdateNtpExtensionName,
-                          base::Unretained(this)));
+  if (is_inline_) {
+    profile_pref_change_registrar_.Add(
+        prefs::kNtpFooterVisible,
+        base::BindRepeating(&NewTabFooterHandler::UpdateManagementNotice,
+                            base::Unretained(this)));
+  } else {
+    profile_pref_change_registrar_.Add(
+        prefs::kNTPFooterExtensionAttributionEnabled,
+        base::BindRepeating(&NewTabFooterHandler::UpdateNtpExtensionName,
+                            base::Unretained(this)));
+  }
 
   auto* local_state = g_browser_process->local_state();
   if (local_state) {
@@ -88,10 +111,18 @@ NewTabFooterHandler::NewTabFooterHandler(
         prefs::kEnterpriseCustomLabelForBrowser,
         base::BindRepeating(&NewTabFooterHandler::UpdateManagementNotice,
                             base::Unretained(this)));
+    if (is_inline_) {
+      local_state_pref_change_registrar_.Add(
+          prefs::kEnterpriseLogoUrlForBrowser,
+          base::BindRepeating(&NewTabFooterHandler::UpdateManagementNotice,
+                              base::Unretained(this)));
+    }
   }
 }
 
-NewTabFooterHandler::~NewTabFooterHandler() = default;
+NewTabFooterHandler::~NewTabFooterHandler() {
+  HideContextMenu();
+}
 
 void NewTabFooterHandler::UpdateNtpExtensionName() {
   std::string id;
@@ -132,15 +163,60 @@ void NewTabFooterHandler::OpenManagementPage() {
 }
 
 void NewTabFooterHandler::ShowContextMenu(const gfx::Point& point) {
-  if (!embedder_) {
+  auto* browser = webui::GetBrowserWindowInterface(web_contents_);
+  if (!browser) {
     return;
   }
 
-  auto* browser = webui::GetBrowserWindowInterface(web_contents_);
-  if (browser) {
+  if (embedder_) {
     embedder_->ShowContextMenu(point,
                                std::make_unique<FooterContextMenu>(browser));
+    return;
   }
+
+  if (!is_inline_) {
+    return;
+  }
+
+  views::Widget* widget = views::Widget::GetTopLevelWidgetForNativeView(
+      web_contents_->GetNativeView());
+  if (!widget) {
+    return;
+  }
+
+  HideContextMenu();
+
+  const double zoom_factor = blink::ZoomLevelToZoomFactor(
+      content::HostZoomMap::GetZoomLevel(web_contents_));
+  const gfx::Point screen_point =
+      gfx::ScaleToRoundedPoint(point, static_cast<float>(zoom_factor)) +
+      web_contents_->GetContainerBounds().OffsetFromOrigin();
+
+  context_menu_model_ = std::make_unique<FooterContextMenu>(browser);
+  context_menu_runner_ = std::make_unique<views::MenuRunner>(
+      context_menu_model_.get(),
+      views::MenuRunner::HAS_MNEMONICS | views::MenuRunner::CONTEXT_MENU,
+      base::BindRepeating(&NewTabFooterHandler::HideContextMenu,
+                          weak_factory_.GetWeakPtr()));
+  auto weak_this = weak_factory_.GetWeakPtr();
+  context_menu_runner_->RunMenuAt(
+      widget, nullptr, gfx::Rect(screen_point, gfx::Size()),
+      views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse,
+      web_contents_->GetContentNativeView());
+  if (weak_this && context_menu_runner_ && !context_menu_runner_->IsRunning()) {
+    HideContextMenu();
+  }
+}
+
+void NewTabFooterHandler::HideContextMenu() {
+  // Move both out before resetting so re-entrant callbacks are no-ops, and
+  // destroy `runner` before `model` so MenuRunnerImpl* raw_ptrs to the
+  // MenuModel never dangle (e.g., on macOS). ~MenuRunner() cancels via
+  // Release() without invoking `on_menu_closed_callback_`.
+  auto model = std::move(context_menu_model_);
+  auto runner = std::move(context_menu_runner_);
+  runner.reset();
+  model.reset();
 }
 
 void NewTabFooterHandler::NotifyCustomizationButtonVisible() {
@@ -149,7 +225,11 @@ void NewTabFooterHandler::NotifyCustomizationButtonVisible() {
 }
 
 void NewTabFooterHandler::UpdateManagementNotice() {
-  if (!enterprise_util::CanShowEnterpriseBadgingForNTPFooter(profile_)) {
+  const bool can_show =
+      is_inline_
+          ? ntp_footer::ShouldShowManagementNotice(profile_)
+          : enterprise_util::CanShowEnterpriseBadgingForNTPFooter(profile_);
+  if (!can_show) {
     document_->SetManagementNotice(nullptr);
     return;
   }

@@ -24,9 +24,9 @@ namespace android {
 // static
 static jni_zero::JniUniquePtr<PaymentRequestSpec> JNI_PaymentRequestSpec_Create(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> joptions_byte_buffer,
-    jni_zero::JavaRef<jobject> jdetails_byte_buffer,
-    jni_zero::JavaRef<jobjectArray> jmethod_data_byte_buffers,
+    jni_zero::JavaRef<JByteBuffer> joptions_byte_buffer,
+    jni_zero::JavaRef<JByteBuffer> jdetails_byte_buffer,
+    jni_zero::JavaRef<JArray<JByteBuffer>> jmethod_data_byte_buffers,
     jni_zero::JavaRef<jstring> japp_locale) {
   mojom::PaymentOptionsPtr options;
   bool success =
@@ -55,9 +55,8 @@ static jni_zero::JniUniquePtr<PaymentRequestSpec> JNI_PaymentRequestSpec_Create(
 base::WeakPtr<payments::PaymentRequestSpec>
 PaymentRequestSpec::FromJavaPaymentRequestSpec(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jpayment_request_spec) {
-  return Java_PaymentRequestSpec_getNativePointer(env, jpayment_request_spec)
-      ->spec_->AsWeakPtr();
+    jni_zero::JavaRef<JPaymentRequestSpec> jpayment_request_spec) {
+  return jpayment_request_spec->getNativePointer(env)->spec_->AsWeakPtr();
 }
 
 PaymentRequestSpec::PaymentRequestSpec(
@@ -66,7 +65,7 @@ PaymentRequestSpec::PaymentRequestSpec(
 
 void PaymentRequestSpec::UpdateWith(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jdetails_byte_buffer) {
+    jni_zero::JavaRef<JByteBuffer> jdetails_byte_buffer) {
   mojom::PaymentDetailsPtr details;
   bool success =
       DeserializeFromJavaByteBuffer(env, jdetails_byte_buffer, &details);
@@ -77,7 +76,7 @@ void PaymentRequestSpec::UpdateWith(
 
 void PaymentRequestSpec::Retry(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jvalidation_errors_buffer) {
+    jni_zero::JavaRef<JByteBuffer> jvalidation_errors_buffer) {
   mojom::PaymentValidationErrorsPtr validation_errors;
   bool success = DeserializeFromJavaByteBuffer(env, jvalidation_errors_buffer,
                                                &validation_errors);
@@ -86,11 +85,11 @@ void PaymentRequestSpec::Retry(
   spec_->Retry(std::move(validation_errors));
 }
 
-void PaymentRequestSpec::RecomputeSpecForDetails(JNIEnv* env) {
+void PaymentRequestSpec::RecomputeSpecForDetails() {
   spec_->RecomputeSpecForDetails();
 }
 
-bool PaymentRequestSpec::IsSecurePaymentConfirmationRequested(JNIEnv* env) {
+bool PaymentRequestSpec::IsSecurePaymentConfirmationRequested() {
   return spec_->IsSecurePaymentConfirmationRequested();
 }
 
@@ -100,20 +99,19 @@ PaymentRequestSpec::SelectedShippingOptionError(JNIEnv* env) {
       env, spec_->selected_shipping_option_error());
 }
 
-jni_zero::ScopedJavaLocalRef<jbyteArray> PaymentRequestSpec::GetPaymentDetails(
-    JNIEnv* env) {
+jni_zero::ScopedJavaLocalRef<JArray<int8_t>>
+PaymentRequestSpec::GetPaymentDetails(JNIEnv* env) {
   return base::android::ToJavaByteArray(
       env, mojom::PaymentDetails::Serialize(&spec_->details_ptr()));
 }
 
-jni_zero::ScopedJavaLocalRef<jbyteArray> PaymentRequestSpec::GetPaymentOptions(
-    JNIEnv* env) {
+jni_zero::ScopedJavaLocalRef<JArray<int8_t>>
+PaymentRequestSpec::GetPaymentOptions(JNIEnv* env) {
   return base::android::ToJavaByteArray(
       env, mojom::PaymentOptions::Serialize(&spec_->payment_options()));
 }
 
-std::vector<std::vector<uint8_t>> PaymentRequestSpec::GetMethodData(
-    JNIEnv* env) {
+std::vector<std::vector<uint8_t>> PaymentRequestSpec::GetMethodData() {
   return base::ToVector(spec_->method_data(), [](const auto& method_data) {
     return mojom::PaymentMethodData::Serialize(&method_data);
   });

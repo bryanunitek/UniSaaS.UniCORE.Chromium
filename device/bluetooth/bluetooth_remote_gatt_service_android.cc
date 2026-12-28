@@ -27,15 +27,14 @@ std::unique_ptr<BluetoothRemoteGattServiceAndroid>
 BluetoothRemoteGattServiceAndroid::Create(
     BluetoothAdapterAndroid* adapter,
     BluetoothDeviceAndroid* device,
-    JavaRef<jobject>
-        bluetooth_gatt_service_wrapper,  // BluetoothGattServiceWrapper
+    JavaRef<JBluetoothGattServiceWrapper> bluetooth_gatt_service_wrapper,
     const std::string& instance_id,
-    JavaRef<jobject> chrome_bluetooth_device) {  // ChromeBluetoothDevice
+    JavaRef<JChromeBluetoothDevice> chrome_bluetooth_device) {
   std::unique_ptr<BluetoothRemoteGattServiceAndroid> service(
       new BluetoothRemoteGattServiceAndroid(adapter, device, instance_id));
 
   JNIEnv* env = AttachCurrentThread();
-  service->j_service_.Reset(Java_ChromeBluetoothRemoteGattService_create(
+  service->j_service_.Reset(ChromeBluetoothRemoteGattServiceJni::create(
       env, jni_zero::MakeRaw(service.get()), bluetooth_gatt_service_wrapper,
       base::android::ConvertUTF8ToJavaString(env, instance_id),
       chrome_bluetooth_device));
@@ -44,13 +43,14 @@ BluetoothRemoteGattServiceAndroid::Create(
 }
 
 BluetoothRemoteGattServiceAndroid::~BluetoothRemoteGattServiceAndroid() {
-  Java_ChromeBluetoothRemoteGattService_onBluetoothRemoteGattServiceAndroidDestruction(
-      AttachCurrentThread(), j_service_);
+  j_service_->onBluetoothRemoteGattServiceAndroidDestruction(
+      AttachCurrentThread());
 }
 
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JChromeBluetoothRemoteGattService>
 BluetoothRemoteGattServiceAndroid::GetJavaObject() {
-  return jni_zero::ScopedJavaLocalRef<jobject>(j_service_);
+  return jni_zero::ScopedJavaLocalRef<JChromeBluetoothRemoteGattService>(
+      j_service_);
 }
 
 // static
@@ -112,8 +112,7 @@ std::string BluetoothRemoteGattServiceAndroid::GetIdentifier() const {
 }
 
 device::BluetoothUUID BluetoothRemoteGattServiceAndroid::GetUUID() const {
-  return device::BluetoothUUID(Java_ChromeBluetoothRemoteGattService_getUUID(
-      AttachCurrentThread(), j_service_));
+  return device::BluetoothUUID(j_service_->getUUID(AttachCurrentThread()));
 }
 
 bool BluetoothRemoteGattServiceAndroid::IsPrimary() const {
@@ -168,10 +167,9 @@ void BluetoothRemoteGattServiceAndroid::SetDiscoveryComplete(bool complete) {
 void BluetoothRemoteGattServiceAndroid::CreateGattRemoteCharacteristic(
     JNIEnv* env,
     JavaRef<jstring> instance_id,
-    JavaRef<jobject> /* BluetoothGattCharacteristicWrapper */
+    JavaRef<JBluetoothGattCharacteristicWrapper>
         bluetooth_gatt_characteristic_wrapper,
-    JavaRef<jobject> /* ChromeBluetoothDevice */
-        chrome_bluetooth_device) {
+    JavaRef<JChromeBluetoothDevice> chrome_bluetooth_device) {
   std::string instance_id_string =
       base::android::ConvertJavaStringToUTF8(env, instance_id);
 
@@ -192,8 +190,7 @@ void BluetoothRemoteGattServiceAndroid::EnsureCharacteristicsCreated() const {
     return;
 
   // Java call
-  Java_ChromeBluetoothRemoteGattService_createCharacteristics(
-      AttachCurrentThread(), j_service_);
+  j_service_->createCharacteristics(AttachCurrentThread());
 }
 
 }  // namespace device

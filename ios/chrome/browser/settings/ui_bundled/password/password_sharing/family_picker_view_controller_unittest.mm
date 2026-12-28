@@ -4,6 +4,9 @@
 
 #import "ios/chrome/browser/settings/ui_bundled/password/password_sharing/family_picker_view_controller.h"
 
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+
 #import "base/apple/foundation_util.h"
 #import "base/strings/string_number_conversions.h"
 #import "components/password_manager/core/browser/sharing/recipients_fetcher.h"
@@ -40,7 +43,7 @@ class FamilyPickerViewControllerTest
         initWithStyle:ChromeTableViewStyle()];
   }
 
-  void SetFamilyWithSize(int size) {
+  NSArray<RecipientInfoForIOSDisplay*>* CreateRecipientsWithSize(int size) {
     NSMutableArray<RecipientInfoForIOSDisplay*>* recipients =
         [NSMutableArray array];
 
@@ -55,9 +58,13 @@ class FamilyPickerViewControllerTest
                                 initWithRecipientInfo:recipient])];
     }
 
+    return recipients;
+  }
+
+  void SetFamilyWithSize(int size) {
     FamilyPickerViewController* family_controller =
         static_cast<FamilyPickerViewController*>(controller());
-    [family_controller setRecipients:recipients];
+    [family_controller setRecipients:CreateRecipientsWithSize(size)];
   }
 
   void SetFamilyWithRecipients(const std::vector<RecipientInfo>& recipients) {
@@ -258,6 +265,115 @@ TEST_F(FamilyPickerViewControllerTest,
   [family_controller.tableView
       deselectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
                     animated:NO];
+  CheckCellAccessoryViewImage(
+      SymbolWithPointSize(SymbolCircle, kAccessorySymbolSize), 0, 0);
+}
+
+// Tests that multiple FamilyPickerViewController instances maintain independent
+// recipient lists.
+TEST_F(FamilyPickerViewControllerTest,
+       MultipleInstancesHaveIndependentRecipients) {
+  SetFamilyWithSize(2);
+  EXPECT_EQ(NumberOfItemsInSection(0), 2);
+
+  FamilyPickerViewController* other_controller =
+      [[FamilyPickerViewController alloc] initWithStyle:ChromeTableViewStyle()];
+  [other_controller loadViewIfNeeded];
+  [other_controller setRecipients:@[]];
+
+  EXPECT_EQ([controller() tableView:controller().tableView
+                numberOfRowsInSection:0],
+            2);
+  EXPECT_EQ([other_controller tableView:other_controller.tableView
+                  numberOfRowsInSection:0],
+            0);
+}
+
+// Tests that reloading with a different recipient list clears selection and
+// disables the share button.
+TEST_F(FamilyPickerViewControllerTest,
+       TestShareButtonDisabledAfterRecipientsReload) {
+  SetFamilyWithSize(2);
+
+  FamilyPickerViewController* family_controller =
+      base::apple::ObjCCastStrict<FamilyPickerViewController>(controller());
+  UITableView* table_view = family_controller.tableView;
+  UIBarButtonItem* share_button =
+      family_controller.navigationItem.rightBarButtonItem;
+  NSIndexPath* index_path = [NSIndexPath indexPathForRow:0 inSection:0];
+
+  [table_view selectRowAtIndexPath:index_path
+                          animated:NO
+                    scrollPosition:UITableViewScrollPositionNone];
+  [family_controller tableView:table_view didSelectRowAtIndexPath:index_path];
+  ASSERT_TRUE(share_button.enabled);
+
+  // Reloading with new recipient instances clears selection and disables share.
+  SetFamilyWithSize(2);
+  EXPECT_FALSE(share_button.enabled);
+  EXPECT_EQ(table_view.indexPathsForSelectedRows.count, 0u);
+}
+
+// Tests that reloading the same recipient instances (e.g. after an asynchronous
+// avatar fetch) preserves row selection and keeps the share button enabled.
+TEST_F(FamilyPickerViewControllerTest,
+       TestSelectionPreservedOnSameRecipientsReload) {
+  NSArray<RecipientInfoForIOSDisplay*>* recipients =
+      CreateRecipientsWithSize(2);
+
+  FamilyPickerViewController* family_controller =
+      base::apple::ObjCCastStrict<FamilyPickerViewController>(controller());
+  [family_controller setRecipients:recipients];
+
+  UITableView* table_view = family_controller.tableView;
+  UIBarButtonItem* share_button =
+      family_controller.navigationItem.rightBarButtonItem;
+  NSIndexPath* index_path = [NSIndexPath indexPathForRow:1 inSection:0];
+
+  [table_view selectRowAtIndexPath:index_path
+                          animated:NO
+                    scrollPosition:UITableViewScrollPositionNone];
+  [family_controller tableView:table_view didSelectRowAtIndexPath:index_path];
+  ASSERT_TRUE(share_button.enabled);
+
+  // Simulate an asynchronous avatar update reloading the same recipient
+  // instances.
+  [family_controller setRecipients:recipients];
+  EXPECT_TRUE(share_button.enabled);
+  EXPECT_EQ(table_view.indexPathsForSelectedRows.count, 1u);
+  EXPECT_TRUE([table_view.indexPathsForSelectedRows containsObject:index_path]);
+  CheckCellAccessoryViewImage(
+      SymbolWithPointSize(SymbolCircle, kAccessorySymbolSize), 0, 0);
+  CheckCellAccessoryViewImage(
+      SymbolWithPointSize(SymbolCheckmarkCircleFill, kAccessorySymbolSize), 0,
+      1);
+}
+
+// Tests that reloading the same single eligible recipient does not override an
+// explicit deselection.
+TEST_F(FamilyPickerViewControllerTest,
+       TestDeselectedSingleRecipientStaysDeselectedOnReload) {
+  NSArray<RecipientInfoForIOSDisplay*>* recipients =
+      CreateRecipientsWithSize(1);
+
+  FamilyPickerViewController* family_controller =
+      base::apple::ObjCCastStrict<FamilyPickerViewController>(controller());
+  [family_controller setRecipients:recipients];
+
+  UITableView* table_view = family_controller.tableView;
+  UIBarButtonItem* share_button =
+      family_controller.navigationItem.rightBarButtonItem;
+  NSIndexPath* index_path = [NSIndexPath indexPathForRow:0 inSection:0];
+  ASSERT_TRUE(share_button.enabled);
+
+  [table_view deselectRowAtIndexPath:index_path animated:NO];
+  [family_controller tableView:table_view didDeselectRowAtIndexPath:index_path];
+  ASSERT_FALSE(share_button.enabled);
+
+  // Simulate an asynchronous avatar update reloading the same recipient.
+  [family_controller setRecipients:recipients];
+  EXPECT_FALSE(share_button.enabled);
+  EXPECT_EQ(table_view.indexPathsForSelectedRows.count, 0u);
   CheckCellAccessoryViewImage(
       SymbolWithPointSize(SymbolCircle, kAccessorySymbolSize), 0, 0);
 }

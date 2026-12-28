@@ -30,7 +30,7 @@ static void JNI_TabBrowserControlsConstraintsHelper_UpdateState(
     int32_t constraints,
     int32_t current,
     bool animate,
-    JavaRef<jobject> joffset_tag_modifications) {
+    JavaRef<JBrowserControlsOffsetTagModifications> joffset_tag_modifications) {
   cc::BrowserControlsState constraints_state =
       static_cast<cc::BrowserControlsState>(constraints);
   cc::BrowserControlsState current_state =
@@ -49,7 +49,6 @@ static void JNI_TabBrowserControlsConstraintsHelper_UpdateState(
 
 static void
 JNI_TabBrowserControlsConstraintsHelper_StartBrowserControlsAnimation(
-    JNIEnv* env,
     content::WebContents* web_contents,
     float target_top_controls_visible_height,
     float target_bottom_controls_visible_height,

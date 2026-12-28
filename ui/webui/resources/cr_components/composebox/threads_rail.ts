@@ -87,6 +87,9 @@ export interface LhsRailItem {
 
 export interface LhsRailConfig {
   items?: LhsRailItem[];
+  // Number of placeholder menu item rows in the expanded LHS ghost loader.
+  // Always set and sanitized (positive and clamped) by ntp_load_time_data.cc.
+  ghostLoaderMenuItemCount: number;
 }
 
 export function isMulticolorLhsRailItem(item: LhsRailItem): boolean {
@@ -186,12 +189,13 @@ export class ThreadsRailElement extends ThreadsRailElementBase {
     recordBoolean('NewTabPage.ThreadsRail.Shown', true);
   }
 
-  focusItemWithAction(clientAction: LhsClientAction): void {
+  focusItemWithAction(clientAction: LhsClientAction, focusVisible?: boolean):
+      void {
     const index =
         this.getItems_().findIndex(item => item.clientAction === clientAction);
     this.shadowRoot
         .querySelector<HTMLElement>(`#iconsContainer [data-index="${index}"]`)
-        ?.focus();
+        ?.focus({preventScroll: true, focusVisible});
   }
 
   // When `hideLogo` is set, the persistent brandmark overlay owns the first

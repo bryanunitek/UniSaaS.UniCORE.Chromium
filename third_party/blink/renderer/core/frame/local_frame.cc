@@ -81,6 +81,7 @@
 #include "third_party/blink/public/mojom/frame/reporting_observer.mojom-blink.h"
 #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/lcp_critical_path_predictor/lcp_critical_path_predictor.mojom-blink.h"
+#include "third_party/blink/public/mojom/navigation/initiator_navigation_state.mojom-blink.h"
 #include "third_party/blink/public/mojom/script_source_location.mojom-blink.h"
 #include "third_party/blink/public/mojom/scroll/scrollbar_mode.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
@@ -3005,7 +3006,7 @@ bool LocalFrame::IsAdRoot() const {
 }
 
 void LocalFrame::SetAdEvidence(const FrameAdEvidence& ad_evidence) {
-  DCHECK(!IsMainFrame() || IsInFencedFrameTree());
+  DCHECK(!IsMainFrame() || IsInFencedFrameTree() || IsPersistentWidgetRoot());
   DCHECK(ad_evidence.is_complete());
 
   if (ad_evidence_.has_value()) {
@@ -3610,13 +3611,21 @@ const InitiatorStateToken& LocalFrame::GetInitiatorStateToken() const {
   return DomWindow()->GetInitiatorStateToken();
 }
 
+mojom::blink::InitiatorNavigationStateParamsPtr
+LocalFrame::GetInitiatorNavigationStateParams() {
+  return mojom::blink::InitiatorNavigationStateParams::New(
+      GetInitiatorStateToken(), GetDocumentToken(), IssueKeepAliveHandle());
+}
+
 DocumentToken LocalFrame::GetDocumentToken() const {
   return GetDocument()->Token();
 }
 
 LoaderFreezeMode LocalFrame::GetLoaderFreezeMode() {
   if (paused_ || frozen_) {
-    if (GetPage()->GetPageScheduler()->IsInBackForwardCache() &&
+    // During restore, the scheduler still reports the page as cached after
+    // the frame unfreezes. Keep a paused frame in kStrict to avoid eviction.
+    if (frozen_ && GetPage()->GetPageScheduler()->IsInBackForwardCache() &&
         IsInflightNetworkRequestBackForwardCacheSupportEnabled()) {
       return LoaderFreezeMode::kBufferIncoming;
     }
@@ -3671,9 +3680,9 @@ void LocalFrame::DidResume() {
   // LoaderFreezeMode.
   DomWindow()->SetIsInBackForwardCache(false);
 
-  // TODO(yuzus): Figure out if we should call GetLoaderFreezeMode().
-  GetDocument()->Fetcher()->SetDefersLoading(LoaderFreezeMode::kNone);
-  Loader().SetDefersLoading(LoaderFreezeMode::kNone);
+  LoaderFreezeMode freeze_mode = GetLoaderFreezeMode();
+  GetDocument()->Fetcher()->SetDefersLoading(freeze_mode);
+  Loader().SetDefersLoading(freeze_mode);
 
   // Ensure that the document is not in the frozen state when running the resume
   // event.
@@ -3970,24 +3979,16 @@ void LocalFrame::NotifyVirtualKeyboardOverlayRectObservers(
 }
 
 void LocalFrame::SetVirtualKeyboardOverlayGeometry(const gfx::Rect& rect) {
-  bool use_geometry_fixes = true;
-#if BUILDFLAG(IS_ANDROID)
-  use_geometry_fixes =
-      features::IsVirtualKeyboardGeometryAndInsetFixesEnabled();
-#endif
-
-  // With the geometry fixes enabled, empty geometry means that the keyboard is
-  // hidden. An empty gfx::Rect can still retain a nonzero position or size, so
-  // normalize it before exposing the geometry through boundingRect or the CSS
-  // environment variables.
-  const gfx::Rect visible_rect =
-      use_geometry_fixes && rect.IsEmpty() ? gfx::Rect() : rect;
+  // Empty geometry means that the keyboard is hidden. An empty gfx::Rect can
+  // still retain a nonzero position or size, so normalize it before exposing
+  // the geometry through boundingRect or the CSS environment variables.
+  const gfx::Rect visible_rect = rect.IsEmpty() ? gfx::Rect() : rect;
 
   Document* document = GetDocument();
   if (document) {
     int right = visible_rect.right();
     int bottom = visible_rect.bottom();
-    if (use_geometry_fixes && !visible_rect.IsEmpty()) {
+    if (!visible_rect.IsEmpty()) {
       // Any non-empty rect represents a visible keyboard. Express its right
       // and bottom edges as distances from the corresponding viewport edges.
       // The hidden state is handled separately by the normalization above.

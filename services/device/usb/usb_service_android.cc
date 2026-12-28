@@ -32,11 +32,11 @@ class UsbServiceAndroid::JniDelegate
       : service_(std::move(service)),
         task_runner_(base::SequencedTaskRunner::GetCurrentDefault()) {}
 
-  void DeviceAttached(JNIEnv* env, JavaRef<jobject> usb_device) {
+  void DeviceAttached(JavaRef<JUsbDevice> usb_device) {
     task_runner_->PostTask(
-        FROM_HERE, base::BindOnce(&JniDelegate::DeviceAttachedInternal, this,
-                                  jni_zero::ScopedJavaGlobalRef<jobject>(
-                                      env, usb_device)));
+        FROM_HERE,
+        base::BindOnce(&JniDelegate::DeviceAttachedInternal, this,
+                       jni_zero::ScopedJavaGlobalRef<JUsbDevice>(usb_device)));
   }
 
   void DeviceDetached(int32_t device_id) {
@@ -57,7 +57,7 @@ class UsbServiceAndroid::JniDelegate
   ~JniDelegate() = default;
 
   void DeviceAttachedInternal(
-      jni_zero::ScopedJavaGlobalRef<jobject> usb_device) {
+      jni_zero::ScopedJavaGlobalRef<JUsbDevice> usb_device) {
     if (service_) {
       service_->DeviceAttachedInternal(usb_device);
     }
@@ -84,10 +84,9 @@ UsbServiceAndroid::UsbServiceAndroid()
     : task_runner_(base::SequencedTaskRunner::GetCurrentDefault()) {
   jni_delegate_ = base::MakeRefCounted<JniDelegate>(weak_factory_.GetWeakPtr());
   JNIEnv* env = AttachCurrentThread();
-  j_object_.Reset(Java_ChromeUsbService_create(
+  j_object_.Reset(ChromeUsbServiceJni::create(
       env, reinterpret_cast<int64_t>(jni_delegate_.get())));
-  ScopedJavaLocalRef<jobjectArray> devices =
-      Java_ChromeUsbService_getDevices(env, j_object_);
+  ScopedJavaLocalRef<JArray<JUsbDevice>> devices = j_object_->getDevices(env);
   for (auto usb_device : devices.CreateView(env)) {
     scoped_refptr<UsbDeviceAndroid> device =
         UsbDeviceAndroid::Create(env, weak_factory_.GetWeakPtr(), usb_device);
@@ -99,11 +98,11 @@ UsbServiceAndroid::~UsbServiceAndroid() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   NotifyWillDestroyUsbService();
   JNIEnv* env = AttachCurrentThread();
-  Java_ChromeUsbService_close(env, j_object_);
+  j_object_->close(env);
 }
 
 void UsbServiceAndroid::DeviceAttachedInternal(
-    const jni_zero::ScopedJavaGlobalRef<jobject>& usb_device) {
+    const jni_zero::ScopedJavaGlobalRef<JUsbDevice>& usb_device) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   JNIEnv* env = AttachCurrentThread();
   scoped_refptr<UsbDeviceAndroid> device =
@@ -140,23 +139,22 @@ void UsbServiceAndroid::DevicePermissionRequestCompleteInternal(
   it->second->PermissionGranted(AttachCurrentThread(), granted);
 }
 
-ScopedJavaLocalRef<jobject> UsbServiceAndroid::OpenDevice(
+ScopedJavaLocalRef<JUsbDeviceConnection> UsbServiceAndroid::OpenDevice(
     JNIEnv* env,
-    JavaRef<jobject> wrapper) {
+    JavaRef<JChromeUsbDevice> wrapper) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  return Java_ChromeUsbService_openDevice(env, j_object_, wrapper);
+  return j_object_->openDevice(env, wrapper);
 }
 
-bool UsbServiceAndroid::HasDevicePermission(JavaRef<jobject> wrapper) {
+bool UsbServiceAndroid::HasDevicePermission(JavaRef<JChromeUsbDevice> wrapper) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  return Java_ChromeUsbService_hasDevicePermission(AttachCurrentThread(),
-                                                   j_object_, wrapper);
+  return j_object_->hasDevicePermission(AttachCurrentThread(), wrapper);
 }
 
-void UsbServiceAndroid::RequestDevicePermission(JavaRef<jobject> wrapper) {
+void UsbServiceAndroid::RequestDevicePermission(
+    JavaRef<JChromeUsbDevice> wrapper) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  Java_ChromeUsbService_requestDevicePermission(AttachCurrentThread(),
-                                                j_object_, wrapper);
+  j_object_->requestDevicePermission(AttachCurrentThread(), wrapper);
 }
 
 void UsbServiceAndroid::AddDevice(scoped_refptr<UsbDeviceAndroid> device) {

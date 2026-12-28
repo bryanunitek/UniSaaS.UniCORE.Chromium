@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,13 +26,14 @@
 #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
 #include "chrome/browser/ui/omnibox/omnibox_tab_helper.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
-#include "chrome/browser/ui/views/location_bar/selected_keyword_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_full_popup_webui_content.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_latency_tracker.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_host.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_webui.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_base_content.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_focus_helper.h"
+#include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_handler.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
 #include "chrome/browser/ui/webui/searchbox/webui_omnibox_handler.h"
@@ -39,6 +41,7 @@
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/url_constants.h"
 #include "components/omnibox/browser/searchbox.mojom.h"
+#include "components/search_engines/template_url_service.h"
 #include "components/strings/grit/components_strings.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
@@ -57,23 +60,19 @@ namespace {
 searchbox::mojom::InputKeywordModelPtr CreateInputKeywordModel(
     KeywordState keyword_state,
     const std::u16string& keyword,
-    const std::u16string& placeholder,
     const TemplateURLService* turl_service) {
   if (keyword_state == KeywordState::kNone) {
     CHECK(keyword.empty());
     return nullptr;
   }
   CHECK(!keyword.empty());
-  auto keyword_model = searchbox::mojom::InputKeywordModel::New();
-  keyword_model->type = keyword_state == KeywordState::kKeyword
-                            ? searchbox::mojom::KeywordType::kInKeyword
-                            : searchbox::mojom::KeywordType::kChip;
-  keyword_model->keyword = base::UTF16ToUTF8(keyword);
-  const auto names =
-      SelectedKeywordView::GetKeywordLabelNames(keyword, turl_service);
-  keyword_model->display_text = base::UTF16ToUTF8(names.full_name);
-  keyword_model->placeholder = base::UTF16ToUTF8(placeholder);
-  return keyword_model;
+  const searchbox::mojom::KeywordType type =
+      keyword_state == KeywordState::kKeyword
+          ? searchbox::mojom::KeywordType::kInKeyword
+          : searchbox::mojom::KeywordType::kChip;
+  const TemplateURL* turl =
+      turl_service ? turl_service->GetTemplateURLForKeyword(keyword) : nullptr;
+  return SearchboxHandler::CreateInputKeywordModel(type, keyword, turl);
 }
 
 }  // namespace
@@ -199,7 +198,8 @@ void OmniboxPopupViewFullWebUI::SyncNativeStateToWebUIPreservingMatches() {
 
 void OmniboxPopupViewFullWebUI::SyncNativeStateToWebUIImpl(
     omnibox_popup::mojom::MatchesUpdate matches_update,
-    bool show_full_url) {
+    bool show_full_url,
+    bool end_latency_journey) {
   TRACE_EVENT("omnibox", "OmniboxPopupViewFullWebUI::SyncNativeStateToWebUI",
               "matches_update", matches_update);
   auto* edit_model = controller()->edit_model();
@@ -207,7 +207,24 @@ void OmniboxPopupViewFullWebUI::SyncNativeStateToWebUIImpl(
   edit_model->ResetDisplayTexts();
   auto* popup_handler = GetPopupHandler();
   if (!popup_handler) {
+    if (matches_update == omnibox_popup::mojom::MatchesUpdate::kQueryZps) {
+      pending_query_zps_ = true;
+    }
+    if (show_full_url) {
+      pending_show_full_url_ = true;
+    }
     return;
+  }
+
+  const bool pending_query_zps = std::exchange(pending_query_zps_, false);
+  const bool pending_show_full_url =
+      std::exchange(pending_show_full_url_, false);
+  if (pending_query_zps && edit_model->has_focus() &&
+      !edit_model->user_input_in_progress()) {
+    matches_update = omnibox_popup::mojom::MatchesUpdate::kQueryZps;
+  }
+  if (pending_show_full_url && edit_model->has_focus()) {
+    show_full_url = true;
   }
 
   bool user_input_in_progress = edit_model->user_input_in_progress();
@@ -304,8 +321,33 @@ void OmniboxPopupViewFullWebUI::SyncNativeStateToWebUIImpl(
     searchbox::mojom::InputKeywordModelPtr keyword_model =
         CreateInputKeywordModel(
             edit_model->keyword_state(), edit_model->keyword(),
-            edit_model->keyword_placeholder(),
             controller()->client()->GetTemplateURLService());
+    // Only `OnFocus()` passes `end_latency_journey` = true: sending the focus
+    // from `OnFocus()` while the popup is open (`OmniboxPopupState::kFull`)
+    // ends the latency journey that `OnFocus()` just started, and the page
+    // records it with the first frame after this state once its document is
+    // visible and has focus. Non-`OnFocus()` syncs (such as
+    // `OmniboxViewViews::Update()` or `RequestInputState()`) leave any pending
+    // journey alone, e.g. if `OnTabChanged()` already opened the popup before
+    // activation or if the page requests its state while the popup is closed.
+    // Check the popup state rather than `IsOpen()` (widget visibility): on
+    // macOS, a popup opened while its window is off the active Space is only
+    // shown once that Space is active.
+    // This state is for `web_contents()`, which can still be the previous tab
+    // during a tab change: focus can be restored before `OnTabChanged()`
+    // observes the new tab.
+    omnibox_popup::mojom::LatencyJourneyPtr latency_journey;
+    if (end_latency_journey && focus && location_bar() &&
+        controller()->popup_state_manager()->popup_state() ==
+            OmniboxPopupState::kFull) {
+      if (const std::optional<OmniboxLatencyTracker::EndingJourney> journey =
+              OmniboxLatencyTracker::OnOmniboxFocused(
+                  location_bar()->GetBrowser(),
+                  OmniboxLatencyTracker::Ui::kFullWebUI, web_contents())) {
+        latency_journey = omnibox_popup::mojom::LatencyJourney::New(
+            journey->histogram_name, journey->start_time);
+      }
+    }
     // TODO(crbug.com/497883783): Consider adding a dedicated
     // `SetSelectionRange` IPC method so that when only the selection
     // changes (e.g. during double clicks or mouse dragging), we do not push
@@ -314,7 +356,8 @@ void OmniboxPopupViewFullWebUI::SyncNativeStateToWebUIImpl(
         base::UTF16ToUTF8(text), selection, user_input_in_progress,
         base::UTF16ToUTF8(full_url), edit_model->has_focus(),
         base::UTF16ToUTF8(permanent_display_text), should_show_full_url,
-        matches_update, std::move(keyword_model), /*is_tab_switch=*/false);
+        matches_update, std::move(keyword_model), /*is_tab_switch=*/false,
+        std::move(latency_journey));
     last_sent_text_ = text;
     last_sent_focus_ = focus;
   }
@@ -390,6 +433,8 @@ void OmniboxPopupViewFullWebUI::OnTabChanged(content::WebContents* contents) {
   last_sent_text_.reset();
   last_sent_focus_.reset();
   last_consumed_native_selection_.reset();
+  pending_query_zps_ = false;
+  pending_show_full_url_ = false;
   controller()->edit_model()->ResetDisplayTexts();
 
   // Cancel in-flight queries from the previous tab immediately rather than
@@ -558,7 +603,6 @@ void OmniboxPopupViewFullWebUI::OnTabChanged(content::WebContents* contents) {
     if (model_state) {
       keyword_model = CreateInputKeywordModel(
           model_state->keyword_state, model_state->keyword,
-          model_state->keyword_placeholder,
           controller()->client()->GetTemplateURLService());
     }
     const bool is_tab_switch = !is_first_tab_changed &&
@@ -618,8 +662,21 @@ void OmniboxPopupViewFullWebUI::OnFocus(bool query_zps,
   }
   const bool restore_saved_selection =
       saved_selection_for_focus_change_.IsValid();
-  bool changed = controller()->popup_state_manager()->popup_state() !=
-                 OmniboxPopupState::kFull;
+  const bool changed = controller()->popup_state_manager()->popup_state() !=
+                       OmniboxPopupState::kFull;
+  const bool will_sync_state =
+      changed || restore_saved_selection || !last_sent_text_;
+  if (location_bar()) {
+    if (will_sync_state) {
+      // Starts the latency journey before `SetPopupState()` below opens the
+      // popup (see `OmniboxLatencyTracker::OnFullWebUIOmniboxFocusing()`).
+      OmniboxLatencyTracker::OnFullWebUIOmniboxFocusing(
+          location_bar()->GetBrowser(), web_contents());
+    } else {
+      OmniboxLatencyTracker::OnFullWebUIOmniboxAlreadyOpen(
+          location_bar()->GetBrowser(), web_contents());
+    }
+  }
 
   if (changed || restore_saved_selection) {
     last_sent_text_.reset();
@@ -645,16 +702,19 @@ void OmniboxPopupViewFullWebUI::OnFocus(bool query_zps,
   // keyboard events route to the WebUI input field.
   popup_host()->RequestFocus();
 
-  if (changed || restore_saved_selection) {
+  if (will_sync_state) {
     SyncNativeStateToWebUIImpl(
         query_zps ? omnibox_popup::mojom::MatchesUpdate::kQueryZps
                   : omnibox_popup::mojom::MatchesUpdate::kDefault,
-        show_full_url);
+        show_full_url, /*end_latency_journey=*/true);
   } else if (auto* popup_handler = GetPopupHandler()) {
     // If the popup was already open (`!changed`), explicitly send
     // `SetFocus(true, query_zps, select_all, show_full_url)` via IPC to ensure
     // WebUI DOM input element focus and suggestions are restored.
     popup_handler->SetFocus(true, query_zps, select_all, show_full_url);
+  } else {
+    pending_query_zps_ |= query_zps;
+    pending_show_full_url_ |= show_full_url;
   }
 }
 
@@ -681,6 +741,8 @@ void OmniboxPopupViewFullWebUI::OnBlur() {
     saved_show_full_url_for_focus_change_ = popup_handler->show_full_url();
   }
   focused_ = false;
+  pending_query_zps_ = false;
+  pending_show_full_url_ = false;
   if (popup_handler) {
     popup_handler->SetFocus(false);
     last_sent_focus_ = false;
@@ -743,6 +805,16 @@ bool OmniboxPopupViewFullWebUI::RequestWebUIContextMenu(
 void OmniboxPopupViewFullWebUI::OnPopupHandlerReady() {
   if (on_ready_callback_) {
     on_ready_callback_.Run();
+  }
+  // If `OnFocus()` requested zero-prefix suggestions or an unelided URL before
+  // the handler connected (and `on_ready_callback_` did not already sync
+  // state), flush them now rather than waiting for `RequestInputState()`, which
+  // does not carry those flags and does not run again when adopting an
+  // already-loaded `WebContents` from another window (via
+  // `OmniboxPopupWebUIPool`).
+  if (pending_query_zps_ || pending_show_full_url_) {
+    SyncNativeStateToWebUIImpl(omnibox_popup::mojom::MatchesUpdate::kDefault,
+                               /*show_full_url=*/false);
   }
 }
 

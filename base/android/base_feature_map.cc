@@ -23,7 +23,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &features::kSplitScreenImeInsetVisibility,
     &features::kUseSharedRebindServiceConnection,
     &features::kShutdownPreNativeThreadPoolAfterStartup,
-    &features::kVirtualKeyboardGeometryAndInsetFixes,
 };
 
 // static
@@ -35,7 +34,7 @@ base::android::FeatureMap* GetFeatureMap() {
 
 }  // namespace
 
-static int64_t JNI_BaseFeatureMap_GetNativeMap(JNIEnv* env) {
+static int64_t JNI_BaseFeatureMap_GetNativeMap() {
   return reinterpret_cast<int64_t>(GetFeatureMap());
 }
 

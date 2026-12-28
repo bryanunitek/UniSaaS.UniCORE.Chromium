@@ -44,6 +44,7 @@ source_set("unit_tests") {
     "//components/sync_preferences",
     "//components/sync_preferences:test_support",
     "//content/test:test_support",
+    "//net",
     "//testing/gmock",
     "//testing/gtest",
     "//third_party/metrics_proto",
@@ -62,6 +63,7 @@ source_set("unit_tests") {
     ]
     if (is_android) {
       sources += [ "extension_request/extension_request_notification_handler_android_unittest.cc" ]
+      deps += [ "//chrome/browser/notifications:test_support" ]
     }
   }
 

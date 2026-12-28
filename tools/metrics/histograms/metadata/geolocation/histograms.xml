@@ -117,7 +117,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Geolocation.GMSCoreLocationProvider.CoarseRequest.PreciseLocationReceived"
-    enum="GmsCoreGranularitySupportState" expires_after="2027-04-11">
+    enum="GmsCoreGranularitySupportState" expires_after="2027-06-20">
   <owner>alvinji@chromium.org</owner>
   <owner>device-dev@chromium.org</owner>
   <summary>
@@ -176,6 +176,30 @@ chromium-metrics-reviews@google.com.
   <owner>device-dev@chromium.org</owner>
   <summary>
     Records the time duration for getting the first valid Geoposition.
+  </summary>
+</histogram>
+
+<histogram name="Geolocation.LocationProviderLinuxPortal.ErrorCode"
+    enum="LinuxPortalLocationErrorCode" expires_after="2027-12-01">
+  <owner>thomasanderson@chromium.org</owner>
+  <owner>device-dev@chromium.org</owner>
+  <summary>
+    Records the error encountered by LocationProviderLinuxPortal while obtaining
+    the device's location through the XDG Desktop Portal on Linux. Recorded each
+    time the provider reports an error.
+  </summary>
+</histogram>
+
+<histogram name="Geolocation.LocationProviderLinuxPortal.SessionResult"
+    enum="LinuxPortalLocationSessionResult" expires_after="2027-12-01">
+  <owner>thomasanderson@chromium.org</owner>
+  <owner>device-dev@chromium.org</owner>
+  <summary>
+    Records the overall result of a geolocation session using
+    LocationProviderLinuxPortal, recorded when the session stops. Sessions that
+    stop before receiving a position or an error are not recorded. If the result
+    is kPortalError or kPermissionDenied, the specific error is recorded in
+    Geolocation.LocationProviderLinuxPortal.ErrorCode.
   </summary>
 </histogram>
 
@@ -446,7 +470,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Geolocation.SystemGeolocationSourceWin.PermissionStatusChanged"
-    enum="LocationSystemPermissionStatus" expires_after="2027-01-03">
+    enum="LocationSystemPermissionStatus" expires_after="2027-07-03">
   <owner>mattreynolds@chromium.org</owner>
   <owner>device-dev@chromium.org</owner>
   <summary>

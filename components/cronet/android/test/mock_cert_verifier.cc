@@ -53,7 +53,7 @@ static bool CalculatePublicKeySha256(const net::X509Certificate& cert,
 
 static int64_t JNI_MockCertVerifier_CreateMockCertVerifier(
     JNIEnv* env,
-    JavaRef<jobjectArray> jcerts,
+    JavaRef<JArray<jstring>> jcerts,
     const bool jknown_root,
     JavaRef<jstring> jtest_data_dir) {
   base::FilePath test_data_dir(
@@ -84,8 +84,7 @@ static int64_t JNI_MockCertVerifier_CreateMockCertVerifier(
   return reinterpret_cast<int64_t>(mock_cert_verifier);
 }
 
-static int64_t JNI_MockCertVerifier_CreateFreeForAllMockCertVerifier(
-    JNIEnv* env) {
+static int64_t JNI_MockCertVerifier_CreateFreeForAllMockCertVerifier() {
   net::MockCertVerifier* mock_cert_verifier = new net::MockCertVerifier();
   mock_cert_verifier->set_default_result(net::OK);
   return reinterpret_cast<int64_t>(mock_cert_verifier);

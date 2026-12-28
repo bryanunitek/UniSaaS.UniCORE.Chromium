@@ -8,7 +8,6 @@
 
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/debug/crash_logging.h"
@@ -25,7 +24,6 @@
 
 using base::android::ToJavaBooleanArray;
 using base::android::ToJavaByteArray;
-using base::android::ToJavaIntArray;
 using jni_zero::JavaRef;
 using jni_zero::ScopedJavaLocalRef;
 
@@ -93,16 +91,14 @@ void ReportInvalidMatchData(std::string debug_info, int verification_point) {
 }
 }  // namespace
 
-ScopedJavaLocalRef<jobject> AutocompleteResult::GetOrCreateJavaObject(
+ScopedJavaLocalRef<JAutocompleteResult>
+AutocompleteResult::GetOrCreateJavaObject(
     JNIEnv* env,
     const TemplateURLService* template_url_service) const {
   // Short circuit if we already built the java object.
   if (java_result_)
-    return ScopedJavaLocalRef<jobject>(java_result_);
+    return ScopedJavaLocalRef<JAutocompleteResult>(java_result_);
 
-  const size_t groups_count = suggestion_groups_map().size();
-
-  std::vector<int> group_ids(groups_count);
   omnibox::GroupsInfo groups_info;
   std::string serialized_groups_info;
 
@@ -114,14 +110,12 @@ ScopedJavaLocalRef<jobject> AutocompleteResult::GetOrCreateJavaObject(
     serialized_groups_info.clear();
   }
 
-  ScopedJavaLocalRef<jintArray> j_group_ids = ToJavaIntArray(env, group_ids);
-
-  java_result_ = Java_AutocompleteResult_fromNative(
+  java_result_ = AutocompleteResultJni::fromNative(
       env, reinterpret_cast<intptr_t>(this),
       BuildJavaMatches(env, template_url_service),
       ToJavaByteArray(env, serialized_groups_info));
 
-  return ScopedJavaLocalRef<jobject>(java_result_);
+  return ScopedJavaLocalRef<JAutocompleteResult>(java_result_);
 }
 
 void AutocompleteResult::DestroyJavaObject() const {
@@ -129,17 +123,17 @@ void AutocompleteResult::DestroyJavaObject() const {
     return;
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_AutocompleteResult_notifyNativeDestroyed(env, java_result_);
+  java_result_->notifyNativeDestroyed(env);
   java_result_.Reset();
 }
 
-ScopedJavaLocalRef<jobjectArray> AutocompleteResult::BuildJavaMatches(
+ScopedJavaLocalRef<JArray<JAutocompleteMatch>>
+AutocompleteResult::BuildJavaMatches(
     JNIEnv* env,
     const TemplateURLService* template_url_service) const {
   jclass clazz = AutocompleteMatch::GetClazz(env);
-  auto j_matches = jni_zero::AdoptRef(
-      env, env->NewObjectArray(matches_.size(), clazz, nullptr));
-  base::android::CheckException(env);
+  auto j_matches =
+      jni_zero::NewArray<JAutocompleteMatch>(env, matches_.size(), clazz);
 
   for (size_t index = 0; index < matches_.size(); ++index) {
     env->SetObjectArrayElement(
@@ -150,10 +144,11 @@ ScopedJavaLocalRef<jobjectArray> AutocompleteResult::BuildJavaMatches(
   return j_matches;
 }
 
-bool AutocompleteResult::VerifyCoherency(JNIEnv* env,
-                                         JavaRef<jlongArray> j_matches_array,
-                                         int32_t match_index,
-                                         int32_t verification_point) {
+bool AutocompleteResult::VerifyCoherency(
+    JNIEnv* env,
+    JavaRef<JArray<int64_t>> j_matches_array,
+    int32_t match_index,
+    int32_t verification_point) {
   DCHECK(j_matches_array);
 
   std::vector<int64_t> j_matches;

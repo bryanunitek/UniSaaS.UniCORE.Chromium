@@ -87,7 +87,7 @@ chromium-metrics-reviews@google.com.
                Tab Page"/>
 </variants>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/waap/waap_utils.h:NewWindowCreationSource, //chrome/browser/ui/waap/waap_ui_metrics_service.cc:CreationSourceToString) -->
+<!-- LINT.ThenChange(//chrome/browser/ui/initial_webui/initial_webui_utils.h:NewWindowCreationSource, //chrome/browser/ui/initial_webui/initial_webui_metrics_service.cc:CreationSourceToString) -->
 
 <!-- LINT.IfChange(DefaultBrowserEntrypointType) -->
 
@@ -182,7 +182,6 @@ chromium-metrics-reviews@google.com.
   <variant name=".Compose"/>
   <variant name=".ContextualTasks"/>
   <variant name=".CustomizeChrome"/>
-  <variant name=".DataSharingBubble"/>
   <variant name=".DefaultBrowserModal"/>
   <variant name=".Emoji"/>
   <variant name=".ExtensionsWebStoreZeroStatePromo"/>
@@ -896,7 +895,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.Startup{Scenario}.BrowserWindow.FirstPaint{StartupTemperature}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -914,7 +913,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.Startup{Scenario}.BrowserWindow.ShowRequestedToFirstPaint{StartupTemperature}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -960,7 +959,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.Startup{Scenario}.ReloadButton.RendererProcessCreated{StartupTemperature}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>elkurin@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1053,8 +1052,8 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="InitialWebUI.Toolbar.ProfilePrewarmTakeResult"
-    enum="WebUIContentsPrerenderTakeResult" expires_after="2027-04-25">
+<histogram name="InitialWebUI.Toolbar.ProfilePrewarmTakeResult2"
+    enum="WebUIContentsPrerenderTakeResult2" expires_after="2027-04-25">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1070,14 +1069,21 @@ chromium-metrics-reviews@google.com.
     TopChromeWebUIPrerendering feature, and the WebUIReloadButtonPrewarmWebUI
     and WebUIReloadButtonProfilePrewarming params of the WebUIReloadButton
     feature are enabled. By default (TopChromeWebUIPrerenderingAtStartup off),
-    no prewarmed toolbar is built before the first window opens, so windows
-    opened before that first build, such as every window of a startup or session
-    restore, record &quot;No spare&quot;. With
+    no prewarmed toolbar is built before the first window opens, so the first
+    window records &quot;No spare: not scheduled&quot;. With
     TopChromeWebUIPrerenderingAtStartup on, one spare is built before the first
-    startup window opens. Windows opened after the last window took the spare
-    and before it is rebuilt (including later startup or session restore windows
-    when TopChromeWebUIPrerenderingAtStartup is on), or while memory pressure
-    stops the rebuild, also record &quot;No spare&quot;.
+    startup window opens. Windows opened after a previous window scheduled a
+    refill (either adopting a spare or building an inline toolbar observed via
+    ObservePendingRefill) and before it completes record &quot;No spare: refill
+    waiting for paint&quot; (while waiting for first paint or the paint
+    deadline), &quot;No spare: refill waiting for delay&quot; (while waiting for
+    the post-paint delay), or &quot;No spare: refill queued&quot; (after the
+    delay elapses while the BEST_EFFORT refill task is still queued on the UI
+    thread); windows opened after the last normal window closed and reset the
+    spare record &quot;No spare: reset&quot;; and windows opened after a refill
+    was skipped or a spare was evicted due to memory pressure, or after
+    CreateSpare returned null, record the corresponding &quot;No spare&quot;
+    reason.
   </summary>
 </histogram>
 
@@ -1380,6 +1386,51 @@ features through Chrome Labs. -->
   </summary>
 </histogram>
 
+<histogram name="Views.Win.TouchMoveLoop.PromotionOutcome"
+    enum="TouchMousePromotionOutcome" expires_after="2027-06-01">
+  <owner>jackmil@google.com</owner>
+  <owner>davidbienvenu@chromium.org</owner>
+  <summary>
+    Records the outcome of the Windows touch-to-mouse promotion attempt in
+    HWNDMessageHandler::RunMoveLoop() before sending WM_SYSCOMMAND(SC_MOVE).
+    Recorded once per touch-initiated RunMoveLoop() call on a live, non-closing
+    window on Windows (either rejected before ReleaseCapture() on re-entry
+    during active promotion or, when WaitForTouchMousePromotion is enabled, when
+    the window cannot enter SC_MOVE or during a competing native size/move,
+    menu, or drag-and-drop loop, or after ReleaseCapture() if the window is
+    still alive and not closing); not recorded for mouse move loops. Proceeding
+    outcomes are AlreadyPromoted, NoActiveTouchPointer, SkippedFeatureDisabled,
+    and PromotedAfterFlush; NotPromotedAfterFlush and Aborted* outcomes return
+    early without entering SC_MOVE. AbortedCanceled records WM_QUIT dequeued
+    during promotion, WM_CANCELMODE arriving during ReleaseCapture() or
+    promotion, ineligible target windows (fullscreen, disabled, or minimized)
+    and competing native size/move/menu/drag-drop loops (when
+    WaitForTouchMousePromotion is enabled), and re-entrant RunMoveLoop() calls
+    rejected while promotion is active.
+  </summary>
+</histogram>
+
+<histogram name="Views.Win.TouchMoveLoop.Result" enum="BooleanSuccess"
+    expires_after="2027-06-01">
+  <owner>jackmil@google.com</owner>
+  <owner>davidbienvenu@chromium.org</owner>
+  <summary>
+    Records whether a touch-initiated HWNDMessageHandler::RunMoveLoop() call on
+    Windows completed with a mouse-up event. Recorded once per touch-initiated
+    RunMoveLoop() call on a live, non-closing window (either rejected before
+    ReleaseCapture() on re-entry during active promotion or, when
+    WaitForTouchMousePromotion is enabled, when the window cannot enter SC_MOVE
+    or during a competing native size/move, menu, or drag-and-drop loop, or
+    after ReleaseCapture() if the window is still alive and not closing); not
+    recorded for mouse move loops. True means MoveLoopMouseWatcher observed a
+    mouse-up (or could not install its hook); false covers premature OS aborts,
+    missing or aborted touch-to-mouse promotion, rejected re-entry, ineligible
+    windows, or competing modal/drag-drop loops, and cancellations via Escape or
+    EndMoveLoop() (including WM_CANCELMODE during ReleaseCapture() or
+    promotion).
+  </summary>
+</histogram>
+
 <histogram
     name="Views.{Process}.NumColorProvidersInitializedDuringOnNativeThemeUpdated"
     units="providers" expires_after="2027-06-06">
@@ -1433,7 +1484,7 @@ features through Chrome Labs. -->
 </histogram>
 
 <histogram name="WebUI.ColorsStylesheetServingDuration" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>skau@chromium.org</owner>
   <owner>tluk@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1555,6 +1606,19 @@ features through Chrome Labs. -->
   </summary>
 </histogram>
 
+<histogram name="WebUI.JankMonitor.InterruptResult"
+    enum="WebUIJankMonitorInterruptResult" expires_after="2027-05-01">
+  <owner>elkurin@chromium.org</owner>
+  <owner>chrome-webium-product-eng@google.com</owner>
+  <summary>
+    Records the outcome of each V8 interrupt callback invoked by
+    WebUIJankMonitor on the renderer main thread, including successful stack
+    captures and early-exit or edge cases (such as interrupts drained outside a
+    JS context or after the monitor is destroyed). Recorded once per
+    WebUIJankMonitor::OnInterrupt() invocation.
+  </summary>
+</histogram>
+
 <histogram name="WebUI.Settings.ActiveDuration" units="ms"
     expires_after="2027-08-31">
   <owner>mickeyburks@google.com</owner>
@@ -1582,7 +1646,7 @@ features through Chrome Labs. -->
 </histogram>
 
 <histogram name="WebUI.ShownUrl" enum="WebUIUrlHashes"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>kerenzhu@chromium.org</owner>
   <owner>dpapad@chromium.org</owner>
   <owner>chrome-webui@google.com</owner>
@@ -1984,6 +2048,8 @@ features through Chrome Labs. -->
     <variant name=".OpenInPwaWindow"/>
     <variant name=".OpenOtherDeviceTab"/>
     <variant name=".OpenRecentTab"/>
+    <variant name=".OtherDeviceTabsManageVisibility"/>
+    <variant name=".OtherDeviceTabsSignInOnPhone"/>
     <variant name=".OtherDeviceTabsSyncHistory"/>
     <variant name=".PasswordManager"/>
     <variant name=".Paste"/>

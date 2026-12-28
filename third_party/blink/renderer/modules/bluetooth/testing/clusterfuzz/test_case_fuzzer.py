@@ -26,27 +26,72 @@ TOKENS = [
         '.catch(e => console.log(e.name + \': \' + e.message))',
         '.then(() => {',
     ],
-    # Request Device Tokens
-    ['  requestDeviceWithTrustedClick(TRANSFORM_REQUEST_DEVICE_OPTIONS);'],
+    # GetAvailability Tokens
     [
-        '  return requestDeviceWithTrustedClick(TRANSFORM_REQUEST_DEVICE_OPTIONS);',
+        '  navigator.bluetooth.getAvailability();',
+    ],
+    [
+        '  return navigator.bluetooth.getAvailability();',
         '})',
-        '.then(device => {',
+        '.then(() => {',
+    ],
+    # GetDevices Tokens
+    [
+        '  navigator.bluetooth.getDevices();',
+    ],
+    [
+        '  return navigator.bluetooth.getDevices()',
+        '      .then(result => {',
+        '        if (result.length > 0) {',
+        '          device = result[TRANSFORM_DEVICE_INDEX % result.length];',
+        '        }',
+        '      });',
+        '})',
+        '.then(() => {',
+    ],
+    # Request Device Tokens
+    # Call navigator.bluetooth.requestDevice() directly for the unawaited token
+    # so it does not overlap callWithTrustedClick()'s synthetic button and shift
+    # a later queued click off target.
+    [
+        '  navigator.bluetooth.requestDevice(TRANSFORM_REQUEST_DEVICE_OPTIONS);',
+    ],
+    [
+        '  return requestDeviceWithTrustedClick(TRANSFORM_REQUEST_DEVICE_OPTIONS)',
+        '      .then(result => { device = result; });',
+        '})',
+        '.then(() => {',
+    ],
+    # Forget Device Tokens
+    [
+        '  device.forget();',
+    ],
+    [
+        '  return device.forget();',
+        '})',
+        '.then(() => {',
     ],
     # Connect Tokens
     [
         '  device.gatt.connect();',
     ],
     [
-        '  return device.gatt.connect();',
-        '}).then(gatt => {',
+        '  return device.gatt.connect().then(result => { gatt = result; });',
+        '}).then(() => {',
     ],
     [
         '  gatt.connect();',
     ],
     [
-        '  return gatt.connect();',
-        '}).then(gatt => {',
+        '  return gatt.connect().then(result => { gatt = result; });',
+        '}).then(() => {',
+    ],
+    # Disconnect Tokens
+    [
+        '  device.gatt.disconnect();',
+    ],
+    [
+        '  gatt.disconnect();',
     ],
     # GetPrimaryService(s) Tokens
     [
@@ -56,12 +101,14 @@ TOKENS = [
         '  gatt.TRANSFORM_GET_PRIMARY_SERVICES;',
     ],
     [
-        '  return device.gatt.TRANSFORM_GET_PRIMARY_SERVICES;',
-        '}).then(services => {',
+        '  return device.gatt.TRANSFORM_GET_PRIMARY_SERVICES',
+        '      .then(result => { services = result; });',
+        '}).then(() => {',
     ],
     [
-        '  return gatt.TRANSFORM_GET_PRIMARY_SERVICES;',
-        '}).then(services => {',
+        '  return gatt.TRANSFORM_GET_PRIMARY_SERVICES',
+        '      .then(result => { services = result; });',
+        '}).then(() => {',
     ],
     # GetCharacteristic(s) Tokens
     [
@@ -70,7 +117,10 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_SERVICE;',
-        '  return service.TRANSFORM_GET_CHARACTERISTICS;',
+        '  return service.TRANSFORM_GET_CHARACTERISTICS',
+        '      .then(result => { characteristics = result; });',
+        '})',
+        '.then(() => {',
     ],
     # GetDescriptor(s) Tokens
     [
@@ -79,13 +129,10 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_CHARACTERISTIC;',
-        '  return characteristic.TRANSFORM_GET_DESCRIPTORS;',
-    ],
-    [
-        '  TRANSFORM_PICK_A_CHARACTERISTIC;',
-        '  return characteristic.TRANSFORM_GET_DESCRIPTORS;',
+        '  return characteristic.TRANSFORM_GET_DESCRIPTORS',
+        '      .then(result => { descriptors = result; });',
         '})',
-        '.then(descriptors => {',
+        '.then(() => {',
     ],
     # ReadValue Tokens
     [
@@ -94,9 +141,9 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_CHARACTERISTIC;',
-        '  return characteristic.readValue().then(_ => characteristics);',
+        '  return characteristic.readValue();',
         '})',
-        '.then(characteristics => {',
+        '.then(() => {',
     ],
     # WriteValue Tokens
     [
@@ -110,9 +157,9 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_DESCRIPTOR;',
-        '  return descriptor.readValue().then(_ => descriptors);',
+        '  return descriptor.readValue();',
         '})',
-        '.then(descriptors => {',
+        '.then(() => {',
     ],
     # Write Descriptor Value Tokens
     [
@@ -121,15 +168,15 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_DESCRIPTOR;',
-        '  return descriptor.writeValue(TRANSFORM_VALUE).then(_ => descriptors);',
+        '  return descriptor.writeValue(TRANSFORM_VALUE);',
         '})',
-        '.then(descriptors => {',
+        '.then(() => {',
     ],
     [
         '  TRANSFORM_PICK_A_CHARACTERISTIC;',
-        '  return characteristic.writeValue(TRANSFORM_VALUE).then(_ => characteristics);',
+        '  return characteristic.writeValue(TRANSFORM_VALUE);',
         '})',
-        '.then(characteristics => {',
+        '.then(() => {',
     ],
     # Start Notifications Tokens
     [
@@ -138,9 +185,9 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_CHARACTERISTIC;',
-        '  return characteristic.startNotitications().then(_ => characteristics);',
+        '  return characteristic.startNotifications();',
         '})',
-        '.then(characteristics => {',
+        '.then(() => {',
     ],
     # Stop Notifications Tokens
     [
@@ -149,9 +196,9 @@ TOKENS = [
     ],
     [
         '  TRANSFORM_PICK_A_CHARACTERISTIC;',
-        '  return characteristic.stopNotitications().then(() => characteristics);',
+        '  return characteristic.stopNotifications();',
         '})',
-        '.then(characteristics => {',
+        '.then(() => {',
     ],
     # Garbage Collection
     [
@@ -159,7 +206,10 @@ TOKENS = [
     ],
     [
         '})',
-        '.then(garbageCollect)',
+        '.then(() => {',
+        '  TRANSFORM_CLEAR_HANDLES;',
+        '  return garbageCollect();',
+        '})',
         '.then(() => {',
     ],
     # Reload Tokens

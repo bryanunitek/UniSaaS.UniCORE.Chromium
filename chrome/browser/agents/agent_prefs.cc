@@ -24,13 +24,13 @@
 
 namespace agents::prefs {
 
-namespace {
-
 bool IsValidHttpOrHttpsOrigin(const url::Origin& origin) {
   return !origin.opaque() && origin.port() != 0 &&
          (origin.scheme() == url::kHttpScheme ||
           origin.scheme() == url::kHttpsScheme);
 }
+
+namespace {
 
 bool IsValidPortString(std::string_view port) {
   return !port.empty() && port.size() <= 5 &&
@@ -117,8 +117,13 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
                                 GetDefaultSidePanelRightAligned());
   registry->RegisterIntegerPref(kAgentsTabIndicatorStyle,
                                 static_cast<int>(kDefaultTabIndicatorStyle));
+  registry->RegisterBooleanPref(kAgentsShowNotificationCenterButton,
+                                kDefaultShowNotificationCenterButton);
+  registry->RegisterBooleanPref(kAgentsShowActuationOverlay,
+                                kDefaultShowActuationOverlay);
   registry->RegisterListPref(kAgentsAlwaysAllowedOrigins);
   registry->RegisterListPref(kAgentsAlwaysDisallowedOrigins);
+  registry->RegisterListPref(kAgentsUnpinnedExtensionIds);
 }
 
 EntryPointPosition GetEntryPointPosition(const PrefService* prefs) {
@@ -194,6 +199,20 @@ bool IsSidePanelRightAligned(const PrefService* prefs) {
     return GetDefaultSidePanelRightAligned();
   }
   return prefs->GetBoolean(kAgentsSidePanelRightAligned);
+}
+
+bool ShouldShowNotificationCenterButton(const PrefService* prefs) {
+  if (!prefs) {
+    return kDefaultShowNotificationCenterButton;
+  }
+  return prefs->GetBoolean(kAgentsShowNotificationCenterButton);
+}
+
+bool ShouldShowActuationOverlay(const PrefService* prefs) {
+  if (!prefs) {
+    return kDefaultShowActuationOverlay;
+  }
+  return prefs->GetBoolean(kAgentsShowActuationOverlay);
 }
 
 std::optional<url::Origin> ParseOriginSetting(std::string_view input) {
@@ -344,6 +363,38 @@ bool AddAlwaysDisallowedOrigin(PrefService* prefs, const url::Origin& origin) {
 void RemoveAlwaysDisallowedOrigin(PrefService* prefs,
                                   const url::Origin& origin) {
   RemoveOriginFromListPref(prefs, kAgentsAlwaysDisallowedOrigins, origin);
+}
+
+bool IsAgentPinned(const PrefService* prefs, std::string_view extension_id) {
+  if (!prefs || extension_id.empty()) {
+    return true;
+  }
+  const base::ListValue& unpinned = prefs->GetList(kAgentsUnpinnedExtensionIds);
+  return !unpinned.contains(extension_id);
+}
+
+void SetAgentPinned(PrefService* prefs,
+                    std::string_view extension_id,
+                    bool pinned) {
+  if (!prefs || extension_id.empty()) {
+    return;
+  }
+  if (IsAgentPinned(prefs, extension_id) == pinned) {
+    return;
+  }
+  ScopedListPrefUpdate update(prefs, kAgentsUnpinnedExtensionIds);
+  if (pinned) {
+    update->EraseValue(base::Value(extension_id));
+  } else {
+    update->Append(extension_id);
+  }
+}
+
+void ToggleAgentPinned(PrefService* prefs, std::string_view extension_id) {
+  if (!prefs || extension_id.empty()) {
+    return;
+  }
+  SetAgentPinned(prefs, extension_id, !IsAgentPinned(prefs, extension_id));
 }
 
 }  // namespace agents::prefs

@@ -134,32 +134,23 @@ static int FieldNameDataSize(absl::Span<const uint8_t> data) {
 
 void ParseFunctionGenerator::GenerateAliasParseTableType(io::Printer* p) {
   auto v = p->WithVars(variables_);
-  p->Emit(
-      {
-          {"table_size_log2", tc_table_info_->table_size_log2},
-          {"num_field_entries", ordered_fields_.size()},
-          {"num_field_aux", tc_table_info_->aux_entries.size()},
-          {"name_table_size",
-           FieldNameDataSize(tc_table_info_->field_name_data)},
-          {"field_lookup_size", tc_table_info_->num_to_entry_table.size16()},
-      },
-      R"cc(
-        using ParseTableT_ =
-            $pbi$::TcParseTable<$table_size_log2$, $num_field_entries$,
-                                $num_field_aux$, $name_table_size$,
-                                $field_lookup_size$>;
-      )cc");
+  p->Emit({{"num_field_aux", tc_table_info_->aux_entries.size()}},
+          R"cc(
+            using ParseTableT_ = $pbi$::TcParseTable<$num_field_aux$>;
+          )cc");
 }
 
 static std::string TcParseFunctionName(internal::TcParseFunction func) {
 #define PROTOBUF_TC_PARSE_FUNCTION_X(value) #value,
+#define PROTOBUF_TC_PARSE_FUNCTION_FULL_X(value) #value,
   static constexpr absl::string_view kNames[] = {
       {}, PROTOBUF_TC_PARSE_FUNCTION_LIST};
+#undef PROTOBUF_TC_PARSE_FUNCTION_FULL_X
 #undef PROTOBUF_TC_PARSE_FUNCTION_X
   const int func_index = static_cast<int>(func);
   ABSL_CHECK_GE(func_index, 0);
   ABSL_CHECK_LT(func_index, std::end(kNames) - std::begin(kNames));
-  static constexpr absl::string_view ns = "::_pbi::TcParser::";
+  static constexpr absl::string_view ns = "::_pbi::TcParseFunction::k";
   return absl::StrCat(ns, kNames[func_index]);
 }
 
@@ -174,6 +165,11 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
   // the table is sufficient we can use a generic routine, that just handles
   // unknown fields and potentially an extension range.
   const auto& field_num_to_entry_table = tc_table_info_->num_to_entry_table;
+
+  ABSL_CHECK(!NeedsPostLoopHandler(descriptor_, options_))
+      << "PostLoopHandler (inject_field_listener_events) is unsupported in "
+         "Chromium's patched protobuf: "
+      << descriptor_->full_name();
 
   auto GenerateTableBase = [&] {
     p->Emit(
@@ -205,50 +201,27 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
           [&] {
             if (ordered_fields_.empty()) {
               p->Emit(R"cc(
-                offsetof(ParseTableT_, field_names),  // no field_entries
+                offsetof(ParseTableDataT_, field_names),  // no field_entries
               )cc");
             } else {
               p->Emit(R"cc(
-                offsetof(ParseTableT_, field_entries),
+                offsetof(ParseTableDataT_, field_entries),
               )cc");
             }
           }},
          {"num_field_entries", ordered_fields_.size()},
-         {"num_aux_entries", tc_table_info_->aux_entries.size()},
-         {"aux_offset",
-          [&] {
-            if (tc_table_info_->aux_entries.empty()) {
-              p->Emit(R"cc(
-                offsetof(ParseTableT_, field_names),  // no aux_entries
-              )cc");
-            } else {
-              p->Emit(R"cc(
-                offsetof(ParseTableT_, aux_entries),
-              )cc");
-            }
-          }},
-         {"post_loop_handler",
-          [&] {
-            if (NeedsPostLoopHandler(descriptor_, options_)) {
-              p->Emit("&$Msg$::PostLoopHandler,\n");
-            } else {
-              p->Emit("nullptr,  // post_loop_handler\n");
-            }
-          }},
+         {"has_post_loop_handler", "false"},
          {"fallback", TcParseFunctionName(tc_table_info_->fallback_function)}},
         // clang-format off
         R"cc(
         $has_bits_offset$,
         $extension_offset$,
         $max_field_number$, $fast_idx_mask$,  // max_field_number, fast_idx_mask
-        offsetof(ParseTableT_, field_lookup_table),
+        offsetof(ParseTableDataT_, field_lookup_table),
         $skipmap32$,  // skipmap
         $field_entries_offset$,
         $num_field_entries$,  // num_field_entries
-        $num_aux_entries$,  // num_aux_entries
-        $aux_offset$,
-        class_data,
-        $post_loop_handler$,
+        $has_post_loop_handler$,  // has_post_loop_handler
         $fallback$,  // fallback
         )cc"
         // clang-format on
@@ -380,49 +353,38 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
           // The last entry of the skipmap are all 1's.
           p->Emit("65535, 65535\n");
         }},
-       {"field_and_aux_entries",
+       {"table_size_log2", tc_table_info_->table_size_log2},
+       {"num_field_entries", ordered_fields_.size()},
+       {"name_table_size", FieldNameDataSize(tc_table_info_->field_name_data)},
+       {"field_lookup_size", tc_table_info_->num_to_entry_table.size16()},
+       {"field_entries_section",
         [&] {
-          if (ordered_fields_.empty() &&
-              !descriptor_->options().message_set_wire_format()) {
-            ABSL_DLOG_IF(FATAL, !tc_table_info_->aux_entries.empty())
+          if (ordered_fields_.empty()) {
+            ABSL_DLOG_IF(FATAL,
+                         !descriptor_->options().message_set_wire_format() &&
+                             !tc_table_info_->aux_entries.empty())
                 << "Invalid message: " << descriptor_->full_name() << " has "
                 << tc_table_info_->aux_entries.size()
                 << " auxiliary field entries, but no fields";
-            p->Emit("// no field_entries, or aux_entries\n");
+            p->Emit("// no field_entries\n");
             return;
           }
-
-          p->Emit(
-              {
-                  {"field_entries", [&] { GenerateFieldEntries(p); }},
-                  {"aux_entries",
-                   [&] {
-                     if (tc_table_info_->aux_entries.empty()) {
-                       p->Emit("// no aux_entries\n");
-                     } else {
-                       p->Emit(
-                           {
-                               {"aux_entries_list", GenerateAuxEntries},
-                           },
-                           // clang-format off
-                              R"cc(
-                                {{
-                                    $aux_entries_list$
-                                }},
-                              )cc"
-                           // clang-format on
-                       );
-                     }
-                   }},
-              },
-              // clang-format off
-                 R"cc(
-                 {{
-                   $field_entries$,
-                 }},
-                 $aux_entries$)cc"
-              // clang-format on
-          );
+          p->Emit({{"field_entries", [&] { GenerateFieldEntries(p); }}},
+                  R"cc(
+                    {{
+                      $field_entries$,
+                    }},
+                  )cc");
+        }},
+       {"aux_entries_section",
+        [&] {
+          if (tc_table_info_->aux_entries.empty()) return;
+          p->Emit({{"aux_entries_list", GenerateAuxEntries}},
+                  R"cc(
+                    , {{
+                      $aux_entries_list$
+                    }}
+                  )cc");
         }},
        {"field_names",
         [&] {
@@ -434,18 +396,30 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
       // insert a newline at every brace, whereas we prefer {{ ... }} here.
       // clang-format off
 R"cc(
-constexpr $Msg$::ParseTableT_ $Msg$::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
-  return ParseTableT_{
+constexpr auto $Msg$::_Internal::GenerateParseTableData() {
+  using ParseTableDataT_ =
+      $pbi$::TcParseTableData<$table_size_log2$, $num_field_entries$,
+                              $name_table_size$, $field_lookup_size$>;
+  return ParseTableDataT_{
     {
       $table_base$
     }, {{
       $fast_entries$
     }}, {{
       $field_lookup_table$
-    }}, $field_and_aux_entries$,
+    }}, $field_entries_section$
     {{
       $field_names$,
     }},
+  };
+}
+namespace {
+constexpr auto k$globals$table_data_ =
+    ::_pbi::PrivateAccess::GenerateParseTableData<$Msg$>();
+}  // namespace
+constexpr $Msg$::ParseTableT_ $Msg$::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {&k$globals$table_data_.header, class_data}$aux_entries_section$
   };
 }
 )cc"
@@ -477,7 +451,7 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
                 {$target$,
                  {$coded_tag$, ::uint8_t{$function_index$},
                   ::uint32_t{
-                      PROTOBUF_FIELD_OFFSET(ParseTableT_, field_entries) +
+                      PROTOBUF_FIELD_OFFSET(ParseTableDataT_, field_entries) +
                       sizeof(_pbi::TcParseTableBase::FieldEntry) * $index$}}},
               )cc");
     } else if (auto* as_field = info.AsField()) {
@@ -489,28 +463,6 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
       ABSL_CHECK(!ShouldSplit(as_field->field, options_));
 
       std::string func_name = TcParseFunctionName(as_field->func);
-      if (GetOptimizeFor(as_field->field->file(), options_) ==
-          FileOptions::SPEED) {
-        // For 1-byte tags we have a more optimized version of the varint parser
-        // that can hardcode the offset and has bit.
-        if (absl::EndsWith(func_name, "V8S1") ||
-            absl::EndsWith(func_name, "V32S1") ||
-            absl::EndsWith(func_name, "V64S1")) {
-          std::string field_type = absl::EndsWith(func_name, "V8S1") ? "bool"
-                                   : absl::EndsWith(func_name, "V32S1")
-                                       ? "::uint32_t"
-                                       : "::uint64_t";
-          func_name = absl::StrCat(
-              "::_pbi::TcParser::SingularVarintNoZag1<", field_type,
-              ", offsetof(",                                      //
-              ClassName(as_field->field->containing_type()),      //
-              ", ",                                               //
-              FieldMemberName(as_field->field, /*split=*/false),  //
-              "), ",                                              //
-              as_field->hasbit_idx,                               //
-              ">()");
-        }
-      }
 
       p->Emit(
           {
@@ -528,7 +480,7 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
     } else {
       ABSL_DCHECK(info.is_empty());
       p->Emit(R"cc(
-        {::_pbi::TcParser::MiniParse, {}},
+        {::_pbi::TcParseFunction::kNone, {}},
       )cc");
     }
   }

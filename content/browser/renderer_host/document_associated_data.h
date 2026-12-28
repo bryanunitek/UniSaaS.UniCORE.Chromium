@@ -17,13 +17,14 @@
 #include "base/memory/safe_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/supports_user_data.h"
 #include "base/types/pass_key.h"
 #include "base/unguessable_token.h"
 #include "content/browser/loader/keep_alive_url_loader_service.h"
 #include "content/common/content_export.h"
+#include "content/public/browser/execution_context_data.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "net/cookies/cookie_setting_override.h"
+#include "services/network/public/cpp/content_security_policy/content_security_policy.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/confidence_level.mojom.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
@@ -46,7 +47,7 @@ class ServiceWorkerClient;
 // directly while consumers of RenderFrameHostImpl should store data via
 // GetDocumentUserData(). Please refer to the description at
 // content/public/browser/document_user_data.h for more details.
-class CONTENT_EXPORT DocumentAssociatedData : public base::SupportsUserData {
+class CONTENT_EXPORT DocumentAssociatedData : public ExecutionContextData {
  public:
   // Helper for looking up a RenderFrameHostImpl based on the DocumentToken.
   // Restricted to RenderFrameHostImpl, which performs additional security
@@ -269,6 +270,22 @@ class CONTENT_EXPORT DocumentAssociatedData : public base::SupportsUserData {
     can_use_device_bound_session_js_api_ = value;
   }
 
+  bool has_csp_trusted_types_origin_trial() const {
+    return has_csp_trusted_types_origin_trial_;
+  }
+  void set_has_csp_trusted_types_origin_trial(bool enabled) {
+    has_csp_trusted_types_origin_trial_ = enabled;
+  }
+
+  network::CSPTrustedTypesSubsumption required_csp_trusted_types_checks()
+      const {
+    return required_csp_trusted_types_checks_;
+  }
+  void set_required_csp_trusted_types_checks(
+      network::CSPTrustedTypesSubsumption checks) {
+    required_csp_trusted_types_checks_ = checks;
+  }
+
   base::WeakPtr<ServiceWorkerClient> service_worker_client() const {
     return service_worker_client_;
   }
@@ -337,6 +354,13 @@ class CONTENT_EXPORT DocumentAssociatedData : public base::SupportsUserData {
   // upon navigation commit to the value sent to the renderer in
   // CommitNavigationParams, so later checks see what the renderer got.
   bool can_use_device_bound_session_js_api_ = false;
+
+  // Set from the browser-validated Origin-Trial response header at commit.
+  bool has_csp_trusted_types_origin_trial_ = false;
+
+  // The authorized checks for the required CSP carried by this document,
+  // independent of whether the document itself enrolled in the trial.
+  network::CSPTrustedTypesSubsumption required_csp_trusted_types_checks_;
 
   // The ServiceWorkerClient associated with this committed document. Set upon
   // navigation commit in TakeNewDocumentPropertiesFromNavigation().

@@ -15,6 +15,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/scoped_feature_list.h"
 #include "mojo/public/c/system/data_pipe.h"
+#include "net/http/http_connection_info.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "services/network/public/mojom/fetch_api.mojom-blink.h"
@@ -134,6 +135,42 @@ class ResourceLoaderTest : public testing::Test {
   }
 
   MockUseCounter* UseCounter() const { return use_counter_; }
+
+  void CheckOrbWouldBlockMultipartXByterangesUseCounter(
+      network::mojom::RequestDestination destination,
+      mojom::blink::RequestContextType context_type,
+      bool would_be_blocked) {
+    SCOPED_TRACE(testing::Message()
+                 << "destination=" << destination
+                 << ", would_be_blocked=" << would_be_blocked);
+    auto* properties = MakeGarbageCollected<TestResourceFetcherProperties>();
+    FetchContext* context = MakeGarbageCollected<MockFetchContext>();
+    auto* fetcher = MakeResourceFetcher(properties, context);
+
+    KURL url("https://b.test/resource");
+    ResourceRequest request(url);
+    request.SetRequestContext(context_type);
+    request.SetRequestDestination(destination);
+    request.SetMode(network::mojom::RequestMode::kNoCors);
+
+    FetchParameters params = FetchParameters::CreateForTest(std::move(request));
+    Resource* resource = RawResource::Fetch(params, fetcher, nullptr);
+    ResourceLoader* loader = resource->Loader();
+
+    ResourceResponse response(url);
+    response.SetHttpStatusCode(206);
+    response.SetType(network::mojom::FetchResponseType::kOpaque);
+    response.SetWouldBeBlockedByOrbForMultipartXByteranges(would_be_blocked);
+
+    EXPECT_CALL(*UseCounter(),
+                CountUse(mojom::WebFeature::kOrbWouldBlockMultipartXByteranges))
+        .Times(would_be_blocked ? 1 : 0);
+
+    loader->DidReceiveResponse(WrappedResourceResponse(response),
+                               mojo::ScopedDataPipeConsumerHandle(),
+                               /*cached_metadata=*/std::nullopt);
+    ::testing::Mock::VerifyAndClear(UseCounter());
+  }
 
  private:
   ScopedMockContextLifecycleNotifier context_lifecycle_notifier_;
@@ -540,6 +577,25 @@ TEST_F(ResourceLoaderTest, CrossOriginRedirect_NoAuthorization) {
   KURL new_url("https://b.test");
   ASSERT_TRUE(WillFollowRedirect(loader, new_url));
   ::testing::Mock::VerifyAndClear(UseCounter());
+}
+
+TEST_F(ResourceLoaderTest, OrbWouldBlockMultipartXByterangesUseCounter) {
+  // Both empty (e.g. no-cors fetch) and non-empty (e.g. image) destinations
+  // record the UseCounter when the flag is set.
+  CheckOrbWouldBlockMultipartXByterangesUseCounter(
+      network::mojom::RequestDestination::kEmpty,
+      mojom::blink::RequestContextType::FETCH,
+      /*would_be_blocked=*/true);
+  CheckOrbWouldBlockMultipartXByterangesUseCounter(
+      network::mojom::RequestDestination::kImage,
+      mojom::blink::RequestContextType::IMAGE,
+      /*would_be_blocked=*/true);
+
+  // Flag not set: counter is not recorded.
+  CheckOrbWouldBlockMultipartXByterangesUseCounter(
+      network::mojom::RequestDestination::kImage,
+      mojom::blink::RequestContextType::IMAGE,
+      /*would_be_blocked=*/false);
 }
 
 namespace {
@@ -1094,5 +1150,76 @@ TEST_P(ResourceLoaderBlockPartialResponseWithoutRangeTest,
 INSTANTIATE_TEST_SUITE_P(All,
                          ResourceLoaderBlockPartialResponseWithoutRangeTest,
                          testing::Bool());
+
+struct Http1HeadResponseTestCase {
+  const char* name;
+  const char* method;
+  net::HttpConnectionInfo connection_info;
+  bool network_accessed;
+  bool expected_counted;
+};
+
+class ResourceLoaderHttp1HeadResponseTest
+    : public ResourceLoaderTest,
+      public testing::WithParamInterface<Http1HeadResponseTestCase> {};
+
+TEST_P(ResourceLoaderHttp1HeadResponseTest, UseCounter) {
+  const auto& test_case = GetParam();
+  auto* properties = MakeGarbageCollected<TestResourceFetcherProperties>();
+  FetchContext* context = MakeGarbageCollected<MockFetchContext>();
+  auto* fetcher = MakeResourceFetcher(properties, context);
+
+  KURL url("https://www.example.com/");
+  ResourceRequest request(url);
+  request.SetRequestContext(mojom::blink::RequestContextType::FETCH);
+  request.SetHttpMethod(AtomicString(test_case.method));
+  FetchParameters params = FetchParameters::CreateForTest(std::move(request));
+  Resource* resource = RawResource::Fetch(params, fetcher, nullptr);
+
+  if (test_case.expected_counted) {
+    EXPECT_CALL(*UseCounter(),
+                CountUse(mojom::WebFeature::kHttp1ResponseToHeadRequest))
+        .Times(1);
+  }
+
+  ResourceResponse response(url);
+  response.SetHttpStatusCode(200);
+  response.SetConnectionInfo(test_case.connection_info);
+  response.SetNetworkAccessed(test_case.network_accessed);
+  resource->Loader()->DidReceiveResponse(WrappedResourceResponse(response),
+                                         mojo::ScopedDataPipeConsumerHandle(),
+                                         /*cached_metadata=*/std::nullopt);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ResourceLoaderHttp1HeadResponseTest,
+    testing::Values(Http1HeadResponseTestCase{"HeadHttp09", "HEAD",
+                                              net::HttpConnectionInfo::kHTTP0_9,
+                                              true, true},
+                    Http1HeadResponseTestCase{"HeadHttp10", "HEAD",
+                                              net::HttpConnectionInfo::kHTTP1_0,
+                                              true, true},
+                    Http1HeadResponseTestCase{"HeadHttp11", "HEAD",
+                                              net::HttpConnectionInfo::kHTTP1_1,
+                                              true, true},
+                    Http1HeadResponseTestCase{"HeadHttp2", "HEAD",
+                                              net::HttpConnectionInfo::kHTTP2,
+                                              true, false},
+                    Http1HeadResponseTestCase{
+                        "HeadQuic", "HEAD",
+                        net::HttpConnectionInfo::kQUIC_RFC_V1, true, false},
+                    Http1HeadResponseTestCase{"HeadUnknown", "HEAD",
+                                              net::HttpConnectionInfo::kUNKNOWN,
+                                              true, false},
+                    Http1HeadResponseTestCase{
+                        "HeadHttp11NotNetworkAccessed", "HEAD",
+                        net::HttpConnectionInfo::kHTTP1_1, false, false},
+                    Http1HeadResponseTestCase{"GetHttp11", "GET",
+                                              net::HttpConnectionInfo::kHTTP1_1,
+                                              true, false}),
+    [](const testing::TestParamInfo<Http1HeadResponseTestCase>& info) {
+      return info.param.name;
+    });
 
 }  // namespace blink

@@ -25,6 +25,7 @@
 #include "android_webview/browser/aw_feature_list_creator.h"
 #include "android_webview/browser/aw_http_auth_handler.h"
 #include "android_webview/browser/aw_http_cache_manager.h"
+#include "android_webview/browser/aw_media_observer.h"
 #include "android_webview/browser/aw_policy_blocklist_service_factory.h"
 #include "android_webview/browser/aw_settings.h"
 #include "android_webview/browser/aw_speech_recognition_manager_delegate.h"
@@ -542,8 +543,7 @@ AwContentBrowserClient::GetGeneratedCodeCacheSettings(
   int http_cache_quota = GetDefaultHttpCacheSize();
   if (base::FeatureList::IsEnabled(features::kWebViewHttpCacheQuotaApi) &&
       features::kWebViewHttpCacheQuotaApiAffectsCodeCache.Get()) {
-    http_cache_quota =
-        browser_context->GetHttpCacheManager()->GetQuotaBytes(/*env=*/nullptr);
+    http_cache_quota = browser_context->GetHttpCacheManager()->GetQuotaBytes();
   }
   int code_cache_limit = 0.5 * http_cache_quota;
   if (base::FeatureList::IsEnabled(
@@ -1638,6 +1638,10 @@ bool AwContentBrowserClient::IsClipboardPasteAllowed(
     return true;
   }
   return render_frame_host->IsFocused();
+}
+
+content::MediaObserver* AwContentBrowserClient::GetMediaObserver() {
+  return &AwMediaObserver::GetInstance();
 }
 
 }  // namespace android_webview

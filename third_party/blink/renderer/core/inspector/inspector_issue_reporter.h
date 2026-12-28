@@ -42,8 +42,7 @@ class CORE_EXPORT InspectorIssueReporter final
   void Trace(Visitor*) const;
 
  private:
-  raw_ptr<InspectorIssueStorage, UnprotectedInRelease | DanglingUntriaged>
-      storage_;
+  raw_ptr<InspectorIssueStorage> storage_;
 };
 
 }  // namespace blink

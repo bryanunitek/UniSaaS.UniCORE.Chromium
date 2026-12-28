@@ -42,7 +42,7 @@ class WebContents;
 class WebContentsStateByteBuffer {
  public:
   WebContentsStateByteBuffer(
-      jni_zero::ScopedJavaLocalRef<jobject> web_contents_byte_buffer_result,
+      jni_zero::ScopedJavaLocalRef<JByteBuffer> web_contents_byte_buffer_result,
       int saved_state_version);
 
   WebContentsStateByteBuffer(const WebContentsStateByteBuffer&) = delete;
@@ -67,7 +67,7 @@ class WebContentsStateByteBuffer {
   // callstack/use case.
  private:
   int state_version_;
-  jni_zero::ScopedJavaGlobalRef<jobject> java_buffer_;
+  jni_zero::ScopedJavaGlobalRef<JByteBuffer> java_buffer_;
 };
 
 // Stores state for a WebContents, including its navigation history.
@@ -82,7 +82,7 @@ class WebContentsState {
   using DeletionPredicate = base::RepeatingCallback<bool(
       const sessions::SerializedNavigationEntry& entry)>;
 
-  static jni_zero::ScopedJavaLocalRef<jobject> GetContentsStateAsByteBuffer(
+  static jni_zero::ScopedJavaLocalRef<JByteBuffer> GetContentsStateAsByteBuffer(
       JNIEnv* env,
       content::WebContents* web_contents);
 
@@ -90,7 +90,8 @@ class WebContentsState {
   // in the current WebContentsState format without instantiating a WebContents.
   // Returns nullptr if `navigations` is empty or `current_entry` is out of
   // bounds.
-  static jni_zero::ScopedJavaLocalRef<jobject> CreateContentsStateAsByteBuffer(
+  static jni_zero::ScopedJavaLocalRef<JByteBuffer>
+  CreateContentsStateAsByteBuffer(
       JNIEnv* env,
       bool is_off_the_record,
       base::span<const sessions::SerializedNavigationEntry> navigations,
@@ -104,7 +105,7 @@ class WebContentsState {
 
   // Returns a new buffer without the navigations matching |predicate|.
   // Returns null if no deletions happened.
-  static jni_zero::ScopedJavaLocalRef<jobject>
+  static jni_zero::ScopedJavaLocalRef<JByteBuffer>
   DeleteNavigationEntriesFromByteBuffer(JNIEnv* env,
                                         base::span<const uint8_t> buffer,
                                         int saved_state_version,
@@ -134,17 +135,19 @@ class WebContentsState {
       int* current_entry_index,
       std::vector<sessions::SerializedNavigationEntry>* navigations);
 
-  // Extracts only the metadata (title, virtual URL, and incognito status)
-  // of the active navigation entry, avoiding full deserialization.
+  // Extracts buffer-level metadata (incognito status and navigation entry
+  // count) plus the active navigation entry's title and virtual URL, avoiding
+  // full deserialization.
   static bool ExtractMetadata(base::span<const uint8_t> buffer,
                               int saved_state_version,
                               bool* is_off_the_record,
+                              int* entry_count,
                               std::u16string* title,
                               std::string* virtual_url);
 
   // Synthesizes a stub, single-navigation state for a tab that will be loaded
   // lazily.
-  static jni_zero::ScopedJavaLocalRef<jobject>
+  static jni_zero::ScopedJavaLocalRef<JByteBuffer>
   CreateSingleNavigationStateAsByteBuffer(
       JNIEnv* env,
       content::BrowserContext* browser_context,
@@ -164,7 +167,7 @@ class WebContentsState {
 
   // Appends a single-navigation state to a WebContentsState to be later loaded
   // lazily.
-  static jni_zero::ScopedJavaLocalRef<jobject> AppendPendingNavigation(
+  static jni_zero::ScopedJavaLocalRef<JByteBuffer> AppendPendingNavigation(
       JNIEnv* env,
       content::BrowserContext* browser_context,
       base::span<const uint8_t> buffer,

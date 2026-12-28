@@ -31,7 +31,9 @@ source_set("page_content_annotations") {
   ]
   deps = [
     ":extraction_service_impl",
+    "//base/i18n:language_tag",
     "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
     "//chrome/browser/app_mode",
     "//chrome/browser/autocomplete",
     "//chrome/browser/history",
@@ -40,6 +42,7 @@ source_set("page_content_annotations") {
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/search_engines",
     "//chrome/common:chrome_features",
+    "//components/application_locale_storage",
     "//components/history/core/browser",
     "//components/keyed_service/core",
     "//components/leveldb_proto",
@@ -91,9 +94,9 @@ source_set("extraction_service_impl") {
       "android/page_content_extraction_tab_model_observer_android.cc",
       "android/page_content_extraction_tab_model_observer_android.h",
     ]
+    public_deps += [ ":service_jni_headers" ]
     deps += [
       ":factory_jni_headers",
-      ":service_jni_headers",
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/tabwindow",
       "//chrome/browser/ui/android/tab_model",
@@ -259,7 +262,6 @@ if (is_android) {
       "page_content_annotations_service_browsertest.cc",
       "page_content_cache_browsertest.cc",
       "page_settled_monitor_chrome_browsertest.cc",
-      "page_text_observer_browsertest.cc",
     ]
     deps = [
       ":extraction_service",
@@ -286,7 +288,6 @@ if (is_android) {
       "//components/network_session_configurator/common",
       "//components/optimization_guide/content/browser",
       "//components/optimization_guide/content/browser:test_support",
-      "//components/optimization_guide/content/mojom:mojo_interfaces",
       "//components/optimization_guide/core",
       "//components/optimization_guide/core:test_support",
       "//components/optimization_guide/proto:optimization_guide_proto",

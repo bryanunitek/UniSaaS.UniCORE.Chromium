@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_ANDROID_COMPOSITOR_SCENE_LAYER_TOP_TOOLBAR_SCENE_LAYER_H_
 
 #include "chrome/browser/ui/android/layouts/scene_layer.h"
+#include "chrome/browser/ui/android/toolbar/jni_headers/TopToolbarSceneLayer_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace cc::slim {
@@ -18,7 +19,7 @@ class ToolbarLayer;
 
 class TopToolbarSceneLayer : public SceneLayer {
  public:
-  TopToolbarSceneLayer(JNIEnv* env, jni_zero::JavaRef<jobject> jobj);
+  TopToolbarSceneLayer(JNIEnv* env, jni_zero::JavaRef<JSceneLayer> jobj);
 
   TopToolbarSceneLayer(const TopToolbarSceneLayer&) = delete;
   TopToolbarSceneLayer& operator=(const TopToolbarSceneLayer&) = delete;
@@ -27,7 +28,7 @@ class TopToolbarSceneLayer : public SceneLayer {
 
   // Update the compositor version of the toolbar.
   void UpdateToolbarLayer(JNIEnv* env,
-                          jni_zero::JavaRef<jobject> jresource_manager,
+                          jni_zero::JavaRef<JResourceManager> jresource_manager,
                           int32_t toolbar_resource_id,
                           int32_t toolbar_background_color,
                           int32_t url_bar_resource_id,
@@ -47,7 +48,7 @@ class TopToolbarSceneLayer : public SceneLayer {
                           int32_t location_bar_top,
                           int32_t location_bar_right,
                           int32_t location_bar_bottom,
-                          jni_zero::JavaRef<jobject> joffset_tag);
+                          jni_zero::JavaRef<JOffsetTag> joffset_tag);
 
   // Update the progress bar.
   void UpdateProgressBar(int32_t progress_bar_x,

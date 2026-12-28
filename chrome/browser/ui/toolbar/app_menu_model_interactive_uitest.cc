@@ -31,9 +31,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/web_applications/proto/web_app_install_state.pb.h"
 #include "chrome/browser/web_applications/test/web_app_icon_test_utils.h"
 #include "chrome/browser/web_applications/test/web_app_test_utils.h"
@@ -854,7 +854,7 @@ class AppMenuTriggerTimeInteractiveTest
     ASSERT_TRUE(new_browser);
     auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
     ASSERT_TRUE(manager);
-    EXPECT_EQ(waap::NewWindowCreationSource::kNewEmptyWindow,
+    EXPECT_EQ(initial_webui::NewWindowCreationSource::kNewEmptyWindow,
               manager->GetCreationSourceForTesting());
     const base::TimeTicks trigger_time = manager->GetTriggerTimeForTesting();
     EXPECT_FALSE(trigger_time.is_null());

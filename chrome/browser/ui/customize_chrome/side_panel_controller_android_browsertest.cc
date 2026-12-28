@@ -7,9 +7,11 @@
 #include <android/input.h>
 #include <android/keycodes.h>
 
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -19,16 +21,23 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/process/kill.h"
+#include "base/strings/strcat.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_timeouts.h"
+#include "base/test/values_test_util.h"
 #include "base/time/time.h"
+#include "base/values.h"
+#include "chrome/browser/android/chrome_window_color_provider_delegate.h"
 #include "chrome/browser/android/thin_webview/tab_thin_web_view_host.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/customize_chrome/side_panel_controller.h"
 #include "chrome/browser/ui/side_panel/android/side_panel_native_view_android.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -41,6 +50,7 @@
 #include "chrome/browser/ui/side_panel/test/android/side_panel_android_browser_test_base.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
+#include "components/browser_ui/accessibility/android/font_size_prefs_android.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/prefs/pref_service.h"
 #include "components/search/ntp_features.h"
@@ -59,11 +69,16 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_utils.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/jni_zero/jni_zero.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/android/window_android.h"
 #include "ui/base/base_window.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
+#include "ui/color/color_provider_key.h"
 #include "ui/events/android/key_event_android.h"
 #include "url/gurl.h"
 
@@ -196,9 +211,9 @@ SidePanelEntryKey RegisterTestEntry(tabs::TabInterface* tab,
           [](BrowserWindowInterface* browser,
              SidePanelEntryScope& /*scope*/) -> SidePanelNativeView {
             return std::make_unique<SidePanelNativeViewAndroid>(
-                Java_SidePanelCoordinatorAndroidBrowserTestSupport_createTestView(
-                    jni_zero::AttachCurrentThread(),
-                    GetWindowAndroid(browser)));
+                SidePanelCoordinatorAndroidBrowserTestSupportJni::
+                    createTestView(jni_zero::AttachCurrentThread(),
+                                   GetWindowAndroid(browser)));
           },
           base::Unretained(browser)),
       /*default_content_width_callback=*/base::NullCallback());
@@ -366,7 +381,7 @@ IN_PROC_BROWSER_TEST_F(CustomizeChromeSidePanelAndroidBrowserTest,
   // Hold the Java WindowAndroid rather than the native pointer: the native
   // WindowAndroid is destroyed on detach and its heap slot can be reused by
   // the destination WindowAndroid allocation.
-  jni_zero::ScopedJavaLocalRef<jobject> src_side_panel_window =
+  jni_zero::ScopedJavaLocalRef<JWindowAndroid> src_side_panel_window =
       side_panel_contents->GetTopLevelNativeWindow()->GetJavaObject();
 
   BrowserWindowInterface* dst_window =
@@ -815,4 +830,518 @@ IN_PROC_BROWSER_TEST_F(CustomizeChromeSidePanelAndroidBrowserTest,
 
   // Showing Customize Chrome again loads a fresh page.
   ShowCustomizeChromeAndWaitForWebUI(tab);
+}
+
+namespace {
+
+// Returns how getComputedStyle() serializes the opaque `color`.
+std::string ToCssColor(SkColor color) {
+  return base::StringPrintf("rgb(%u, %u, %u)", SkColorGetR(color),
+                            SkColorGetG(color), SkColorGetB(color));
+}
+
+// Returns what `script` evaluates to in `contents`, or none on errors.
+base::Value EvalJsValue(content::WebContents* contents,
+                        std::string_view script) {
+  content::EvalJsResult result = content::EvalJs(contents, script);
+  EXPECT_TRUE(result.is_ok()) << result;
+  return result.is_ok() ? std::move(result).TakeValue() : base::Value();
+}
+
+// Asserts that the overview page shows the sections for a New Tab Page. It
+// does for any tab for now: the Android side panel does not report the tab's
+// URL to the page, which then assumes a New Tab Page.
+void AssertShowsNewTabPageSections(content::WebContents* contents) {
+  ASSERT_EQ(true, content::EvalJs(contents, R"(
+      (async () => {
+        const app = document.querySelector('customize-chrome-app');
+        await app.updateComplete;
+        return !!app.shadowRoot.querySelector('#shortcuts');
+      })())"))
+      << "No Shortcuts section. If the page now knows the tab's URL, show "
+         "Customize Chrome for a New Tab Page instead.";
+}
+
+// Waits until the side panel has laid out `contents`. The side panel reports
+// that it shows Customize Chrome before that, which is when the page gets its
+// size.
+void WaitUntilCustomizeChromeLaidOut(content::WebContents* contents) {
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+      (async () => {
+        while (!window.innerWidth) {
+          await new Promise(
+              resolve => addEventListener('resize', resolve, {once: true}));
+        }
+      })())"));
+}
+
+// Returns a JS expression for the element that `path` selects: each selector
+// selects an element in the shadow root of the element before it, starting
+// with the app.
+std::string QueryJs(std::initializer_list<std::string_view> path) {
+  std::string js = "document.querySelector('customize-chrome-app')";
+  for (std::string_view selector : path) {
+    base::StrAppend(&js, {".shadowRoot.querySelector(",
+                          content::JsReplace("$1", selector), ")"});
+  }
+  return js;
+}
+
+// Swaps a title too long for one line, without break opportunities, into the
+// title that `path` selects (see QueryJs()), and returns whether it wraps onto
+// more lines and still fits inside its row, the closest ancestor that `row`
+// selects, and, if the row has a toggle, whether the toggle stays vertically
+// centered and how far it is from the title.
+base::Value GetLongTitleLayout(content::WebContents* contents,
+                               std::initializer_list<std::string_view> path,
+                               std::string_view row) {
+  static constexpr char kGetLongTitleLayoutJs[] = R"(
+      (title, rowSelector) => {
+        const row = title.closest(rowSelector);
+        const text = title.textContent;
+        const oneLineHeight = title.getBoundingClientRect().height;
+        title.textContent = 'W'.repeat(100);
+        const titleRect = title.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        const layout = {
+          wraps: titleRect.height > 1.5 * oneLineHeight,
+          fits: title.scrollWidth <= title.clientWidth &&
+              row.scrollWidth <= row.clientWidth &&
+              titleRect.top >= rowRect.top - 0.5 &&
+              titleRect.bottom <= rowRect.bottom + 0.5,
+        };
+        const toggle = row.querySelector('cr-toggle');
+        if (toggle) {
+          const toggleRect = toggle.getBoundingClientRect();
+          layout.toggleCentered =
+              Math.abs(toggleRect.top + toggleRect.height / 2 -
+                       (rowRect.top + rowRect.height / 2)) < 1;
+          layout.toggleGap = Math.round(toggleRect.left - titleRect.right);
+        }
+        title.textContent = text;
+        return layout;
+      })";
+  return EvalJsValue(
+      contents, base::StrCat({"(", kGetLongTitleLayoutJs, ")(", QueryJs(path),
+                              ", ", content::JsReplace("$1", row), ")"}));
+}
+
+// Returns how the shown rows that `rows` selects in the shadow root of the
+// element that `host` selects (see QueryJs()) are contained: for each, its
+// background, corners and vertical padding, whether its edges line up with the
+// content box of the element that `reference` selects, how far its content is
+// inset from its start in units of its inline margin, and the gap above it if
+// it follows another row.
+base::Value DescribeRows(content::WebContents* contents,
+                         std::initializer_list<std::string_view> host,
+                         std::string_view rows,
+                         std::initializer_list<std::string_view> reference) {
+  static constexpr char kDescribeRowsJs[] = R"(
+      (rows, reference) => {
+        const near = (a, b) => Math.abs(a - b) < 1;
+        const referenceRect = reference.getBoundingClientRect();
+        const referenceStyle = getComputedStyle(reference);
+        const contentLeft =
+            referenceRect.left + parseFloat(referenceStyle.paddingLeft);
+        const contentRight =
+            referenceRect.right - parseFloat(referenceStyle.paddingRight);
+        let previous = null;
+        return [...rows].filter((row) => !row.hidden).map((row) => {
+          const style = getComputedStyle(row);
+          const rect = row.getBoundingClientRect();
+          const contentInset =
+              row.firstElementChild.getBoundingClientRect().left - rect.left;
+          const description = {
+            background: style.backgroundColor,
+            corners: style.borderRadius,
+            paddingBlock: style.paddingTop + ' ' + style.paddingBottom,
+            linedUp: near(rect.left, contentLeft) &&
+                near(rect.right, contentRight),
+            contentInset: Math.round(
+                contentInset / parseFloat(style.marginLeft) * 10) / 10,
+          };
+          if (previous) {
+            description.gapAbove = Math.round(rect.top - previous.bottom);
+          }
+          previous = rect;
+          return description;
+        });
+      })";
+  return EvalJsValue(contents,
+                     base::StrCat({"(", kDescribeRowsJs, ")(", QueryJs(host),
+                                   ".shadowRoot.querySelectorAll(",
+                                   content::JsReplace("$1", rows), "), ",
+                                   QueryJs(reference), ")"}));
+}
+
+}  // namespace
+
+// Parameterized on whether the refresh is enabled.
+class CustomizeChromeRefreshAndroidBrowserTest
+    : public CustomizeChromeSidePanelAndroidBrowserTest,
+      public testing::WithParamInterface<bool> {
+ protected:
+  CustomizeChromeRefreshAndroidBrowserTest() {
+    refresh_feature_list_.InitWithFeatureState(
+        ntp_features::kCustomizeChromeRefresh, refresh_enabled());
+  }
+
+  bool refresh_enabled() const { return GetParam(); }
+
+ private:
+  base::test::ScopedFeatureList refresh_feature_list_;
+};
+
+// With the refresh, the page has the colors of the AL spec in light and dark
+// mode. In dark mode, they differ from the native side panel container
+// (side_panel_container_bg_color.xml). Without it, the page keeps the side
+// panel's content and card colors and the separators.
+IN_PROC_BROWSER_TEST_P(CustomizeChromeRefreshAndroidBrowserTest,
+                       Colors_FollowRefreshSpec) {
+  tabs::TabInterface* tab = OpenTabWithCustomizeChromeEntry();
+  for (bool dark_mode : {false, true}) {
+    SCOPED_TRACE(dark_mode ? "dark" : "light");
+    // Pins the color mode instead of following the device's night mode, so
+    // that the light and the dark styles are both covered on every device.
+    ChromeWindowColorProviderDelegate::AttachToWindow(
+        GetWindowAndroid(browser_), browser_->GetProfile(),
+        /*is_incognito_window=*/false, /*is_night_mode=*/dark_mode);
+    content::WebContents* contents = ShowCustomizeChromeAndWaitForWebUI(tab);
+    ASSERT_EQ(dark_mode ? ui::ColorProviderKey::ColorMode::kDark
+                        : ui::ColorProviderKey::ColorMode::kLight,
+              contents->GetColorMode());
+    // The page gets its colors from this ColorProvider, through
+    // chrome://theme/colors.css.
+    const ui::ColorProvider& colors = contents->GetColorProvider();
+
+    {
+      // With the refresh, the page has the background of the AL spec, and its
+      // sections sit directly on it instead of in cards, on the overview page
+      // and on subpages alike.
+      SCOPED_TRACE("surfaces");
+      const std::string page =
+          refresh_enabled()
+              ? ToCssColor(colors.GetColor(ui::kColorSysSurfaceContainerLowest))
+              : ToCssColor(colors.GetColor(kColorSidePanelContentBackground));
+      const std::string card =
+          refresh_enabled()
+              ? "rgba(0, 0, 0, 0)"
+              : ToCssColor(colors.GetColor(kColorSidePanelCardBackground));
+      EXPECT_THAT(
+          EvalJsValue(contents, R"(
+                  (async () => {
+                    const app = document.querySelector('customize-chrome-app');
+                    await app.updateComplete;
+                    const root = app.shadowRoot;
+                    const subpages = ['#categoriesPage', '#themesPage'].map(
+                        (selector) => root.querySelector(selector));
+                    await Promise.all(
+                        subpages.map((subpage) => subpage.updateComplete));
+                    const background = (element) =>
+                        getComputedStyle(element).backgroundColor;
+                    const [categoriesCard, themesCard] = subpages.map(
+                        (subpage) => background(
+                            subpage.shadowRoot.querySelector('.sp-card')));
+                    return {
+                      page: background(document.body),
+                      appearanceCard:
+                          background(root.querySelector('#appearance')),
+                      categoriesCard,
+                      themesCard,
+                      separator: getComputedStyle(
+                          root.querySelector('.sp-cards-separator')).display,
+                      prefersDark:
+                          matchMedia('(prefers-color-scheme: dark)').matches,
+                    };
+                  })())"),
+          base::test::DictionaryHasValues(
+              base::DictValue()
+                  .Set("page", page)
+                  .Set("appearanceCard", card)
+                  .Set("categoriesCard", card)
+                  .Set("themesCard", card)
+                  .Set("separator", refresh_enabled() ? "none" : "block")
+                  .Set("prefersDark", dark_mode)));
+    }
+
+    {
+      // With the refresh, the theme card sits directly under the side panel
+      // header without the "Appearance" heading, and the other section
+      // headings use the text color of native Android section headers.
+      SCOPED_TRACE("section_headings");
+      ASSERT_NO_FATAL_FAILURE(AssertShowsNewTabPageSections(contents));
+      // With the refresh, like preference_category_text_color_contained.
+      const SkColor heading_color =
+          refresh_enabled()
+              ? colors.GetColor(ui::kColorSysOnSurfaceVariant)
+              : colors.GetColor(kColorSidePanelCardPrimaryForeground);
+      EXPECT_THAT(
+          EvalJsValue(contents, R"(
+                  (() => {
+                    const root = document.querySelector('customize-chrome-app')
+                                     .shadowRoot;
+                    const titles = root.querySelectorAll(
+                        '.section:not(#appearance) > sp-heading > ' +
+                        '[slot=heading]');
+                    return {
+                      appearanceHeadingShown: getComputedStyle(
+                          root.querySelector('#appearance > sp-heading'))
+                              .display !== 'none',
+                      otherHeadingColors: [...new Set([...titles].map(
+                          (title) => getComputedStyle(title).color))].join(),
+                    };
+                  })())"),
+          base::test::DictionaryHasValues(
+              base::DictValue()
+                  .Set("appearanceHeadingShown", !refresh_enabled())
+                  .Set("otherHeadingColors", ToCssColor(heading_color))));
+    }
+
+    {
+      // With the refresh, the theme snapshot caption uses
+      // on-secondary-container. Without it, it uses secondary foreground.
+      SCOPED_TRACE("theme_snapshot_caption");
+      const SkColor caption_color =
+          refresh_enabled()
+              ? colors.GetColor(ui::kColorSysOnSecondaryContainer)
+              : colors.GetColor(kColorSidePanelCardSecondaryForeground);
+      EXPECT_EQ(ToCssColor(caption_color),
+                content::EvalJs(
+                    contents,
+                    content::JsReplace(
+                        R"(
+                  (async (timeoutMs) => {
+                    const deadline = performance.now() + timeoutMs;
+                    let title = null;
+                    while (!title && performance.now() < deadline) {
+                      title = document.querySelector('customize-chrome-app')
+                          ?.shadowRoot
+                          ?.querySelector('customize-chrome-appearance')
+                          ?.shadowRoot
+                          ?.querySelector('customize-chrome-theme-snapshot')
+                          ?.shadowRoot?.querySelector('.theme-title');
+                      if (!title) {
+                        await new Promise((resolve) => setTimeout(resolve, 50));
+                      }
+                    }
+                    return title ? getComputedStyle(title).color : '';
+                  })($1))",
+                        static_cast<double>(
+                            TestTimeouts::action_timeout().InMilliseconds()))));
+    }
+
+    // Closes Customize Chrome, so that it opens again in the next color mode.
+    // An open page would only switch after refetching its colors
+    // asynchronously, while a new one has them once it has loaded.
+    content::WebContentsDestroyedWatcher destroyed(contents);
+    side_panel_ui_->Close(SidePanelEntryHideReason::kSidePanelClosed,
+                          /*suppress_animations=*/true);
+    ASSERT_EQ(nullptr,
+              GetCustomizeChromeController(tab)->GetWebContentsForTesting());
+    destroyed.Wait();
+    ASSERT_NO_FATAL_FAILURE(WaitUntilCustomizeChromeClosed(side_panel_ui_));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         CustomizeChromeRefreshAndroidBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Enabled" : "Disabled";
+                         });
+
+// Starts with unscaled text. Runs with the refresh only, like the base fixture:
+// its CSS applies under the same attribute as the colors, whose test covers the
+// page without the refresh.
+class CustomizeChromeRefreshFontScaleAndroidBrowserTest
+    : public CustomizeChromeSidePanelAndroidBrowserTest {
+ protected:
+  void SetUpOnMainThread() override {
+    CustomizeChromeSidePanelAndroidBrowserTest::SetUpOnMainThread();
+    // Pins the font scale instead of following the device's, so that the
+    // checks at 1x and 2x hold on every device.
+    browser_->GetProfile()->GetPrefs()->SetDouble(
+        browser_ui::prefs::kWebKitFontScaleFactor, 1.0);
+  }
+
+  // Scales the text of `contents` through the pref behind Android's font size
+  // setting, and waits until the Shortcuts section heading has scaled.
+  void SetFontScaleAndWait(content::WebContents* contents, double scale) {
+    browser_->GetProfile()->GetPrefs()->SetDouble(
+        browser_ui::prefs::kWebKitFontScaleFactor, scale);
+    contents->NotifyPreferencesChanged();
+    // The heading has a line height of 20px at 1x.
+    const std::string line_height = base::StringPrintf("%gpx", 20 * scale);
+    ASSERT_EQ(line_height,
+              content::EvalJs(
+                  contents,
+                  content::JsReplace(
+                      R"(
+        (async () => {
+          const title = document.querySelector('customize-chrome-app')
+              .shadowRoot.querySelector('#shortcuts > sp-heading > h2');
+          const deadline = performance.now() + $2;
+          while (getComputedStyle(title).lineHeight !== $1 &&
+                 performance.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          return getComputedStyle(title).lineHeight;
+        })())",
+                      line_height,
+                      static_cast<double>(
+                          TestTimeouts::action_timeout().InMilliseconds()))))
+        << "The text did not scale.";
+  }
+};
+
+// With the refresh, the page lays out like native Android settings, also with
+// scaled text.
+IN_PROC_BROWSER_TEST_F(CustomizeChromeRefreshFontScaleAndroidBrowserTest,
+                       Layout_MatchesNativeSettings) {
+  content::WebContents* contents =
+      ShowCustomizeChromeAndWaitForWebUI(OpenTabWithCustomizeChromeEntry());
+  ASSERT_NO_FATAL_FAILURE(WaitUntilCustomizeChromeLaidOut(contents));
+  ASSERT_NO_FATAL_FAILURE(AssertShowsNewTabPageSections(contents));
+  // A title too long for one line wraps, also with scaled text.
+  const base::DictValue wraps =
+      base::DictValue().Set("wraps", true).Set("fits", true);
+
+  // Returns, for each overview section heading, how far its title is inset
+  // from its padding, the space below it, its height, and whether its title
+  // fits inside it.
+  static constexpr char kGetSectionHeadingsJs[] = R"(
+      [...document.querySelector('customize-chrome-app').shadowRoot
+           .querySelectorAll('.section:not(#appearance) > sp-heading')]
+          .map((heading) => {
+            const rect = heading.getBoundingClientRect();
+            const title =
+                heading.querySelector('[slot=heading]').getBoundingClientRect();
+            return {
+              titleInset: Math.round(title.left - rect.left -
+                                     parseFloat(getComputedStyle(heading)
+                                                    .paddingLeft)),
+              spaceBelow: Math.round(
+                  heading.nextElementSibling.getBoundingClientRect().top -
+                  rect.bottom),
+              height: Math.round(rect.height),
+              titleFits: title.top >= rect.top && title.bottom <= rect.bottom,
+            };
+          }))";
+
+  {
+    // Section headings are separated from the list below them, their titles
+    // line up with the list's text, and long titles wrap instead of being cut
+    // off.
+    SCOPED_TRACE("section_headings_1x");
+    const base::Value headings = EvalJsValue(contents, kGetSectionHeadingsJs);
+    ASSERT_TRUE(headings.is_list() && !headings.GetList().empty()) << headings;
+    EXPECT_THAT(headings.GetList(),
+                testing::Each(base::test::DictionaryHasValues(
+                    base::DictValue()
+                        .Set("titleInset", 0)
+                        .Set("spaceBelow", 8)
+                        .Set("height", 36)
+                        .Set("titleFits", true))));
+    EXPECT_EQ(true, content::EvalJs(contents, R"(
+        (() => {
+          const root =
+              document.querySelector('customize-chrome-app').shadowRoot;
+          const left = (element) =>
+              Math.round(element.getBoundingClientRect().left);
+          return left(root.querySelector('#shortcuts > sp-heading > h2')) ===
+              left(root.querySelector('customize-chrome-shortcuts')
+                       .shadowRoot.querySelector('#showTitle'));
+        })())"))
+        << "The Shortcuts title does not line up with the list's text.";
+    EXPECT_THAT(GetLongTitleLayout(contents, {"#shortcuts > sp-heading > h2"},
+                                   "sp-heading"),
+                base::test::DictionaryHasValues(wraps.Clone()));
+  }
+
+  ASSERT_NO_FATAL_FAILURE(SetFontScaleAndWait(contents, 2.0));
+
+  {
+    // Section headings grow with scaled text instead of cutting it off.
+    SCOPED_TRACE("section_headings_2x");
+    const base::Value headings = EvalJsValue(contents, kGetSectionHeadingsJs);
+    ASSERT_TRUE(headings.is_list() && !headings.GetList().empty()) << headings;
+    EXPECT_THAT(headings.GetList(),
+                testing::Each(base::test::DictionaryHasValues(
+                    base::DictValue()
+                        .Set("spaceBelow", 8)
+                        .Set("height", 40)
+                        .Set("titleFits", true))));
+    EXPECT_THAT(GetLongTitleLayout(contents, {"#shortcuts > sp-heading > h2"},
+                                   "sp-heading"),
+                base::test::DictionaryHasValues(wraps.Clone()));
+  }
+
+  // With the refresh, toggle rows are Clank list items: surface-container-low
+  // containers with rounded corners that line up with the controls around
+  // them, where a long title wraps 16px away from the centered toggle.
+  const std::string container = ToCssColor(
+      contents->GetColorProvider().GetColor(ui::kColorSysSurfaceContainerLow));
+  const base::DictValue wraps_next_to_toggle =
+      wraps.Clone().Set("toggleCentered", true).Set("toggleGap", 16);
+
+  {
+    SCOPED_TRACE("follow_device_colors_row");
+    // Shows the row, which needs an OS accent color that test devices may lack.
+    ASSERT_TRUE(content::ExecJs(
+        contents,
+        QueryJs({"customize-chrome-appearance", "#followThemeToggle"}) +
+            ".hidden = false"));
+    const base::Value rows = DescribeRows(
+        contents, {"customize-chrome-appearance"}, "#followThemeToggle",
+        {"customize-chrome-appearance", "customize-color-scheme-mode"});
+    ASSERT_TRUE(rows.is_list()) << rows;
+    EXPECT_THAT(rows.GetList(),
+                testing::ElementsAre(base::test::DictionaryHasValues(
+                    base::DictValue()
+                        .Set("background", container)
+                        .Set("corners", "16px")
+                        .Set("paddingBlock", "16px 16px")
+                        .Set("linedUp", true))));
+    EXPECT_THAT(GetLongTitleLayout(
+                    contents,
+                    {"customize-chrome-appearance", "#followThemeToggleTitle"},
+                    "#followThemeToggle"),
+                base::test::DictionaryHasValues(wraps_next_to_toggle.Clone()));
+  }
+
+  {
+    // Runs last, since it leaves the overview page.
+    SCOPED_TRACE("refresh_daily_row");
+    // Opens the themes subpage as selecting a collection does.
+    ASSERT_TRUE(content::ExecJs(contents, R"(
+        (async () => {
+          const app = document.querySelector('customize-chrome-app');
+          app.shadowRoot.querySelector('#categoriesPage')
+              .dispatchEvent(new CustomEvent('collection-select', {
+                detail: {
+                  id: 'test',
+                  label: 'Test',
+                  previewImageUrl: 'https://test.jpg',
+                  imageVerified: false,
+                },
+              }));
+          await app.updateComplete;
+          await app.shadowRoot.querySelector('#themesPage').updateComplete;
+        })())"));
+    const base::Value rows =
+        DescribeRows(contents, {"#themesPage"}, "#refreshDailyToggleContainer",
+                     {"#themesPage", "cr-grid"});
+    ASSERT_TRUE(rows.is_list()) << rows;
+    EXPECT_THAT(rows.GetList(),
+                testing::ElementsAre(base::test::DictionaryHasValues(
+                    base::DictValue()
+                        .Set("background", container)
+                        .Set("corners", "12px")
+                        .Set("paddingBlock", "16px 16px")
+                        .Set("linedUp", true))));
+    EXPECT_THAT(GetLongTitleLayout(contents,
+                                   {"#themesPage", "#refreshDailyToggleTitle"},
+                                   "#refreshDailyToggleContainer"),
+                base::test::DictionaryHasValues(wraps_next_to_toggle.Clone()));
+  }
 }

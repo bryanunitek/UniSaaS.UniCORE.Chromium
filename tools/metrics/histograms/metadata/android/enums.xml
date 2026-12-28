@@ -2304,6 +2304,15 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="potential NTP impression - no open tab"/>
 </enum>
 
+<!-- LINT.IfChange(OffscreenRenderingHoldCloseReason) -->
+
+<enum name="OffscreenRenderingHoldCloseReason">
+  <int value="0" label="Clean close"/>
+  <int value="1" label="Page destroyed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/offscreen_rendering/android/offscreen_rendering_manager_android.h:OffscreenRenderingHoldCloseReason) -->
+
 <!-- LINT.IfChange(OmniboxFocusReason) -->
 
 <enum name="OmniboxFocusReason">
@@ -2952,6 +2961,7 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="URL Loaded / Query Submitted"/>
   <int value="7" label="Window Resized"/>
   <int value="8" label="Recently Closed Tab Restored"/>
+  <int value="9" label="Profile Changed"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/TabSearchOverlayCoordinator.java:TabSearchDismissalReason) -->
@@ -3581,6 +3591,8 @@ chromium-metrics-reviews@google.com.
   <int value="39" label="WebViewClient.onScaleChanged"/>
   <int value="40" label="WebChromeClient.onReceivedThemeColor"/>
   <int value="41" label="WebChromeClient.onViewportFitChanged"/>
+  <int value="42" label="WebChromeClient.onRequestScreenOrientationLock"/>
+  <int value="43" label="WebChromeClient.onRequestScreenOrientationUnlock"/>
 </enum>
 
 <!-- LINT.IfChange(WebViewChromiumStartupMode) -->
@@ -3695,6 +3707,18 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//android_webview/java/src/org/chromium/android_webview/AwDataDirLock.java:WebViewLockOutcome)-->
+
+<!-- LINT.IfChange(WebViewMediaAccessPermissionsPolicyResult) -->
+
+<enum name="WebViewMediaAccessPermissionsPolicyResult">
+  <int value="0" label="Allowed by Permissions-Policy"/>
+  <int value="1" label="All requested media types blocked"/>
+  <int value="2"
+      label="Combined audio/video request partially blocked (one type)"/>
+  <int value="3" label="Missing RenderFrameHost"/>
+</enum>
+
+<!-- LINT.ThenChange(//android_webview/browser/aw_web_contents_delegate.cc:WebViewMediaAccessPermissionsPolicyResult) -->
 
 <!-- LINT.IfChange(WebViewRendererKeepAliveEvent) -->
 

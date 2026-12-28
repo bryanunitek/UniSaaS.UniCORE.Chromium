@@ -22,7 +22,9 @@
 #include "third_party/jni_zero/system_jni/List_shared_jni.h"
 #include "third_party/jni_zero/system_jni/Long_shared_jni.h"
 #include "third_party/jni_zero/system_jni/Map_shared_jni.h"
+#include "third_party/jni_zero/system_jni/Runnable_shared_jni.h"
 #include "third_party/jni_zero/system_jni/Set_shared_jni.h"
+#include "third_party/jni_zero/system_jni_unchecked_exceptions/ByteBuffer_shared_jni.h"
 #include "third_party/jni_zero/type_conversions.h"
 
 namespace jni_zero {
@@ -35,17 +37,17 @@ struct _JCollectionElementType {
 };
 
 template <typename T>
-struct _JCollectionElementType<::java::util::_JCollection<T>*> {
+struct _JCollectionElementType<JCollection<T>> {
   using type = T;
 };
 
 template <typename T>
-struct _JCollectionElementType<::java::util::_JList<T>*> {
+struct _JCollectionElementType<JList<T>> {
   using type = T;
 };
 
 template <typename T>
-struct _JCollectionElementType<::java::util::_JSet<T>*> {
+struct _JCollectionElementType<JSet<T>> {
   using type = T;
 };
 
@@ -69,7 +71,7 @@ struct _JMapTypes {
 };
 
 template <typename K, typename V>
-struct _JMapTypes<::java::util::_JMap<K, V>*> {
+struct _JMapTypes<JMap<K, V>> {
   static constexpr bool value = true;
   using key_type = K;
   using value_type = V;
@@ -100,7 +102,7 @@ ScopedJavaLocalRef<jobject> ArrayToMap(JNIEnv* env,
 
 // Does not accept "env" to allow it to be used with base::Bind(), and do not
 // offer such an overload to not make &RunRunnable hard to work with.
-void RunRunnable(JavaRef<> runnable);
+void RunRunnable(JavaRef<JRunnable> runnable);
 
 //
 // java.util.List
@@ -262,7 +264,7 @@ bool ProcessIsIsolated(JNIEnv* env);
 //
 
 // This returns nullptr in the case of an exception.
-ScopedJavaLocalRef<jobject> ByteBufferAllocateDirect(JNIEnv* env, int size);
+ScopedJavaLocalRef<JByteBuffer> ByteBufferAllocateDirect(JNIEnv* env, int size);
 
 }  // namespace jni_zero
 

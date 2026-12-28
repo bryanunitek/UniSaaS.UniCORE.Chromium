@@ -22,27 +22,25 @@
 #include "base/containers/map_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
-#include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_util.h"
-#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/types/expected_macros.h"
 #include "build/build_config.h"
 #include "chrome/browser/agents/agent.h"
+#include "chrome/browser/agents/agent_navigation_review.h"
 #include "chrome/browser/agents/agent_permissions_manager.h"
 #include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/agents/agent_service_factory.h"
 #include "chrome/browser/agents/agent_task_permission_request.h"
-#include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/extensions/api/agent/agent_action_api.h"
+#include "chrome/browser/extensions/api/agent/agent_api_utils.h"
 #include "chrome/browser/extensions/extension_tab_util.h"
-#include "chrome/browser/extensions/window_controller.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -56,7 +54,6 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
-#include "extensions/browser/api/constants.h"
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/event_router_factory.h"
 #include "extensions/browser/extension_event_histogram_value.h"
@@ -68,12 +65,10 @@
 #if !BUILDFLAG(IS_ANDROID)
 #include "base/values.h"
 #include "chrome/browser/agents/agent_pane_manager.h"
-#include "chrome/browser/ui/browser_window/public/browser_collection.h"
-#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/extensions/api/agent/agent_panes_api.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/views/agents/agent_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/agents/agent_task_permission_dialog.h"
-#include "chrome/common/extensions/api/tabs.h"
 #include "components/sessions/core/session_id.h"
 #include "ui/gfx/geometry/rect.h"
 #endif
@@ -82,17 +77,29 @@ namespace extensions {
 
 namespace {
 
+using agent_api_utils::kAgentsNotAvailableError;
+using agent_api_utils::ParseId;
+using agent_api_utils::ParseOrigin;
+using agent_api_utils::ResolveAgentService;
+using agent_api_utils::ResolveTabHandle;
+using agent_api_utils::SanitizeText;
+using agent_api_utils::SanitizeTitle;
+using agent_api_utils::ToExtensionTabId;
+#if !BUILDFLAG(IS_ANDROID)
+using agent_api_utils::GetActiveBrowserForProfile;
+using agent_api_utils::ParseOrderedTabHandles;
+using agent_api_utils::ResolveNormalWindow;
+using agent_api_utils::ResolvePaneManager;
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 constexpr size_t kMaxConversations = 100;
-constexpr size_t kMaxIdLength = 256;
 constexpr size_t kMaxShortcuts = 10;
 constexpr size_t kMaxTaskOrigins = 100;
 constexpr size_t kMaxTaskTabs = 100;
 constexpr size_t kMaxTabStates = 100;
-constexpr size_t kMaxTextLength = 256;
 // Largest timestamp representable by an ECMAScript Date (in milliseconds).
 constexpr int64_t kMaxDateMs = 8'640'000'000'000'000;
 
-constexpr char kAgentsNotAvailableError[] = "Agents are not available.";
 constexpr char kPermissionDeniedError[] = "Permission denied.";
 constexpr char kTabReadPermissionDeniedError[] =
     "Tab does not have read permission: *.";
@@ -106,77 +113,25 @@ constexpr char kTooManyWriteTabsError[] = "Too many write tabs: maximum is *.";
 constexpr char kTooManyDoneTabsError[] = "Too many done tabs: maximum is *.";
 constexpr char kTooManyTabStatesError[] = "Too many tab states: maximum is *.";
 constexpr char kTooManyOriginsError[] = "Too many origins: maximum is *.";
-constexpr char kEmptyIdError[] = "ID must not be empty.";
 constexpr char kDuplicateIdError[] = "Duplicate ID: *.";
 constexpr char kDuplicateTabIdError[] = "Duplicate tab ID: *.";
 constexpr char kConversationNotFoundError[] = "Conversation not found: *.";
 constexpr char kTaskAlreadyActiveError[] =
     "Conversation already has an active task: *.";
 constexpr char kNoActiveTaskError[] = "Conversation has no active task: *.";
-constexpr char kInvalidOriginError[] = "Invalid origin: *.";
+constexpr char kNoTaskAllowedOriginsError[] =
+    "Conversation has no active or completed task: *.";
+constexpr char kNavigationReviewNotFoundError[] =
+    "Navigation review request not found: *.";
+constexpr char kInvalidOriginSettingsError[] = "Invalid origin settings.";
 constexpr char kSessionAttachFailedError[] =
     "Session not found or already attached: *.";
-constexpr char kTextTooLongError[] = "* is limited to * characters.";
-constexpr char kEmptyTitleError[] = "Title must not be empty.";
-constexpr char kControlCharacterError[] =
-    "* must not contain control characters.";
 constexpr char kInvalidLastActivityTimeError[] =
     "lastActivityTime must be between 0 and * milliseconds.";
 #if BUILDFLAG(IS_ANDROID)
 constexpr char kPanesNotSupportedError[] =
     "Agent panes are not supported on this platform.";
-#else
-constexpr size_t kMaxPaneTargetTabs = 100;
-constexpr char kTooManyPaneTargetTabsError[] =
-    "Too many target tabs: maximum is *.";
-constexpr char kWindowNotFoundError[] = "Window not found: *.";
 #endif  // BUILDFLAG(IS_ANDROID)
-
-// Validates an ID chosen by the agent. IDs are opaque and never rendered, so
-// unlike display text they are not sanitized.
-base::expected<std::string, std::string> ParseId(std::string_view input) {
-  if (input.empty()) {
-    return base::unexpected(kEmptyIdError);
-  }
-  // Count UTF-16 code units, like `SanitizeText()` and JavaScript's
-  // `String.length`.
-  if (base::UTF8ToUTF16(input).size() > kMaxIdLength) {
-    return base::unexpected(ErrorUtils::FormatErrorMessage(
-        kTextTooLongError, "ID", base::NumberToString(kMaxIdLength)));
-  }
-  return base::ok(std::string(input));
-}
-
-base::expected<std::u16string, std::string> SanitizeText(
-    std::string_view input,
-    std::string_view field_name) {
-  std::u16string text = base::UTF8ToUTF16(input);
-  if (text.size() > kMaxTextLength) {
-    return base::unexpected(ErrorUtils::FormatErrorMessage(
-        kTextTooLongError, field_name, base::NumberToString(kMaxTextLength)));
-  }
-  // Collapse whitespace before rejecting control characters so whitespace
-  // controls such as \t, \n, \r, \v, \f, and U+0085 are normalized to spaces
-  // rather than rejected.
-  text = base::CollapseWhitespace(text,
-                                  /*trim_sequences_with_line_breaks=*/false);
-  if (std::ranges::any_of(
-          text, [](char16_t c) { return base::IsUnicodeControl(c); })) {
-    return base::unexpected(
-        ErrorUtils::FormatErrorMessage(kControlCharacterError, field_name));
-  }
-  base::i18n::EnsureTerminatedDirectionalFormatting(&text);
-  return text;
-}
-
-base::expected<std::u16string, std::string> SanitizeTitle(
-    std::string_view input) {
-  ASSIGN_OR_RETURN(std::u16string title, SanitizeText(input, "Title"));
-  if (title.empty()) {
-    return base::unexpected(kEmptyTitleError);
-  }
-  return title;
-}
 
 agents::Agent::Conversation::Status ToConversationStatus(
     api::agent::ConversationStatus status) {
@@ -267,17 +222,9 @@ base::expected<AgentCallContext, std::string> ResolveAgentCallContext(
     content::BrowserContext* browser_context,
     const ExtensionId& extension_id,
     std::string_view raw_conversation_id) {
-  agents::AgentService* service = agents::AgentServiceFactory::GetForProfile(
-      Profile::FromBrowserContext(browser_context));
-  if (!service) {
-    return base::unexpected(kAgentsNotAvailableError);
-  }
-  // AgentService decides which extensions are agents. Don't assume every
-  // enabled extension with the `agent` key is one.
+  ASSIGN_OR_RETURN(agents::AgentService * service,
+                   ResolveAgentService(browser_context, extension_id));
   const agents::Agent* agent = service->GetAgent(extension_id);
-  if (!agent) {
-    return base::unexpected(kAgentsNotAvailableError);
-  }
   ASSIGN_OR_RETURN(std::string conversation_id, ParseId(raw_conversation_id));
   return AgentCallContext{
       .service = service,
@@ -310,36 +257,6 @@ agents::Agent::Conversation::Task::TabState ToTaskTabState(
       break;
   }
   NOTREACHED();
-}
-
-base::expected<tabs::TabHandle, std::string> ResolveTabHandle(
-    int tab_id,
-    content::BrowserContext* browser_context,
-    const Extension* extension) {
-  WindowController* window = nullptr;
-  content::WebContents* web_contents = nullptr;
-  // AgentService is regular-profile-only, so exclude incognito tabs even for
-  // spanning-mode extensions with "Allow in Incognito" enabled, and exclude
-  // DevTools and other windows not visible to the tabs API.
-  // TODO(crbug.com/595634851): Reject restricted internal URLs (e.g., chrome://
-  // and other extensions' pages) before launching outside `features::kAgents`.
-  if (!ExtensionTabUtil::GetTabById(tab_id, browser_context,
-                                    /*include_incognito=*/false, &window,
-                                    &web_contents, /*tab_index=*/nullptr) ||
-      !window || !web_contents || web_contents->IsPrivileged() ||
-      DevToolsWindow::IsDevToolsWindow(web_contents) ||
-      !window->IsVisibleToTabsAPIForExtension(
-          extension, /*include_dev_tools_windows=*/false)) {
-    return base::unexpected(ErrorUtils::FormatErrorMessage(
-        kTabNotFoundError, base::NumberToString(tab_id)));
-  }
-  tabs::TabInterface* tab =
-      tabs::TabInterface::MaybeGetFromContents(web_contents);
-  if (!tab) {
-    return base::unexpected(ErrorUtils::FormatErrorMessage(
-        kTabNotFoundError, base::NumberToString(tab_id)));
-  }
-  return tab->GetHandle();
 }
 
 base::expected<base::flat_set<tabs::TabHandle>, std::string> ParseTabHandles(
@@ -393,22 +310,6 @@ base::expected<ParsedTabStates, std::string> ParseTabStates(
   return parsed;
 }
 
-base::expected<url::Origin, std::string> ParseOrigin(std::string_view input) {
-  GURL gurl(input);
-  if (!gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS() || gurl.has_username() ||
-      gurl.has_password() || gurl.has_query() || gurl.has_ref() ||
-      (!gurl.path().empty() && gurl.path() != "/")) {
-    return base::unexpected(
-        ErrorUtils::FormatErrorMessage(kInvalidOriginError, input));
-  }
-  url::Origin origin = url::Origin::Create(gurl);
-  if (origin.opaque()) {
-    return base::unexpected(
-        ErrorUtils::FormatErrorMessage(kInvalidOriginError, input));
-  }
-  return origin;
-}
-
 base::expected<agents::Agent::Conversation::Permissions, std::string>
 ParseTaskPermissions(const api::agent::TaskPermissions& input,
                      content::BrowserContext* browser_context,
@@ -443,6 +344,33 @@ ParseTaskPermissions(const api::agent::TaskPermissions& input,
   return permissions;
 }
 
+std::vector<int> ToExtensionTabIds(
+    const base::flat_set<tabs::TabHandle>& handles) {
+  std::vector<int> tab_ids;
+  tab_ids.reserve(handles.size());
+  for (tabs::TabHandle handle : handles) {
+    if (std::optional<int> tab_id = ToExtensionTabId(handle)) {
+      tab_ids.push_back(*tab_id);
+    }
+  }
+  return tab_ids;
+}
+
+api::agent::TaskPermissions ToApiTaskPermissions(
+    const agents::Agent::Conversation::Permissions& permissions) {
+  api::agent::TaskPermissions api_permissions;
+  api_permissions.allowed_read_tabs =
+      ToExtensionTabIds(permissions.allowed_read_tabs);
+  api_permissions.allowed_write_tabs =
+      ToExtensionTabIds(permissions.allowed_write_tabs);
+  api_permissions.allowed_origins.emplace();
+  api_permissions.allowed_origins->reserve(permissions.allowed_origins.size());
+  for (const url::Origin& origin : permissions.allowed_origins) {
+    api_permissions.allowed_origins->push_back(origin.Serialize());
+  }
+  return api_permissions;
+}
+
 base::expected<agents::Agent::Conversation::Task, std::string> ParseTask(
     const api::agent::Task& input,
     content::BrowserContext* browser_context,
@@ -469,6 +397,40 @@ base::expected<agents::Agent::Conversation::Task, std::string> ParseTask(
   return task;
 }
 
+api::agent::AgentOriginSettings ToApiAgentOriginSettings(
+    const agents::AgentOriginSettings& settings) {
+  api::agent::AgentOriginSettings api_settings;
+  api_settings.always_allowed_origins.emplace();
+  api_settings.always_allowed_origins->reserve(
+      settings.always_allowed_origins.size());
+  for (const url::Origin& origin : settings.always_allowed_origins) {
+    api_settings.always_allowed_origins->push_back(origin.Serialize());
+  }
+  api_settings.always_disallowed_origins.emplace();
+  api_settings.always_disallowed_origins->reserve(
+      settings.always_disallowed_origins.size());
+  for (const url::Origin& origin : settings.always_disallowed_origins) {
+    api_settings.always_disallowed_origins->push_back(origin.Serialize());
+  }
+  return api_settings;
+}
+
+base::expected<std::vector<url::Origin>, std::string> ParsePerAgentOriginList(
+    const std::vector<std::string>& raw_origins) {
+  if (raw_origins.size() > agents::kMaxPerAgentOriginListSize) {
+    return base::unexpected(ErrorUtils::FormatErrorMessage(
+        kTooManyOriginsError,
+        base::NumberToString(agents::kMaxPerAgentOriginListSize)));
+  }
+  std::vector<url::Origin> origins;
+  origins.reserve(raw_origins.size());
+  for (const std::string& raw : raw_origins) {
+    ASSIGN_OR_RETURN(url::Origin parsed, ParseOrigin(raw));
+    origins.push_back(std::move(parsed));
+  }
+  return origins;
+}
+
 api::agent::OriginPermissionSource ToApiOriginPermissionSource(
     agents::OriginPermissionSource source) {
   switch (source) {
@@ -480,6 +442,21 @@ api::agent::OriginPermissionSource ToApiOriginPermissionSource(
       return api::agent::OriginPermissionSource::kAgent;
     case agents::OriginPermissionSource::kEnterprisePolicy:
       return api::agent::OriginPermissionSource::kEnterprisePolicy;
+  }
+  NOTREACHED();
+}
+
+agents::NavigationReviewDecision FromApiNavigationReviewDecision(
+    api::agent::NavigationReviewDecision decision) {
+  switch (decision) {
+    case api::agent::NavigationReviewDecision::kAllow:
+      return agents::NavigationReviewDecision::kAllow;
+    case api::agent::NavigationReviewDecision::kDeny:
+      return agents::NavigationReviewDecision::kDeny;
+    case api::agent::NavigationReviewDecision::kPrompt:
+      return agents::NavigationReviewDecision::kPrompt;
+    case api::agent::NavigationReviewDecision::kNone:
+      break;
   }
   NOTREACHED();
 }
@@ -501,28 +478,6 @@ api::agent::FlyoutActionType ToApiFlyoutActionType(
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-// TODO(crbug.com/595634851): Look up the browser window associated with the
-// request rather than guessing the most recently active window.
-BrowserWindowInterface* GetActiveBrowserForProfile(Profile* profile) {
-  ProfileBrowserCollection* collection =
-      ProfileBrowserCollection::GetForProfile(profile);
-  if (!collection) {
-    return nullptr;
-  }
-  BrowserWindowInterface* result = nullptr;
-  collection->ForEach(
-      [&](BrowserWindowInterface* browser) {
-        if (browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-            !browser->IsDeleteScheduled()) {
-          result = browser;
-          return false;
-        }
-        return true;
-      },
-      BrowserCollection::Order::kActivation);
-  return result;
-}
-
 std::optional<agents::AgentTaskPermissionTab> ResolvePermissionTab(
     tabs::TabHandle handle) {
   tabs::TabInterface* tab = handle.Get();
@@ -650,36 +605,46 @@ bool IsTabAlreadyGranted(
 
 // Splits `requested` into permissions to skip (already granted in `existing`,
 // or tabs implicitly authorized for `extension_id` via tab-scoped side panel or
-// agent creation) and permissions to prompt for. Leaves `prompted` empty when
-// `auto_approve` is true so the caller commits `requested` as is. New
+// agent creation) and permissions to prompt for. When `auto_approve` is true,
+// places all of `requested` in `implicit` and leaves `prompted` empty. When
+// `deduplicate_read_write` is true, tabs present in `allowed_write_tabs` are
+// omitted from `allowed_read_tabs` (for prompt/apply flows); when false, read
+// and write lists are evaluated independently (for query flows). New
 // `allowed_origins` are still prompted: same-origin navigation on an approved
 // write tab is already allowed by `AgentService`, so agents only need to pass
 // additional origins.
 SplitPermissions SplitTaskPermissions(
     const Profile* profile,
-    const agents::AgentService& service,
+    agents::AgentService& service,
     const ExtensionId& extension_id,
     bool auto_approve,
     const agents::Agent::Conversation::Permissions& existing,
-    const agents::Agent::Conversation::Permissions& requested) {
+    const agents::Agent::Conversation::Permissions& requested,
+    bool deduplicate_read_write = true) {
   SplitPermissions split;
   if (auto_approve) {
+    split.implicit = requested;
     return split;
   }
   for (tabs::TabHandle handle : requested.allowed_write_tabs) {
     const bool skip_prompt =
         IsTabAlreadyGranted(existing, handle, /*require_write=*/true) ||
+        service.HasPersistedTabPermission(extension_id, handle,
+                                          /*require_write=*/true) ||
         IsTabImplicitlyAuthorized(profile, service, extension_id, handle);
     auto& target = skip_prompt ? split.implicit.allowed_write_tabs
                                : split.prompted.allowed_write_tabs;
     target.insert(handle);
   }
   for (tabs::TabHandle handle : requested.allowed_read_tabs) {
-    if (requested.allowed_write_tabs.contains(handle)) {
+    if (deduplicate_read_write &&
+        requested.allowed_write_tabs.contains(handle)) {
       continue;
     }
     const bool skip_prompt =
         IsTabAlreadyGranted(existing, handle, /*require_write=*/false) ||
+        service.HasPersistedTabPermission(extension_id, handle,
+                                          /*require_write=*/false) ||
         IsTabImplicitlyAuthorized(profile, service, extension_id, handle);
     auto& target = skip_prompt ? split.implicit.allowed_read_tabs
                                : split.prompted.allowed_read_tabs;
@@ -692,6 +657,7 @@ SplitPermissions SplitTaskPermissions(
     // `getTaskAllowedOrigins`).
     const bool skip_prompt =
         existing.allowed_origins.contains(origin) ||
+        service.HasPersistedOriginPermission(extension_id, origin) ||
         agents::prefs::IsOriginAlwaysAllowed(profile->GetPrefs(), origin);
     auto& target = skip_prompt ? split.implicit.allowed_origins
                                : split.prompted.allowed_origins;
@@ -702,6 +668,8 @@ SplitPermissions SplitTaskPermissions(
 
 void PopulateImplicitOriginSources(
     const Profile* profile,
+    agents::AgentService& service,
+    const ExtensionId& extension_id,
     const agents::Agent::Conversation::Permissions& existing,
     agents::Agent::Conversation::Permissions& permissions) {
   for (const url::Origin& origin : permissions.allowed_origins) {
@@ -710,7 +678,8 @@ void PopulateImplicitOriginSources(
           base::FindOrNull(existing.allowed_origin_sources, origin);
       permissions.allowed_origin_sources[origin] =
           tracked ? *tracked : agents::OriginPermissionSource::kUser;
-    } else if (agents::prefs::IsOriginAlwaysAllowed(profile->GetPrefs(),
+    } else if (service.HasPersistedOriginPermission(extension_id, origin) ||
+               agents::prefs::IsOriginAlwaysAllowed(profile->GetPrefs(),
                                                     origin)) {
       permissions.allowed_origin_sources[origin] =
           agents::OriginPermissionSource::kUser;
@@ -722,13 +691,13 @@ void PopulateImplicitOriginSources(
 }
 
 // Applies `result` to `permissions` and merges back any tabs or origins from
-// `implicit_permissions` that are still granted in `existing` or still
-// implicitly authorized. `permissions.allowed_origins` must hold only the
-// prompted origins. Prompted tabs the user unchecked or downgraded stay that
-// way.
+// `implicit_permissions` that are still granted in `existing`, persisted in
+// memory, or still implicitly authorized. `permissions.allowed_origins` must
+// hold only the prompted origins. Prompted tabs the user unchecked or
+// downgraded stay that way.
 void ApplyApprovedPermissions(
     const Profile* profile,
-    const agents::AgentService& service,
+    agents::AgentService& service,
     const ExtensionId& extension_id,
     const agents::Agent::Conversation::Permissions& existing,
     const agents::Agent::Conversation::Permissions& implicit_permissions,
@@ -737,6 +706,8 @@ void ApplyApprovedPermissions(
   permissions.allowed_write_tabs = std::move(result.allowed_write_tabs);
   for (tabs::TabHandle tab : implicit_permissions.allowed_write_tabs) {
     if (IsTabAlreadyGranted(existing, tab, /*require_write=*/true) ||
+        service.HasPersistedTabPermission(extension_id, tab,
+                                          /*require_write=*/true) ||
         IsTabImplicitlyAuthorized(profile, service, extension_id, tab)) {
       permissions.allowed_write_tabs.insert(tab);
     }
@@ -750,6 +721,8 @@ void ApplyApprovedPermissions(
   for (tabs::TabHandle tab : implicit_permissions.allowed_read_tabs) {
     if (!permissions.allowed_write_tabs.contains(tab) &&
         (IsTabAlreadyGranted(existing, tab, /*require_write=*/false) ||
+         service.HasPersistedTabPermission(extension_id, tab,
+                                           /*require_write=*/false) ||
          IsTabImplicitlyAuthorized(profile, service, extension_id, tab))) {
       permissions.allowed_read_tabs.insert(tab);
     }
@@ -765,12 +738,32 @@ void ApplyApprovedPermissions(
           base::FindOrNull(existing.allowed_origin_sources, origin);
       permissions.allowed_origin_sources[origin] =
           tracked ? *tracked : agents::OriginPermissionSource::kUser;
-    } else if (agents::prefs::IsOriginAlwaysAllowed(profile->GetPrefs(),
+    } else if (service.HasPersistedOriginPermission(extension_id, origin) ||
+               agents::prefs::IsOriginAlwaysAllowed(profile->GetPrefs(),
                                                     origin)) {
       permissions.allowed_origins.insert(origin);
       permissions.allowed_origin_sources[origin] =
           agents::OriginPermissionSource::kUser;
     }
+  }
+}
+
+void RefreshCommittedPersistedPermissions(
+    agents::AgentService& service,
+    const ExtensionId& extension_id,
+    const agents::Agent::Conversation::Permissions& permissions) {
+  for (tabs::TabHandle tab : permissions.allowed_write_tabs) {
+    service.HasPersistedTabPermission(extension_id, tab, /*require_write=*/true,
+                                      /*refresh_ttl=*/true);
+  }
+  for (tabs::TabHandle tab : permissions.allowed_read_tabs) {
+    service.HasPersistedTabPermission(extension_id, tab,
+                                      /*require_write=*/false,
+                                      /*refresh_ttl=*/true);
+  }
+  for (const url::Origin& origin : permissions.allowed_origins) {
+    service.HasPersistedOriginPermission(extension_id, origin,
+                                         /*refresh_ttl=*/true);
   }
 }
 
@@ -931,18 +924,6 @@ api::agent::PaneChangeReason ToApiPaneChangeReason(
   NOTREACHED();
 }
 
-std::optional<int> ToExtensionTabId(tabs::TabHandle handle) {
-  tabs::TabInterface* tab = handle.Get();
-  if (!tab || !tab->GetContents()) {
-    return std::nullopt;
-  }
-  const int tab_id = ExtensionTabUtil::GetTabId(tab->GetContents());
-  if (tab_id == api::tabs::TAB_ID_NONE) {
-    return std::nullopt;
-  }
-  return tab_id;
-}
-
 api::agent::PaneInfo ToApiPaneInfo(const agents::AgentPaneInfo& info) {
   api::agent::PaneInfo api_info;
   api_info.pane_id = info.pane_id;
@@ -964,51 +945,23 @@ api::agent::PaneInfo ToApiPaneInfo(const agents::AgentPaneInfo& info) {
   return api_info;
 }
 
-base::expected<agents::AgentPaneManager*, std::string> ResolvePaneManager(
-    content::BrowserContext* browser_context,
-    const ExtensionId& extension_id) {
-  agents::AgentService* service = agents::AgentServiceFactory::GetForProfile(
-      Profile::FromBrowserContext(browser_context));
-  if (!service || !service->GetAgent(extension_id)) {
-    return base::unexpected(kAgentsNotAvailableError);
+void MaybeGrantPendingTabAuthorization(content::BrowserContext* browser_context,
+                                       agents::AgentPaneManager* pane_manager,
+                                       const ExtensionId& extension_id,
+                                       std::optional<int> tab_id) {
+  if (!pane_manager || !tab_id) {
+    return;
   }
-  agents::AgentPaneManager* pane_manager = service->GetPaneManager();
-  if (!pane_manager) {
-    return base::unexpected(kAgentsNotAvailableError);
+  content::WebContents* contents = nullptr;
+  if (!ExtensionTabUtil::GetTabById(*tab_id, browser_context,
+                                    /*include_incognito=*/false, &contents) ||
+      !contents) {
+    return;
   }
-  return pane_manager;
-}
-
-base::expected<std::vector<tabs::TabHandle>, std::string>
-ParseOrderedTabHandles(const std::vector<int>& tab_ids,
-                       content::BrowserContext* browser_context,
-                       const Extension* extension) {
-  if (tab_ids.size() > kMaxPaneTargetTabs) {
-    return base::unexpected(ErrorUtils::FormatErrorMessage(
-        kTooManyPaneTargetTabsError, base::NumberToString(kMaxPaneTargetTabs)));
+  if (tabs::TabInterface* tab =
+          tabs::TabInterface::MaybeGetFromContents(contents)) {
+    pane_manager->GrantPendingTabAuthorization(extension_id, tab->GetHandle());
   }
-  std::vector<tabs::TabHandle> handles;
-  handles.reserve(tab_ids.size());
-  for (int tab_id : tab_ids) {
-    ASSIGN_OR_RETURN(tabs::TabHandle handle,
-                     ResolveTabHandle(tab_id, browser_context, extension));
-    handles.push_back(handle);
-  }
-  return handles;
-}
-
-base::expected<BrowserWindowInterface*, std::string> ResolveNormalWindow(
-    int window_id,
-    Profile* profile) {
-  BrowserWindowInterface* window = BrowserWindowInterface::FromSessionID(
-      SessionID::FromSerializedValue(window_id));
-  if (!window || window->GetProfile() != profile ||
-      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      window->IsDeleteScheduled()) {
-    return base::unexpected(ErrorUtils::FormatErrorMessage(
-        kWindowNotFoundError, base::NumberToString(window_id)));
-  }
-  return window;
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -1016,8 +969,10 @@ base::expected<BrowserWindowInterface*, std::string> ResolveNormalWindow(
 
 AgentAPI::AgentAPI(content::BrowserContext* context,
                    agents::AgentService& agent_service)
-    : browser_context_(context) {
+    : browser_context_(context), agent_service_(&agent_service) {
   agent_service_observation_.Observe(&agent_service);
+  agent_service.SetNavigationReviewDispatchCallback(base::BindRepeating(
+      &AgentAPI::DispatchNavigationReviewRequest, base::Unretained(this)));
 #if !BUILDFLAG(IS_ANDROID)
   if (agents::AgentPaneManager* pane_manager = agent_service.GetPaneManager()) {
     pane_manager_observation_.Observe(pane_manager);
@@ -1028,10 +983,52 @@ AgentAPI::AgentAPI(content::BrowserContext* context,
 AgentAPI::~AgentAPI() = default;
 
 void AgentAPI::Shutdown() {
+  if (agent_service_) {
+    agent_service_->SetNavigationReviewDispatchCallback(
+        agents::NavigationReviewDispatchCallback());
+    agent_service_ = nullptr;
+  }
 #if !BUILDFLAG(IS_ANDROID)
   pane_manager_observation_.Reset();
 #endif  // !BUILDFLAG(IS_ANDROID)
   agent_service_observation_.Reset();
+}
+
+agents::NavigationReviewDispatchResult
+AgentAPI::DispatchNavigationReviewRequest(
+    const agents::NavigationReviewRequest& request) {
+  EventRouter* event_router = EventRouter::Get(browser_context_);
+  if (!event_router ||
+      !event_router->ExtensionHasEventListener(
+          request.extension_id,
+          api::agent::OnNavigationReviewRequested::kEventName)) {
+    return agents::NavigationReviewDispatchResult::kNoListener;
+  }
+  std::optional<int> tab_id = ToExtensionTabId(request.tab);
+  if (!tab_id) {
+    return agents::NavigationReviewDispatchResult::kFailed;
+  }
+
+  api::agent::NavigationReviewRequest api_request;
+  api_request.request_id = request.request_id;
+  api_request.conversation_id = request.conversation_id;
+  api_request.tab_id = *tab_id;
+  api_request.url = request.destination_url.spec();
+  if (!request.source_url.is_empty()) {
+    api_request.source_url = request.source_url.spec();
+  }
+  api_request.is_redirect = request.is_redirect;
+  api_request.is_api_initiated = request.is_api_initiated;
+
+  auto event = std::make_unique<Event>(
+      events::AGENT_ON_NAVIGATION_REVIEW_REQUESTED,
+      api::agent::OnNavigationReviewRequested::kEventName,
+      base::MakeRefCounted<EventArgs>(
+          api::agent::OnNavigationReviewRequested::Create(api_request)),
+      browser_context_);
+  event_router->DispatchEventToExtension(request.extension_id,
+                                         std::move(event));
+  return agents::NavigationReviewDispatchResult::kDispatched;
 }
 
 void AgentAPI::OnAgentsChanged() {}
@@ -1041,19 +1038,10 @@ void AgentAPI::OnFlyoutAction(
     const agents::AgentService::FlyoutAction& action) {
 #if !BUILDFLAG(IS_ANDROID)
   if (action.type == agents::AgentService::FlyoutAction::Type::kChatAboutTab &&
-      action.tab_id && pane_manager_observation_.IsObserving()) {
-    content::WebContents* contents = nullptr;
-    if (ExtensionTabUtil::GetTabById(*action.tab_id, browser_context_,
-                                     /*include_incognito=*/false,
-                                     /*window_out=*/nullptr, &contents,
-                                     /*tab_index=*/nullptr) &&
-        contents) {
-      if (tabs::TabInterface* tab =
-              tabs::TabInterface::MaybeGetFromContents(contents)) {
-        pane_manager_observation_.GetSource()->GrantPendingTabAuthorization(
-            extension_id, tab->GetHandle());
-      }
-    }
+      pane_manager_observation_.IsObserving()) {
+    MaybeGrantPendingTabAuthorization(browser_context_,
+                                      pane_manager_observation_.GetSource(),
+                                      extension_id, action.tab_id);
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
   api::agent::FlyoutAction api_action;
@@ -1077,6 +1065,21 @@ void AgentAPI::OnFlyoutAction(
       ->DispatchEventToExtension(extension_id, std::move(event));
 }
 
+void AgentAPI::OnEntryPointAction(
+    const ExtensionId& extension_id,
+    const agents::AgentService::EntryPointAction& action) {
+#if !BUILDFLAG(IS_ANDROID)
+  if (action.type ==
+          agents::AgentService::EntryPointAction::Type::kChatAboutTab &&
+      pane_manager_observation_.IsObserving()) {
+    MaybeGrantPendingTabAuthorization(browser_context_,
+                                      pane_manager_observation_.GetSource(),
+                                      extension_id, action.tab_id);
+  }
+#endif  // !BUILDFLAG(IS_ANDROID)
+  DispatchAgentActionEntryPointAction(browser_context_, extension_id, action);
+}
+
 #if !BUILDFLAG(IS_ANDROID)
 void AgentAPI::OnPanePresentationChanged(
     const agents::AgentPanePresentationChange& change) {
@@ -1098,6 +1101,7 @@ void AgentAPI::OnPanePresentationChanged(
       browser_context_);
   EventRouter::Get(browser_context_)
       ->DispatchEventToExtension(change.agent_id, std::move(event));
+  DispatchAgentPanesPresentationChanged(browser_context_, change);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -1304,12 +1308,15 @@ ExtensionFunction::ResponseAction AgentStartTaskFunction::Run() {
                            context->service->GetAutoApprovePermissions(),
                            /*existing=*/{}, task->permissions);
   if (split.prompted.IsEmpty()) {
-    PopulateImplicitOriginSources(profile, /*existing=*/{}, task->permissions);
+    PopulateImplicitOriginSources(profile, *context->service, extension_id(),
+                                  /*existing=*/{}, task->permissions);
     if (!context->service->StartTask(extension_id(), context->conversation_id,
                                      std::move(*task))) {
       return RespondNow(
           Error(kTaskAlreadyActiveError, context->conversation_id));
     }
+    RefreshCommittedPersistedPermissions(*context->service, extension_id(),
+                                         split.implicit);
     return RespondNow(NoArguments());
   }
 
@@ -1338,6 +1345,10 @@ void AgentStartTaskFunction::OnPermissionDecision(
     Respond(Error(std::move(context.error())));
     return;
   }
+  agents::Agent::Conversation::Permissions user_granted;
+  user_granted.allowed_write_tabs = result.allowed_write_tabs;
+  user_granted.allowed_read_tabs = result.allowed_read_tabs;
+  user_granted.allowed_origins = task.permissions.allowed_origins;
   ApplyApprovedPermissions(Profile::FromBrowserContext(browser_context()),
                            *context->service, extension_id(), /*existing=*/{},
                            implicit_permissions, std::move(result),
@@ -1347,6 +1358,9 @@ void AgentStartTaskFunction::OnPermissionDecision(
     Respond(Error(kTaskAlreadyActiveError, context->conversation_id));
     return;
   }
+  context->service->RecordGrantedPermissions(extension_id(), user_granted);
+  RefreshCommittedPersistedPermissions(*context->service, extension_id(),
+                                       implicit_permissions);
   Respond(NoArguments());
 }
 
@@ -1395,13 +1409,16 @@ ExtensionFunction::ResponseAction AgentSetTaskPermissionsFunction::Run() {
       context->service->GetAutoApprovePermissions(),
       conversation->active_task->permissions, *permissions);
   if (split.prompted.IsEmpty()) {
-    PopulateImplicitOriginSources(
-        profile, conversation->active_task->permissions, *permissions);
+    PopulateImplicitOriginSources(profile, *context->service, extension_id(),
+                                  conversation->active_task->permissions,
+                                  *permissions);
     if (!context->service->UpdateTaskPermissions(extension_id(),
                                                  context->conversation_id,
                                                  std::move(*permissions))) {
       return RespondNow(Error(kNoActiveTaskError, context->conversation_id));
     }
+    RefreshCommittedPersistedPermissions(*context->service, extension_id(),
+                                         split.implicit);
     return RespondNow(NoArguments());
   }
 
@@ -1438,6 +1455,10 @@ void AgentSetTaskPermissionsFunction::OnPermissionDecision(
     Respond(Error(kNoActiveTaskError, context->conversation_id));
     return;
   }
+  agents::Agent::Conversation::Permissions user_granted;
+  user_granted.allowed_write_tabs = result.allowed_write_tabs;
+  user_granted.allowed_read_tabs = result.allowed_read_tabs;
+  user_granted.allowed_origins = permissions.allowed_origins;
   ApplyApprovedPermissions(
       Profile::FromBrowserContext(browser_context()), *context->service,
       extension_id(), conversation->active_task->permissions,
@@ -1447,7 +1468,74 @@ void AgentSetTaskPermissionsFunction::OnPermissionDecision(
     Respond(Error(kNoActiveTaskError, context->conversation_id));
     return;
   }
+  context->service->RecordGrantedPermissions(extension_id(), user_granted);
+  RefreshCommittedPersistedPermissions(*context->service, extension_id(),
+                                       implicit_permissions);
   Respond(NoArguments());
+}
+
+AgentGetOriginSettingsFunction::AgentGetOriginSettingsFunction() = default;
+AgentGetOriginSettingsFunction::~AgentGetOriginSettingsFunction() = default;
+
+ExtensionFunction::ResponseAction AgentGetOriginSettingsFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(extension());
+
+  agents::AgentService* service = agents::AgentServiceFactory::GetForProfile(
+      Profile::FromBrowserContext(browser_context()));
+  if (!service) {
+    return RespondNow(Error(kAgentsNotAvailableError));
+  }
+  std::optional<agents::AgentOriginSettings> settings =
+      service->GetAgentOriginSettings(extension_id());
+  if (!settings.has_value()) {
+    return RespondNow(Error(kAgentsNotAvailableError));
+  }
+  return RespondNow(ArgumentList(api::agent::GetOriginSettings::Results::Create(
+      ToApiAgentOriginSettings(*settings))));
+}
+
+AgentSetOriginSettingsFunction::AgentSetOriginSettingsFunction() = default;
+AgentSetOriginSettingsFunction::~AgentSetOriginSettingsFunction() = default;
+
+ExtensionFunction::ResponseAction AgentSetOriginSettingsFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(extension());
+  std::optional<api::agent::SetOriginSettings::Params> params =
+      api::agent::SetOriginSettings::Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  ASSIGN_OR_RETURN(
+      agents::AgentService * service,
+      ResolveAgentService(browser_context(), extension_id()),
+      [&](std::string error) { return RespondNow(Error(std::move(error))); });
+
+  std::optional<std::vector<url::Origin>> always_allowed;
+  if (params->settings.always_allowed_origins) {
+    base::expected<std::vector<url::Origin>, std::string> parsed =
+        ParsePerAgentOriginList(*params->settings.always_allowed_origins);
+    if (!parsed.has_value()) {
+      return RespondNow(Error(std::move(parsed.error())));
+    }
+    always_allowed = std::move(*parsed);
+  }
+
+  std::optional<std::vector<url::Origin>> always_disallowed;
+  if (params->settings.always_disallowed_origins) {
+    base::expected<std::vector<url::Origin>, std::string> parsed =
+        ParsePerAgentOriginList(*params->settings.always_disallowed_origins);
+    if (!parsed.has_value()) {
+      return RespondNow(Error(std::move(parsed.error())));
+    }
+    always_disallowed = std::move(*parsed);
+  }
+
+  std::optional<agents::AgentOriginSettings> updated =
+      service->SetAgentOriginSettings(extension_id(), always_allowed,
+                                      always_disallowed);
+  if (!updated.has_value()) {
+    return RespondNow(Error(kInvalidOriginSettingsError));
+  }
+  return RespondNow(ArgumentList(api::agent::SetOriginSettings::Results::Create(
+      ToApiAgentOriginSettings(*updated))));
 }
 
 AgentGetTaskAllowedOriginsFunction::AgentGetTaskAllowedOriginsFunction() =
@@ -1479,7 +1567,8 @@ ExtensionFunction::ResponseAction AgentGetTaskAllowedOriginsFunction::Run() {
       context->service->GetTaskAllowedOrigins(extension_id(),
                                               context->conversation_id);
   if (!origins.has_value()) {
-    return RespondNow(Error(kNoActiveTaskError, context->conversation_id));
+    return RespondNow(
+        Error(kNoTaskAllowedOriginsError, context->conversation_id));
   }
 
   std::vector<api::agent::AllowedOrigin> api_origins;
@@ -1492,6 +1581,90 @@ ExtensionFunction::ResponseAction AgentGetTaskAllowedOriginsFunction::Run() {
   }
   return RespondNow(ArgumentList(
       api::agent::GetTaskAllowedOrigins::Results::Create(api_origins)));
+}
+
+AgentRespondToNavigationReviewFunction::
+    AgentRespondToNavigationReviewFunction() = default;
+AgentRespondToNavigationReviewFunction::
+    ~AgentRespondToNavigationReviewFunction() = default;
+
+ExtensionFunction::ResponseAction
+AgentRespondToNavigationReviewFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(extension());
+  std::optional<api::agent::RespondToNavigationReview::Params> params =
+      api::agent::RespondToNavigationReview::Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  ASSIGN_OR_RETURN(
+      agents::AgentService * service,
+      ResolveAgentService(browser_context(), extension_id()),
+      [&](std::string error) { return RespondNow(Error(std::move(error))); });
+
+  base::expected<std::string, std::string> request_id =
+      ParseId(params->request_id);
+  if (!request_id.has_value()) {
+    return RespondNow(Error(std::move(request_id.error())));
+  }
+
+  if (!service->RespondToNavigationReview(
+          extension_id(), *request_id,
+          FromApiNavigationReviewDecision(params->decision))) {
+    return RespondNow(Error(kNavigationReviewNotFoundError, *request_id));
+  }
+  return RespondNow(NoArguments());
+}
+
+AgentQueryTaskPermissionsFunction::AgentQueryTaskPermissionsFunction() =
+    default;
+AgentQueryTaskPermissionsFunction::~AgentQueryTaskPermissionsFunction() =
+    default;
+
+ExtensionFunction::ResponseAction AgentQueryTaskPermissionsFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(extension());
+  std::optional<api::agent::QueryTaskPermissions::Params> params =
+      api::agent::QueryTaskPermissions::Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  base::expected<AgentCallContext, std::string> context =
+      ResolveAgentCallContext(browser_context(), extension_id(),
+                              params->conversation_id);
+  if (!context.has_value()) {
+    return RespondNow(Error(std::move(context.error())));
+  }
+
+  base::expected<agents::Agent::Conversation::Permissions, std::string>
+      requested = ParseTaskPermissions(params->permissions, browser_context(),
+                                       extension());
+  if (!requested.has_value()) {
+    return RespondNow(Error(std::move(requested.error())));
+  }
+
+  const agents::Agent::Conversation* conversation =
+      FindConversation(*context->agent, context->conversation_id);
+  if (!conversation) {
+    return RespondNow(
+        Error(kConversationNotFoundError, context->conversation_id));
+  }
+
+  // TODO(crbug.com/595634851): Revisit whether exposing auto-approve and
+  // implicit tab authorization via silent probing should be restricted before
+  // launching outside `features::kAgents` / `extensions_features::kApiAgent`.
+  Profile* profile = Profile::FromBrowserContext(browser_context());
+  const agents::Agent::Conversation::Permissions empty_existing;
+  const agents::Agent::Conversation::Permissions& existing =
+      conversation->active_task.has_value()
+          ? conversation->active_task->permissions
+          : empty_existing;
+  SplitPermissions split = SplitTaskPermissions(
+      profile, *context->service, extension_id(),
+      context->service->GetAutoApprovePermissions(), existing, *requested,
+      /*deduplicate_read_write=*/false);
+
+  api::agent::QueryTaskPermissionsResult result;
+  result.granted = ToApiTaskPermissions(split.implicit);
+  result.not_granted = ToApiTaskPermissions(split.prompted);
+  return RespondNow(
+      ArgumentList(api::agent::QueryTaskPermissions::Results::Create(result)));
 }
 
 AgentStopTaskFunction::AgentStopTaskFunction() = default;

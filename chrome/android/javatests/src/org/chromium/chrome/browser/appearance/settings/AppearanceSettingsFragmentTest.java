@@ -710,6 +710,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_GlicBottomBarButtonNotOffered() {
@@ -723,6 +724,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_GlicBottomBarButtonOffered() {
@@ -737,6 +739,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_GlicBottomBarButtonOffered_BottomBarOff() {
@@ -752,6 +755,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_BottomBarNotEligible() {
         var context = ContextUtils.getApplicationContext();
@@ -765,6 +769,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_BottomBarOnTablet() {
@@ -779,6 +784,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR + ":show_settings_toggle/false")
     public void testSearchIndex_BottomBarToggleParamOff() {
@@ -793,6 +799,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_BottomBarEligible() {
@@ -807,6 +814,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     public void testSearchIndex_BookmarkBarNotCompatible() {
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(false);
         SettingsIndexData indexData = mock(SettingsIndexData.class);
@@ -822,6 +830,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testSearchIndex_BookmarkBarCompatible_SubpageEnabled() {
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(true);
@@ -841,6 +850,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @DisableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testSearchIndex_BookmarkBarCompatible_SubpageDisabled() {
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(true);
@@ -857,6 +867,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @DisableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     public void testSearchIndex_TabPositionNotEligible() {
         var context = ContextUtils.getApplicationContext();
@@ -870,6 +881,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     public void testSearchIndex_TabPosition() {
         VerticalTabUtils.setIsVerticalTabsEligibleForTesting(true);
@@ -975,7 +987,10 @@ public class AppearanceSettingsFragmentTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testHomepagePreferenceIsPresentWhenEligible() throws ClassNotFoundException {
         ThreadUtils.runOnUiThreadBlocking(
-                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(true));
+                () ->
+                        HomepageManager.getForProfileToken(
+                                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                                .setJavaPrefHomepageEnabled(true));
         launchSettings();
 
         final var homepagePref = assertSettingsExists(PREF_HOMEPAGE, HomepageSettings.class);
@@ -983,16 +998,23 @@ public class AppearanceSettingsFragmentTest {
         assertEquals(context.getString(R.string.text_on), homepagePref.getSummary());
 
         ThreadUtils.runOnUiThreadBlocking(
-                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(false));
+                () ->
+                        HomepageManager.getForProfileToken(
+                                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                                .setJavaPrefHomepageEnabled(false));
         assertEquals(context.getString(R.string.text_off), homepagePref.getSummary());
 
         ThreadUtils.runOnUiThreadBlocking(
-                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(true));
+                () ->
+                        HomepageManager.getForProfileToken(
+                                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                                .setJavaPrefHomepageEnabled(true));
         assertEquals(context.getString(R.string.text_on), homepagePref.getSummary());
     }
 
     @Test
     @SmallTest
+    @UiThreadTest
     @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_MoveToolbarSettingsNotEligible() {
         var context = ContextUtils.getApplicationContext();
@@ -1009,6 +1031,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(
             ChromeFeatureList.ANDROID_BOTTOM_BAR + ":move_toolbar_settings_to_appearance/false")
@@ -1027,6 +1050,7 @@ public class AppearanceSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @UiThreadTest
     @Restriction(DeviceFormFactor.PHONE)
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testSearchIndex_MoveToolbarSettingsEligible() {

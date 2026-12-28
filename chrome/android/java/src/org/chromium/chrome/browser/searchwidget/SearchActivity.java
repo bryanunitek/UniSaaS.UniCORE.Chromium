@@ -767,6 +767,11 @@ public class SearchActivity extends AsyncInitializationActivity
             intent.putExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, windowId);
         }
 
+        Profile profile = mProfileSupplier.get();
+        if (profile != null) {
+            ProfileTokenUtils.maybeAddOriginalProfileToIntent(profile, intent);
+        }
+
         IntentUtils.safeStartActivity(
                 this,
                 intent,
@@ -931,9 +936,10 @@ public class SearchActivity extends AsyncInitializationActivity
         }
     }
 
-    private void bringTabToFront(TabWindowInfo tabWindowInfo, GURL url) {
+    private boolean bringTabToFront(TabWindowInfo tabWindowInfo, GURL url) {
         finish(TerminationReason.BRING_TAB_TO_FRONT, /* loadUrlParams= */ null);
         IntentHandler.bringTabToFront(tabWindowInfo.tab);
+        return true;
     }
 
     private void bringTabGroupToFront(String tabGroupId) {

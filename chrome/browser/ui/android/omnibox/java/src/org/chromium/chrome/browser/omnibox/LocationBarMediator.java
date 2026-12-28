@@ -64,6 +64,7 @@ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.device.DeviceClassManager;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.layouts.toolbar.ToolbarWidthConsumer;
 import org.chromium.chrome.browser.lens.LensController;
@@ -100,6 +101,7 @@ import org.chromium.chrome.browser.omnibox.suggestions.OmniboxSuggestionsDropdow
 import org.chromium.chrome.browser.omnibox.suggestions.SelectionController.TraversalMode;
 import org.chromium.chrome.browser.omnibox.suggestions.SiteSearchActivationSource;
 import org.chromium.chrome.browser.omnibox.voice.VoiceRecognitionHandler;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.preferences.PrefServiceUtil;
 import org.chromium.chrome.browser.prefetch.settings.PreloadPagesSettingsBridge;
@@ -290,6 +292,10 @@ public class LocationBarMediator
                 updateActivationChip();
             };
     private final Callback<@Nullable GURL> mPreviewMatchUrlObserver =
+            _ -> {
+                updateActivationChip();
+            };
+    private final Callback<String> mUserTextObserver =
             _ -> {
                 updateActivationChip();
             };
@@ -873,7 +879,7 @@ public class LocationBarMediator
                 onUrlFocusedFromNtpScrollChanged();
             }
 
-            if (!ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            if (!ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
                 if (fraction > 0f) {
                     setUrlActionContainerVisibility(true);
                 } else if (fraction == 0f && !mIsUrlFocusChangeInProgress) {
@@ -1625,6 +1631,25 @@ public class LocationBarMediator
     @VisibleForTesting
     boolean isParentedToSuggestionsContainer() {
         return mToolbarParent != null;
+    }
+
+    /**
+     * Runs {@code action} while preserving {@link UrlBar} focus and its active IME session across
+     * view reparenting.
+     */
+    /* package */ void runWhileReparenting(Runnable action) {
+        if (mIsReparenting || !mUrlCoordinator.hasFocus()) {
+            action.run();
+            return;
+        }
+        mIsReparenting = true;
+        mUrlCoordinator.startReparenting();
+        try {
+            action.run();
+        } finally {
+            mUrlCoordinator.finishReparenting(/* postReparentingFocus= */ true);
+            mIsReparenting = false;
+        }
     }
 
     private void reparentToSuggestionsContainer() {
@@ -3022,8 +3047,7 @@ public class LocationBarMediator
                     .setDisplayState(DisplayState.DRAFTING);
             // TODO(https://crbug.com/534359434): Remove bespoke update calls.
             updateButtonVisibility();
-        } else if (!TextUtils.equals(
-                mCurrentInput.getUserText(), mCurrentInput.getInitialUserText())) {
+        } else if (userInputDiffersFromInitial()) {
             revertChanges();
             updateButtonVisibility();
         } else {
@@ -3465,6 +3489,7 @@ public class LocationBarMediator
                 .getSiteSearchDataSupplier()
                 .addSyncObserverAndCallIfNonNull(mSiteSearchDataObserver);
         mCurrentInput.getPreviewMatchUrlSupplier().addSyncObserver(mPreviewMatchUrlObserver);
+        mCurrentInput.getUserTextSupplier().addSyncObserver(mUserTextObserver);
     }
 
     /**
@@ -3479,6 +3504,7 @@ public class LocationBarMediator
         input.getDisplayStateSupplier().removeObserver(mDisplayStateObserver);
         input.getSiteSearchDataSupplier().removeObserver(mSiteSearchDataObserver);
         input.getPreviewMatchUrlSupplier().removeObserver(mPreviewMatchUrlObserver);
+        input.getUserTextSupplier().removeObserver(mUserTextObserver);
     }
 
     @Override
@@ -4051,13 +4077,14 @@ public class LocationBarMediator
      * attachments. The unchanged page URL does not count, and third party engines keep navigating
      * to their own AI Mode destination.
      */
+    @RequiresNonNull("mCurrentInput")
     private boolean canSubmitToAiModeFromSrp() {
         if (!mIsFuseboxEligible || !OmniboxFeatures.isDynamicAimFulfillmentEnabled()) {
             return false;
         }
         boolean hasEnteredText =
-                !isUrlBarTextUnchanged()
-                        && !TextUtils.isEmpty(mUrlCoordinator.getTextWithAutocomplete());
+                mCurrentInput.userInputDiffersFromInitial()
+                        && !TextUtils.isEmpty(mCurrentInput.getUserText());
         return hasEnteredText || mFuseboxCoordinator.getHasAttachmentsSupplier().get();
     }
 
@@ -4134,6 +4161,7 @@ public class LocationBarMediator
         loadUrl(
                 new OmniboxLoadUrlParams.Builder(
                                 destination.getSpec(), PageTransition.FROM_ADDRESS_BAR)
+                        .setNavigationInitiator(ChromeNavigationInitiator.OMNIBOX_AI_MODE)
                         .build());
         return true;
     }
@@ -4201,6 +4229,7 @@ public class LocationBarMediator
                     new OmniboxLoadUrlParams.Builder(
                                     templateUrlService.getComposeplateUrl().getSpec(),
                                     PageTransition.FROM_ADDRESS_BAR)
+                            .setNavigationInitiator(ChromeNavigationInitiator.OMNIBOX_AI_MODE)
                             .build();
             loadUrl(params);
             return;

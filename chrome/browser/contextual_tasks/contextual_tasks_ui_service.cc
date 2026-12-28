@@ -415,6 +415,54 @@ bool CanHandleAsUserLinkClick(const content::OpenURLParams& url_params) {
 
 }  // namespace
 
+struct ContextualTasksUiService::OpenUrlNavigationState {
+  OpenUrlNavigationState(
+      NavigateParams nav_params,
+      std::unique_ptr<content::WebContents> message_proxy_web_contents,
+      base::WeakPtr<BrowserWindowInterface> browser,
+      std::optional<tabs::TabHandle> opener_tab_handle,
+      std::optional<base::Uuid> current_task_id,
+      GURL url)
+      : nav_params(std::move(nav_params)),
+        message_proxy_web_contents(std::move(message_proxy_web_contents)),
+        browser(std::move(browser)),
+        opener_tab_handle(opener_tab_handle),
+        current_task_id(std::move(current_task_id)),
+        url(std::move(url)) {}
+
+  ~OpenUrlNavigationState() {
+    // Clear `opener` before `message_proxy_web_contents` is destroyed so
+    // `NavigateParams::opener` never dangles if the callback is dropped.
+    nav_params.opener = nullptr;
+  }
+
+  void ClearForShutdown() {
+    // Keep `nav_params` alive because an in-flight async navigation may still
+    // hold a raw `NavigateParams*` until its callback runs or is dropped. Clear
+    // `initiating_profile` (plain `raw_ptr<Profile>`), `opener`, `browser`, and
+    // `source_contents`, and release `message_proxy_web_contents` so none
+    // outlive `Profile` shutdown (`OnBrowserWindowCreated()` on Android only
+    // writes `browser` or `navigated_or_inserted_contents`).
+    nav_params.opener = nullptr;
+    nav_params.initiating_profile = nullptr;
+    nav_params.browser = nullptr;
+    nav_params.source_contents = nullptr;
+    message_proxy_web_contents.reset();
+  }
+
+  base::WeakPtr<OpenUrlNavigationState> GetWeakPtr() {
+    return weak_ptr_factory.GetWeakPtr();
+  }
+
+  NavigateParams nav_params;
+  std::unique_ptr<content::WebContents> message_proxy_web_contents;
+  base::WeakPtr<BrowserWindowInterface> browser;
+  std::optional<tabs::TabHandle> opener_tab_handle;
+  std::optional<base::Uuid> current_task_id;
+  GURL url;
+  base::WeakPtrFactory<OpenUrlNavigationState> weak_ptr_factory{this};
+};
+
 ContextualTasksUiService::ContextualTasksUiService(
     Profile* profile,
     std::unique_ptr<ContextualTasksUiServiceDelegate> delegate,
@@ -457,10 +505,26 @@ void ContextualTasksUiService::EnsureCookiesSynced(base::OnceClosure callback) {
   }
 }
 
+void ContextualTasksUiService::ClearWebviewPartitionCookies(
+    base::OnceClosure callback) {
+  if (cookie_synchronizer_) {
+    cookie_synchronizer_->ClearCookiesFromWebviewStoragePartition(
+        std::move(callback));
+  } else {
+    std::move(callback).Run();
+  }
+}
+
 void ContextualTasksUiService::Shutdown() {
   for (auto& observer : observers_) {
     observer.OnContextualTasksUiServiceShutdown(this);
   }
+  for (const auto& state : pending_open_url_states_) {
+    if (state) {
+      state->ClearForShutdown();
+    }
+  }
+  pending_open_url_states_.clear();
   tracker_manager_.reset();
   weak_ptr_factory_.InvalidateWeakPtrs();
   if (current_oauth_fetch_trigger_.has_value()) {
@@ -1057,6 +1121,11 @@ void ContextualTasksUiService::OnThreadLinkClicked(
     OMNIBOX_LOG("nav_trace")
         << "ContextualTasks navigation trace: OnThreadLinkClicked "
            "returning early, no browser";
+    return;
+  }
+
+  // Block opening thread links or the side panel while the window is locked.
+  if (IsInLockedChromeOsFullscreen(browser.get())) {
     return;
   }
 
@@ -1790,10 +1859,6 @@ bool ContextualTasksUiService::ShouldAddRequiredSidePanelUrlChanges(
   auto expected_params =
       GetCommonSearchParamsMapForContextualTasks(source_contents);
 
-  // TODO(crbug.com/536100150): Sync `cs` on Android once
-  // `GetCommonSearchParamsMapForContextualTasks()` supports dark mode there.
-  constexpr bool kSyncDarkModeParam = !BUILDFLAG(IS_ANDROID);
-
   // Check if any expected parameter is missing, or if `cs` (dark mode) or
   // `gsc` (side panel) is out of sync.
   for (const auto& [key, value] : expected_params) {
@@ -1807,8 +1872,7 @@ bool ContextualTasksUiService::ShouldAddRequiredSidePanelUrlChanges(
           << "ShouldAddRequiredSidePanelUrlChanges: missing param " << key;
       return true;  // Missing parameter -> needs handling.
     }
-    if ((key == lens::kChromeSidePanelParameterKey ||
-         (kSyncDarkModeParam && key == "cs")) &&
+    if ((key == lens::kChromeSidePanelParameterKey || key == "cs") &&
         current_val != value) {
       OMNIBOX_LOG("nav_trace")
           << "ShouldAddRequiredSidePanelUrlChanges: " << key
@@ -1869,16 +1933,11 @@ GURL ContextualTasksUiService::AddRequiredSidePanelUrlChanges(
   auto common_params =
       GetCommonSearchParamsMapForContextualTasks(source_contents);
 
-  // TODO(crbug.com/536100150): Sync `cs` on Android once
-  // `GetCommonSearchParamsMapForContextualTasks()` supports dark mode there.
-  constexpr bool kSyncDarkModeParam = !BUILDFLAG(IS_ANDROID);
-
   GURL new_url = url;
   for (const auto& [key, value] : common_params) {
     std::string current_val;
-    // Skip existing keys except `gsc` and (on desktop) `cs`.
-    if (key != lens::kChromeSidePanelParameterKey &&
-        (!kSyncDarkModeParam || key != "cs") &&
+    // Skip existing keys except `gsc` and `cs`.
+    if (key != lens::kChromeSidePanelParameterKey && key != "cs" &&
         net::GetValueForKeyInQuery(new_url, key, &current_val)) {
       continue;
     }
@@ -2361,17 +2420,13 @@ ContextualTasksUiService::GetCommonSearchParamsMapForContextualTasks(
     return {};
   }
 
-  // TODO(crbug.com/536100150): On Desktop Android, this is only true for
-  // incognito; regular profiles don't follow the app's light/dark setting yet.
-  Profile* profile =
-      Profile::FromBrowserContext(source_contents->GetBrowserContext());
-  bool is_dark_mode = ShouldUseDarkModeForProfile(profile);
+  // Use `ShouldUseDarkModeForWebContents()` so Android respects per-window
+  // `WebContents::GetColorMode()` overrides (and Incognito-branded profiles),
+  // matching the rest of the side panel dark mode logic.
+  bool is_dark_mode = ShouldUseDarkModeForWebContents(source_contents);
 
   bool is_side_panel =
       tabs::TabInterface::MaybeGetFromContents(source_contents) == nullptr;
-  if (contextual_tasks::ShouldForceGscInTabMode()) {
-    is_side_panel = true;
-  }
 
   std::string country_code = g_browser_process->GetApplicationLocale();
   if (contextual_tasks::ShouldForceCountryCodeUS()) {
@@ -2473,9 +2528,11 @@ ContextualTasksUiService::CreateMessageProxyWebContents(
   return message_proxy_web_contents;
 }
 
-// TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
-// should not be used. It is only used by the legacy HandleNavigationImpl which
-// will be cleaned up (see comment there).
+// TODO(crbug.com/533072235): Deprecated. Still used by the legacy
+// HandleNavigationImpl as well as HandleCitationClick() and
+// HandleSidePanelExternalNavigation() from
+// HandleNavigationImplPostRearchitecture(); migrate those callers off before
+// removing.
 void ContextualTasksUiService::OpenUrl(
     const content::OpenURLParams& url_params,
     const blink::mojom::WindowFeatures& window_features,
@@ -2574,11 +2631,15 @@ void ContextualTasksUiService::OpenUrl(
       browser ? TabListInterface::From(browser.get()) : nullptr;
   tabs::TabInterface* opener_tab =
       opener_tab_list ? opener_tab_list->GetActiveTab() : nullptr;
-  std::optional<ContextualTask> current_task;
+  std::optional<tabs::TabHandle> opener_tab_handle =
+      opener_tab ? std::make_optional(opener_tab->GetHandle()) : std::nullopt;
+  std::optional<base::Uuid> current_task_id;
   if (browser) {
     if (auto* controller =
             ContextualTasksPanelController::From(browser.get())) {
-      current_task = controller->GetCurrentTask();
+      if (auto current_task = controller->GetCurrentTask()) {
+        current_task_id = current_task->GetTaskId();
+      }
     }
   }
   if (opener_tab && opener_tab->GetContents() &&
@@ -2588,42 +2649,69 @@ void ContextualTasksUiService::OpenUrl(
     nav_params.transition = ui::PAGE_TRANSITION_LINK;
   }
 
-  // Perform the navigation
-  Navigate(&nav_params);
+  auto state = std::make_unique<OpenUrlNavigationState>(
+      std::move(nav_params), std::move(message_proxy_web_contents),
+      std::move(browser), opener_tab_handle, std::move(current_task_id), url);
+  NavigateParams* nav_params_ptr = &state->nav_params;
 
-  // Clear opener to prevent dangling pointer when message_proxy_web_contents is
-  // destroyed or released below.
-  nav_params.opener = nullptr;
+  std::erase_if(pending_open_url_states_,
+                [](const auto& pending) { return !pending; });
+  pending_open_url_states_.push_back(state->GetWeakPtr());
 
-  // Grab the web contents that was associated with tis navigation and begin
-  // tracking it.
-  content::WebContents* new_contents_ptr =
-      nav_params.navigated_or_inserted_contents;
+  // `delegate_->Navigate()` runs asynchronously on Android (for window-creating
+  // dispositions) and synchronously inline on desktop; passing `state` into the
+  // callback keeps it alive until completion on both platforms.
+  auto on_complete =
+      base::BindOnce(&ContextualTasksUiService::OnOpenUrlNavigationCompleted,
+                     weak_ptr_factory_.GetWeakPtr(), std::move(state));
+  delegate_->Navigate(nav_params_ptr, std::move(on_complete));
+}
+
+void ContextualTasksUiService::OnOpenUrlNavigationCompleted(
+    std::unique_ptr<OpenUrlNavigationState> state,
+    content::WebContents* new_contents_ptr) {
+  // Clear opener before `message_proxy_web_contents` is moved or destroyed.
+  state->nav_params.opener = nullptr;
 
   if (new_contents_ptr) {
-    if (browser) {
-      if (current_task) {
-        AssociateWebContentsToTask(new_contents_ptr, current_task->GetTaskId());
-      }
-      if (opener_tab_list && opener_tab) {
-        tabs::TabInterface* new_tab =
-            tabs::TabInterface::MaybeGetFromContents(new_contents_ptr);
-        if (new_tab && new_tab != opener_tab &&
-            opener_tab_list->GetIndexOfTab(new_tab->GetHandle()) !=
-                ::tab_list::kNoTabIndex) {
-          opener_tab_list->SetOpenerForTab(new_tab->GetHandle(),
-                                           opener_tab->GetHandle());
+    // Avoid associating a cross-profile WebContents (e.g. `kOffTheRecord`
+    // opening an Incognito tab from a regular profile) with this profile's task
+    // or window tracker.
+    if (new_contents_ptr->GetBrowserContext() == profile_) {
+      if (state->browser) {
+        if (state->current_task_id) {
+          AssociateWebContentsToTask(new_contents_ptr, *state->current_task_id);
+        }
+        if (state->opener_tab_handle) {
+          TabListInterface* opener_tab_list =
+              TabListInterface::From(state->browser.get());
+          tabs::TabInterface* new_tab =
+              tabs::TabInterface::MaybeGetFromContents(new_contents_ptr);
+          if (opener_tab_list && new_tab &&
+              new_tab->GetHandle() != *state->opener_tab_handle &&
+              opener_tab_list->GetIndexOfTab(*state->opener_tab_handle) !=
+                  ::tab_list::kNoTabIndex &&
+              opener_tab_list->GetIndexOfTab(new_tab->GetHandle()) !=
+                  ::tab_list::kNoTabIndex) {
+            opener_tab_list->SetOpenerForTab(new_tab->GetHandle(),
+                                             *state->opener_tab_handle);
+          }
         }
       }
-    }
-    if (GetIsContextualTasksWindowTrackingEnabled() && tracker_manager_) {
-      tracker_manager_->MatchAndAssociatePendingTracker(
-          url, new_contents_ptr, std::move(message_proxy_web_contents));
+      if (GetIsContextualTasksWindowTrackingEnabled() && tracker_manager_) {
+        tracker_manager_->MatchAndAssociatePendingTracker(
+            state->url, new_contents_ptr,
+            std::move(state->message_proxy_web_contents));
+      }
     }
   } else {
     OMNIBOX_LOG("nav_trace") << "ContextualTasks navigation trace: "
                                 "OpenUrl failed to get new WebContents";
   }
+
+  state.reset();
+  std::erase_if(pending_open_url_states_,
+                [](const auto& pending) { return !pending; });
 }
 
 // TODO(crbug.com/533072235): Deprecated. This code was a legacy artifact of the
@@ -3465,6 +3553,10 @@ bool ContextualTasksUiService::CookieJarContainsPrimaryAccount() {
   return contextual_tasks::CookieJarContainsPrimaryAccount(identity_manager_);
 }
 
+bool ContextualTasksUiService::IsSignedInToBrowserAndWeb() {
+  return contextual_tasks::IsSignedInToBrowserAndWeb(identity_manager_);
+}
+
 ContextualTasksEligibilityManager*
 ContextualTasksUiService::GetEligibilityManager() const {
   return eligibility_manager_.get();
@@ -3639,9 +3731,9 @@ bool ContextualTasksUiService::IsTrustedHost(const std::string& host) {
     return false;
   }
 
-  // Handle localhost and loopback addresses without port first.
-  if (host == "localhost" || host == "127.0.0.1" || host == "[::1]" ||
-      host == "::1" || net::HostStringIsLocalhost(host)) {
+  // Handle bare "::1" before `ParseHostAndPort`, which splits it into
+  // ":" and port 1.
+  if (host == "::1") {
     return true;
   }
 
@@ -3655,31 +3747,27 @@ bool ContextualTasksUiService::IsTrustedHost(const std::string& host) {
     return false;
   }
 
-  // Handle localhost and loopback addresses with or without port.
-  if (parsed_host == "localhost" || parsed_host == "127.0.0.1" ||
-      parsed_host == "[::1]" || parsed_host == "::1" ||
-      net::HostStringIsLocalhost(parsed_host)) {
+  // Handle bracketed "[::1]" and "[::1]:port" here (after `ParseHostAndPort`
+  // strips the brackets) because `IsCanonicalizedHostCompliant` rejects IPv6
+  // literals. Require a leading '[' because `ParseHostAndPort` splits on the
+  // last colon, so without it an unbracketed "::1:8080" (not loopback) would
+  // be misread as "::1" + port 8080.
+  if (host.starts_with('[') && parsed_host == "::1") {
     return true;
   }
 
   url::CanonHostInfo host_info;
   std::string canonical_host = net::CanonicalizeHost(parsed_host, &host_info);
   if (canonical_host.empty() ||
-      host_info.family == url::CanonHostInfo::BROKEN) {
+      host_info.family == url::CanonHostInfo::BROKEN ||
+      !net::IsCanonicalizedHostCompliant(canonical_host)) {
     return false;
   }
 
-  if (!net::IsCanonicalizedHostCompliant(canonical_host)) {
-    return false;
-  }
-
-  if (net::IsSubdomainOf(canonical_host, "corp.google.com") ||
-      net::IsSubdomainOf(canonical_host, "c.googlers.com") ||
-      net::IsSubdomainOf(canonical_host, "proxy.googlers.com")) {
-    return true;
-  }
-
-  return false;
+  return net::HostStringIsLocalhost(canonical_host) ||
+         net::IsSubdomainOf(canonical_host, "corp.google.com") ||
+         net::IsSubdomainOf(canonical_host, "c.googlers.com") ||
+         net::IsSubdomainOf(canonical_host, "proxy.googlers.com");
 }
 
 std::optional<std::string> ContextualTasksUiService::GetHostFromUrl(
@@ -3999,6 +4087,11 @@ void ContextualTasksUiService::StartTaskUiInSidePanelImpl(
     return;
   }
 
+  // Block launching task UI in the side panel while the window is locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_interface)) {
+    return;
+  }
+
   // Get the controller for the current window.
   auto* controller =
       ContextualTasksPanelController::From(browser_window_interface);
@@ -4204,6 +4297,11 @@ void ContextualTasksUiService::InitSidePanelWithGhostLoader(
     omnibox::ChromeAimEntryPoint entry_point) {
   CHECK(contextual_tasks_service_);
 
+  // Block initializing the side panel ghost loader while locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_interface)) {
+    return;
+  }
+
   // Get the controller for the current window.
   auto* controller =
       ContextualTasksPanelController::From(browser_window_interface);
@@ -4277,6 +4375,11 @@ void ContextualTasksUiService::StartTaskUiInSidePanelWithErrorPage(
   // Abort if the tab is no longer active to prevent opening the panel on the
   // wrong tab.
   if (!tab_interface || !tab_interface->IsActivated()) {
+    return;
+  }
+
+  // Block creating a task or showing the error-page panel while locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_interface)) {
     return;
   }
 

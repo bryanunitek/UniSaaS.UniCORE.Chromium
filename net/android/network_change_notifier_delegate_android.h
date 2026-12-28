@@ -5,6 +5,8 @@
 #ifndef NET_ANDROID_NETWORK_CHANGE_NOTIFIER_DELEGATE_ANDROID_H_
 #define NET_ANDROID_NETWORK_CHANGE_NOTIFIER_DELEGATE_ANDROID_H_
 
+#include <stdint.h>
+
 #include <atomic>
 #include <map>
 
@@ -15,6 +17,8 @@
 #include "net/base/net_export.h"
 #include "net/base/network_change_notifier.h"
 #include "net/base/network_handle.h"
+#include "net/net_jni_headers/NetworkActiveNotifier_shared_jni.h"
+#include "net/net_jni_headers/NetworkChangeNotifier_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace net {
@@ -78,24 +82,21 @@ class NET_EXPORT_PRIVATE NetworkChangeNotifierDelegateAndroid {
   // the connection type changes. This updates the current connection type seen
   // by this class and forwards the notification to the observers that
   // subscribed through RegisterObserver().
-  void NotifyConnectionTypeChanged(JNIEnv* env,
-                                   int32_t new_connection_type,
+  void NotifyConnectionTypeChanged(int32_t new_connection_type,
                                    int64_t default_netid);
-  int32_t GetConnectionType(JNIEnv* env, jobject obj) const;
 
   // Called from NetworkChangeNotifier.java on the JNI thread whenever
   // the connection cost changes. This updates the current connection cost seen
   // by this class and forwards the notification to the observers that
   // subscribed through RegisterObserver().
-  void NotifyConnectionCostChanged(JNIEnv* env, int32_t new_connection_cost);
-  int32_t GetConnectionCost(JNIEnv* env, jobject obj);
+  void NotifyConnectionCostChanged(int32_t new_connection_cost);
 
   // Called from NetworkChangeNotifier.java on the JNI thread whenever
   // the connection subtype changes. This updates the current
   // max bandwidth and connection subtype seen by this class and forwards the
   // max bandwidth change to the observers that subscribed through
   // RegisterObserver().
-  void NotifyConnectionSubtypeChanged(JNIEnv* env, int32_t subtype);
+  void NotifyConnectionSubtypeChanged(int32_t subtype);
 
   // Called from NetworkChangeNotifier.java on the JNI thread to push
   // down notifications of network connectivity events. These functions in
@@ -106,18 +107,16 @@ class NET_EXPORT_PRIVATE NetworkChangeNotifierDelegateAndroid {
   //      perform valuable transformations on the signals like deduplicating.
   // For descriptions of what individual calls mean, see
   // NetworkChangeNotifierAutoDetect.Observer functions of the same names.
-  void NotifyOfNetworkConnect(JNIEnv* env,
-                              int64_t net_id,
-                              int32_t connection_type);
-  void NotifyOfNetworkSoonToDisconnect(JNIEnv* env, int64_t net_id);
-  void NotifyOfNetworkDisconnect(JNIEnv* env, int64_t net_id);
+  void NotifyOfNetworkConnect(int64_t net_id, int32_t connection_type);
+  void NotifyOfNetworkSoonToDisconnect(int64_t net_id);
+  void NotifyOfNetworkDisconnect(int64_t net_id);
   void NotifyPurgeActiveNetworkList(
       JNIEnv* env,
-      jni_zero::JavaRef<jlongArray> active_networks);
+      jni_zero::JavaRef<JArray<int64_t>> active_networks);
 
   // Called from NetworkActiveNotifier.java on the JNI thread to push down
   // notifications of default network going in to high power mode.
-  void NotifyOfDefaultNetworkActive(JNIEnv* env);
+  void NotifyOfDefaultNetworkActive();
 
   // Registers/unregisters the observer which receives notifications from this
   // delegate. Notifications may be dispatched to the observer from any thread.
@@ -169,7 +168,7 @@ class NET_EXPORT_PRIVATE NetworkChangeNotifierDelegateAndroid {
   // repeated instances of: handles::NetworkHandle, ConnectionType
   static void JavaLongArrayToNetworkMap(
       JNIEnv* env,
-      jni_zero::JavaRef<jlongArray> long_array,
+      jni_zero::JavaRef<JArray<int64_t>> long_array,
       NetworkMap* network_map);
 
   // These can be selectively enabled/disabled as they might be expensive to
@@ -203,11 +202,13 @@ class NET_EXPORT_PRIVATE NetworkChangeNotifierDelegateAndroid {
   base::Lock observer_lock_;
   raw_ptr<Observer> observer_ GUARDED_BY(observer_lock_) = nullptr;
 
-  const jni_zero::ScopedJavaGlobalRef<jobject> java_network_change_notifier_;
+  const jni_zero::ScopedJavaGlobalRef<JNetworkChangeNotifier>
+      java_network_change_notifier_;
   // True if NetworkCallback failed to register, indicating that
   // network-specific callbacks will not be issued.
   const bool register_network_callback_failed_;
-  jni_zero::ScopedJavaGlobalRef<jobject> java_network_active_notifier_;
+  jni_zero::ScopedJavaGlobalRef<JNetworkActiveNotifier>
+      java_network_active_notifier_;
 
   mutable base::Lock connection_lock_;  // Protects the state below.
   ConnectionType connection_type_;

@@ -76,6 +76,7 @@ export class OmniboxPopupContextualEntrypointElement extends
       tabSuggestions_: {type: Array},
       tabSuggestionsState_: {type: Number},
       recentTabId_: {type: Number},
+      inUnboundedHost_: {type: Boolean},
     };
   }
 
@@ -104,7 +105,12 @@ export class OmniboxPopupContextualEntrypointElement extends
 
   private readonly webuiContextMenuEnabled_: boolean =
       getLoadTimeBoolean('webuiContextMenuEnabled', false);
+  protected accessor inUnboundedHost_: boolean = false;
+
   private menuExpander_: ContextMenuExpander = new ContextMenuExpander();
+  // The unbounded element that hosts the omnibox, if any, e.g. when the
+  // omnibox is hosted in the location bar. See `ContextMenuExpander`.
+  private unboundedHost_: HTMLElement|null = null;
   // Identifies the latest tab suggestions request, to drop stale responses.
   private tabSuggestionsRequest_: number = 0;
 
@@ -125,6 +131,7 @@ export class OmniboxPopupContextualEntrypointElement extends
   private searchboxBrowserProxy_: SearchboxBrowserProxy;
   private popupListenerIds_: number[] = [];
   private searchboxListenerIds_: number[] = [];
+  private inputStateVersion_: number = 0;
 
   get showContextEntrypoint(): boolean {
     return this.showContextEntrypoint_ && !this.shouldHideEntrypointButton_();
@@ -148,6 +155,9 @@ export class OmniboxPopupContextualEntrypointElement extends
   override connectedCallback() {
     super.connectedCallback();
 
+    this.unboundedHost_ = this.closest<HTMLElement>('[unbounded]');
+    this.inUnboundedHost_ = this.unboundedHost_ !== null;
+
     this.popupListenerIds_ = [
       this.browserProxy_.callbackRouter.onShow.addListener(
           this.onShow_.bind(this)),
@@ -167,6 +177,7 @@ export class OmniboxPopupContextualEntrypointElement extends
           }),
       callbackRouter.onInputStateChanged.addListener(
           (inputState: InputState) => {
+            this.inputStateVersion_++;
             this.inputState = inputState;
           }),
     ];
@@ -178,12 +189,13 @@ export class OmniboxPopupContextualEntrypointElement extends
               }));
     }
 
-    // Fetch the initial input state async, but only apply it if
-    // `onInputStateChanged` push updates haven't already populated it. This
-    // prevents a race condition where a late-resolving `getInputState` response
-    // could clobber newer state received via push notifications.
+    // Fetch the initial input state async, but only apply it if no newer
+    // `onInputStateChanged` push, property assignment, or disconnect/reconnect
+    // has invalidated this pull.
+    const inputStateVersion = ++this.inputStateVersion_;
     this.searchboxBrowserProxy_.handler.getInputState().then(({state}) => {
-      if (this.inputState === null && state) {
+      if (this.isConnected && inputStateVersion === this.inputStateVersion_ &&
+          this.inputState === null) {
         this.inputState = state;
       }
     });
@@ -199,6 +211,8 @@ export class OmniboxPopupContextualEntrypointElement extends
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.inputStateVersion_++;
+    this.inputState = null;
     document.removeEventListener('visibilitychange', this.onVisibilityChange_);
     document.removeEventListener(
         'visibilitychange', this.onVisibilityChangeForMenu_);
@@ -250,9 +264,11 @@ export class OmniboxPopupContextualEntrypointElement extends
       this.updateLensIconIphAnchor_();
     }
     // Removing the menu, e.g. when the entrypoint or the allowed inputs
-    // change, doesn't report that it closed.
+    // change, doesn't report that it closed. In an unbounded host, the page
+    // also stays visible when the dropdown closes.
     if (this.webuiContextMenuEnabled_ &&
-        (!this.showContextEntrypoint_ || !this.showWebUIContextMenu_())) {
+        (!this.dropdownIsVisible || !this.showContextEntrypoint_ ||
+         !this.showWebUIContextMenu_())) {
       this.menuExpander_.dispose();
     }
   }
@@ -322,11 +338,13 @@ export class OmniboxPopupContextualEntrypointElement extends
   }
 
   // The WebUI menu replaces the button that opens the native menu when the
-  // feature is enabled and the host draws its shadow in WebUI (so growing the
-  // document stays transparent). Either renders only when the button isn't
-  // hidden and inputs are allowed.
+  // feature is enabled and either the host draws its shadow in WebUI (so
+  // growing the document stays transparent) or the host is inside an
+  // unbounded element (which draws its own shadow and grows in place). Either
+  // renders only when the button isn't hidden and inputs are allowed.
   private isWebuiContextMenuActive_(): boolean {
-    return this.webuiContextMenuEnabled_ && this.webuiShadowEnabled;
+    return this.webuiContextMenuEnabled_ &&
+        (this.webuiShadowEnabled || this.inUnboundedHost_);
   }
 
   private showEntrypointButton_(): boolean {
@@ -470,7 +488,7 @@ export class OmniboxPopupContextualEntrypointElement extends
       target.closeMenu();
       return;
     }
-    this.menuExpander_.onMenuOpened(target);
+    this.menuExpander_.onMenuOpened(target, this.unboundedHost_);
   }
 
   protected onWebUIContextMenuClosed_() {

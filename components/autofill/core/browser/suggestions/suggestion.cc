@@ -333,11 +333,10 @@ Suggestion::AutofillAiPayload& Suggestion::AutofillAiPayload::operator=(
 Suggestion::AutofillAiPayload::~AutofillAiPayload() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JAutofillAiPayload>
 Suggestion::AutofillAiPayload::CreateJavaObject() const {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  return Java_AutofillAiPayload_Constructor(env, guid.value(),
-                                            requires_server_fetch);
+  return AutofillAiPayloadJni::New(env, guid.value(), requires_server_fetch);
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -362,10 +361,10 @@ Suggestion::AutofillProfilePayload::operator=(AutofillProfilePayload&&) =
 Suggestion::AutofillProfilePayload::~AutofillProfilePayload() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JAutofillProfilePayload>
 Suggestion::AutofillProfilePayload::CreateJavaObject() const {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  return Java_AutofillProfilePayload_Constructor(env, guid.value());
+  return AutofillProfilePayloadJni::New(env, guid.value());
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -417,12 +416,11 @@ Suggestion::PaymentsPayload& Suggestion::PaymentsPayload::operator=(
 Suggestion::PaymentsPayload::~PaymentsPayload() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JPaymentsPayload>
 Suggestion::PaymentsPayload::CreateJavaObject() const {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  return Java_PaymentsPayload_Constructor(env, main_text_content_description,
-                                          should_display_terms_available,
-                                          guid.value());
+  return PaymentsPayloadJni::New(env, main_text_content_description,
+                                 should_display_terms_available, guid.value());
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 

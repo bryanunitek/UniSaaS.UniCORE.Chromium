@@ -36,8 +36,12 @@ TEST_F(AgentPrefsTest, RegistersExpectedDefaults) {
   EXPECT_EQ(GetDefaultSidePanelRightAligned(),
             IsSidePanelRightAligned(&prefs_));
   EXPECT_EQ(kDefaultTabIndicatorStyle, GetTabIndicatorStyle(&prefs_));
+  EXPECT_EQ(kDefaultShowNotificationCenterButton,
+            ShouldShowNotificationCenterButton(&prefs_));
+  EXPECT_EQ(kDefaultShowActuationOverlay, ShouldShowActuationOverlay(&prefs_));
   EXPECT_THAT(GetAlwaysAllowedOrigins(&prefs_), IsEmpty());
   EXPECT_THAT(GetAlwaysDisallowedOrigins(&prefs_), IsEmpty());
+  EXPECT_TRUE(prefs_.GetList(kAgentsUnpinnedExtensionIds).empty());
 }
 
 TEST_F(AgentPrefsTest, NullPrefsReturnsDefaults) {
@@ -49,6 +53,9 @@ TEST_F(AgentPrefsTest, NullPrefsReturnsDefaults) {
   EXPECT_EQ(GetDefaultSidePanelRightAligned(),
             IsSidePanelRightAligned(nullptr));
   EXPECT_EQ(kDefaultTabIndicatorStyle, GetTabIndicatorStyle(nullptr));
+  EXPECT_EQ(kDefaultShowNotificationCenterButton,
+            ShouldShowNotificationCenterButton(nullptr));
+  EXPECT_EQ(kDefaultShowActuationOverlay, ShouldShowActuationOverlay(nullptr));
   EXPECT_THAT(GetAlwaysAllowedOrigins(nullptr), IsEmpty());
   EXPECT_THAT(GetAlwaysDisallowedOrigins(nullptr), IsEmpty());
   const url::Origin example = url::Origin::Create(GURL("https://example.com"));
@@ -56,6 +63,9 @@ TEST_F(AgentPrefsTest, NullPrefsReturnsDefaults) {
   EXPECT_FALSE(IsOriginAlwaysDisallowed(nullptr, example));
   EXPECT_FALSE(AddAlwaysAllowedOrigin(nullptr, example));
   EXPECT_FALSE(AddAlwaysDisallowedOrigin(nullptr, example));
+  EXPECT_TRUE(IsAgentPinned(nullptr, "agent-a"));
+  SetAgentPinned(nullptr, "agent-a", false);
+  ToggleAgentPinned(nullptr, "agent-a");
 }
 
 TEST_F(AgentPrefsTest, EnumGettersValidateRangeAndFallbackToDefaults) {
@@ -144,6 +154,29 @@ TEST_F(AgentPrefsTest, SidePanelRightAlignedHonorsPrefAndClear) {
   EXPECT_FALSE(IsSidePanelRightAligned(&prefs_));
   prefs_.ClearPref(kAgentsSidePanelRightAligned);
   EXPECT_EQ(base::i18n::IsRTL(), IsSidePanelRightAligned(&prefs_));
+}
+
+TEST_F(AgentPrefsTest, ShowNotificationCenterButtonDefaultsToFalse) {
+  EXPECT_FALSE(ShouldShowNotificationCenterButton(&prefs_));
+}
+
+TEST_F(AgentPrefsTest, ShowNotificationCenterButtonHonorsFalse) {
+  prefs_.SetBoolean(kAgentsShowNotificationCenterButton, true);
+  prefs_.SetBoolean(kAgentsShowNotificationCenterButton, false);
+  EXPECT_FALSE(ShouldShowNotificationCenterButton(&prefs_));
+}
+
+TEST_F(AgentPrefsTest, ShowNotificationCenterButtonHonorsTrue) {
+  prefs_.SetBoolean(kAgentsShowNotificationCenterButton, false);
+  prefs_.SetBoolean(kAgentsShowNotificationCenterButton, true);
+  EXPECT_TRUE(ShouldShowNotificationCenterButton(&prefs_));
+}
+
+TEST_F(AgentPrefsTest, ShowActuationOverlayHonorsPref) {
+  prefs_.SetBoolean(kAgentsShowActuationOverlay, false);
+  EXPECT_FALSE(ShouldShowActuationOverlay(&prefs_));
+  prefs_.SetBoolean(kAgentsShowActuationOverlay, true);
+  EXPECT_TRUE(ShouldShowActuationOverlay(&prefs_));
 }
 
 TEST_F(AgentPrefsTest, ParseOriginSettingNormalizesAndValidates) {
@@ -242,6 +275,34 @@ TEST_F(AgentPrefsTest, OriginListsEnforceMutualExclusionAndDisallowPrecedence) {
   EXPECT_FALSE(IsOriginAlwaysAllowed(&prefs_, alpha));
   EXPECT_TRUE(IsOriginAlwaysDisallowed(&prefs_, alpha));
   EXPECT_TRUE(IsOriginAlwaysAllowed(&prefs_, beta));
+}
+
+TEST_F(AgentPrefsTest, PerAgentPinningDefaultsAndUpdates) {
+  EXPECT_TRUE(IsAgentPinned(&prefs_, "agent-a"));
+  EXPECT_TRUE(IsAgentPinned(&prefs_, "agent-b"));
+  EXPECT_TRUE(IsAgentPinned(&prefs_, ""));
+
+  // Empty extension ID is a no-op.
+  SetAgentPinned(&prefs_, "", false);
+  EXPECT_TRUE(prefs_.GetList(kAgentsUnpinnedExtensionIds).empty());
+
+  // Unpinning is idempotent and does not insert duplicate IDs.
+  SetAgentPinned(&prefs_, "agent-a", false);
+  SetAgentPinned(&prefs_, "agent-a", false);
+  EXPECT_FALSE(IsAgentPinned(&prefs_, "agent-a"));
+  EXPECT_TRUE(IsAgentPinned(&prefs_, "agent-b"));
+  EXPECT_EQ(1u, prefs_.GetList(kAgentsUnpinnedExtensionIds).size());
+
+  // Re-pinning removes the ID from the unpinned list.
+  SetAgentPinned(&prefs_, "agent-a", true);
+  EXPECT_TRUE(IsAgentPinned(&prefs_, "agent-a"));
+  EXPECT_TRUE(prefs_.GetList(kAgentsUnpinnedExtensionIds).empty());
+
+  // Toggle flips pin state back and forth.
+  ToggleAgentPinned(&prefs_, "agent-b");
+  EXPECT_FALSE(IsAgentPinned(&prefs_, "agent-b"));
+  ToggleAgentPinned(&prefs_, "agent-b");
+  EXPECT_TRUE(IsAgentPinned(&prefs_, "agent-b"));
 }
 
 }  // namespace

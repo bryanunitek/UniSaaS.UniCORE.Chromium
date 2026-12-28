@@ -499,13 +499,13 @@ void ApplyLengthConversionFlags(StyleResolverState& state) {
   ComputedStyleBuilder& builder = state.StyleBuilder();
 
   if (flags & static_cast<Flags>(Flag::kEm)) {
-    builder.SetHasEmUnits();
+    builder.SetHasEmUnits(true);
   }
   if (flags & static_cast<Flags>(Flag::kRootFontRelative)) {
-    builder.SetHasRootRelativeUnits();
+    builder.SetHasRootRelativeUnits(true);
   }
   if (flags & static_cast<Flags>(Flag::kGlyphRelative)) {
-    builder.SetHasGlyphRelativeUnits();
+    builder.SetHasGlyphRelativeUnits(true);
   }
   if (flags & (static_cast<Flags>(Flag::kViewport) |
                static_cast<Flags>(Flag::kSmallLargeViewport))) {
@@ -521,19 +521,19 @@ void ApplyLengthConversionFlags(StyleResolverState& state) {
   }
   if (flags & static_cast<Flags>(Flag::kContainerRelative)) {
     builder.SetDependsOnSizeContainerQueries(true);
-    builder.SetHasContainerRelativeValue();
+    builder.SetHasContainerRelativeValue(true);
   }
   if (flags & static_cast<Flags>(Flag::kTreeScopedReference)) {
     state.SetHasTreeScopedReference();
   }
   if (flags & static_cast<Flags>(Flag::kAnchorRelative)) {
-    builder.SetHasAnchorFunctions();
+    builder.SetHasAnchorFunctions(true);
   }
   if (flags & static_cast<Flags>(Flag::kDefaultAnchorRelative)) {
-    builder.SetHasDefaultAnchorFunctions();
+    builder.SetHasDefaultAnchorFunctions(true);
   }
   if (flags & static_cast<Flags>(Flag::kLogicalDirectionRelative)) {
-    builder.SetHasLogicalDirectionRelativeUnits();
+    builder.SetHasLogicalDirectionRelativeUnits(true);
   }
   if (flags & static_cast<Flags>(Flag::kCapRelative)) {
     UseCounter::Count(state.GetDocument(), WebFeature::kHasCapUnits);
@@ -548,12 +548,12 @@ void ApplyLengthConversionFlags(StyleResolverState& state) {
     UseCounter::Count(state.GetDocument(), WebFeature::kHasRicUnits);
   }
   if (flags & static_cast<Flags>(Flag::kLhRelative)) {
-    builder.SetHasLineHeightRelativeUnits();
+    builder.SetHasLineHeightRelativeUnits(true);
     UseCounter::Count(state.GetDocument(), WebFeature::kHasLhUnits);
   }
   if (flags & static_cast<Flags>(Flag::kRlhRelative)) {
-    builder.SetHasLineHeightRelativeUnits();
-    builder.SetHasRootRelativeUnits();
+    builder.SetHasLineHeightRelativeUnits(true);
+    builder.SetHasRootRelativeUnits(true);
     UseCounter::Count(state.GetDocument(), WebFeature::kHasRlhUnits);
   }
   if (flags & static_cast<Flags>(Flag::kChRelative)) {
@@ -563,10 +563,10 @@ void ApplyLengthConversionFlags(StyleResolverState& state) {
     UseCounter::Count(state.GetDocument(), WebFeature::kHasRchUnits);
   }
   if (flags & static_cast<Flags>(Flag::kSiblingRelative)) {
-    builder.SetHasSiblingFunctions();
+    builder.SetHasSiblingFunctions(true);
   }
   if (flags & static_cast<Flags>(Flag::kElementDependentRandom)) {
-    builder.SetHasElementDependentRandomFunctions();
+    builder.SetHasElementDependentRandomFunctions(true);
   }
 }
 
@@ -687,20 +687,6 @@ static CSSPropertyValueSet* ForcedColorsUserAgentDeclarations() {
   CHECK(IsMainThread());
   if ((*decl)->IsEmpty()) {
     (*decl)->SetProperty(CSSPropertyID::kColor, *CSSInheritedValue::Create());
-  }
-  return *decl;
-}
-
-// UA rule: * { overlay: none !important }
-static CSSPropertyValueSet* UniversalOverlayUserAgentDeclaration() {
-  static base::NoDestructor<Persistent<MutableCSSPropertyValueSet>> decl{
-      MakeGarbageCollected<MutableCSSPropertyValueSet>(kHTMLStandardMode)};
-  CHECK(IsMainThread());
-
-  if ((*decl)->IsEmpty()) {
-    (*decl)->SetProperty(CSSPropertyID::kOverlay,
-                         *CSSIdentifierValue::Create(CSSValueID::kNone),
-                         true /* important */);
   }
   return *decl;
 }
@@ -1494,7 +1480,7 @@ const ComputedStyle* StyleResolver::ResolveStyle(
   ApplyBaseStyle(element, style_recalc_context, style_request, state, cascade);
 
   if (style_recalc_context.is_ensuring_style) {
-    state.StyleBuilder().SetIsEnsuredInDisplayNone();
+    state.StyleBuilder().SetIsEnsuredInDisplayNone(true);
   }
 
   if (IsForPseudoElement(*element, style_request) &&
@@ -1558,8 +1544,11 @@ const ComputedStyle* StyleResolver::ResolveStyle(
     }
   }
 
-  if (Element* animating_element = state.GetAnimatingElement()) {
-    SetAnimationUpdateIfNeeded(style_recalc_context, state, *animating_element);
+  if (state.CanTriggerAnimations()) {
+    if (Element* animating_element = state.GetAnimatingElement()) {
+      SetAnimationUpdateIfNeeded(style_recalc_context, state,
+                                 *animating_element);
+    }
   }
 
   state.LoadPendingResources();
@@ -1691,7 +1680,7 @@ void StyleResolver::InitStyle(Element& element,
   state.StyleBuilder().SetStyleType(FindStyleType(element, style_request));
 
   if (!style_request.IsPseudoStyleRequest() && element.IsLink()) {
-    state.StyleBuilder().SetIsLink();
+    state.StyleBuilder().SetIsLink(true);
   }
 }
 
@@ -2023,19 +2012,6 @@ void StyleResolver::ApplyBaseStyleNoCache(
           {.origin = CascadeOrigin::kUserAgent});
     }
 
-    if (RuntimeEnabledFeatures::OverlayPropertyEnabled() &&
-        !RuntimeEnabledFeatures::OverlayGlobalRuleRemovalEnabled()) {
-      // UA rule: * { overlay: none !important }
-      // Implemented here because DCHECKs ensures we don't add universal rules
-      // to the UA sheets. Note that this is a universal rule in any namespace.
-      // Adding this to the html.css would only do the override in the HTML
-      // namespace since the sheet has a default namespace.
-      cascade.MutableMatchResult().AddMatchedProperties(
-          UniversalOverlayUserAgentDeclaration(),
-          /*mixin_parameter_bindings=*/nullptr,
-          {.origin = CascadeOrigin::kUserAgent});
-    }
-
     // This adds a CSSInitialColorValue to the cascade for the document
     // element. The CSSInitialColorValue will resolve to a color-scheme
     // sensitive color in Color::ApplyValue. It is added at the start of the
@@ -2156,22 +2132,22 @@ void StyleResolver::ApplyBaseStyleNoCache(
       match_result.HighlightsDependOnSizeContainerQueries());
 
   if (match_result.HasFlag(MatchFlag::kAffectedByDrag)) {
-    builder.SetAffectedByDrag();
+    builder.SetAffectedByDrag(true);
   }
   if (match_result.HasFlag(MatchFlag::kAffectedByFocusWithin)) {
-    builder.SetAffectedByFocusWithin();
+    builder.SetAffectedByFocusWithin(true);
   }
   if (match_result.HasFlag(MatchFlag::kAffectedByHover)) {
-    builder.SetAffectedByHover();
+    builder.SetAffectedByHover(true);
   }
   if (match_result.HasFlag(MatchFlag::kAffectedByNonSubjectHoverSelector)) {
-    builder.SetAffectedByNonSubjectHoverSelector();
+    builder.SetAffectedByNonSubjectHoverSelector(true);
   }
   if (match_result.HasFlag(MatchFlag::kAffectedByActive)) {
-    builder.SetAffectedByActive();
+    builder.SetAffectedByActive(true);
   }
   if (match_result.HasFlag(MatchFlag::kAffectedByStartingStyle)) {
-    builder.SetIsStartingStyle();
+    builder.SetIsStartingStyle(true);
   }
   if (match_result.DependsOnSizeContainerQueries()) {
     builder.SetDependsOnSizeContainerQueries(true);
@@ -2195,7 +2171,7 @@ void StyleResolver::ApplyBaseStyleNoCache(
     builder.SetHasDynamicViewportUnits();
   }
   if (match_result.DependsOnRootUnitContainerQueries()) {
-    builder.SetHasRootRelativeUnits();
+    builder.SetHasRootRelativeUnits(true);
   }
   if (match_result.ConditionallyAffectsAnimations()) {
     state.SetConditionallyAffectsAnimations();
@@ -2368,7 +2344,7 @@ void StyleResolver::ApplyBaseStyle(
     // children or not. We'd be doing too much work in such cases, but still
     // maintain correctness.
     if (incremental_style->HasExplicitInheritance()) {
-      state.StyleBuilder().SetHasExplicitInheritance();
+      state.StyleBuilder().SetHasExplicitInheritance(true);
     }
 
     // Similarly, if a style went from using viewport units to not,
@@ -2515,9 +2491,11 @@ const ComputedStyle& StyleResolver::StyleForPage(uint32_t page_index,
                               page_index, page_name,
                               cascade.MutableMatchResult());
 
-  collector.MatchPageRules(CSSDefaultStyleSheets::Instance().DefaultHtmlStyle(),
-                           CascadeOrigin::kUserAgent, nullptr /* tree_scope */,
-                           nullptr /* layer_map */);
+  collector.CollectPageRules(
+      CSSDefaultStyleSheets::Instance().DefaultHtmlStyle());
+  collector.SortAndTransferMatchedPageRules(CascadeOrigin::kUserAgent,
+                                            nullptr /* tree_scope */,
+                                            nullptr /* layer_map */);
 
   // Calling this function without being in print mode is unusual and special,
   // but it happens from unit tests, if nothing else.
@@ -2618,8 +2596,9 @@ void StyleResolver::StyleForPageMargins(const ComputedStyle& page_style,
     PageRuleCollector margin_rule_collector(
         &page_style, entry.at_rule_id, page_index, page_name,
         margin_cascade.MutableMatchResult());
-    margin_rule_collector.MatchPageRules(
-        CSSDefaultStyleSheets::Instance().DefaultHtmlStyle(),
+    margin_rule_collector.CollectPageRules(
+        CSSDefaultStyleSheets::Instance().DefaultHtmlStyle());
+    margin_rule_collector.SortAndTransferMatchedPageRules(
         CascadeOrigin::kUserAgent, /*tree_scope=*/nullptr,
         /*layer_map=*/nullptr);
 
@@ -2890,7 +2869,7 @@ bool StyleResolver::ApplyAnimatedStyle(
   StyleEngine::InApplyAnimatedStyleScope in_apply_animated_style_scope(
       GetDocument().GetStyleEngine());
 
-  if (HasTimelines(state)) {
+  if (state.CanTriggerAnimations() && HasTimelines(state)) {
     CSSAnimations::CalculateTimelineUpdate(
         state.AnimationUpdate(), *animating_element, state.StyleBuilder());
   }
@@ -2995,23 +2974,29 @@ bool StyleResolver::ApplyAnimatedStyle(
     DCHECK(!state.GetFontBuilder().FontDirty());
   }
 
-  if (ElementAnimations* animations =
-          animating_element->GetElementAnimations()) {
-    if (StyleBaseData* base_data = state.StyleBuilder().BaseData()) {
-      if (const CSSBitset* important_set = base_data->GetBaseImportantSet()) {
-        animations->CancelCompositedAnimationsAffectingProperties(
-            *important_set);
+  // Only mutate compositor animation state and keyframe snapshots when
+  // CanTriggerAnimations() is true. Otherwise we only apply active animations
+  // and update flags on the resolved ComputedStyle (and this may run outside
+  // style recalc, e.g. during paint).
+  if (state.CanTriggerAnimations()) {
+    if (ElementAnimations* animations =
+            animating_element->GetElementAnimations()) {
+      if (StyleBaseData* base_data = state.StyleBuilder().BaseData()) {
+        if (const CSSBitset* important_set = base_data->GetBaseImportantSet()) {
+          animations->CancelCompositedAnimationsAffectingProperties(
+              *important_set);
+        }
       }
     }
+    CSSAnimations::CalculateCompositorAnimationUpdate(
+        state.AnimationUpdate(), *animating_element, element,
+        *state.StyleBuilder().GetBaseComputedStyle(), state.OldStyle(),
+        state.ParentStyle(), WasViewportResized(),
+        state.AffectsCompositorSnapshots());
+    CSSAnimations::SnapshotCompositorKeyframes(
+        *animating_element, state.AnimationUpdate(),
+        *state.StyleBuilder().GetBaseComputedStyle(), state.ParentStyle());
   }
-  CSSAnimations::CalculateCompositorAnimationUpdate(
-      state.AnimationUpdate(), *animating_element, element,
-      *state.StyleBuilder().GetBaseComputedStyle(), state.OldStyle(),
-      state.ParentStyle(), WasViewportResized(),
-      state.AffectsCompositorSnapshots());
-  CSSAnimations::SnapshotCompositorKeyframes(
-      *animating_element, state.AnimationUpdate(),
-      *state.StyleBuilder().GetBaseComputedStyle(), state.ParentStyle());
   CSSAnimations::UpdateAnimationFlags(
       *animating_element, state.AnimationUpdate(), state.StyleBuilder());
 
@@ -3030,7 +3015,7 @@ void StyleResolver::ApplyAnchorData(StyleResolverState& state) {
     }
 
     // See ComputedStyle::HasAnchorFunctionsWithoutEvaluator.
-    state.StyleBuilder().SetHasAnchorEvaluator();
+    state.StyleBuilder().SetHasAnchorEvaluator(true);
   }
 }
 
@@ -3176,7 +3161,7 @@ StyleResolver::CacheSuccess StyleResolver::ApplyMatchedCache(
       // ShouldStoreOldStyle() correctly return true. We do not collect matching
       // rules when the cache is hit, and the flag is set as part of that
       // process for the full style resolution.
-      builder.SetCanAffectAnimations();
+      builder.SetCanAffectAnimations(true);
     }
 
     // See the non-MPC-hit case in ApplyBaseStyleNoCache for comments.
@@ -3423,7 +3408,8 @@ const CSSValue* StyleResolver::ComputeValue(
   // Doing style resolution on a dirty tree is dangerous.
   // Slot re-assignments may cause UAF.
   CHECK(!RuntimeEnabledFeatures::CSSComputeValueCHECKEnabled() ||
-        document.InStyleRecalc() || !document.NeedsLayoutTreeUpdate());
+        document.InStyleRecalc() || !document.NeedsLayoutTreeUpdate() ||
+        document.GetStyleEngine().AllowCollectRulesWithDirtyTree());
   StyleResolverState state(document, *element);
   state.EnsureParentStyle();
   STACK_UNINITIALIZED StyleCascade cascade(state);
@@ -3433,7 +3419,7 @@ const CSSValue* StyleResolver::ComputeValue(
   // for rendered elements, there is a DCHECK that is triggered when trying to
   // read out computed <image> values. Work around that DCHECK by saying this
   // style is not for a rendered element.
-  state.StyleBuilder().SetIsEnsuredInDisplayNone();
+  state.StyleBuilder().SetIsEnsuredInDisplayNone(true);
 
   // Pre-resolve any var() references in the value against the element's
   // already-computed style. This avoids a false cycle detection that would

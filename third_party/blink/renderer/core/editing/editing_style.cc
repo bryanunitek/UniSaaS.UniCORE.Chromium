@@ -50,6 +50,7 @@
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
 #include "third_party/blink/renderer/core/css/properties/shorthands.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
+#include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/css/style_rule.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
@@ -207,8 +208,7 @@ class HtmlElementEquivalent : public GarbageCollected<HtmlElementEquivalent> {
   const CSSPropertyID property_id_;
   const Member<CSSIdentifierValue> identifier_value_;
   // We can store a pointer because HTML tag names are const global.
-  raw_ptr<const HTMLQualifiedName, UnprotectedInRelease | DanglingUntriaged>
-      tag_name_;
+  raw_ptr<const HTMLQualifiedName, DanglingUntriaged> tag_name_;
 };
 
 HtmlElementEquivalent::HtmlElementEquivalent(CSSPropertyID id)
@@ -336,8 +336,7 @@ class HtmlAttributeEquivalent : public HtmlElementEquivalent {
 
  protected:
   // We can store a reference because HTML attribute names are const global.
-  const raw_ref<const QualifiedName, UnprotectedInRelease | DanglingUntriaged>
-      attr_name_;
+  const raw_ref<const QualifiedName, DanglingUntriaged> attr_name_;
 };
 
 HtmlAttributeEquivalent::HtmlAttributeEquivalent(
@@ -1585,9 +1584,17 @@ static MutableCSSPropertyValueSet* StyleFromMatchedRulesForElement(
     uint32_t rules_to_include) {
   auto* style =
       MakeGarbageCollected<MutableCSSPropertyValueSet>(kHTMLQuirksMode);
-  StyleRuleList* matched_rules =
-      element->GetDocument().GetStyleResolver().StyleRulesForElement(
-          element, rules_to_include);
+  StyleRuleList* matched_rules = nullptr;
+  {
+    // TODO(crbug.com/599519661): Make sure the tree is style clean before
+    // invoking StyleRulesForElement(), otherwise style() queries will not
+    // evaluate correctly.
+    StyleEngine::AllowCollectRulesWithDirtyTreeScope allow_dirty_tree(
+        element->GetDocument().GetStyleEngine());
+    matched_rules =
+        element->GetDocument().GetStyleResolver().StyleRulesForElement(
+            element, rules_to_include);
+  }
   if (matched_rules && !matched_rules->empty()) {
     // Initialize the style using the first matched_rule to reduce the number of
     // merges and the overall time consumption.

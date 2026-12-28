@@ -34,6 +34,7 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test.h"
 #include "content/public/test/content_browser_test_utils.h"
+#include "content/public/test/mock_web_contents_observer.h"
 #include "content/public/test/scoped_accessibility_mode_override.h"
 #include "content/shell/browser/shell.h"
 #include "content/test/content_browser_test_utils_internal.h"
@@ -45,8 +46,10 @@
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/accessibility_switches.h"
 #include "ui/accessibility/ax_node.h"
+#include "ui/accessibility/ax_position.h"
 #include "ui/accessibility/ax_tree.h"
 #include "ui/accessibility/ax_tree_id.h"
+#include "ui/accessibility/ax_updates_and_events.h"
 #include "ui/accessibility/platform/ax_platform_node_base.h"
 #include "ui/accessibility/platform/browser_accessibility.h"
 #include "ui/accessibility/platform/browser_accessibility_manager.h"
@@ -171,13 +174,20 @@ class CrossPlatformAccessibilityBrowserTest : public ContentBrowserTest {
         ISOLATED_WORLD_ID_GLOBAL);
   }
 
-  void LoadInitialAccessibilityTreeFromHtml(const std::string& html) {
+  void LoadInitialAccessibilityTreeFromUrl(const GURL& url) {
     AccessibilityNotificationWaiter waiter(shell()->web_contents(),
                                            ax::mojom::Event::kLoadComplete);
+    ASSERT_TRUE(NavigateToURL(shell(), url));
+    ASSERT_TRUE(waiter.WaitForNotification());
+    // End paint-holding so simulated input events immediately after load are
+    // not dropped while waiting for the first compositor frame.
+    SimulateEndOfPaintHoldingOnPrimaryMainFrame(shell()->web_contents());
+  }
+
+  void LoadInitialAccessibilityTreeFromHtml(const std::string& html) {
     GURL html_data_url(
         base::EscapeExternalHandlerValue("data:text/html," + html));
-    ASSERT_TRUE(NavigateToURL(shell(), html_data_url));
-    ASSERT_TRUE(waiter.WaitForNotification());
+    LoadInitialAccessibilityTreeFromUrl(html_data_url);
   }
 
   void LoadInitialAccessibilityTreeFromHtmlFilePath(
@@ -186,13 +196,8 @@ class CrossPlatformAccessibilityBrowserTest : public ContentBrowserTest {
       ASSERT_TRUE(embedded_test_server()->Start());
     }
     ASSERT_TRUE(embedded_test_server()->Started());
-    AccessibilityNotificationWaiter waiter(shell()->web_contents(),
-                                           ax::mojom::Event::kLoadComplete);
-    ASSERT_TRUE(
-        NavigateToURL(shell(), embedded_test_server()->GetURL(html_file_path)));
-    // TODO(crbug.com/40844856): Investigate why this does not return
-    // true.
-    ASSERT_TRUE(waiter.WaitForNotification());
+    LoadInitialAccessibilityTreeFromUrl(
+        embedded_test_server()->GetURL(html_file_path));
   }
 
   ui::BrowserAccessibilityManager* GetManager() const {
@@ -998,6 +1003,155 @@ IN_PROC_BROWSER_TEST_F(CrossPlatformAccessibilityBrowserTest,
       "Button 3",
       button3->GetStringAttribute(ax::mojom::StringAttribute::kName).c_str());
 }
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || \
+    (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS))
+class BrowserWordBoundariesTest : public CrossPlatformAccessibilityBrowserTest,
+                                  public testing::WithParamInterface<bool> {
+ protected:
+  void ChooseFeatures(
+      std::vector<base::test::FeatureRef>* enabled_features,
+      std::vector<base::test::FeatureRef>* disabled_features) override {
+    (GetParam() ? enabled_features : disabled_features)
+        ->push_back(::features::kAccessibilityBrowserContextualWordBoundaries);
+  }
+
+  ui::BrowserAccessibility* InlineBox(const std::string& text) {
+    auto* node = FindFirstAccessibilityNodeWithRoleAndNameOrValue(
+        *GetManager()->GetBrowserAccessibilityRoot(),
+        ax::mojom::Role::kStaticText, text);
+    return node ? node->InternalGetFirstChild() : nullptr;
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(BrowserWordBoundariesTest, SplitWordAndEdit) {
+  using Lists = ax::mojom::IntListAttribute;
+  const bool contextual = GetParam();
+
+  // Inspect the renderer's updates before the live manager consumes them.
+  absl::flat_hash_set<ui::AXNodeID> received;
+  testing::NiceMock<MockWebContentsObserver> observer(shell()->web_contents());
+  EXPECT_CALL(observer, AccessibilityEventReceived)
+      .WillRepeatedly([&](const ui::AXUpdatesAndEvents& bundle) {
+        for (const auto& update : bundle.updates) {
+          for (const auto& node : update.nodes) {
+            if (node.role != ax::mojom::Role::kInlineTextBox) {
+              continue;
+            }
+            EXPECT_EQ(!contextual,
+                      node.HasIntListAttribute(Lists::kWordStarts));
+            EXPECT_EQ(!contextual, node.HasIntListAttribute(Lists::kWordEnds));
+            received.insert(node.id);
+          }
+        }
+      });
+
+  LoadInitialAccessibilityTreeFromHtml("<p><b>hel</b><i id=tail>lo</i></p>");
+  auto* left = InlineBox("hel");
+  auto* right = InlineBox("lo");
+  ASSERT_TRUE(left && right);
+  ASSERT_TRUE(received.contains(left->GetId()));
+  ASSERT_TRUE(received.contains(right->GetId()));
+  EXPECT_THAT(left->GetIntListAttribute(Lists::kWordStarts), ElementsAre(0));
+  EXPECT_THAT(right->GetIntListAttribute(Lists::kWordEnds), ElementsAre(2));
+  if (contextual) {
+    EXPECT_THAT(left->GetIntListAttribute(Lists::kWordEnds),
+                testing::IsEmpty());
+    EXPECT_THAT(right->GetIntListAttribute(Lists::kWordStarts),
+                testing::IsEmpty());
+  } else {
+    EXPECT_THAT(left->GetIntListAttribute(Lists::kWordEnds), ElementsAre(3));
+    EXPECT_THAT(right->GetIntListAttribute(Lists::kWordStarts), ElementsAre(0));
+  }
+
+  const ui::AXMovementOptions options{
+      ui::AXBoundaryBehavior::kCrossBoundary,
+      ui::AXBoundaryDetection::kDontCheckInitialPosition};
+  auto end = left->CreateTextPositionAt(0)->CreateNextWordEndPosition(options);
+  auto start =
+      right->CreateTextPositionAt(2)->CreatePreviousWordStartPosition(options);
+  EXPECT_EQ(contextual ? right->GetId() : left->GetId(), end->anchor_id());
+  EXPECT_EQ(contextual ? 2 : 3, end->text_offset());
+  EXPECT_EQ(contextual ? left->GetId() : right->GetId(), start->anchor_id());
+  EXPECT_EQ(0, start->text_offset());
+
+  // The unchanged "hel" now has a word end. Blink may replace either box.
+  ASSERT_TRUE(ExecJs(
+      shell(), "document.getElementById('tail').firstChild.data = ' lo'"));
+  WaitForAccessibilityTreeToContainNodeWithName(shell()->web_contents(), " lo");
+  left = InlineBox("hel");
+  right = InlineBox(" lo");
+  ASSERT_TRUE(left && right);
+  EXPECT_THAT(left->GetIntListAttribute(Lists::kWordEnds), ElementsAre(3));
+  EXPECT_THAT(right->GetIntListAttribute(Lists::kWordStarts), ElementsAre(1));
+  EXPECT_THAT(right->GetIntListAttribute(Lists::kWordEnds), ElementsAre(3));
+}
+
+IN_PROC_BROWSER_TEST_P(BrowserWordBoundariesTest, ObjectFallbackText) {
+  using Lists = ax::mojom::IntListAttribute;
+  // Without a resource, <object> renders its own fallback HTML. Punctuation
+  // is a word, and neither adjacent letter belongs to the fallback text.
+  LoadInitialAccessibilityTreeFromHtml("<p>x<object>a---b</object>y</p>");
+  WaitForAccessibilityTreeToContainNodeWithName(shell()->web_contents(),
+                                                "a---b");
+  auto* object = FindFirstNodeWithRole(ax::mojom::Role::kPluginObject);
+  auto* box = InlineBox("a---b");
+  ASSERT_TRUE(object && box);
+  ASSERT_TRUE(box->IsDescendantOf(object));
+  EXPECT_EQ(!GetParam(),
+            box->GetData().HasIntListAttribute(Lists::kWordStarts));
+  EXPECT_EQ(!GetParam(), box->GetData().HasIntListAttribute(Lists::kWordEnds));
+  EXPECT_THAT(box->GetIntListAttribute(Lists::kWordStarts),
+              ElementsAre(0, 1, 4));
+  EXPECT_THAT(box->GetIntListAttribute(Lists::kWordEnds), ElementsAre(1, 4, 5));
+}
+
+INSTANTIATE_TEST_SUITE_P(All, BrowserWordBoundariesTest, testing::Bool());
+
+// The cross-platform fixture enables native APIs. Automation doesn't need them.
+class AutomationWordBoundariesTest : public ContentBrowserTest {
+ protected:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ContentBrowserTest::SetUpCommandLine(command_line);
+    // The test must start with accessibility off, even on bots that force it.
+    command_line->RemoveSwitch(switches::kForceRendererAccessibility);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_{
+      ::features::kAccessibilityBrowserContextualWordBoundaries};
+};
+
+IN_PROC_BROWSER_TEST_F(AutomationWordBoundariesTest, WebContentsOnly) {
+  using Lists = ax::mojom::IntListAttribute;
+  auto* contents = static_cast<WebContentsImpl*>(shell()->web_contents());
+  ASSERT_TRUE(
+      NavigateToURL(shell(), GURL("data:text/html,<b>hel</b><i>lo</i>")));
+  ASSERT_TRUE(contents->GetAccessibilityMode().is_mode_off());
+  const ui::AXTreeID tree_id = contents->GetPrimaryMainFrame()->GetAXTreeID();
+  bool saw_box = false;
+  testing::NiceMock<MockWebContentsObserver> observer(contents);
+  EXPECT_CALL(observer, AccessibilityEventReceived)
+      .WillRepeatedly([&](const ui::AXUpdatesAndEvents& bundle) {
+        if (bundle.ax_tree_id != tree_id) {
+          return;
+        }
+        for (const auto& update : bundle.updates) {
+          for (const auto& node : update.nodes) {
+            if (node.role == ax::mojom::Role::kInlineTextBox) {
+              EXPECT_FALSE(node.HasIntListAttribute(Lists::kWordStarts));
+              EXPECT_FALSE(node.HasIntListAttribute(Lists::kWordEnds));
+              saw_box = true;
+            }
+          }
+        }
+      });
+  ScopedAccessibilityModeOverride mode(contents, ui::kAXModeWebContentsOnly);
+  ASSERT_TRUE(base::test::RunUntil([&] { return saw_box; }));
+  ASSERT_FALSE(contents->GetRootBrowserAccessibilityManager());
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) &&
+        // !BUILDFLAG(IS_CASTOS))
 
 // Android's text representation is different, so disable the test there.
 #if !BUILDFLAG(IS_ANDROID)
@@ -2804,10 +2958,15 @@ IN_PROC_BROWSER_TEST_F(CrossPlatformAccessibilityBrowserTest,
   ui::BrowserAccessibility* second_button = FindNodeByRole(
       second_iframe_root_browser_accessibility, ax::mojom::Role::kButton);
   ASSERT_NE(nullptr, second_button);
-  AccessibilityNotificationWaiter waiter(shell()->web_contents(),
-                                         ax::mojom::Event::kFocus);
+  // Cross-iframe SetFocus updates `second_iframe`'s tree via
+  // `RenderAccessibilityHost::HandleAXEvents` and updates the root tree's
+  // `focused_tree_id` via `LocalFrameHost::DidFocusFrame`. Because those two
+  // Mojo pipes are unassociated, wait until browser-side focus converges on
+  // `second_button`.
   second_iframe_root_browser_accessibility->manager()->SetFocus(*second_button);
-  ASSERT_TRUE(waiter.WaitForNotification());
+  while (root_accessibility_manager->GetFocus() != second_button) {
+    WaitForAccessibilityFocusChange();
+  }
   EXPECT_EQ(second_button, root_accessibility_manager->GetFocus());
 
   ui::BrowserAccessibility* first_iframe_browser_accessibility =
@@ -2821,10 +2980,14 @@ IN_PROC_BROWSER_TEST_F(CrossPlatformAccessibilityBrowserTest,
   ASSERT_NE(nullptr, first_button);
 
   // The page in the first iframe will append the word "Focused" when onfocus is
-  // fired, so wait for that node to be added.
+  // fired, so wait for that node to be added and for browser-side focus to
+  // converge on `first_button`.
   first_iframe_root_browser_accessibility->manager()->SetFocus(*first_button);
   WaitForAccessibilityTreeToContainNodeWithName(shell()->web_contents(),
                                                 "Focused");
+  while (root_accessibility_manager->GetFocus() != first_button) {
+    WaitForAccessibilityFocusChange();
+  }
   EXPECT_EQ(first_button, root_accessibility_manager->GetFocus());
 }
 
@@ -3155,14 +3318,6 @@ IN_PROC_BROWSER_TEST_F(CrossPlatformAccessibilityBrowserTest,
       "/accessibility/regression/iframe-navigation.html");
   WaitForAccessibilityTreeToContainNodeWithName(shell()->web_contents(),
                                                 "Go to Inner 2");
-
-  // According to a comment in `browser_test_utils.h`, which landed in
-  // crrev.com/c/6427062, "Input event to a page may not work right after a page
-  // load. See `SimulateEndOfPaintHoldingOnPrimaryMainFrame` for a workaround."
-  // This workaround is being attempted in order to eliminate some test
-  // flakiness in which `PressTabAndWaitForFocusChange` is called exactly once
-  // and then times out.
-  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(shell()->web_contents());
 
   // Keep pressing Tab until we get to the "Go to Inner 2" link in the
   // inner iframe.

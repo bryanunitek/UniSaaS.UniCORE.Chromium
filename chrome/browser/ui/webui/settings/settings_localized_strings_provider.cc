@@ -455,6 +455,9 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
       {"agentsInstalledAgentsHeader",
        IDS_SETTINGS_AGENTS_INSTALLED_AGENTS_HEADER},
       {"agentsNoAgentsInstalled", IDS_SETTINGS_AGENTS_NO_AGENTS_INSTALLED},
+      {"agentsTabAccessLabel", IDS_SETTINGS_AGENTS_TAB_ACCESS_LABEL},
+      {"agentsTabAccessSublabel", IDS_SETTINGS_AGENTS_TAB_ACCESS_SUBLABEL},
+      {"agentsTabAccessAriaLabel", IDS_SETTINGS_AGENTS_TAB_ACCESS_ARIA_LABEL},
       {"agentsAlwaysAllowedOriginsHeader",
        IDS_SETTINGS_AGENTS_ALWAYS_ALLOWED_ORIGINS_HEADER},
       {"agentsAlwaysAllowedOriginsSublabel",
@@ -1384,10 +1387,8 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
   html_source->AddBoolean(
       "showGlicExperimentalTriggering",
       GlicHandler::ShouldShowExperimentalTriggeringToggle(profile));
-  html_source->AddBoolean(
-      "showGlicShakeTrigger",
-      base::FeatureList::IsEnabled(features::kGlicShakeTrigger) &&
-          features::kGlicShakeTriggerShouldTrigger.Get());
+  html_source->AddBoolean("showGlicShakeTrigger",
+                          settings_utils::ShouldShowGlicShakeTrigger());
 }
 
 void AddHomeStrings(content::WebUIDataSource* html_source) {

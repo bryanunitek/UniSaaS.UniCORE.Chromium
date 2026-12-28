@@ -33,7 +33,6 @@ import androidx.test.annotation.UiThreadTest;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.filters.LargeTest;
 import androidx.test.filters.MediumTest;
-import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.hamcrest.Matchers;
 import org.junit.After;
@@ -76,6 +75,7 @@ import org.chromium.chrome.browser.layouts.LayoutTestUtils;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tabbed_mode.TabbedRootUiCoordinator;
@@ -90,9 +90,9 @@ import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ntp.IncognitoNewTabPageStation;
 import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
+import org.chromium.chrome.test.transit.page.FindToolbarFacility;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
-import org.chromium.chrome.test.util.MenuUtils;
 import org.chromium.chrome.test.util.OmniboxTestUtils;
 import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
 import org.chromium.components.embedder_support.util.UrlConstants;
@@ -138,10 +138,8 @@ public class ToolbarTest {
     }
 
     private void findInPageFromMenu() {
-        MenuUtils.invokeCustomMenuActionSync(
-                InstrumentationRegistry.getInstrumentation(), mActivity, R.id.find_in_page_id);
-
-        waitForFindInPageVisibility(true);
+        ChromeTriggers.invokeCustomMenuActionTo(R.id.find_in_page_id, mPage)
+                .enterFacility(new FindToolbarFacility());
     }
 
     private void waitForFindInPageVisibility(final boolean visible) {
@@ -726,7 +724,8 @@ public class ToolbarTest {
     public void testHomeButtonVisibility_KeepOnNtp_Toggle() {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    HomepageManager.getInstance().setPrefHomepageEnabled(false);
+                    HomepageManager.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                            .setPrefHomepageEnabled(false);
                 });
 
         onView(allOf(withId(R.id.home_button), isDescendantOfA(withId(R.id.toolbar))))
@@ -734,7 +733,8 @@ public class ToolbarTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    HomepageManager.getInstance().setPrefHomepageEnabled(true);
+                    HomepageManager.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                            .setPrefHomepageEnabled(true);
                 });
 
         onView(allOf(withId(R.id.home_button), isDescendantOfA(withId(R.id.toolbar))))

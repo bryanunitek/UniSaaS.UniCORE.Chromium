@@ -21,6 +21,7 @@
 #include "components/lens/lens_bitmap_processing.h"
 #include "components/omnibox/common/input_state.h"
 #include "components/sessions/core/session_id.h"
+#include "components/tabs/public/tab_interface.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "url/gurl.h"
@@ -29,18 +30,16 @@ class Profile;
 class BrowserWindowInterface;
 
 namespace base {
+class TimeDelta;
 class Uuid;
 }  // namespace base
 
 namespace content {
 class NavigationHandle;
+struct OpenURLParams;
 class RenderFrameHost;
 class WebContents;
 }  // namespace content
-
-namespace tabs {
-class TabInterface;
-}  // namespace tabs
 
 namespace contextual_search {
 enum class ContextualSearchSource;
@@ -155,8 +154,8 @@ void RecordTabAddedMetric(
     BrowserWindowInterface* browser_window_interface = nullptr);
 
 #if !BUILDFLAG(IS_ANDROID)
-// Captures page context for the given `tab_id` and uploads it to
-// `session_handle` if the tab matches `expected_profile` (exact pointer
+// Captures page context for the tab identified by `tab_handle` and uploads it
+// to `session_handle` if the tab matches `expected_profile` (exact pointer
 // identity; fails closed if `expected_profile` is null). Creates a context
 // token on `session_handle`, initiates async page context extraction via
 // TabContextualizationController, underlines the tab strip if enabled, and on
@@ -173,21 +172,21 @@ void RecordTabAddedMetric(
 base::expected<base::UnguessableToken,
                contextual_search::ContextUploadErrorType>
 CaptureAndUploadTabContext(
-    int32_t tab_id,
+    tabs::TabHandle tab_handle,
     const Profile* expected_profile,
     contextual_search::ContextualSearchSessionHandle* session_handle,
     base::RepeatingClosure on_context_uploaded = base::DoNothing(),
     BrowserWindowInterface* browser_window_interface = nullptr,
     ContextualTasksWebContentsUserData* user_data = nullptr);
 
-// Removes the local tab underline for `tab_id` if context management is
+// Removes the local tab underline for `tab_handle` if context management is
 // enabled, `expected_profile` is non-null, and any resolved live tab matches
 // `expected_profile` (closed tab handles still clear stale underlines on
 // `browser_window_interface`). When `source_web_contents` belongs to the
-// Contextual Tasks side panel, only that panel's local underline for `tab_id`
-// is removed.
+// Contextual Tasks side panel, only that panel's local underline for
+// `tab_handle` is removed.
 void RemoveTabUnderline(
-    int32_t tab_id,
+    tabs::TabHandle tab_handle,
     const Profile* expected_profile,
     BrowserWindowInterface* browser_window_interface = nullptr,
     content::WebContents* source_web_contents = nullptr);
@@ -292,15 +291,25 @@ int GetContextualTasksEphemeralButtonContextMenuCloseTextId();
 // Returns whether dark mode should be used for `web_contents` showing `url`,
 // checking in order of priority:
 // 1. The 'cs' parameter of `url`, if present.
-// 2. ShouldUseDarkModeForProfile() for the profile of `web_contents`.
-// 3. On Android, which has no ThemeService, the color mode of `web_contents`.
+// 2. ShouldUseDarkModeForWebContents(`web_contents`).
 // `web_contents` must not be null.
 bool ShouldUseDarkMode(content::WebContents* web_contents, const GURL& url);
 
+// Returns whether dark mode should be used for `web_contents` without
+// inspecting a URL's 'cs' parameter:
+// - On Android, Incognito-branded profiles return true; otherwise the color
+//   mode of `web_contents` when attached to a window, or its host
+//   BrowserWindowInterface's WindowAndroid when unattached (matching the source
+//   bound at creation), falling back to ShouldUseDarkModeForProfile() when no
+//   window is available.
+// - On desktop, delegates to ShouldUseDarkModeForProfile() for the profile of
+//   `web_contents`.
+// `web_contents` must not be null.
+bool ShouldUseDarkModeForWebContents(content::WebContents* web_contents);
+
 // Returns whether dark mode should be used for the given profile. Returns true
-// if ThemeService uses dark colors or if the profile is off-the-record
-// (Incognito). On Android, which has no ThemeService, returns true only for
-// off-the-record profiles.
+// if the profile is Incognito-branded (including Incognito CCTs on Android) or
+// if ThemeService (including ThemeServiceAndroid on Android) uses dark colors.
 bool ShouldUseDarkModeForProfile(Profile* profile);
 
 // Returns the ClientToAimMessage containing the HandshakePing
@@ -380,6 +389,11 @@ enum class ContextualTasksLinkOpenDisposition {
 void RecordSidePanelLinkClickedMetrics(
     ui::mojom::WindowOpenDisposition disposition);
 
+// Returns true if `browser` is in ChromeOS locked fullscreen mode. `browser`
+// may be null, in which case this returns false. Always returns false on
+// non-ChromeOS platforms.
+bool IsInLockedChromeOsFullscreen(const BrowserWindowInterface* browser);
+
 // Returns the URL to associate with a feedback report: prefers the active tab's
 // committed URL in `browser` when non-empty, falling back to
 // `fallback_web_contents`'s committed URL.
@@ -402,6 +416,26 @@ bool HasUnconsumedUserActivation(content::RenderFrameHost* source_rfh);
 // returns false.
 bool ConsumeUserActivation(content::RenderFrameHost* source_rfh);
 
+// Handles `WebContentsDelegate::OpenURLFromTab()` requests originating from a
+// contextual tasks side panel host (`hosted_web_contents`). Enforces scheme
+// restrictions, user-activation consumption (via `ConsumeUserActivation()` to
+// prevent replay), disposition sanitization, untrusted initiator scrubbing,
+// rearchitecture navigation routing, and task/opener association on the active
+// browser tab.
+//
+// None of the pointer parameters are retained beyond the call:
+// - `source` and `hosted_web_contents` may be null; returns nullptr if `source`
+//   is null or does not match `hosted_web_contents`.
+// - `browser_window` may be null; in-place `kCurrentTab` navigations to a
+//   `chrome://contextual-tasks` URL still proceed, and all other requests
+//   return nullptr.
+content::WebContents* OpenURLFromSidePanel(
+    BrowserWindowInterface* browser_window,
+    content::WebContents* hosted_web_contents,
+    content::WebContents* source,
+    const content::OpenURLParams& params,
+    base::OnceCallback<void(content::NavigationHandle&)>
+        navigation_handle_callback);
 }  // namespace contextual_tasks
 
 #endif  // CHROME_BROWSER_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_UTILS_H_

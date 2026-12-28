@@ -524,24 +524,6 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
         mAllowedMenuItems = allowedMenuItems;
     }
 
-    @Override
-    public int getAllowedMenuItemIfAny(ActionMode mode, MenuItem item) {
-        if (!isActionModeValid()) return 0;
-        return getAllowedMenuItemIfAny(item.getGroupId(), item.getItemId());
-    }
-
-    @Override
-    public int getAllowedMenuItemIfAny(int groupId, int id) {
-        if (id == R.id.select_action_menu_share) {
-            return MENU_ITEM_SHARE;
-        } else if (id == R.id.select_action_menu_web_search) {
-            return MENU_ITEM_WEB_SEARCH;
-        } else if (groupId == R.id.select_action_menu_text_processing_items) {
-            return MENU_ITEM_PROCESS_TEXT;
-        }
-        return 0;
-    }
-
     /** Returns true if the window is on tablet. Can be disabled for testing. */
     private boolean isWindowOnTablet() {
         if (sEnableTabletUiModeForTesting) {
@@ -655,6 +637,8 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
             // Check if the user has re-selected the exact same text at the same offset.
             // If they did, and the delegate allows caching, we can restore the cached
             // classification result, show the menu immediately, and bypass the classifier.
+            // A cached entry without a usable classification result (none, failed or timed out)
+            // is not reused here, so that the classifier gets another chance.
             if (!noCaching && mSelectionMenuCachedResult != null) {
                 if (mSelectionMenuCachedResult.isSameSelection(
                                 getSelectedText(),
@@ -662,6 +646,7 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
                                 isSelectionPassword(),
                                 !isFocusedNodeEditable(),
                                 menuType)
+                        && mSelectionMenuCachedResult.canSkipClassification()
                         && mSelectionActionMenuDelegate.canReuseCachedSelectionMenu(menuType)) {
                     mClassificationResult = mSelectionMenuCachedResult.getClassificationResult();
                     showSelectionMenuInternal();
@@ -734,13 +719,7 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
 
         // Just refresh non-floating action mode if it already exists to avoid blinking.
         if (isActionModeValid() && !isFloatingActionMode()) {
-            // Try/catch necessary for framework bug, crbug.com/446717.
-            try {
-                mActionMode.invalidate();
-            } catch (NullPointerException e) {
-                Log.w(TAG, "Ignoring NPE from ActionMode.invalidate() as workaround for L", e);
-            }
-            hideActionMode(false);
+            mActionMode.invalidate();
             return;
         }
 
@@ -1826,11 +1805,11 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private void setSystemGestureExclusionRectsInternal() {
-        Object[] handleRects = getTouchHandleRects();
+        Rect[] handleRects = getTouchHandleRects();
         if (handleRects == null) return;
 
-        Rect start = (Rect) handleRects[0];
-        Rect end = (Rect) handleRects[1];
+        Rect start = handleRects[0];
+        Rect end = handleRects[1];
         float deviceScale = mWebContents.getRenderCoordinates().getDeviceScaleFactor();
 
         Rect startHandleRect = getScaledRect(start, deviceScale);
@@ -2094,11 +2073,7 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
                         getSelectedText(),
                         mSelectionActionMenuDelegate);
         SelectActionMenuHelper.populateMenuItems(
-                this,
-                pendingMenu,
-                mContext,
-                result,
-                isSelectActionModeAllowed(MENU_ITEM_PROCESS_TEXT));
+                this, pendingMenu, result, isSelectActionModeAllowed(MENU_ITEM_PROCESS_TEXT));
         return pendingMenu;
     }
 
@@ -2236,11 +2211,6 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
     }
 
     @CalledByNative
-    private static Rect createJavaRect(int x, int y, int right, int bottom) {
-        return new Rect(x, y, right, bottom);
-    }
-
-    @CalledByNative
     private long getNativePtr() {
         return mNativeSelectionPopupController;
     }
@@ -2248,10 +2218,10 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
     /**
      * Gets the current touch handle rects.
      *
-     * @return current touch handle rects object array.
+     * @return current touch handle rects array.
      */
     @VisibleForTesting
-    Object @Nullable [] getTouchHandleRects() {
+    Rect @Nullable [] getTouchHandleRects() {
         if (mNativeSelectionPopupController == 0) return null;
         return SelectionPopupControllerImplJni.get()
                 .getTouchHandleRects(mNativeSelectionPopupController);
@@ -2268,6 +2238,6 @@ public class SelectionPopupControllerImpl extends ActionModeCallbackHelper
         void setTextHandlesHiddenForDropdownMenu(
                 long nativeSelectionPopupController, boolean hidden);
 
-        Object[] getTouchHandleRects(long nativeSelectionPopupController);
+        Rect @Nullable [] getTouchHandleRects(long nativeSelectionPopupController);
     }
 }

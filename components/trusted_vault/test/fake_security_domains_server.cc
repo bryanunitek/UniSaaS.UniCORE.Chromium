@@ -101,6 +101,27 @@ CreateHttpResponseForSuccessfulJoinSecurityDomainsRequest(
   return response;
 }
 
+std::unique_ptr<net::test_server::HttpResponse>
+CreateHttpResponseForAlreadyExistsJoinSecurityDomainsRequest(
+    SecurityDomainId security_domain,
+    int current_epoch) {
+  trusted_vault_pb::JoinSecurityDomainsErrorDetail error_detail;
+  trusted_vault_pb::SecurityDomain* security_domain_proto =
+      error_detail.mutable_already_exists_response()->mutable_security_domain();
+  security_domain_proto->set_name(GetSecurityDomainPath(security_domain));
+  security_domain_proto->set_current_epoch(current_epoch);
+
+  trusted_vault_pb::RPCStatus rpc_status;
+  trusted_vault_pb::Proto3Any* status_detail = rpc_status.add_details();
+  status_detail->set_type_url(kJoinSecurityDomainsErrorDetailTypeURL);
+  status_detail->set_value(error_detail.SerializeAsString());
+
+  auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+  response->set_code(net::HTTP_CONFLICT);
+  response->set_content(rpc_status.SerializeAsString());
+  return response;
+}
+
 // Validates that `request` satisfies protocol expectations for
 // `security_domain`. Returns the member public key on success, or `nullptr` if
 // validation fails.
@@ -645,6 +666,11 @@ int FakeSecurityDomainsServer::GetCurrentEpoch(
 bool FakeSecurityDomainsServer::IsRecoverabilityDegraded(
     SecurityDomainId security_domain) const {
   base::AutoLock autolock(lock_);
+  return IsRecoverabilityDegradedLocked(security_domain);
+}
+
+bool FakeSecurityDomainsServer::IsRecoverabilityDegradedLocked(
+    SecurityDomainId security_domain) const {
   const DomainState* domain_state =
       base::FindOrNull(state_.domain_states, security_domain);
   if (!domain_state || !domain_state->is_recoverability_degraded_callback) {
@@ -754,7 +780,8 @@ FakeSecurityDomainsServer::HandleJoinSecurityDomainsRequest(
   if (domain_state &&
       domain_state->public_key_to_shared_keys.contains(member.public_key())) {
     // Member already exists.
-    return CreateErrorResponse(net::HTTP_CONFLICT);
+    return CreateHttpResponseForAlreadyExistsJoinSecurityDomainsRequest(
+        security_domain, domain_state->current_epoch);
   }
   if (const trusted_vault_pb::SecurityDomainMember::MemberType* existing_type =
           base::FindOrNull(state_.public_key_to_member_type,
@@ -930,10 +957,37 @@ FakeSecurityDomainsServer::HandleGetSecurityDomainMemberRequest(
 std::unique_ptr<net::test_server::HttpResponse>
 FakeSecurityDomainsServer::HandleGetSecurityDomainRequest(
     SecurityDomainId security_domain) {
+  base::AutoLock autolock(lock_);
+  const DomainState* domain_state =
+      base::FindOrNull(state_.domain_states, security_domain);
+  if (!domain_state) {
+    return CreateErrorResponse(net::HTTP_NOT_FOUND);
+  }
+
   trusted_vault_pb::SecurityDomain security_domain_pb;
-  security_domain_pb.mutable_security_domain_details()
-      ->mutable_sync_details()
-      ->set_degraded_recoverability(IsRecoverabilityDegraded(security_domain));
+  security_domain_pb.set_name(GetSecurityDomainPath(security_domain));
+  security_domain_pb.set_current_epoch(domain_state->current_epoch);
+  trusted_vault_pb::SecurityDomainDetails* details =
+      security_domain_pb.mutable_security_domain_details();
+  const bool is_degraded = IsRecoverabilityDegradedLocked(security_domain);
+  details->mutable_sync_details()->set_degraded_recoverability(is_degraded);
+  switch (domain_state->status) {
+    case DomainStatus::kEmpty:
+      details->set_domain_status(
+          trusted_vault_pb::SecurityDomainDetails::DOMAIN_STATUS_EMPTY);
+      break;
+    case DomainStatus::kPreEnrolled:
+      details->set_domain_status(
+          trusted_vault_pb::SecurityDomainDetails::DOMAIN_STATUS_PREENROLLED);
+      break;
+    case DomainStatus::kEnrolled:
+      details->set_domain_status(is_degraded
+                                     ? trusted_vault_pb::SecurityDomainDetails::
+                                           DOMAIN_STATUS_DEGRADED_RECOVERABILITY
+                                     : trusted_vault_pb::SecurityDomainDetails::
+                                           DOMAIN_STATUS_FULL_RECOVERABILITY);
+      break;
+  }
 
   auto response = std::make_unique<net::test_server::BasicHttpResponse>();
   response->set_code(net::HTTP_OK);

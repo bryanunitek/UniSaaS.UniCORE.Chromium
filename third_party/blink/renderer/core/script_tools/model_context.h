@@ -5,7 +5,9 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_SCRIPT_TOOLS_MODEL_CONTEXT_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_SCRIPT_TOOLS_MODEL_CONTEXT_H_
 
+#include <concepts>
 #include <optional>
+#include <variant>
 
 #include "base/functional/callback.h"
 #include "base/types/pass_key.h"
@@ -35,6 +37,7 @@ class DOMException;
 class Document;
 class Element;
 class ExceptionState;
+class InspectorWebMCPAgent;
 class SourceLocation;
 class ModelContext;
 class ModelContextGetToolOptions;
@@ -140,6 +143,13 @@ class CORE_EXPORT ToolData : public GarbageCollected<ToolData> {
   Member<AbortSignal::AlgorithmHandle> abort_algorithm_handle_ = nullptr;
 };
 
+// The IDL types that a remote tool execution's promise resolves with:
+// `document.modelContext.executeTool()` resolves with the tool's result as a
+// string, and `Tool.execute()` resolves with it as a JSON value.
+template <typename T>
+concept ToolExecutionResultIDLType =
+    std::same_as<T, IDLNullable<IDLString>> || std::same_as<T, IDLAny>;
+
 class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
                                  public mojom::blink::ModelContext {
  public:
@@ -153,16 +163,24 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
   // disables both.
   static bool IsDeclarativeWebMCPEnabled(const ExecutionContext* context);
 
-  // Calls `func` for each registered tool with natural language properties, in
-  // `CodeUnitCompareLessThan()` order of their names.
+  // Queries for the list of tools must go through the browser process. This
+  // temporarily gives the WebMCP CDP domain access to the renderer's list of
+  // tools. No new callers are permitted.
+  // TODO(crbug.com/599962082): Remove this once the CDP/WebDriver API surface
+  // is clear and it can be switched over to querying in the browser.
   void ForEachNaturalLanguageTool(
-      base::FunctionRef<void(const ToolData&)> func) const;
+      base::PassKey<InspectorWebMCPAgent>,
+      base::FunctionRef<void(const ToolData&)> func) const {
+    ForEachNaturalLanguageTool(func);
+  }
 
   // Used by the `window.toolManager` web API.
-  ScriptPromise<IDLUndefined> RegisterTool(ScriptState* script_state,
-                                           ToolManagerTool* tool,
-                                           const Vector<String>& exposed_to,
-                                           AbortSignal* signal);
+  ScriptPromise<IDLUndefined> RegisterTool(
+      ScriptState* script_state,
+      ToolManagerTool* tool,
+      const Vector<String>& exposed_to,
+      const Vector<String>& composition_under_ancestors,
+      AbortSignal* signal);
   // Used by the `document.modelContext` web API.
   ScriptPromise<IDLUndefined> LegacyRegisterTool(
       ScriptState* script_state,
@@ -177,12 +195,13 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
   // APIs. Executes `tool` on behalf of this document. `input_object` is empty
   // when the argument was omitted or explicitly `undefined`, in which case we
   // manually treat it as an empty object, by constructing a new one in its
-  // place. `signal` is null if no signal was passed.
-  ScriptPromise<IDLNullable<IDLString>> ExecuteRemoteTool(
-      ScriptState* script_state,
-      Tool* tool,
-      ScriptObject input_object,
-      AbortSignal* signal);
+  // place. `signal` is null if no signal was passed. `IDLResolvedType` selects
+  // how the promise resolves, per `ToolExecutionResultIDLType`.
+  template <ToolExecutionResultIDLType IDLResolvedType>
+  ScriptPromise<IDLResolvedType> ExecuteRemoteTool(ScriptState* script_state,
+                                                   Tool* tool,
+                                                   ScriptObject input_object,
+                                                   AbortSignal* signal);
   ScriptPromise<IDLUndefined> ResumeTool(ScriptState* script_state,
                                          const String& token,
                                          V8ToolExecuteCallback* callback);
@@ -232,8 +251,8 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
   bool CancelTool(ToolInvocationToken invocation_id);
 
   // Returns whether `tool` was registered. Registration is rejected if, e.g.,
-  // the `tools` permissions policy is disabled, or `tool`'s name is invalid or
-  // already taken. The caller must not unregister a rejected tool.
+  // `tool`'s name is invalid or already taken. The caller must not unregister a
+  // rejected tool.
   [[nodiscard]] bool RegisterDeclarativeTool(DeclarativeWebMCPTool* tool);
   // Unregisters the tool identified by `tool_id`, which must be registered.
   // Used for both imperative tools (when their `AbortSignal` aborts) and
@@ -250,11 +269,18 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
   void Trace(Visitor*) const;
 
  private:
+  friend class ModelContextTestBase;
+
   class ToolFunctionFinishedCallback;
   class ToolUnregisterAbortAlgorithm;
   class PendingWaitForToolsPromise;
 
   ExecutionContext* GetExecutionContext() const;
+
+  // Calls `func` for each registered tool with natural language properties, in
+  // `CodeUnitCompareLessThan()` order of their names.
+  void ForEachNaturalLanguageTool(
+      base::FunctionRef<void(const ToolData&)> func) const;
 
   // Shared by `RegisterTool()` and `LegacyRegisterTool()`:
   //
@@ -275,6 +301,7 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
       mojom::blink::NaturalLanguagePropertiesPtr natural_language_properties,
       V8ToolExecuteCallback* execute,
       const Vector<String>& exposed_to,
+      const Vector<String>& composition_under_ancestors,
       AbortSignal* signal);
 
   // mojom::blink::ModelContext implementation:
@@ -284,7 +311,7 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
       Vector<mojom::blink::ExposedScriptToolPtr> tools) override;
   void ExecuteScriptTool(const ToolInvocationToken& invocation_id,
                          const ScriptToolToken& tool_id,
-                         const String& input_arguments,
+                         mojom::blink::ScriptToolDataPtr input,
                          ExecuteScriptToolCallback callback) override;
   void ResumeScriptTool(const ToolInvocationToken& invocation_id,
                         const ContinuationToken& token,
@@ -308,45 +335,50 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
       ScriptPromiseResolver<IDLSequence<Tool>>* resolver,
       Vector<mojom::blink::ExposedScriptToolPtr> tools);
 
+  template <ToolExecutionResultIDLType IDLResolvedType>
   void OnExecuteScriptToolCompleted(
-      ScriptPromiseResolver<IDLNullable<IDLString>>* resolver,
+      ScriptPromiseResolver<IDLResolvedType>* resolver,
       std::unique_ptr<ScopedAbortState> abort_state,
-      const String& result,
-      std::optional<mojom::blink::ExecuteRemoteScriptToolError> error);
+      mojom::blink::ScriptToolDataPtr result,
+      std::optional<mojom::blink::ExecuteRemoteScriptToolError> error,
+      mojom::blink::ScriptToolRejectionPtr rejection);
 
   // Executes any registered tool, with or without natural language properties.
-  // `is_natural_language_tool` must match the tool if it's still registered.
+  // `input` must be JSON if and only if the tool has natural language
+  // properties (if it's still registered).
   bool ExecuteToolInternal(ToolInvocationToken invocation_id,
                            const ScriptToolToken& tool_id,
-                           const String& input_arguments,
-                           bool is_natural_language_tool,
-                           ScriptToolExecutedCallback tool_executed_cb);
+                           ToolPayload input,
+                           ToolExecutedWithPayloadCallback tool_executed_cb);
   void ExecuteDeclarativeTool(DeclarativeWebMCPTool* tool,
                               ToolInvocationToken invocation_id,
                               const ScriptToolToken& tool_id,
                               const String& input_arguments,
                               AbortController* abort_controller,
-                              ScriptToolExecutedCallback tool_executed_cb);
-  // Returns false, without invoking `tool_function`, if `input_arguments` is
-  // not a JSON object.
+                              ToolExecutedWithPayloadCallback tool_executed_cb);
+  // Returns false, without invoking `tool_function`, if `input` is not a JSON
+  // object, or a structured clone of an object that can be deserialized in
+  // `tool_function`'s realm. The result uses the same encoding as `input`.
   bool ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
                      ToolInvocationToken invocation_id,
                      std::optional<ScriptToolToken> tool_id,
                      const String& name,
-                     const String& input_arguments,
+                     ToolPayload input,
                      AbortController* abort_controller,
                      bool is_resumed,
-                     bool is_natural_language_tool,
-                     ScriptToolExecutedCallback tool_executed_cb);
+                     ToolExecutedWithPayloadCallback tool_executed_cb);
 
-  void OnToolFailed(ScriptToolExecutedCallback callback,
+  void OnToolFailed(ToolExecutedWithPayloadCallback callback,
                     const ToolInvocationToken& invocation_id,
                     ScriptToolError&& error,
                     bool is_natural_language_tool);
 
+  // `rejection` is set only when `result` is an error because the tool's
+  // `execute()` callback rejected; see `ScriptToolError::rejection`.
   void OnToolExecuted(
       const ToolInvocationToken& invocation_id,
-      base::expected<String, std::pair<ScriptValue, ScriptState*>> result);
+      base::expected<ToolPayload, std::pair<ScriptValue, ScriptState*>> result,
+      std::optional<ToolRejection> rejection = std::nullopt);
 
   void OnRequestContinuationTokenCompleted(
       ScriptPromiseResolver<IDLString>* resolver,
@@ -393,7 +425,7 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
   struct PendingExecution final : public GarbageCollected<PendingExecution> {
     PendingExecution(String tool_name,
                      std::optional<ScriptToolToken> tool_id,
-                     ScriptToolExecutedCallback callback,
+                     ToolExecutedWithPayloadCallback callback,
                      AbortController* abort_controller,
                      bool is_resumed,
                      bool is_natural_language_tool)
@@ -411,7 +443,7 @@ class CORE_EXPORT ModelContext : public GarbageCollected<ModelContext>,
     // taken by a different tool. Null for resumed continuation steps, which are
     // not associated with a registered tool.
     std::optional<ScriptToolToken> tool_id;
-    ScriptToolExecutedCallback callback;
+    ToolExecutedWithPayloadCallback callback;
     // Created for every tool execution; never null.
     Member<AbortController> abort_controller;
     bool is_resumed = false;

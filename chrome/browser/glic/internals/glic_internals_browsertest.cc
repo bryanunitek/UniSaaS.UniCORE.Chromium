@@ -6,15 +6,20 @@
 #include <utility>
 #include <vector>
 
+#include "base/command_line.h"
 #include "base/containers/enum_set.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/glic/common/glic_relaunch.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/guest_util.h"
@@ -33,6 +38,7 @@
 #include "chrome/browser/glic/test_support/scoped_geic_test_features.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/chrome_test_utils.h"
 #include "chrome/test/base/platform_browser_test.h"
 #include "components/actor/core/actor_surface.h"
@@ -1445,6 +1451,1028 @@ IN_PROC_BROWSER_TEST_F(GlicInternalsExplicitGuestUrlHlBrowserTest,
     })()
   )js";
   EXPECT_EQ("ok", content::EvalJs(contents, kVerifyIgnoredWarning));
+}
+
+IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
+                       GuestUrlPresetSelectorUpdatesUrlWarningsAndDiagnostics) {
+  Profile* profile = chrome_test_utils::GetProfile(this);
+  PrefService* local_state = g_browser_process->local_state();
+  ASSERT_TRUE(local_state);
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(contents);
+
+  const GURL default_guest_url = glic::GetGuestURL(profile);
+
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  // Verify dropdown options, initial Default state, and selecting an empty
+  // preset (`Staging`) falls back to Default and shows the invalid-URL warning.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(profile->GetPrefs());
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetType, pref_loop.QuitClosure());
+
+    constexpr char kVerifyInitialAndSelectEmptyStaging[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        for (let i = 0; i < 50; ++i) {
+          await app.updateComplete;
+          if (app.shadowRoot.querySelector('#guestUrlPresetSelect')) {
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+        if (!select) {
+          return 'missing-preset-select';
+        }
+        const labels =
+            Array.from(select.options, opt => opt.textContent.trim());
+        const expected = ['Default', 'Autopush', 'Staging', 'Preprod', 'Prod'];
+        if (JSON.stringify(labels) !== JSON.stringify(expected)) {
+          return `unexpected-options: ${JSON.stringify(labels)}`;
+        }
+        if (select.value !== '0') {
+          return `expected-default-0-got-${select.value}`;
+        }
+        if (app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner') ||
+            app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          return 'unexpected-banners-initially';
+        }
+        const md = app.getDiagnosticsMarkdown_();
+        if (!md.includes('| Active Guest URL Preset | Default |')) {
+          return `missing-default-diagnostics: ${md}`;
+        }
+
+        // Select Staging (2), which has an empty URL.
+        select.value = '2';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok",
+              content::EvalJs(contents, kVerifyInitialAndSelectEmptyStaging));
+    pref_loop.Run();
+  }
+
+  EXPECT_EQ(std::to_underlying(mojom::GuestUrlPreset::kStaging),
+            profile->GetPrefs()->GetInteger(prefs::kGlicGuestUrlPresetType));
+  EXPECT_EQ(default_guest_url, glic::GetGuestURL(profile));
+
+  constexpr char kVerifyEmptyStagingFallbackWarning[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const invalidBanner =
+          app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner');
+      const invalidText = invalidBanner ?
+          invalidBanner.textContent.replace(/\s+/g, ' ').trim() :
+          '';
+      if (!invalidText.includes(
+              'Selected preset (Staging) does not have a valid URL ' +
+              'configured; using Default.')) {
+        return `missing-or-wrong-invalid-banner: ${invalidText}`;
+      }
+      if (app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+        return 'unexpected-restart-banner-when-effective-url-unchanged';
+      }
+      const md = app.getDiagnosticsMarkdown_();
+      const expectedRow =
+          '| Active Guest URL Preset | Staging (invalid URL; using Default) |';
+      if (!md.includes(expectedRow)) {
+        return `missing-fallback-diagnostics: ${md}`;
+      }
+      return 'ok';
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kVerifyEmptyStagingFallbackWarning));
+
+  // Reject malformed and non-HTTP(S) preset URLs (including scheme-less
+  // `localhost:8080/glic`), and clear `#inputErrorMsg` on subsequent edits.
+  constexpr char kRejectInvalidAndNonHttpPresetUrls[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      const autopushInput = app.shadowRoot.querySelector('#autopushInput');
+      const saveBtn =
+          app.shadowRoot.querySelector('#saveGuestUrlPresetsButton');
+      for (const badUrl of [
+          'not a valid url',
+          'localhost:8080/glic',
+          'javascript:alert(1)',
+          'chrome://settings']) {
+        autopushInput.value = badUrl;
+        autopushInput.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#inputErrorMsg')) {
+          return `error-not-cleared-on-input-for-${badUrl}`;
+        }
+        saveBtn.click();
+        await app.updateComplete;
+        if (!app.shadowRoot.querySelector('#inputErrorMsg')) {
+          return `expected-error-msg-for-${badUrl}`;
+        }
+      }
+      autopushInput.value = '';
+      autopushInput.dispatchEvent(new Event('input', {bubbles: true}));
+      await app.updateComplete;
+      if (app.shadowRoot.querySelector('#inputErrorMsg')) {
+        return 'error-not-cleared-after-clearing-input';
+      }
+      return 'ok';
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kRejectInvalidAndNonHttpPresetUrls));
+  EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+
+  // Save a single valid Autopush URL while leaving Staging, Preprod, and Prod
+  // empty, then select Autopush. Also verify unsaved draft text in
+  // `#stagingInput` is preserved across preset selection and reset on Refresh.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(local_state);
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetAutopush,
+                       pref_loop.QuitClosure());
+
+    constexpr char kSaveSingleAutopushPreset[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        const autopushInput = app.shadowRoot.querySelector('#autopushInput');
+        autopushInput.value = 'https://autopush.example.com/glic?hl=fr';
+        autopushInput.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        app.shadowRoot.querySelector('#saveGuestUrlPresetsButton').click();
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents, kSaveSingleAutopushPreset));
+    pref_loop.Run();
+  }
+  EXPECT_EQ("https://autopush.example.com/glic?hl=fr",
+            local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(profile->GetPrefs());
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetType, pref_loop.QuitClosure());
+
+    constexpr char kSelectAutopushWithUnsavedStagingDraft[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        for (let i = 0; i < 50; ++i) {
+          await app.updateComplete;
+          if (app.data_?.config?.autopushGuestUrl ===
+              'https://autopush.example.com/glic?hl=fr') {
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        const stagingInput = app.shadowRoot.querySelector('#stagingInput');
+        stagingInput.value = 'https://unsaved-staging.example.com/glic';
+        stagingInput.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+
+        const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+        select.value = '1';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents,
+                                    kSelectAutopushWithUnsavedStagingDraft));
+    pref_loop.Run();
+  }
+
+  // Guest URL remains latched at `default_guest_url` until Chrome restarts.
+  EXPECT_EQ(default_guest_url, glic::GetGuestURL(profile));
+
+  int restart_count = 0;
+  base::RunLoop restart_loop;
+  auto restart_override = SetRestartCallbackForTesting(base::BindRepeating(
+      [](int* count, base::RepeatingClosure quit) {
+        ++(*count);
+        quit.Run();
+      },
+      &restart_count, restart_loop.QuitClosure()));
+
+  constexpr char kVerifyAutopushRestartBannerAndButton[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner')) {
+        return 'unexpected-invalid-banner-for-valid-autopush';
+      }
+      const stagingInput = app.shadowRoot.querySelector('#stagingInput');
+      if (stagingInput.value !== 'https://unsaved-staging.example.com/glic') {
+        return `unsaved-staging-draft-clobbered: ${stagingInput.value}`;
+      }
+      const restartBanner =
+          app.shadowRoot.querySelector('#guestUrlPresetRestartBanner');
+      const restartText = restartBanner ?
+          restartBanner.textContent.replace(/\s+/g, ' ').trim() :
+          '';
+      if (!restartText.includes(
+              'Restart Chrome to apply the guest URL preset change.')) {
+        return `missing-or-wrong-restart-banner: ${restartText}`;
+      }
+      const restartButton =
+          app.shadowRoot.querySelector('#restartBrowserButton');
+      if (!restartButton) {
+        return 'missing-restart-browser-button';
+      }
+      const md = app.getDiagnosticsMarkdown_();
+      if (!md.includes(
+              '| Active Guest URL Preset | Autopush (restart required) |')) {
+        return `missing-autopush-diagnostics: ${md}`;
+      }
+      restartButton.click();
+      app.shadowRoot.querySelector('#dismissGuestUrlPresetRestartButton')
+          .click();
+      await app.updateComplete;
+      if (app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+        return 'restart-banner-not-dismissed';
+      }
+
+      // Clicking Refresh discards unsaved preset input edits.
+      app.shadowRoot.querySelector('#refreshButton').click();
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (stagingInput.value === '') {
+          return 'ok';
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return `refresh-did-not-reset-staging-input: ${stagingInput.value}`;
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kVerifyAutopushRestartBannerAndButton));
+  restart_loop.Run();
+  EXPECT_EQ(1, restart_count);
+
+  // Editing the active preset's URL and clicking Save keeps the latched Guest
+  // URL unchanged and re-shows the restart warning banner.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(local_state);
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetAutopush,
+                       pref_loop.QuitClosure());
+
+    constexpr char kEditActiveAutopushAndSave[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        const autopushInput = app.shadowRoot.querySelector('#autopushInput');
+        autopushInput.value = 'https://autopush2.example.com/glic';
+        autopushInput.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        app.shadowRoot.querySelector('#saveGuestUrlPresetsButton').click();
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents, kEditActiveAutopushAndSave));
+    pref_loop.Run();
+  }
+  EXPECT_EQ(default_guest_url, glic::GetGuestURL(profile));
+
+  constexpr char kVerifyRestartBannerAfterActiveSave[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          return 'ok';
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return 'missing-restart-banner-after-active-preset-save';
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kVerifyRestartBannerAfterActiveSave));
+
+  // Reloading chrome://glic/internals preserves Autopush and keeps the restart
+  // banner visible while the change is pending; switching back to Default
+  // clears the restart banner automatically.
+  ASSERT_TRUE(
+      chrome_test_utils::NavigateToURL(contents, GURL(url::kAboutBlankURL)));
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(profile->GetPrefs());
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetType, pref_loop.QuitClosure());
+
+    constexpr char kVerifyPersistedAndResetToDefault[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        for (let i = 0; i < 50; ++i) {
+          await app.updateComplete;
+          const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+          if (select && select.value === '1') {
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+        if (!select || select.value !== '1') {
+          return `expected-persisted-1-got-${select?.value}`;
+        }
+        if (!app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          return 'expected-restart-banner-on-fresh-load';
+        }
+        select.value = '0';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok",
+              content::EvalJs(contents, kVerifyPersistedAndResetToDefault));
+    pref_loop.Run();
+  }
+
+  EXPECT_EQ(std::to_underlying(mojom::GuestUrlPreset::kDefault),
+            profile->GetPrefs()->GetInteger(prefs::kGlicGuestUrlPresetType));
+  EXPECT_EQ(default_guest_url, glic::GetGuestURL(profile));
+
+  constexpr char kVerifyRestartBannerClearedOnRevert[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (!app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          return 'ok';
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return 'restart-banner-not-cleared-after-revert-to-default';
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kVerifyRestartBannerClearedOnRevert));
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
+                       PRE_GuestUrlPresetLatchesAcrossRestart) {
+  Profile* profile = chrome_test_utils::GetProfile(this);
+  PrefService* local_state = g_browser_process->local_state();
+  ASSERT_TRUE(local_state);
+  local_state->SetString(prefs::kGlicGuestUrlPresetAutopush,
+                         "https://autopush.example.com/glic?hl=fr");
+  profile->GetPrefs()->SetInteger(
+      prefs::kGlicGuestUrlPresetType,
+      std::to_underlying(mojom::GuestUrlPreset::kAutopush));
+}
+
+IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
+                       GuestUrlPresetLatchesAcrossRestart) {
+  Profile* profile = chrome_test_utils::GetProfile(this);
+  EXPECT_EQ(GURL("https://autopush.example.com/glic?hl=fr"),
+            glic::GetGuestURL(profile));
+  EXPECT_EQ("autopush.example.com",
+            GetGlicProviderSpec(profile).GetGuestUrlKey());
+
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  constexpr char kVerifyLatchedAutopushAfterRestart[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+        if (select && select.value === '1') {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+        return 'unexpected-restart-banner-after-restart';
+      }
+      const hlBanner = app.shadowRoot.querySelector('#uiLocaleIgnoredBanner');
+      if (!hlBanner || !hlBanner.textContent.includes('hl=fr')) {
+        return `expected-hl-fr-banner: ${hlBanner?.textContent}`;
+      }
+      const md = app.getDiagnosticsMarkdown_();
+      if (!md.includes('| Active Guest URL Preset | Autopush |')) {
+        return `missing-autopush-diagnostics: ${md}`;
+      }
+      return 'ok';
+    })()
+  )js";
+  EXPECT_EQ("ok",
+            content::EvalJs(contents, kVerifyLatchedAutopushAfterRestart));
+
+  // Switching from latched Autopush to an empty Staging slot requires a restart
+  // and describes the fallback as taking effect after restart.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(profile->GetPrefs());
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetType, pref_loop.QuitClosure());
+
+    constexpr char kSelectEmptyStaging[] = R"js(
+      (() => {
+        const app = document.querySelector('glic-internals-app');
+        const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+        select.value = '2';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents, kSelectEmptyStaging));
+    pref_loop.Run();
+  }
+
+  constexpr char kVerifyInvalidAfterRestartCopy[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner') &&
+            app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const invalidBanner =
+          app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner');
+      const invalidText = invalidBanner ?
+          invalidBanner.textContent.replace(/\s+/g, ' ').trim() :
+          '';
+      if (!invalidText.includes(
+              'Selected preset (Staging) does not have a valid URL ' +
+              'configured; will use Default after restart.')) {
+        return `wrong-invalid-banner: ${invalidText}`;
+      }
+      if (!app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+        return 'missing-restart-banner-for-empty-staging-over-latched-autopush';
+      }
+      const md = app.getDiagnosticsMarkdown_();
+      const expectedRow =
+          '| Active Guest URL Preset | Staging (invalid URL; will use Default ' +
+          'after restart) |';
+      if (!md.includes(expectedRow)) {
+        return `missing-after-restart-diagnostics: ${md}`;
+      }
+      return 'ok';
+    })()
+  )js";
+  EXPECT_EQ("ok", content::EvalJs(contents, kVerifyInvalidAfterRestartCopy));
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+class GlicInternalsCommandLineGuestUrlBrowserTest
+    : public GlicInternalsBrowserTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    GlicInternalsBrowserTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitchASCII(::switches::kGlicGuestURL,
+                                    "https://cli.example.com/glic");
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInternalsCommandLineGuestUrlBrowserTest,
+    CommandLineGuestUrlShowsOverrideBannerAndSuppressesFallback) {
+  Profile* profile = chrome_test_utils::GetProfile(this);
+  PrefService* local_state = g_browser_process->local_state();
+  ASSERT_TRUE(local_state);
+  local_state->SetString(prefs::kGlicGuestUrlPresetAutopush,
+                         "https://autopush.example.com/glic");
+  profile->GetPrefs()->SetInteger(
+      prefs::kGlicGuestUrlPresetType,
+      std::to_underlying(prefs::GuestUrlPreset::kStaging));
+
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  constexpr char kVerifyCommandLineOverride[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#guestUrlCommandLineOverrideBanner')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const overrideBanner =
+          app.shadowRoot.querySelector('#guestUrlCommandLineOverrideBanner');
+      if (!overrideBanner ||
+          !overrideBanner.textContent.includes('--glic-guest-url')) {
+        return `missing-cli-override-banner: ${overrideBanner?.textContent}`;
+      }
+      if (app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner')) {
+        return 'unexpected-invalid-banner-when-cli-overridden';
+      }
+      if (app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+        return 'unexpected-restart-banner-when-cli-overridden';
+      }
+      const md = app.getDiagnosticsMarkdown_();
+      if (!md.includes(
+              '| Active Guest URL Preset | Staging (overridden by ' +
+              '--glic-guest-url) |')) {
+        return `missing-cli-override-diagnostics: ${md}`;
+      }
+      return 'ok';
+    })()
+  )js";
+  EXPECT_EQ("ok", content::EvalJs(contents, kVerifyCommandLineOverride));
+}
+
+IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
+                       UpdatePresetsJsonDialogMergesValidatesAndUpdates) {
+  Profile* profile = chrome_test_utils::GetProfile(this);
+  const GURL default_guest_url = glic::GetGuestURL(profile);
+  PrefService* local_state = g_browser_process->local_state();
+  ASSERT_TRUE(local_state);
+  local_state->SetString(prefs::kGlicGuestUrlPresetPreprod,
+                         "https://preprod.example.com/glic");
+  profile->GetPrefs()->SetInteger(
+      prefs::kGlicGuestUrlPresetType,
+      std::to_underlying(prefs::GuestUrlPreset::kAutopush));
+
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  // Open the JSON popup, verify textarea defaults to current saved JSON,
+  // verify Copy JSON button exists, and reject malformed / invalid inputs.
+  constexpr char kVerifyDialogDefaultValueAndValidation[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#openUpdatePresetsJsonButton')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      app.shadowRoot.querySelector('#openUpdatePresetsJsonButton').click();
+      await app.updateComplete;
+
+      const dialog = app.shadowRoot.querySelector('#updatePresetsJsonDialog');
+      const textarea = app.shadowRoot.querySelector('#presetsJsonTextarea');
+      const copyBtn = app.shadowRoot.querySelector('#copyPresetsJsonButton');
+      const applyBtn = app.shadowRoot.querySelector('#applyPresetsJsonButton');
+      if (!dialog || !textarea || !copyBtn || !applyBtn) {
+        return 'missing-dialog-controls';
+      }
+      if (!dialog.open) {
+        return 'dialog-not-open';
+      }
+      const initialJson = JSON.parse(textarea.value);
+      if (initialJson.autopush !== '' ||
+          initialJson.staging !== '' ||
+          initialJson.preprod !== 'https://preprod.example.com/glic' ||
+          initialJson.prod !== '') {
+        return `unexpected-initial-value: ${textarea.value}`;
+      }
+
+      const invalidPayloads = [
+        '{not-json',
+        '"not-empty"',
+        '[]',
+        'null',
+        '{"unknown": "https://example.com"}',
+        '{"autopush": 123}',
+        '{"autopush": "javascript:alert(1)"}',
+      ];
+      for (const payload of invalidPayloads) {
+        textarea.value = payload;
+        textarea.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        applyBtn.click();
+        await app.updateComplete;
+        if (!app.shadowRoot.querySelector('#presetsJsonErrorMsg')) {
+          return `expected-error-for-${payload}`;
+        }
+        if (!app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+          return `dialog-closed-on-invalid-${payload}`;
+        }
+      }
+      return 'ok';
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kVerifyDialogDefaultValueAndValidation));
+  EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+
+  // Partial merge updates provided keys, preserves omitted `preprod`, closes
+  // the dialog, syncs the inputs, keeps the latched guest URL unchanged until
+  // restart, and triggers the restart banner because the configured preset now
+  // differs from the latched guest URL.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(local_state);
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetAutopush,
+                       pref_loop.QuitClosure());
+
+    constexpr char kApplyPartialMergeJson[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        const textarea = app.shadowRoot.querySelector('#presetsJsonTextarea');
+        textarea.value = JSON.stringify({
+          autopush: 'https://json-autopush.example.com/glic',
+          staging: 'https://json-staging.example.com/glic',
+        });
+        textarea.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        app.shadowRoot.querySelector('#applyPresetsJsonButton').click();
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents, kApplyPartialMergeJson));
+    pref_loop.Run();
+  }
+
+  EXPECT_EQ("https://json-autopush.example.com/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+  EXPECT_EQ("https://json-staging.example.com/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetStaging));
+  EXPECT_EQ("https://preprod.example.com/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetPreprod));
+  EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetProd));
+  EXPECT_EQ(default_guest_url, glic::GetGuestURL(profile));
+
+  // Reopen the popup and clear `staging` with `""` while leaving `autopush`
+  // and `preprod` intact.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(local_state);
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetStaging,
+                       pref_loop.QuitClosure());
+
+    constexpr char kVerifyMergedAndClearStaging[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        for (let i = 0; i < 50; ++i) {
+          await app.updateComplete;
+          if (!app.shadowRoot.querySelector('#updatePresetsJsonDialog') &&
+              app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+          return 'dialog-still-open-after-apply';
+        }
+        if (!app.shadowRoot.querySelector('#guestUrlPresetRestartBanner')) {
+          return 'missing-restart-banner-after-json-apply';
+        }
+        if (app.shadowRoot.querySelector('#autopushInput').value !==
+            'https://json-autopush.example.com/glic') {
+          return 'autopush-input-not-synced';
+        }
+
+        app.shadowRoot.querySelector('#openUpdatePresetsJsonButton').click();
+        await app.updateComplete;
+        const textarea = app.shadowRoot.querySelector('#presetsJsonTextarea');
+        const currentJson = JSON.parse(textarea.value);
+        if (currentJson.autopush !==
+                'https://json-autopush.example.com/glic' ||
+            currentJson.staging !==
+                'https://json-staging.example.com/glic' ||
+            currentJson.preprod !== 'https://preprod.example.com/glic') {
+          return `default-value-not-updated: ${textarea.value}`;
+        }
+        textarea.value = '{"staging": ""}';
+        textarea.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        app.shadowRoot.querySelector('#applyPresetsJsonButton').click();
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents, kVerifyMergedAndClearStaging));
+    pref_loop.Run();
+  }
+
+  EXPECT_EQ("https://json-autopush.example.com/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+  EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetStaging));
+  EXPECT_EQ("https://preprod.example.com/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetPreprod));
+
+  // Verify empty text, `""`, and `{}` each clear all four preset URLs.
+  for (const char* clear_payload : {"   ", "\"\"", "{}"}) {
+    local_state->SetString(prefs::kGlicGuestUrlPresetAutopush,
+                           "https://autopush.example.com/glic");
+    local_state->SetString(prefs::kGlicGuestUrlPresetStaging,
+                           "https://staging.example.com/glic");
+    local_state->SetString(prefs::kGlicGuestUrlPresetPreprod,
+                           "https://preprod.example.com/glic");
+    local_state->SetString(prefs::kGlicGuestUrlPresetProd,
+                           "https://prod.example.com/glic");
+
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(local_state);
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetProd, pref_loop.QuitClosure());
+
+    const std::string clear_script =
+        base::StrCat({R"js((async () => {
+          const app = document.querySelector('glic-internals-app');
+          for (let i = 0; i < 50; ++i) {
+            await app.updateComplete;
+            if (!app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+              break;
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          app.shadowRoot.querySelector('#openUpdatePresetsJsonButton').click();
+          await app.updateComplete;
+          const textarea = app.shadowRoot.querySelector('#presetsJsonTextarea');
+          textarea.value = )js",
+                      content::JsReplace("$1", clear_payload),
+                      R"js(;
+          textarea.dispatchEvent(new Event('input', {bubbles: true}));
+          await app.updateComplete;
+          app.shadowRoot.querySelector('#applyPresetsJsonButton').click();
+          return 'ok';
+        })())js"});
+    ASSERT_EQ("ok", content::EvalJs(contents, clear_script))
+        << "for clear payload: " << clear_payload;
+    pref_loop.Run();
+
+    EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetAutopush))
+        << "for clear payload: " << clear_payload;
+    EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetStaging))
+        << "for clear payload: " << clear_payload;
+    EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetPreprod))
+        << "for clear payload: " << clear_payload;
+    EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetProd))
+        << "for clear payload: " << clear_payload;
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(GlicInternalsBrowserTest,
+                       UpdatePresetsJsonDialogFocusCopyAndLegacyInvalidUrl) {
+  PrefService* local_state = g_browser_process->local_state();
+  ASSERT_TRUE(local_state);
+  // Seed a legacy non-HTTP(S) value in Local State to verify partial JSON
+  // updates surface a client-side error instead of triggering
+  // ReportBadMessage() in SetGuestUrlPresets().
+  local_state->SetString(prefs::kGlicGuestUrlPresetStaging,
+                         "localhost:8080/glic");
+
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  constexpr char kVerifyFocusCopyAndLegacyValidation[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#openUpdatePresetsJsonButton')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const openBtn =
+          app.shadowRoot.querySelector('#openUpdatePresetsJsonButton');
+
+      // Verify aria-label, cancel button spacing class, and Copy JSON copying
+      // the live edited textarea text.
+      openBtn.focus();
+      openBtn.click();
+      await app.updateComplete;
+
+      const textarea = app.shadowRoot.querySelector('#presetsJsonTextarea');
+      const cancelBtn =
+          app.shadowRoot.querySelector('#cancelPresetsJsonButton');
+      const copyBtn = app.shadowRoot.querySelector('#copyPresetsJsonButton');
+      if (textarea.getAttribute('aria-label') !== 'Guest URL presets JSON') {
+        return `unexpected-aria-label: ${textarea.getAttribute('aria-label')}`;
+      }
+      if (cancelBtn.classList.contains('cancel-button')) {
+        return 'unexpected-cancel-button-class';
+      }
+
+      let copiedText = null;
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        value: async (text) => {
+          copiedText = text;
+        },
+        configurable: true,
+      });
+      try {
+        const editedJson = '{"autopush": "https://edited.example.com/glic"}';
+        textarea.value = editedJson;
+        textarea.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        copyBtn.click();
+        for (let i = 0;
+             i < 20 && copyBtn.textContent.trim() !== 'Copied!'; ++i) {
+          await app.updateComplete;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        if (copiedText !== editedJson) {
+          return `unexpected-copied-text: ${copiedText}`;
+        }
+        if (copyBtn.textContent.trim() !== 'Copied!') {
+          return `unexpected-copy-btn-text: ${copyBtn.textContent.trim()}`;
+        }
+      } finally {
+        delete navigator.clipboard.writeText;
+      }
+
+      // Closing via Cancel restores focus to the trigger button.
+      cancelBtn.click();
+      await app.updateComplete;
+      if (app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+        return 'dialog-still-open-after-cancel';
+      }
+      if (app.shadowRoot.activeElement !== openBtn) {
+        return 'focus-not-restored-after-cancel';
+      }
+
+      // Closing via the X button also restores focus.
+      openBtn.focus();
+      openBtn.click();
+      await app.updateComplete;
+      app.shadowRoot.querySelector('#closePresetsJsonButton').click();
+      await app.updateComplete;
+      if (app.shadowRoot.activeElement !== openBtn) {
+        return 'focus-not-restored-after-close-x';
+      }
+
+      // Partial merge that omits the legacy invalid `staging` slot must show
+      // an error naming `staging` instead of sending the invalid URL over IPC.
+      openBtn.focus();
+      openBtn.click();
+      await app.updateComplete;
+      const textarea2 = app.shadowRoot.querySelector('#presetsJsonTextarea');
+      textarea2.value = '{"autopush": "https://valid.example.com/glic"}';
+      textarea2.dispatchEvent(new Event('input', {bubbles: true}));
+      await app.updateComplete;
+      app.shadowRoot.querySelector('#applyPresetsJsonButton').click();
+      await app.updateComplete;
+
+      const errEl = app.shadowRoot.querySelector('#presetsJsonErrorMsg');
+      if (!errEl || !errEl.textContent.includes('staging')) {
+        return `missing-legacy-slot-error: ${errEl?.textContent}`;
+      }
+      if (!app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+        return 'dialog-closed-on-legacy-invalid-slot';
+      }
+      return 'ok';
+    })()
+  )js";
+  ASSERT_EQ("ok",
+            content::EvalJs(contents, kVerifyFocusCopyAndLegacyValidation));
+  EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+  EXPECT_EQ("localhost:8080/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetStaging));
+
+  // Clearing the legacy invalid `staging` slot alongside setting `autopush`
+  // succeeds, closes the dialog, and restores focus to the trigger button.
+  {
+    base::RunLoop pref_loop;
+    PrefChangeRegistrar pref_registrar;
+    pref_registrar.Init(local_state);
+    pref_registrar.Add(prefs::kGlicGuestUrlPresetAutopush,
+                       pref_loop.QuitClosure());
+
+    constexpr char kFixLegacySlotAndApply[] = R"js(
+      (async () => {
+        const app = document.querySelector('glic-internals-app');
+        const textarea = app.shadowRoot.querySelector('#presetsJsonTextarea');
+        textarea.value = JSON.stringify({
+          autopush: 'https://valid.example.com/glic',
+          staging: '',
+        });
+        textarea.dispatchEvent(new Event('input', {bubbles: true}));
+        await app.updateComplete;
+        app.shadowRoot.querySelector('#applyPresetsJsonButton').click();
+        return 'ok';
+      })()
+    )js";
+    ASSERT_EQ("ok", content::EvalJs(contents, kFixLegacySlotAndApply));
+    pref_loop.Run();
+  }
+
+  EXPECT_EQ("https://valid.example.com/glic",
+            local_state->GetString(prefs::kGlicGuestUrlPresetAutopush));
+  EXPECT_EQ("", local_state->GetString(prefs::kGlicGuestUrlPresetStaging));
+
+  constexpr char kVerifyFocusRestoredAfterApply[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (!app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (app.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
+        return 'dialog-still-open-after-apply';
+      }
+      const openBtn =
+          app.shadowRoot.querySelector('#openUpdatePresetsJsonButton');
+      if (app.shadowRoot.activeElement !== openBtn) {
+        return 'focus-not-restored-after-apply';
+      }
+      return 'ok';
+    })()
+  )js";
+  EXPECT_EQ("ok", content::EvalJs(contents, kVerifyFocusRestoredAfterApply));
+}
+
+IN_PROC_BROWSER_TEST_F(GlicInternalsGeicBrowserTest,
+                       GuestUrlPresetsDisabledForGeic) {
+  Profile* profile = chrome_test_utils::GetProfile(this);
+  ASSERT_FALSE(GetGlicProviderSpec(profile).SupportsFeature(
+      GlicFeature::kGuestUrlPresetControls));
+  profile->GetPrefs()->SetInteger(
+      prefs::kGlicGuestUrlPresetType,
+      std::to_underlying(mojom::GuestUrlPreset::kStaging));
+
+  content::WebContents* contents =
+      chrome_test_utils::GetActiveWebContents(this);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      contents, GURL("chrome://glic/internals#debug.guesturl")));
+  ASSERT_EQ(true, content::EvalJs(contents, kWaitForInternalsLoaded));
+
+  constexpr char kVerifyGeicGuestUrlPresetsDisabled[] = R"js(
+    (async () => {
+      const app = document.querySelector('glic-internals-app');
+      for (let i = 0; i < 50; ++i) {
+        await app.updateComplete;
+        if (app.shadowRoot.querySelector('#guestUrlPresetSelect')) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const select = app.shadowRoot.querySelector('#guestUrlPresetSelect');
+      const autopushInput = app.shadowRoot.querySelector('#autopushInput');
+      const saveBtn =
+          app.shadowRoot.querySelector('#saveGuestUrlPresetsButton');
+      const updateJsonBtn =
+          app.shadowRoot.querySelector('#openUpdatePresetsJsonButton');
+      const queryParamsInput =
+          app.shadowRoot.querySelector('#guestUrlQueryParamsInput');
+      if (!select?.disabled || !autopushInput?.disabled || !saveBtn?.disabled ||
+          !updateJsonBtn?.disabled) {
+        return 'expected-preset-controls-disabled-on-geic';
+      }
+      if (!queryParamsInput || queryParamsInput.disabled) {
+        return 'expected-query-params-enabled-on-geic';
+      }
+      if (app.shadowRoot.querySelector('#guestUrlPresetInvalidBanner')) {
+        return 'unexpected-invalid-banner-on-geic';
+      }
+      const md = app.getDiagnosticsMarkdown_();
+      if (!md.includes('| Active Guest URL Preset | Not supported |')) {
+        return `missing-geic-diagnostics-row: ${md}`;
+      }
+      return 'ok';
+    })()
+  )js";
+  EXPECT_EQ("ok",
+            content::EvalJs(contents, kVerifyGeicGuestUrlPresetsDisabled));
 }
 
 }  // namespace glic

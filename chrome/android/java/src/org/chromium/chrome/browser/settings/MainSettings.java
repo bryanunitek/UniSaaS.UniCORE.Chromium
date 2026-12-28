@@ -104,6 +104,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /** The main settings screen, shown when the user first opens Settings. */
@@ -358,7 +359,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
         // The homepage can be enabled or disabled from the homepage subpage, which stays visible
         // alongside this fragment in multi-column mode, so listen for changes instead of relying
         // on onStart() being called again.
-        HomepageManager.getInstance().addListener(this);
+        HomepageManager.getForProfile(getProfile()).addListener(this);
 
         if (mShouldShowSnackbar) {
             mShouldShowSnackbar = false;
@@ -375,7 +376,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
 
         mShowOnStartupNewLabel = null;
 
-        HomepageManager.getInstance().removeListener(this);
+        HomepageManager.getForProfile(getProfile()).removeListener(this);
 
         SyncService syncService = SyncServiceFactory.getForProfile(getProfile());
         if (syncService != null) {
@@ -612,8 +613,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)) {
             groupPreferences();
             applyRowIcons();
+            hideRowSummaries(SettingsIaArmHelper.getRowsWithHiddenSummary());
         } else {
-            hideRowSummaries();
+            hideRowSummaries(SettingsIaArmHelper.ROWS_WITH_SUMMARY);
         }
     }
 
@@ -666,11 +668,11 @@ public class MainSettings extends ChromeBaseSettingsFragment
     }
 
     /**
-     * Clears the one line summaries that main_preferences.xml gives some top-level rows, which are
-     * only shown under SettingsIaReorganization.
+     * Clears the one line summaries that main_preferences.xml gives the top-level rows of {@code
+     * keys}. The summaries are only shown under SettingsIaReorganization, and some arms hide some.
      */
-    private void hideRowSummaries() {
-        for (String key : SettingsIaArmHelper.ROWS_WITH_SUMMARY) {
+    private void hideRowSummaries(Set<String> keys) {
+        for (String key : keys) {
             Preference preference = mAllPreferences.get(key);
             if (preference != null) preference.setSummary(null);
         }
@@ -1014,17 +1016,18 @@ public class MainSettings extends ChromeBaseSettingsFragment
     }
 
     private void updateHomepagePreference() {
-        if (!shouldShowHomepagePref(getContext())) {
+        if (!shouldShowHomepagePref(getContext(), getProfile())) {
             removePreferenceIfPresent(PREF_HOMEPAGE);
         } else {
             Preference homepagePref = addPreferenceIfAbsent(PREF_HOMEPAGE);
-            setOnOffSummary(homepagePref, HomepageManager.getInstance().isHomepageEnabled());
+            setOnOffSummary(
+                    homepagePref, HomepageManager.getForProfile(getProfile()).isHomepageEnabled());
         }
     }
 
-    private static boolean shouldShowHomepagePref(Context context) {
+    private static boolean shouldShowHomepagePref(Context context, Profile profile) {
         return !BottomBarConfigUtils.shouldMoveToolbarSettingsToAppearance(context)
-                && HomepageManager.shouldShowHomepageSettings();
+                && HomepageManager.getForProfile(profile).shouldShowHomepageSettings();
     }
 
     private void setOnOffSummary(Preference pref, boolean isOn) {
@@ -1201,7 +1204,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
                     if (!MultiWindowUtils.isOnStartupSettingsUiDesktopEnabled()) {
                         indexData.removeEntry(getUniqueId(PREF_ON_STARTUP));
                     }
-                    if (!shouldShowHomepagePref(context)) {
+                    if (!shouldShowHomepagePref(context, profile)) {
                         indexData.removeEntry(getUniqueId(PREF_HOMEPAGE));
                     }
                 }

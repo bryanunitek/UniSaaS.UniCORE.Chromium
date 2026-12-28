@@ -72,7 +72,7 @@ chromium-metrics-reviews@google.com.
   <owner>chrome-payments-eng@google.com</owner>
   <summary>
     Whether or not a call to the PaymentRequest.canMakePayment() API was allowed
-    by the kCanMakePaymentEnabled user preference. This histogram does not
+    by the kPaymentMethodQueriesEnabled user preference. This histogram does not
     reflect what the outcome of the canMakePayment call would have been, only if
     it was allowed or blocked by the preference. It is recorded once per
     PaymentRequest.canMakePayment call.
@@ -93,7 +93,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PaymentRequest.Events2" units="bitfield value"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>smcgruer@chromium.org</owner>
   <owner>chrome-payments-eng@google.com</owner>
   <summary>
@@ -126,10 +126,10 @@ chromium-metrics-reviews@google.com.
   <owner>chrome-payments-eng@google.com</owner>
   <summary>
     Whether or not a call to the PaymentRequest.hasEnrolledInstrument() API was
-    allowed by the kCanMakePaymentEnabled user preference. This histogram does
-    not reflect what the outcome of the hasEnrolledInstrument call would have
-    been, only if it was allowed or blocked by the preference. It is recorded
-    once per PaymentRequest.hasEnrolledInstrument call.
+    allowed by the kPaymentMethodQueriesEnabled user preference. This histogram
+    does not reflect what the outcome of the hasEnrolledInstrument call would
+    have been, only if it was allowed or blocked by the preference. It is
+    recorded once per PaymentRequest.hasEnrolledInstrument call.
   </summary>
 </histogram>
 
@@ -625,8 +625,8 @@ chromium-metrics-reviews@google.com.
     Records whether a website is passed a locale array when invoking Secure
     Payment Confirmation, and whether it matched the application locale.
     Recorded once upon initialization of a PaymentRequest object whose payment
-    method is SPC when the feature flag is enabled. Precisely, right before
-    IsValidSecurePaymentConfirmationRequest is called.
+    method is SPC, right before IsValidSecurePaymentConfirmationRequest is
+    called.
   </summary>
 </histogram>
 

@@ -9,16 +9,21 @@
 #include <optional>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "content/browser/bad_message.h"
+#include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/render_frame_host_delegate.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/renderer_host/render_frame_host_manager.h"
 #include "content/browser/renderer_host/script_tools/script_tool_change_service.h"
 #include "content/browser/renderer_host/script_tools/script_tool_continuation_manager.h"
 #include "content/browser/renderer_host/script_tools/script_tool_page_user_data.h"
 #include "content/browser/renderer_host/script_tools/tool_observation_manager.h"
 #include "content/browser/renderer_host/script_tools/utils.h"
+#include "content/browser/site_instance_impl.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/message.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "third_party/blink/public/common/features.h"
@@ -40,13 +45,30 @@ bool IsScriptToolOwnerRequestedByOrigin(
   return std::ranges::contains(from_origins, tool_owner_origin);
 }
 
+// Tools with natural language properties take JSON input, and other tools take
+// structured input; see `blink.mojom.ScriptToolData`. A tool's kind is fixed
+// for its `tool_id`, and the renderer learns it from `GetScriptTools()` and
+// picks the encoding from it (`Tool#execute()` clones the input of tools
+// without natural language properties; `executeTool()`, which only sends JSON,
+// rejects those tools up front), so a mismatch can only come from a
+// misbehaving renderer.
+bool ToolTakesStructuredInput(const blink::mojom::ScriptTool& tool) {
+  return !tool.natural_language_properties;
+}
+
+// `has_structured_input` is whether the tool got structured input rather than
+// JSON (see `blink.mojom.ScriptToolData`), which it rejects with
+// `kInvalidInputArguments` when it can't be deserialized in the tool's realm.
 blink::mojom::ExecuteRemoteScriptToolError ToExecuteRemoteScriptToolError(
-    blink::mojom::ScriptToolErrorCode code) {
+    blink::mojom::ScriptToolErrorCode code,
+    bool has_structured_input) {
   switch (code) {
     case blink::mojom::ScriptToolErrorCode::kInvalidToolName:
       return blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError;
     case blink::mojom::ScriptToolErrorCode::kInvalidInputArguments:
-      return blink::mojom::ExecuteRemoteScriptToolError::kDataError;
+      return has_structured_input
+                 ? blink::mojom::ExecuteRemoteScriptToolError::kDataCloneError
+                 : blink::mojom::ExecuteRemoteScriptToolError::kDataError;
     case blink::mojom::ScriptToolErrorCode::kMissingRequiredSubmitButton:
     case blink::mojom::ScriptToolErrorCode::kToolInvocationFailed:
       return blink::mojom::ExecuteRemoteScriptToolError::kOperationError;
@@ -55,15 +77,43 @@ blink::mojom::ExecuteRemoteScriptToolError ToExecuteRemoteScriptToolError(
   }
 }
 
+// Returns whether every ancestor of `rfh` is same-origin with it, or allowed by
+// `composition_under_ancestors`. Like permissions policy inheritance, this
+// stops at the root of `rfh`'s frame tree, which is a GuestView's main frame
+// for frames in a GuestView: the GuestView's embedder isn't an ancestor.
+bool AllowsCompositionWithAncestors(
+    const RenderFrameHost& rfh,
+    const blink::mojom::CompositionUnderAncestors&
+        composition_under_ancestors) {
+  base::span<const url::Origin> allowed_origins;
+  switch (composition_under_ancestors.which()) {
+    case blink::mojom::CompositionUnderAncestors::Tag::kScope:
+      switch (composition_under_ancestors.get_scope()) {
+        case blink::mojom::ScriptToolsAllowedOrigins::kAll:
+          return true;
+        case blink::mojom::ScriptToolsAllowedOrigins::kSameOrigin:
+          break;
+      }
+      break;
+    case blink::mojom::CompositionUnderAncestors::Tag::kOrigins:
+      allowed_origins = composition_under_ancestors.get_origins();
+      break;
+  }
+  const url::Origin& origin = rfh.GetLastCommittedOrigin();
+  for (const RenderFrameHost* ancestor = rfh.GetParentOrOuterDocument();
+       ancestor; ancestor = ancestor->GetParentOrOuterDocument()) {
+    const url::Origin& ancestor_origin = ancestor->GetLastCommittedOrigin();
+    if (!ancestor_origin.IsSameOriginWith(origin) &&
+        !std::ranges::contains(allowed_origins, ancestor_origin)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 DOCUMENT_USER_DATA_KEY_IMPL(ScriptToolDocumentUserData);
-
-// static
-bool ScriptToolDocumentUserData::IsWebMCPEnabled(RenderFrameHost& rfh) {
-  return base::FeatureList::IsEnabled(blink::features::kWebMCP) &&
-         rfh.IsFeatureEnabled(network::mojom::PermissionsPolicyFeature::kTools);
-}
 
 ScriptToolDocumentUserData::ScriptToolDocumentUserData(RenderFrameHost* rfh)
     : DocumentUserData<ScriptToolDocumentUserData>(rfh) {}
@@ -134,8 +184,11 @@ void ScriptToolDocumentUserData::BindModelContext(
 
 ScriptToolDocumentUserData::RegisteredScriptTool::RegisteredScriptTool(
     blink::mojom::ScriptToolPtr tool,
-    std::vector<url::Origin> exposed_origins)
-    : tool(std::move(tool)), exposed_origins(std::move(exposed_origins)) {}
+    std::vector<url::Origin> exposed_origins,
+    bool allows_composition_with_ancestors)
+    : tool(std::move(tool)),
+      exposed_origins(std::move(exposed_origins)),
+      allows_composition_with_ancestors(allows_composition_with_ancestors) {}
 ScriptToolDocumentUserData::RegisteredScriptTool::RegisteredScriptTool(
     RegisteredScriptTool&&) = default;
 ScriptToolDocumentUserData::RegisteredScriptTool&
@@ -144,11 +197,78 @@ ScriptToolDocumentUserData::RegisteredScriptTool::operator=(
 ScriptToolDocumentUserData::RegisteredScriptTool::~RegisteredScriptTool() =
     default;
 
+std::vector<blink::mojom::ScriptToolPtr>
+ScriptToolDocumentUserData::GetScriptToolsForHostedAgents() {
+  std::vector<blink::mojom::ScriptToolPtr> tools;
+  if (!render_frame_host().IsFeatureEnabled(
+          network::mojom::PermissionsPolicyFeature::kToolComposition)) {
+    return tools;
+  }
+  for (const RegisteredScriptTool& registered_tool : script_tools_) {
+    if (registered_tool.tool->natural_language_properties &&
+        registered_tool.allows_composition_with_ancestors) {
+      tools.push_back(registered_tool.tool.Clone());
+    }
+  }
+  return tools;
+}
+
+// static
+std::vector<blink::mojom::ExposedScriptToolPtr>
+ScriptToolDocumentUserData::GetToolsAccessibleTo(
+    RenderFrameHost& tool_owner_document,
+    RenderFrameHost& observer_document) {
+  std::vector<blink::mojom::ExposedScriptToolPtr> all_tools;
+  const url::Origin& caller_origin = observer_document.GetLastCommittedOrigin();
+  SiteInstanceGroup* site_instance_group =
+      static_cast<SiteInstanceImpl*>(observer_document.GetSiteInstance())
+          ->group();
+  const url::Origin& tool_owner_origin =
+      tool_owner_document.GetLastCommittedOrigin();
+
+  auto* data =
+      ScriptToolDocumentUserData::GetForCurrentDocument(&tool_owner_document);
+  if (!data || data->script_tools_.empty()) {
+    return all_tools;
+  }
+
+  // Find the frame (it could be local or remote) that the caller can use
+  // to reference the `Window` hosting the tools. Even between active frames, a
+  // cross-site frame may lack a proxy in `site_instance_group` (e.g. if
+  // `RenderFrameHostManager::UnloadOldFrame` returned early without creating
+  // a replacement proxy when the old frame wasn't live and that group later
+  // recovered).
+  std::optional<blink::FrameToken> token =
+      static_cast<RenderFrameHostImpl&>(tool_owner_document)
+          .frame_tree_node()
+          ->render_manager()
+          ->GetFrameTokenForSiteInstanceGroup(site_instance_group);
+  if (!token) {
+    return all_tools;
+  }
+
+  const auto& local_tools = data->script_tools_;
+  for (const auto& t : local_tools) {
+    if (!script_tools_utils::IsScriptToolExposedToOrigin(
+            tool_owner_origin, t.exposed_origins,
+            /*accessing_origin=*/caller_origin)) {
+      continue;
+    }
+
+    blink::mojom::ScriptToolPtr exposed_tool = t.tool.Clone();
+
+    all_tools.push_back(blink::mojom::ExposedScriptTool::New(
+        std::move(exposed_tool), *token, tool_owner_origin));
+  }
+  return all_tools;
+}
+
 void ScriptToolDocumentUserData::RegisterScriptTool(
     blink::mojom::ScriptToolPtr tool,
     const std::vector<url::Origin>& exposed_origins,
+    blink::mojom::CompositionUnderAncestorsPtr composition_under_ancestors,
     RegisterScriptToolCallback callback) {
-  if (!IsWebMCPEnabled(render_frame_host())) {
+  if (!blink::features::IsAnyWebMCPEnabled()) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(render_frame_host().GetProcess(),
                                     bad_message::RFHI_WEBMCP_NOT_ENABLED);
@@ -207,14 +327,27 @@ void ScriptToolDocumentUserData::RegisterScriptTool(
     }
   }
 
-  script_tools_.emplace_back(std::move(tool), exposed_origins);
+  if (composition_under_ancestors->is_origins() &&
+      composition_under_ancestors->get_origins().empty()) {
+    // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
+    bad_message::ReceivedBadMessage(
+        render_frame_host().GetProcess(),
+        bad_message::RFHI_WEBMCP_EMPTY_COMPOSITION_ORIGINS);
+    std::move(callback).Run();
+    return;
+  }
+
+  script_tools_.emplace_back(
+      std::move(tool), exposed_origins,
+      AllowsCompositionWithAncestors(render_frame_host(),
+                                     *composition_under_ancestors));
   OnToolsChanged(exposed_origins);
   std::move(callback).Run();
 }
 
 void ScriptToolDocumentUserData::UnregisterScriptTool(
     const blink::ScriptToolToken& tool_id) {
-  if (!IsWebMCPEnabled(render_frame_host())) {
+  if (!blink::features::IsAnyWebMCPEnabled()) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(render_frame_host().GetProcess(),
                                     bad_message::RFHI_WEBMCP_NOT_ENABLED);
@@ -243,7 +376,8 @@ void ScriptToolDocumentUserData::UnregisterScriptTool(
 void ScriptToolDocumentUserData::GetScriptTools(
     const std::vector<url::Origin>& from_origins,
     GetScriptToolsCallback callback) {
-  if (!IsWebMCPEnabled(render_frame_host())) {
+  // Legacy `ModelContext.getTools()` IPC, gated strictly on legacy `kWebMCP`.
+  if (!base::FeatureList::IsEnabled(blink::features::kWebMCP)) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(render_frame_host().GetProcess(),
                                     bad_message::RFHI_WEBMCP_NOT_ENABLED);
@@ -272,20 +406,14 @@ void ScriptToolDocumentUserData::GetScriptTools(
       return RenderFrameHost::FrameIterationAction::kSkipChildren;
     }
 
-    if (!rfh->IsFeatureEnabled(
-            network::mojom::PermissionsPolicyFeature::kTools)) {
-      return RenderFrameHost::FrameIterationAction::kContinue;
-    }
-
     const url::Origin& tool_owner_origin = rfh->GetLastCommittedOrigin();
     if (!IsScriptToolOwnerRequestedByOrigin(tool_owner_origin, caller_origin,
                                             from_origins)) {
       return RenderFrameHost::FrameIterationAction::kContinue;
     }
 
-    std::ranges::move(
-        script_tools_utils::GetToolsAccessibleTo(*rfh, render_frame_host()),
-        std::back_inserter(all_tools));
+    std::ranges::move(GetToolsAccessibleTo(*rfh, render_frame_host()),
+                      std::back_inserter(all_tools));
     return RenderFrameHost::FrameIterationAction::kContinue;
   });
 
@@ -302,15 +430,15 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
     const blink::ScriptToolToken& tool_id,
     const blink::FrameToken& tool_owner_frame_token,
     const url::Origin& expected_target_origin,
-    const std::string& input_arguments,
+    blink::mojom::ScriptToolDataPtr input,
     ExecuteRemoteScriptToolCallback callback) {
-  if (!IsWebMCPEnabled(render_frame_host())) {
+  if (!blink::features::IsAnyWebMCPEnabled()) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(render_frame_host().GetProcess(),
                                     bad_message::RFHI_WEBMCP_NOT_ENABLED);
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError,
+        nullptr);
     return;
   }
 
@@ -324,8 +452,8 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
         render_frame_host().GetProcess(),
         bad_message::RFHI_WEBMCP_INVALID_INVOCATION_ID);
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError,
+        nullptr);
     return;
   }
 
@@ -347,8 +475,8 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
         render_frame_host().GetProcess(),
         bad_message::RFHI_WEBMCP_INVALID_TOOL_CONTINUATION);
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError,
+        nullptr);
     return;
   }
 
@@ -374,8 +502,8 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
   RenderFrameHost* main_frame = render_frame_host().GetMainFrame();
   if (!target_rfh || main_frame != target_rfh->GetMainFrame()) {
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError,
+        nullptr);
     return;
   }
 
@@ -386,8 +514,8 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
   if (!target_rfh->GetLastCommittedOrigin().IsSameOriginWith(
           expected_target_origin)) {
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError,
+        nullptr);
     return;
   }
 
@@ -403,12 +531,12 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
   // that exists, but does not have `target_data`.
   if (!target_data) {
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError,
+        nullptr);
     return;
   }
 
-  auto& tools = target_data->script_tools();
+  auto& tools = target_data->script_tools_;
   auto it = std::find_if(tools.begin(), tools.end(),
                          [&](const RegisteredScriptTool& t) {
                            return t.tool->tool_id == tool_id;
@@ -419,17 +547,8 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
   // by the time the call to invoke it here).
   if (it == tools.end()) {
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError);
-    return;
-  }
-
-  // Executing a tool without natural language properties isn't supported yet.
-  // TODO(dom): Add tool execution for these tools.
-  if (!it->tool->natural_language_properties) {
-    std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError,
+        nullptr);
     return;
   }
 
@@ -441,8 +560,22 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
           it->exposed_origins,
           /*accessing_origin=*/render_frame_host().GetLastCommittedOrigin())) {
     std::move(callback).Run(
-        std::nullopt,
-        blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError);
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kNotFoundError,
+        nullptr);
+    return;
+  }
+
+  // See `ToolTakesStructuredInput()`: only a misbehaving renderer sends a tool
+  // the encoding it doesn't take.
+  const bool has_structured_input = input->is_structured();
+  if (has_structured_input != ToolTakesStructuredInput(*it->tool)) {
+    // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
+    bad_message::ReceivedBadMessage(
+        render_frame_host().GetProcess(),
+        bad_message::RFHI_WEBMCP_INVALID_TOOL_INPUT);
+    std::move(callback).Run(
+        nullptr, blink::mojom::ExecuteRemoteScriptToolError::kInvalidStateError,
+        nullptr);
     return;
   }
 
@@ -456,32 +589,81 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
   execution.target_token = target_rfh->GetDocumentToken();
   execution.target_document = target_rfh->GetWeakDocumentPtr();
   execution.tool_name = it->tool->name;
-  execution.input_arguments = input_arguments;
+  if (!has_structured_input) {
+    execution.json_input_arguments = input->get_json();
+  }
   execution.callback = std::move(callback);
   page_data->AddPendingScriptToolExecution(invocation_id, std::move(execution));
 
   target_data->model_context_remote_->ExecuteScriptTool(
-      invocation_id, tool_id, input_arguments,
+      invocation_id, tool_id, std::move(input),
       base::BindOnce(
           [](base::WeakPtr<ScriptToolPageUserData> page_data,
+             WeakDocumentPtr target_document,
              blink::ToolInvocationToken invocation_id,
-             const std::optional<std::string>& result,
-             std::optional<blink::mojom::ScriptToolErrorCode> error_code) {
-            if (page_data) {
-              auto error =
-                  error_code ? std::optional(
-                                   ToExecuteRemoteScriptToolError(*error_code))
-                             : std::nullopt;
-              page_data->CompletePendingScriptToolExecution(invocation_id,
-                                                            result, error);
+             bool has_structured_input, blink::mojom::ScriptToolDataPtr result,
+             std::optional<blink::mojom::ScriptToolErrorCode> error_code,
+             blink::mojom::ScriptToolRejectionPtr rejection) {
+            // The target renderer only sends a rejection when the tool's
+            // `execute()` callback rejected, which it reports as
+            // `kToolInvocationFailed`, so anything else is a bad message.
+            if (rejection &&
+                (result || error_code != blink::mojom::ScriptToolErrorCode::
+                                             kToolInvocationFailed)) {
+              if (RenderFrameHost* target_rfh =
+                      target_document.AsRenderFrameHostIfValid()) {
+                // TODO(crbug.com/573662751): Migrate to
+                // mojo::ReportBadMessage.
+                bad_message::ReceivedBadMessage(
+                    target_rfh->GetProcess(),
+                    bad_message::RFHI_WEBMCP_INVALID_TOOL_REJECTION);
+              }
+              // Terminating the target's renderer destroys its document,
+              // which settles this call with an "AbortError" (see
+              // `CancelPendingScriptToolExecutionsForDocument()`).
+              return;
             }
+            // The target renderer sends a result in the same encoding as the
+            // input it got (see `blink.mojom.ScriptToolData`), so a result in
+            // the other encoding is a bad message too. So is a null result
+            // without an error for structured input: that only means that a
+            // declarative tool's form submission navigated, and declarative
+            // tools take JSON.
+            if ((result && result->is_structured() != has_structured_input) ||
+                (has_structured_input && !result && !error_code)) {
+              if (RenderFrameHost* target_rfh =
+                      target_document.AsRenderFrameHostIfValid()) {
+                // TODO(crbug.com/573662751): Migrate to
+                // mojo::ReportBadMessage.
+                bad_message::ReceivedBadMessage(
+                    target_rfh->GetProcess(),
+                    bad_message::RFHI_WEBMCP_INVALID_TOOL_RESULT);
+              }
+              // As above, terminating the target's renderer settles this call
+              // with an "AbortError".
+              return;
+            }
+            if (!page_data) {
+              return;
+            }
+            std::optional<blink::mojom::ExecuteRemoteScriptToolError> error;
+            if (rejection) {
+              error = blink::mojom::ExecuteRemoteScriptToolError::
+                  kToolExecutionError;
+            } else if (error_code) {
+              error = ToExecuteRemoteScriptToolError(*error_code,
+                                                     has_structured_input);
+            }
+            page_data->CompletePendingScriptToolExecution(
+                invocation_id, std::move(result), error, std::move(rejection));
           },
-          page_data->GetWeakPtr(), invocation_id));
+          page_data->GetWeakPtr(), target_rfh->GetWeakDocumentPtr(),
+          invocation_id, has_structured_input));
 }
 
 void ScriptToolDocumentUserData::CancelRemoteScriptTool(
     const blink::ToolInvocationToken& invocation_id) {
-  if (!IsWebMCPEnabled(render_frame_host())) {
+  if (!blink::features::IsAnyWebMCPEnabled()) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(render_frame_host().GetProcess(),
                                     bad_message::RFHI_WEBMCP_NOT_ENABLED);
@@ -501,7 +683,7 @@ void ScriptToolDocumentUserData::CancelRemoteScriptTool(
 }
 
 void ScriptToolDocumentUserData::SetScriptToolsReady(bool ready) {
-  if (!IsWebMCPEnabled(render_frame_host())) {
+  if (!blink::features::IsAnyWebMCPEnabled()) {
     mojo::ReportBadMessage("WebMCP is not enabled.");
     return;
   }
@@ -532,8 +714,7 @@ void ScriptToolDocumentUserData::RedeemContinuationToken(
     RedeemContinuationTokenCallback callback) {
   // Check this before looking up `continuation_manager`, which doesn't exist
   // until a document requests a continuation token.
-  if (!ScriptToolContinuationManager::IsWebMCPContinuationsEnabled(
-          render_frame_host())) {
+  if (!ScriptToolContinuationManager::IsWebMCPContinuationsEnabled()) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(
         render_frame_host().GetProcess(),
@@ -571,11 +752,6 @@ void ScriptToolDocumentUserData::LegacyNotifyToolChangeToFrameTree(
       return RenderFrameHost::FrameIterationAction::kSkipChildren;
     }
 
-    if (!frame->IsFeatureEnabled(
-            network::mojom::PermissionsPolicyFeature::kTools)) {
-      return RenderFrameHost::FrameIterationAction::kContinue;
-    }
-
     if (script_tools_utils::IsScriptToolExposedToOrigin(
             tool_owner_origin, exposed_origins,
             /*accessing_origin=*/frame->GetLastCommittedOrigin())) {
@@ -594,7 +770,8 @@ void ScriptToolDocumentUserData::LegacyNotifyToolChangeToFrameTree(
 
 void ScriptToolDocumentUserData::SetObservedFrameTokens(
     const std::vector<blink::FrameToken>& observed_frame_tokens) {
-  if (!base::FeatureList::IsEnabled(blink::features::kWebMCP)) {
+  // `ToolSource` observation IPC, gated strictly on `kWebMCPv2`.
+  if (!base::FeatureList::IsEnabled(blink::features::kWebMCPv2)) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(render_frame_host().GetProcess(),
                                     bad_message::RFHI_WEBMCP_NOT_ENABLED);

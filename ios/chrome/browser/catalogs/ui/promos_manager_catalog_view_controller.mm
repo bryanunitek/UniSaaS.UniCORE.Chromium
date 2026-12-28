@@ -37,7 +37,6 @@
 #import "ios/chrome/browser/safari_data_import/ui/safari_data_import_entry_point_view_controller.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/public/commands/whats_new_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/table_view/table_view_model.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/signin/model/constants.h"
@@ -67,7 +66,6 @@ enum ItemType {
   kItemTypeCredentialProviderExtension,
   kItemTypeDefaultBrowser,
   kItemTypeDefaultBrowserOffCycle,
-  kItemTypeDefaultBrowserRemindMeLater,
   kItemTypeEphemeralTheme,
   kItemTypeFullscreenSignin,
   kItemTypeHomeBackgroundCustomization,
@@ -156,12 +154,6 @@ constexpr char kPreviewGaiaId[] = "preview_gaia";
                        promo:promos_manager::Promo::DefaultBrowserOffCycle
                     subtitle:@"Shows off-cycle fullscreen Default Browser promo"
                    toSection:kSectionIdentifierFullscreen];
-
-  [self
-      addPromoItemWithType:kItemTypeDefaultBrowserRemindMeLater
-                     promo:promos_manager::Promo::DefaultBrowserRemindMeLater
-                  subtitle:@"Shows Default Browser promo from reminder trigger"
-                 toSection:kSectionIdentifierFullscreen];
 
   [self addPromoItemWithType:kItemTypeEphemeralTheme
                        promo:promos_manager::Promo::EphemeralTheme
@@ -342,18 +334,8 @@ constexpr char kPreviewGaiaId[] = "preview_gaia";
       [self presentCredentialProviderPromo];
       return;
     case promos_manager::Promo::DefaultBrowser:
-      [self presentDefaultBrowserPromoWithRemindMeLater:YES
-                              useDefaultAppsDestination:
-                                  IsDefaultAppsDestinationAvailable()];
-      return;
     case promos_manager::Promo::DefaultBrowserOffCycle:
-      [self presentDefaultBrowserPromoWithRemindMeLater:YES
-                              useDefaultAppsDestination:YES];
-      return;
-    case promos_manager::Promo::DefaultBrowserRemindMeLater:
-      [self presentDefaultBrowserPromoWithRemindMeLater:NO
-                              useDefaultAppsDestination:
-                                  IsDefaultAppsDestinationAvailable()];
+      [self presentDefaultBrowserPromo];
       return;
     case promos_manager::Promo::EphemeralTheme:
     case promos_manager::Promo::HomeBackgroundCustomization:
@@ -397,10 +379,9 @@ constexpr char kPreviewGaiaId[] = "preview_gaia";
       return;
     case promos_manager::Promo::Test:
     case promos_manager::Promo::PostRestoreSignInFullscreen:
-    case promos_manager::Promo::DockingPromo:
       // Not registered in `PromosManagerCoordinator` (`Test` is unit-test-only,
-      // and `PostRestoreSignInFullscreen` / `DockingPromo` are legacy enum
-      // values without coordinator handlers), so no catalog rows are shown.
+      // and `PostRestoreSignInFullscreen` is a legacy enum value without a
+      // coordinator handler), so no catalog rows are shown.
       NOTREACHED();
     case promos_manager::Promo::DeferredFirstRun:
       // Replays the First Run screens deferred in Local State, so it can't

@@ -52,6 +52,7 @@
 #import "ios/chrome/browser/home_customization/coordinator/home_customization_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_entry_flow_result.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_prefs.h"
 #import "ios/chrome/browser/ntp/model/set_up_list_prefs.h"
 #import "ios/chrome/browser/ntp/public/new_tab_page_actions_delegate.h"
 #import "ios/chrome/browser/reading_list/model/reading_list_model_factory.h"
@@ -99,18 +100,18 @@ constexpr char kNTPCustomizationTipInteractedPref[] =
 constexpr char kPriceTrackingPromoCounterPref[] =
     "ephemeral_pref_counter.price_tracking_promo_counter";
 
+constexpr char kGeminiEphemeralModuleImpressionCounterPref[] =
+    "ephemeral_pref_counter.gemini_ephemeral_module_counter";
+
 constexpr char kGeminiEphemeralModuleInteractedPref[] =
     "ephemeral_pref_interacted.gemini_ephemeral_module_interacted";
 
 // Returns `kGeminiMagicStackTipURL` localized with the active application
 // locale.
 GURL ExpectedLocalizedGeminiTipURL() {
-  std::string locale(GetApplicationContext()
-                         ->GetApplicationLocaleStorage()
-                         ->GetTag()
-                         .tag_string());
-  return google_util::AppendGoogleLocaleParam(GURL(kGeminiMagicStackTipURL),
-                                              locale);
+  return google_util::AppendGoogleLocaleParam(
+      GURL(kGeminiMagicStackTipURL),
+      GetApplicationContext()->GetApplicationLocaleStorage()->GetTag());
 }
 
 }  // namespace
@@ -676,11 +677,59 @@ TEST_F(ContentSuggestionsCoordinatorTest,
       }));
 }
 
-// Tests that tapping the Gemini tip while signed in marks the card interacted,
-// removes it, and invokes `GeminiCommands` with `MagicStackTip` and the
-// localized default URL.
+// Tests that `-logEphemeralCardVisibility:` logs
+// `kTipsGeminiDisplayedUserStateHistogram` for signed-out, signed-in
+// non-opted-in, and signed-in opted-in states, treating a signed-out user with
+// a stale consent pref as signed out.
+TEST_F(ContentSuggestionsCoordinatorTest, TestLogGeminiTipDisplayedUserState) {
+  base::HistogramTester histogram_tester;
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+
+  // Signed-out user without consent.
+  [coordinator_ logEphemeralCardVisibility:ContentSuggestionsModuleType::kTips];
+  histogram_tester.ExpectBucketCount(kTipsGeminiDisplayedUserStateHistogram,
+                                     IOSTipsGeminiUserState::kSignedOut, 1);
+  histogram_tester.ExpectUniqueSample(
+      kTipsMagicStackModuleDisplayedTypeHistogram,
+      segmentation_platform::TipIdentifier::kGemini, 1);
+  EXPECT_EQ(1, profile_->GetPrefs()->GetInteger(
+                   kGeminiEphemeralModuleImpressionCounterPref));
+
+  // Signed-out user with a stale consent pref still logs `kSignedOut`.
+  gemini::UpdateUserConsentPrefs(true, profile_->GetPrefs());
+  [coordinator_ logEphemeralCardVisibility:ContentSuggestionsModuleType::kTips];
+  histogram_tester.ExpectBucketCount(kTipsGeminiDisplayedUserStateHistogram,
+                                     IOSTipsGeminiUserState::kSignedOut, 2);
+
+  // Signed-in user who has not opted in to Gemini.
+  gemini::UpdateUserConsentPrefs(false, profile_->GetPrefs());
+  SignIn();
+  [coordinator_ logEphemeralCardVisibility:ContentSuggestionsModuleType::kTips];
+  histogram_tester.ExpectBucketCount(
+      kTipsGeminiDisplayedUserStateHistogram,
+      IOSTipsGeminiUserState::kSignedInNotOptedIn, 1);
+
+  // Signed-in user who has opted in to Gemini.
+  gemini::UpdateUserConsentPrefs(true, profile_->GetPrefs());
+  [coordinator_ logEphemeralCardVisibility:ContentSuggestionsModuleType::kTips];
+  histogram_tester.ExpectBucketCount(kTipsGeminiDisplayedUserStateHistogram,
+                                     IOSTipsGeminiUserState::kSignedInOptedIn,
+                                     1);
+  histogram_tester.ExpectTotalCount(kTipsGeminiDisplayedUserStateHistogram, 4);
+  histogram_tester.ExpectUniqueSample(
+      kTipsMagicStackModuleDisplayedTypeHistogram,
+      segmentation_platform::TipIdentifier::kGemini, 4);
+  EXPECT_EQ(4, profile_->GetPrefs()->GetInteger(
+                   kGeminiEphemeralModuleImpressionCounterPref));
+}
+
+// Tests that tapping the Gemini tip while signed in and not opted in marks the
+// card interacted, removes it, invokes `GeminiCommands` with `MagicStackTip`
+// and the localized default URL, and logs `kSuccessFREAccepted` when the FRE
+// succeeds.
 TEST_F(ContentSuggestionsCoordinatorTest,
-       TestDidSelectGeminiTipSignedInRoutesToGeminiCommands) {
+       TestDidSelectGeminiTipSignedInNotOptedInFREAccepted) {
   base::HistogramTester histogram_tester;
   SignIn();
 
@@ -704,6 +753,9 @@ TEST_F(ContentSuggestionsCoordinatorTest,
   [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
 
   histogram_tester.ExpectUniqueSample(
+      kTipsGeminiTappedUserStateHistogram,
+      IOSTipsGeminiUserState::kSignedInNotOptedIn, 1);
+  histogram_tester.ExpectUniqueSample(
       kTipsMagicStackModuleTappedTypeHistogram,
       segmentation_platform::TipIdentifier::kGemini, 1);
   EXPECT_TRUE(
@@ -725,7 +777,104 @@ TEST_F(ContentSuggestionsCoordinatorTest,
             capture.startup_state.entryPoint);
   EXPECT_EQ(ExpectedLocalizedGeminiTipURL(), capture.startup_state.targetURL);
 
+  capture.startup_state.isFirstSession = YES;
   capture.completion(kGeminiEntryFlowResultSuccess);
+
+  histogram_tester.ExpectUniqueSample(
+      kTipsGeminiFlowOutcomeHistogram,
+      IOSTipsGeminiFlowOutcome::kSuccessFREAccepted, 1);
+}
+
+// Tests that cancelling the Gemini FRE from the Magic Stack Gemini tip logs
+// `kFRECancelled`.
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestDidSelectGeminiTipSignedInNotOptedInFRECancelled) {
+  base::HistogramTester histogram_tester;
+  SignIn();
+
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  __block ProceduralBlock removal_completion = nil;
+  OCMExpect([mock_tips_delegate
+      removeTipsModuleWithCompletion:[OCMArg checkWithBlock:^BOOL(
+                                                 ProceduralBlock completion) {
+        removal_completion = [completion copy];
+        return completion != nil;
+      }]]);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(removal_completion != nil);
+
+  GeminiEntryFlowCapture capture;
+  ExpectStartGeminiEntryFlow(&capture);
+
+  removal_completion();
+
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+  ASSERT_TRUE(capture.completion != nil);
+
+  capture.completion(kGeminiEntryFlowResultNoConsent);
+
+  histogram_tester.ExpectUniqueSample(kTipsGeminiFlowOutcomeHistogram,
+                                      IOSTipsGeminiFlowOutcome::kFRECancelled,
+                                      1);
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+}
+
+// Tests that tapping the Gemini tip while signed in and already opted in marks
+// the card interacted, removes it, launches `GeminiCommands`, and logs
+// `kSuccessFloatyOpened`.
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestDidSelectGeminiTipSignedInOptedIn) {
+  base::HistogramTester histogram_tester;
+  SignIn();
+  gemini::UpdateUserConsentPrefs(true, profile_->GetPrefs());
+
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  __block ProceduralBlock removal_completion = nil;
+  OCMExpect([coordinator_.NTPActionsDelegate tipsOpened]);
+  OCMExpect([mock_tips_delegate
+      removeTipsModuleWithCompletion:[OCMArg checkWithBlock:^BOOL(
+                                                 ProceduralBlock completion) {
+        removal_completion = [completion copy];
+        return completion != nil;
+      }]]);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+
+  histogram_tester.ExpectUniqueSample(kTipsGeminiTappedUserStateHistogram,
+                                      IOSTipsGeminiUserState::kSignedInOptedIn,
+                                      1);
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY((id)coordinator_.NTPActionsDelegate);
+  ASSERT_TRUE(removal_completion != nil);
+
+  GeminiEntryFlowCapture capture;
+  ExpectStartGeminiEntryFlow(&capture);
+
+  removal_completion();
+
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+  ASSERT_TRUE(capture.startup_state != nil);
+  ASSERT_TRUE(capture.completion != nil);
+  EXPECT_EQ(gemini::EntryPoint::MagicStackTip,
+            capture.startup_state.entryPoint);
+  EXPECT_EQ(ExpectedLocalizedGeminiTipURL(), capture.startup_state.targetURL);
+
+  capture.completion(kGeminiEntryFlowResultSuccess);
+
+  histogram_tester.ExpectUniqueSample(
+      kTipsGeminiFlowOutcomeHistogram,
+      IOSTipsGeminiFlowOutcome::kSuccessFloatyOpened, 1);
 }
 
 // Tests that tapping the Gemini tip appends the active
@@ -793,6 +942,7 @@ TEST_F(ContentSuggestionsCoordinatorTest,
 // is already in progress, and that `-clearPresentedState` resets the guard.
 TEST_F(ContentSuggestionsCoordinatorTest,
        TestDidSelectGeminiTipIgnoresDoubleTapWhileInProgress) {
+  base::HistogramTester histogram_tester;
   SignIn();
   id mock_tips_delegate =
       OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
@@ -812,6 +962,7 @@ TEST_F(ContentSuggestionsCoordinatorTest,
   // A duplicate tap while module removal is in flight should be ignored by the
   // strict mocks.
   [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  histogram_tester.ExpectTotalCount(kTipsGeminiTappedUserStateHistogram, 1);
   EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
 
   GeminiEntryFlowCapture first_capture;
@@ -821,6 +972,7 @@ TEST_F(ContentSuggestionsCoordinatorTest,
 
   // A duplicate tap while the entry flow is in flight should also be ignored.
   [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  histogram_tester.ExpectTotalCount(kTipsGeminiTappedUserStateHistogram, 1);
   EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
   EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
 
@@ -838,6 +990,7 @@ TEST_F(ContentSuggestionsCoordinatorTest,
 
   [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
   ASSERT_TRUE(second_removal_completion != nil);
+  histogram_tester.ExpectTotalCount(kTipsGeminiTappedUserStateHistogram, 2);
 
   GeminiEntryFlowCapture second_capture;
   ExpectStartGeminiEntryFlow(&second_capture);
@@ -845,6 +998,295 @@ TEST_F(ContentSuggestionsCoordinatorTest,
   ASSERT_TRUE(second_capture.completion != nil);
 
   second_capture.completion(kGeminiEntryFlowResultCancelled);
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+}
+
+// Tests that when a signed-out user taps the Gemini tip and cancels sign-in,
+// `kSignInCancelled` is logged, the card is neither marked interacted nor
+// removed, the impression counter is not re-incremented, and a subsequent tap
+// succeeds without duplicating per-impression tap metrics.
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestDidSelectGeminiTipSignedOutCancelledKeepsCardAndAllowsRetry) {
+  base::HistogramTester histogram_tester;
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+  [coordinator_ logEphemeralCardVisibility:ContentSuggestionsModuleType::kTips];
+  ASSERT_EQ(1, profile_->GetPrefs()->GetInteger(
+                   kGeminiEphemeralModuleImpressionCounterPref));
+
+  id mock_customization_delegate =
+      OCMStrictProtocolMock(@protocol(HomeCustomizationDelegate));
+  coordinator_.customizationDelegate = mock_customization_delegate;
+  id mock_ntp_actions_delegate =
+      OCMStrictProtocolMock(@protocol(NewTabPageActionsDelegate));
+  coordinator_.NTPActionsDelegate = mock_ntp_actions_delegate;
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  GeminiEntryFlowCapture first_capture;
+  OCMExpect([mock_customization_delegate dismissCustomizationMenu]);
+  OCMExpect([mock_ntp_actions_delegate tipsOpened]);
+  ExpectStartGeminiEntryFlow(&first_capture);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(first_capture.startup_state != nil);
+  ASSERT_TRUE(first_capture.completion != nil);
+  EXPECT_EQ(gemini::EntryPoint::MagicStackTip,
+            first_capture.startup_state.entryPoint);
+  EXPECT_EQ(ExpectedLocalizedGeminiTipURL(),
+            first_capture.startup_state.targetURL);
+
+  first_capture.completion(kGeminiEntryFlowResultCancelled);
+
+  histogram_tester.ExpectUniqueSample(kTipsGeminiTappedUserStateHistogram,
+                                      IOSTipsGeminiUserState::kSignedOut, 1);
+  histogram_tester.ExpectUniqueSample(
+      kTipsMagicStackModuleTappedTypeHistogram,
+      segmentation_platform::TipIdentifier::kGemini, 1);
+  histogram_tester.ExpectUniqueSample(
+      kTipsGeminiFlowOutcomeHistogram,
+      IOSTipsGeminiFlowOutcome::kSignInCancelled, 1);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+  EXPECT_EQ(1, profile_->GetPrefs()->GetInteger(
+                   kGeminiEphemeralModuleImpressionCounterPref));
+  EXPECT_OCMOCK_VERIFY(mock_customization_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_ntp_actions_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+
+  // A second tap on the same impression should start the entry flow again
+  // without re-logging `TappedType` or `-tipsOpened`.
+  GeminiEntryFlowCapture second_capture;
+  OCMExpect([mock_customization_delegate dismissCustomizationMenu]);
+  ExpectStartGeminiEntryFlow(&second_capture);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(second_capture.startup_state != nil);
+  ASSERT_TRUE(second_capture.completion != nil);
+
+  OCMExpect([mock_tips_delegate removeTipsModuleWithCompletion:nil]);
+  second_capture.startup_state.isFirstSession = YES;
+  second_capture.completion(kGeminiEntryFlowResultSuccess);
+
+  histogram_tester.ExpectUniqueSample(kTipsGeminiTappedUserStateHistogram,
+                                      IOSTipsGeminiUserState::kSignedOut, 2);
+  histogram_tester.ExpectUniqueSample(
+      kTipsMagicStackModuleTappedTypeHistogram,
+      segmentation_platform::TipIdentifier::kGemini, 1);
+  histogram_tester.ExpectBucketCount(kTipsGeminiFlowOutcomeHistogram,
+                                     IOSTipsGeminiFlowOutcome::kSignInCancelled,
+                                     1);
+  histogram_tester.ExpectBucketCount(
+      kTipsGeminiFlowOutcomeHistogram,
+      IOSTipsGeminiFlowOutcome::kSuccessFREAccepted, 1);
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+  EXPECT_OCMOCK_VERIFY(mock_customization_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_ntp_actions_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+}
+
+// Tests that when a signed-out user taps the Gemini tip and the entry flow
+// finishes with an ineligible or error result, the card is marked interacted,
+// removed from the Magic Stack, and the matching outcome bucket is logged.
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestDidSelectGeminiTipSignedOutIneligibleRemovesCardAndLogsOutcome) {
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  const struct {
+    const char* name;
+    GeminiEntryFlowResult result;
+    IOSTipsGeminiFlowOutcome expected_outcome;
+  } kTestCases[] = {
+      {"capability_restricted",
+       kGeminiEntryFlowResultAccountCapabilityRestricted,
+       IOSTipsGeminiFlowOutcome::kAccountIneligibleCapability},
+      {"ineligible_by_gemini", kGeminiEntryFlowResultAccountIneligibleByGemini,
+       IOSTipsGeminiFlowOutcome::kAccountIneligibleWorkspace},
+      {"ineligible_by_enterprise",
+       kGeminiEntryFlowResultAccountIneligibleByEnterprise,
+       IOSTipsGeminiFlowOutcome::kAccountIneligibleEnterprise},
+      {"page_ineligible", kGeminiEntryFlowResultPageIneligible,
+       IOSTipsGeminiFlowOutcome::kPageLoadFailedOrIneligible},
+      {"unknown_error", kGeminiEntryFlowResultUnknown,
+       IOSTipsGeminiFlowOutcome::kUnknownError},
+  };
+
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.name);
+    base::HistogramTester histogram_tester;
+    profile_->GetPrefs()->SetBoolean(kGeminiEphemeralModuleInteractedPref,
+                                     false);
+
+    GeminiEntryFlowCapture capture;
+    ExpectStartGeminiEntryFlow(&capture);
+
+    [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+    ASSERT_TRUE(capture.completion != nil);
+    EXPECT_FALSE(
+        profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+
+    OCMExpect([mock_tips_delegate removeTipsModuleWithCompletion:nil]);
+    capture.completion(test_case.result);
+
+    EXPECT_TRUE(
+        profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+    histogram_tester.ExpectUniqueSample(kTipsGeminiFlowOutcomeHistogram,
+                                        test_case.expected_outcome, 1);
+    EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+    EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+  }
+}
+
+// Tests that when a signed-out user taps the Gemini tip and completes the entry
+// flow with an already-opted-in account, the card is marked interacted,
+// removed, and `kSuccessFloatyOpened` is logged.
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestDidSelectGeminiTipSignedOutSuccessRemovesCardAndLogsOutcome) {
+  base::HistogramTester histogram_tester;
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  GeminiEntryFlowCapture capture;
+  ExpectStartGeminiEntryFlow(&capture);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(capture.completion != nil);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+
+  OCMExpect([mock_tips_delegate removeTipsModuleWithCompletion:nil]);
+  capture.completion(kGeminiEntryFlowResultSuccess);
+
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+  histogram_tester.ExpectUniqueSample(
+      kTipsGeminiFlowOutcomeHistogram,
+      IOSTipsGeminiFlowOutcome::kSuccessFloatyOpened, 1);
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+}
+
+// Tests that refreshing after signing in mid-flow marks
+// `kGeminiEphemeralModule` interacted immediately so the signed-in refresh does
+// not re-show the Gemini tip, and that completing the flow does not remove a
+// different tip if `tipsMediator` was reconfigured.
+TEST_F(
+    ContentSuggestionsCoordinatorTest,
+    TestRefreshAfterSignInMidGeminiTipFlowMarksInteractedAndSkipsStaleRemoval) {
+  base::HistogramTester histogram_tester;
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  GeminiEntryFlowCapture capture;
+  ExpectStartGeminiEntryFlow(&capture);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(capture.startup_state != nil);
+  ASSERT_TRUE(capture.completion != nil);
+
+  // Refreshing while still signed out must not mark the Gemini card interacted.
+  [coordinator_ refresh];
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+
+  // Signing in mid-flow and refreshing before completion must mark the Gemini
+  // card interacted immediately.
+  SignIn();
+  [coordinator_ refresh];
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+
+  // If the refresh reconfigured `tipsMediator` to a different tip, completing
+  // the Gemini flow must not remove the unrelated tip (verified by strict
+  // `mock_tips_delegate` having no expectations).
+  [coordinator_.tipsMediator
+      reconfigureWithTipIdentifier:segmentation_platform::TipIdentifier::
+                                       kEnhancedSafeBrowsing];
+  capture.startup_state.isFirstSession = YES;
+  capture.completion(kGeminiEntryFlowResultSuccess);
+
+  histogram_tester.ExpectUniqueSample(
+      kTipsGeminiFlowOutcomeHistogram,
+      IOSTipsGeminiFlowOutcome::kSuccessFREAccepted, 1);
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+}
+
+// Tests that when a mid-flow signed-in `-refresh` drops the Gemini tip without
+// selecting a replacement tip (leaving `tipsMediator.config.identifier` as
+// `kGemini`), completing the entry flow does not call
+// `-removeTipsModuleWithCompletion:` (avoiding a spurious disabled histogram
+// sample).
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestRefreshAfterSignInMidGeminiTipFlowSkipsRemovalWhenNoReplacementTip) {
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+  TipsModuleConfig* initial_config = coordinator_.tipsMediator.config;
+  ASSERT_NE(nil, initial_config);
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  GeminiEntryFlowCapture capture;
+  ExpectStartGeminiEntryFlow(&capture);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(capture.completion != nil);
+
+  SignIn();
+  [coordinator_ refresh];
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
+  // `-reconfigureWithTipIdentifier:` always replaces `config`, so pointer
+  // equality confirms `tipsMediator` was not reconfigured to another tip.
+  ASSERT_EQ(initial_config, coordinator_.tipsMediator.config);
+
+  // Strict `mock_tips_delegate` has no expectations, so any removal call fails.
+  capture.completion(kGeminiEntryFlowResultSuccess);
+
+  EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
+}
+
+// Tests that completing a signed-out Gemini tip flow without a signed-in
+// `-refresh` still skips removal if `tipsMediator` was reconfigured to a
+// different tip.
+TEST_F(ContentSuggestionsCoordinatorTest,
+       TestDidSelectGeminiTipSignedOutSkipsRemovalWhenReconfigured) {
+  [coordinator_.tipsMediator reconfigureWithTipIdentifier:
+                                 segmentation_platform::TipIdentifier::kGemini];
+  id mock_tips_delegate =
+      OCMStrictProtocolMock(@protocol(TipsMagicStackMediatorDelegate));
+  coordinator_.tipsMediator.delegate = mock_tips_delegate;
+
+  GeminiEntryFlowCapture capture;
+  ExpectStartGeminiEntryFlow(&capture);
+
+  [coordinator_ didSelectTip:segmentation_platform::TipIdentifier::kGemini];
+  ASSERT_TRUE(capture.completion != nil);
+
+  [coordinator_.tipsMediator
+      reconfigureWithTipIdentifier:segmentation_platform::TipIdentifier::
+                                       kEnhancedSafeBrowsing];
+  capture.completion(kGeminiEntryFlowResultSuccess);
+
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetBoolean(kGeminiEphemeralModuleInteractedPref));
   EXPECT_OCMOCK_VERIFY(mock_tips_delegate);
   EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
 }

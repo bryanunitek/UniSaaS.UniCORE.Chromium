@@ -818,14 +818,14 @@ browser via the `PageLoadMetrics::UpdateTiming()` Mojo IPC interface.
 
 The browser's `InitialWebUIPageLoadMetricsObserver` intercepts this IPC and
 routes the metrics to the `InitialWebUIWindowMetricsManager`, which uses the
-`WaapUIMetricsService` to log the first paint time to User Metrics Analysis
+`InitialWebUIMetricsService` to log the first paint time to User Metrics Analysis
 (UMA) histograms (such as `InitialWebUI.ReloadButton.FirstPaint`).
 
 ### Startup Paint Timing Alignment
 
 To ensure a seamless user experience, Chrome monitors the alignment between the
 appearance of the native browser window and the rendering of the WebUI-based
-reload button. The `WaapUIMetricsService` logs two key startup paint metrics:
+reload button. The `InitialWebUIMetricsService` logs two key startup paint metrics:
 
 *   `InitialWebUI.Startup.BrowserWindow.FirstPaint`: Tracks the time from
     application start to the native browser window's first presentation.
@@ -895,18 +895,18 @@ Disabling `WebiumMetricsMapping` turns off both. See
 ### Perfetto Tracing Category
 
 To aid in debugging startup latency and rendering performance, Chrome utilizes a
-dedicated Perfetto tracing category named `"waap"` (defined in
-`base/trace_event/builtin_categories.h`). This category is specifically
-allocated for instrumentation and performance tracing of Webium-as-a-Product
-(WaaP) experiments, including the WebUI reload button.
+dedicated Perfetto tracing category named `"initial_webui"` (defined in
+`base/trace_event/builtin_categories.h`, formerly `"waap"`). This category is
+specifically allocated for instrumentation and performance tracing of
+InitialWebUI experiments, including the WebUI reload button.
 
-The `WaapUIMetricsService::EmitHistogramWithTraceEvent()` method leverages this
+The `InitialWebUIMetricsService::EmitHistogramWithTraceEvent()` method leverages this
 category to bracket the logging of key UMA metrics within named Perfetto trace
-slices. By inserting `TRACE_EVENT_BEGIN("waap", ...)` and
-`TRACE_EVENT_END("waap", ...)` around metric registration and execution events,
-developers can visually correlate these UMA metric events with broader browser
-startup phases and Viz display compositor timelines when analyzing Perfetto
-trace files.
+slices. By inserting `TRACE_EVENT_BEGIN("initial_webui", ...)` and
+`TRACE_EVENT_END("initial_webui", ...)` around metric registration and
+execution events, developers can visually correlate these UMA metric events
+with broader browser startup phases and Viz display compositor timelines when
+analyzing Perfetto trace files.
 
 --------------------------------------------------------------------------------
 

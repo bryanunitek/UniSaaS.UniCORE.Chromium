@@ -8,6 +8,7 @@
 #include "base/feature.h"
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/time/time.h"
 #include "build/android_buildflags.h"
 #include "build/build_config.h"
@@ -395,6 +396,29 @@ BASE_FEATURE_PARAM(bool,
 BASE_FEATURE(kDataUrlWorkerOpaqueOrigin, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDecodeScriptsInBlink, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kDeferLayerTreeViewDeletionUntilPostFcp,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kDeferLayerTreeViewDeletionUntilPostFcpRetryDelayParam,
+                   &kDeferLayerTreeViewDeletionUntilPostFcp,
+                   "retry_delay",
+                   base::Milliseconds(250));
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kDeferLayerTreeViewDeletionUntilPostFcpMaxDelayParam,
+                   &kDeferLayerTreeViewDeletionUntilPostFcp,
+                   "max_delay",
+                   base::Milliseconds(5000));
+
+// Matches `base::SysInfo::Is4GbDevice()` (> 3.2 GiB) so 4 GB Android devices
+// qualify after kernel/firmware memory carveouts while excluding < 4 GB tiers.
+BASE_FEATURE_PARAM(int,
+                   kDeferLayerTreeViewDeletionUntilPostFcpMinRamMbParam,
+                   &kDeferLayerTreeViewDeletionUntilPostFcp,
+                   "min_ram_mb",
+                   3277);
 
 // When enabled, HTMLTreeBuilder::Flush() will be throttled in kTextMode
 // to reduce O(n^2) string copies.
@@ -2337,13 +2361,6 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 
 BASE_FEATURE(kVSyncEncoding, base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if BUILDFLAG(IS_ANDROID)
-bool IsVirtualKeyboardGeometryAndInsetFixesEnabled() {
-  return base::FeatureList::IsEnabled(
-      base::features::kVirtualKeyboardGeometryAndInsetFixes);
-}
-#endif
-
 // Server-side kill switch for applying the local VisualViewport transform
 // (page scale + visual viewport location) when mapping visual rects into
 // viewport space in LayoutView's slow path (ancestor == nullptr). This keeps
@@ -2405,6 +2422,11 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    "continuation_timeout",
                    base::Seconds(30));
 
+bool IsAnyWebMCPEnabled() {
+  return base::FeatureList::IsEnabled(kWebMCP) ||
+         base::FeatureList::IsEnabled(kWebMCPv2);
+}
+
 // Causes WebRTC to replace host ICE candidate IP addresses with generated
 // names ending in ".local" and resolve them using mDNS.
 // http://crbug.com/878465
@@ -2448,6 +2470,11 @@ BASE_FEATURE(kWebUSBWorldIsolatedCache, base::FEATURE_ENABLED_BY_DEFAULT);
 // Enables small accelerated canvases for webview (crbug.com/1004304)
 BASE_FEATURE(kWebviewAccelerateSmallCanvases,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// If enabled, content capture requests PIXEL_FORMAT_UNKNOWN so
+// FrameSinkVideoCaptureDevice can select zero-copy NV12 mappable SharedImages
+// when supported by the GPU.
+BASE_FEATURE(kZeroCopyTabCapture, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // WorkerThread termination respects the current thread termination request.
 BASE_FEATURE(kWorkerThreadRespectTermRequest, base::FEATURE_ENABLED_BY_DEFAULT);

@@ -9,12 +9,15 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <variant>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/functional/callback_forward.h"
 #include "base/time/time.h"
 #include "base/types/strong_alias.h"
+#include "components/trusted_vault/product_key_and_version.h"
 #include "components/trusted_vault/trusted_vault_key_and_version.h"
 
 struct CoreAccountInfo;
@@ -53,6 +56,10 @@ enum class TrustedVaultRegistrationStatus {
   kPrimaryAccountChangeAccessTokenFetchError,
   // Used for all network errors.
   kNetworkError,
+  // Used when `RegisterAuthenticationFactor()` was called without known
+  // positive key versions (e.g. version 0), which could create a new security
+  // domain on the server.
+  kSecurityDomainCreationNotAllowed,
   // Used for all http and protocol errors not covered by the above.
   kOtherError,
 };
@@ -100,6 +107,50 @@ enum class TrustedVaultDownloadPasswordPublicKeyStatus {
   kOtherError,
 };
 
+enum class TrustedVaultDownloadProductKeysStatus {
+  kSuccess,
+  // The server returned one or more wrapped product keys for `product_name`,
+  // but the latest `product_key_epoch` (or all entries) could not be unwrapped
+  // with the provided `domain_keys` (e.g. local domain keys are stale and
+  // missing a newer `shared_key_epoch`, or AEAD decryption failed).
+  kKeyUnwrapFailed,
+  // Used when request wasn't sent due to transient auth error that prevented
+  // fetching an access token.
+  kTransientAccessTokenFetchError,
+  // Used when request wasn't sent due to persistent auth error that prevented
+  // fetching an access token.
+  kPersistentAccessTokenFetchError,
+  // Used when request wasn't sent because primary account changed meanwhile.
+  kPrimaryAccountChangeAccessTokenFetchError,
+  // Used for all network errors.
+  kNetworkError,
+  // Used for all http and protocol errors not covered by the above.
+  kOtherError,
+};
+
+enum class TrustedVaultUploadProductKeyStatus {
+  kSuccess,
+  // Used when the server rejects the request with HTTP 400 (e.g.
+  // `FAILED_PRECONDITION` when the domain does not exist, is still
+  // pre-enrolled, or `shared_key_epoch` does not match the server's current
+  // epoch; or `INVALID_ARGUMENT`). Note that `StoreProductKey` is not a
+  // create-if-absent operation and does not reject when a product key already
+  // exists.
+  kPreconditionFailed,
+  // Used when request wasn't sent due to transient auth error that prevented
+  // fetching an access token.
+  kTransientAccessTokenFetchError,
+  // Used when request wasn't sent due to persistent auth error that prevented
+  // fetching an access token.
+  kPersistentAccessTokenFetchError,
+  // Used when request wasn't sent because primary account changed meanwhile.
+  kPrimaryAccountChangeAccessTokenFetchError,
+  // Used for all network errors.
+  kNetworkError,
+  // Used for all http and protocol errors not covered by the above.
+  kOtherError,
+};
+
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
 // LINT.IfChange(TrustedVaultKeyRotationStatus)
@@ -142,6 +193,27 @@ enum class TrustedVaultRecoverabilityStatus {
   kMaxValue = kError,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/trusted_vault/enums.xml:TrustedVaultRecoverabilityStatus)
+
+// Result of querying whether an account is enrolled in a security domain on the
+// server.
+enum class TrustedVaultEnrollmentStatus {
+  kNotEnrolled,
+  kEnrolled,
+  kError,
+};
+
+// State of a security domain downloaded from the server.
+struct SecurityDomainState {
+  friend bool operator==(const SecurityDomainState&,
+                         const SecurityDomainState&) = default;
+
+  // Whether the account is enrolled in the security domain on the server.
+  TrustedVaultEnrollmentStatus enrollment_status =
+      TrustedVaultEnrollmentStatus::kError;
+  // Whether recoverability of the security domain is degraded on the server.
+  TrustedVaultRecoverabilityStatus recoverability_status =
+      TrustedVaultRecoverabilityStatus::kError;
+};
 
 // Contains metadata about a Google Password Manager PIN that is stored in
 // a trusted vault and can be used for recovery.
@@ -303,8 +375,8 @@ class TrustedVaultConnection {
       base::OnceCallback<void(TrustedVaultDownloadKeysStatus,
                               const std::vector<std::vector<uint8_t>>& /*keys*/,
                               int /*last_key_version*/)>;
-  using IsRecoverabilityDegradedCallback =
-      base::OnceCallback<void(TrustedVaultRecoverabilityStatus)>;
+  using DownloadSecurityDomainStateCallback =
+      base::OnceCallback<void(SecurityDomainState)>;
   using DownloadAuthenticationFactorsRegistrationStateCallback =
       base::OnceCallback<void(
           DownloadAuthenticationFactorsRegistrationStateResult)>;
@@ -317,6 +389,17 @@ class TrustedVaultConnection {
   using RotateSharedKeyCallback =
       base::OnceCallback<void(TrustedVaultKeyRotationStatus,
                               /*new_key_version=*/int)>;
+  // The result of downloading product keys. On `kSuccess`, `product_keys` are
+  // sorted by ascending `version` (`product_key_epoch`).
+  using DownloadProductKeysCallback = base::OnceCallback<void(
+      TrustedVaultDownloadProductKeysStatus,
+      std::vector<ProductKeyAndVersion> /*product_keys*/)>;
+  // The result of uploading a product key. If the status is `kSuccess`,
+  // `product_key` carries the uploaded key and its newly assigned epoch (> 0),
+  // otherwise it is `std::nullopt`.
+  using UploadProductKeyCallback = base::OnceCallback<void(
+      TrustedVaultUploadProductKeyStatus,
+      std::optional<ProductKeyAndVersion> /*product_key*/)>;
 
   // Used to control ongoing request lifetime, destroying Request object causes
   // request cancellation. Callers must destroy returned `Request` objects
@@ -335,12 +418,16 @@ class TrustedVaultConnection {
       delete;
   virtual ~TrustedVaultConnection() = default;
 
-  // Asynchronously attempts to register the authentication factor on the
-  // trusted vault server to allow further vault server API calls using this
-  // authentication factor. Calls |callback| upon completion, unless the
-  // returned object is destroyed earlier. Caller should hold returned request
-  // object until |callback| call or until request needs to be cancelled.
-  // |trusted_vault_keys| must be ordered by version and must not be empty.
+  // Asynchronously attempts to register the authentication factor on an
+  // existing security domain on the trusted vault server to allow further
+  // vault server API calls using this authentication factor. Calls `callback`
+  // upon completion, unless the returned object is destroyed earlier. Caller
+  // should hold the returned request object until `callback` is invoked or
+  // until the request needs to be cancelled.
+  // When `member_keys_source` holds a vector of keys, it must be ordered by
+  // version and must not be empty. All keys in `member_keys_source` should have
+  // positive versions (version 0 can cause the server to create a new security
+  // domain).
   // TODO(crbug.com/406191378): Rename to ...RecoveryFactor.
   [[nodiscard]] virtual std::unique_ptr<Request> RegisterAuthenticationFactor(
       const CoreAccountInfo& account_info,
@@ -360,6 +447,21 @@ class TrustedVaultConnection {
       const SecureBoxPublicKey& device_public_key,
       RegisterAuthenticationFactorCallback callback) = 0;
 
+  // Special version of `RegisterAuthenticationFactor()` for re-registering a
+  // local physical device without retrying on transient errors (e.g. during key
+  // recovery).
+  // `trusted_vault_keys` must be non-empty, ordered by strictly ascending
+  // `version`, and every entry must have `version > 0`. On the trusted vault
+  // server, joining with `version == 0` (epoch 0) can create a new or empty
+  // security domain, whereas `version > 0` can only join an existing domain and
+  // never silently creates one.
+  [[nodiscard]] virtual std::unique_ptr<Request> ReregisterLocalDevice(
+      const CoreAccountInfo& account_info,
+      SecurityDomainId security_domain,
+      const std::vector<TrustedVaultKeyAndVersion>& trusted_vault_keys,
+      const SecureBoxPublicKey& device_public_key,
+      RegisterAuthenticationFactorCallback callback) = 0;
+
   // Asynchronously attempts to download new vault keys (i.e. keys with version
   // greater than `known_trusted_vault_keys.back().version`) from the trusted
   // vault server, verifying that all returned keys have contiguous versions at
@@ -376,14 +478,14 @@ class TrustedVaultConnection {
       std::unique_ptr<SecureBoxKeyPair> device_key_pair,
       DownloadNewKeysCallback callback) = 0;
 
-  // Asynchronously attempts to download degraded recoverability status from the
-  // trusted vault server. Caller should hold returned request object until
-  // |callback| call or until request needs to be cancelled.
-  [[nodiscard]] virtual std::unique_ptr<Request>
-  DownloadIsRecoverabilityDegraded(
+  // Asynchronously attempts to download security domain state (enrollment
+  // and degraded recoverability status) from the trusted vault server. Caller
+  // should hold the returned request object until `callback` is invoked or
+  // until the request needs to be cancelled.
+  [[nodiscard]] virtual std::unique_ptr<Request> DownloadSecurityDomainState(
       const CoreAccountInfo& account_info,
       SecurityDomainId security_domain,
-      IsRecoverabilityDegradedCallback callback) = 0;
+      DownloadSecurityDomainStateCallback callback) = 0;
 
   // Asynchronously attempts to download the Gaia password public key from the
   // trusted vault server. Caller should hold returned request object until
@@ -438,6 +540,34 @@ class TrustedVaultConnection {
       bool force_strong_read,
       DownloadAuthenticationFactorsRegistrationStateCallback callback,
       base::RepeatingClosure keep_alive_callback) = 0;
+
+  // Asynchronously downloads and unwraps all product keys for `product_name`
+  // using matching `domain_keys` (matched by `shared_key_epoch`). Older
+  // historical entries whose `shared_key_epoch` is not present in
+  // `domain_keys` or that fail decryption are skipped. Returns `kSuccess` with
+  // an empty vector if the server holds no wrapped keys for `product_name`,
+  // `kOtherError` if all entries for `product_name` have non-positive
+  // `product_key_epoch`, or `kKeyUnwrapFailed` if the latest
+  // `product_key_epoch` (or all entries) could not be unwrapped.
+  // `product_name` must be non-empty.
+  [[nodiscard]] virtual std::unique_ptr<Request> DownloadProductKeys(
+      const CoreAccountInfo& account_info,
+      std::string_view product_name,
+      const std::vector<TrustedVaultKeyAndVersion>& domain_keys,
+      DownloadProductKeysCallback callback) = 0;
+
+  // Wraps `product_key` synchronously using `wrapping_domain_key` and
+  // asynchronously uploads it for `product_name`. `product_name` must be
+  // non-empty and `wrapping_domain_key.version` must be strictly positive.
+  // Local wrapping failures (e.g. empty `product_key`, unsupported domain key
+  // length, or all-zero domain key) invoke `callback` asynchronously with
+  // `kOtherError` without making a network request.
+  [[nodiscard]] virtual std::unique_ptr<Request> UploadProductKey(
+      const CoreAccountInfo& account_info,
+      std::string_view product_name,
+      const TrustedVaultKeyAndVersion& wrapping_domain_key,
+      base::span<const uint8_t> product_key,
+      UploadProductKeyCallback callback) = 0;
 };
 
 }  // namespace trusted_vault

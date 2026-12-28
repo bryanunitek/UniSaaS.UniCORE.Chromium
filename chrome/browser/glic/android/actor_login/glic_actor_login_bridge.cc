@@ -45,48 +45,52 @@ GlicActorLoginBridge::GlicActorLoginBridge(Profile* profile)
 
 GlicActorLoginBridge::~GlicActorLoginBridge() = default;
 
-void GlicActorLoginBridge::GetAllPermissions(JavaRef<jobject> jcallback) {
+void GlicActorLoginBridge::GetAllPermissions(
+    JavaRef<JCallback<JList<JActorLoginPermission>>> jcallback) {
   manager_->GetAllPermissions(
       SyncServiceFactory::GetForProfile(profile_),
-      base::BindOnce(&GlicActorLoginBridge::OnGetAllPermissionsComplete,
-                     weak_ptr_factory_.GetWeakPtr(),
-                     ScopedJavaGlobalRef<jobject>(jcallback)));
+      base::BindOnce(
+          &GlicActorLoginBridge::OnGetAllPermissionsComplete,
+          weak_ptr_factory_.GetWeakPtr(),
+          ScopedJavaGlobalRef<JCallback<JList<JActorLoginPermission>>>(
+              jcallback)));
 }
 
 void GlicActorLoginBridge::OnGetAllPermissionsComplete(
-    ScopedJavaGlobalRef<jobject> jcallback,
+    ScopedJavaGlobalRef<JCallback<JList<JActorLoginPermission>>> jcallback,
     base::flat_set<password_manager::ActorLoginPermission> permissions) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   auto j_permissions =
       base::ToVector(permissions, [env](const auto& permission) {
-        return Java_ActorLoginPermission_Constructor(
+        return ActorLoginPermissionJni::New(
             env, permission.domain_info.name, permission.domain_info.url,
             permission.domain_info.signon_realm, permission.username,
             permission.favicon_url);
       });
   base::android::RunObjectCallbackAndroid(
-      jcallback, jni_zero::ToJniType<JList<jobject>>(j_permissions));
+      jcallback,
+      jni_zero::ToJniType<JList<JActorLoginPermission>>(j_permissions));
 }
 
-void GlicActorLoginBridge::RevokePermission(const std::string& signon_realm,
-                                            const std::string& username,
-                                            JavaRef<jobject> jcallback) {
+void GlicActorLoginBridge::RevokePermission(
+    const std::string& signon_realm,
+    const std::string& username,
+    JavaRef<JCallback<JBoolean>> jcallback) {
   manager_->RevokePermission(
       signon_realm, username,
       base::BindOnce(&GlicActorLoginBridge::OnRevokePermissionComplete,
                      weak_ptr_factory_.GetWeakPtr(),
-                     ScopedJavaGlobalRef<jobject>(jcallback)));
+                     ScopedJavaGlobalRef<JCallback<JBoolean>>(jcallback)));
 }
 
 void GlicActorLoginBridge::OnRevokePermissionComplete(
-    ScopedJavaGlobalRef<jobject> jcallback,
+    ScopedJavaGlobalRef<JCallback<JBoolean>> jcallback,
     bool success) {
   base::android::RunBooleanCallbackAndroid(jcallback, success);
 }
 
 static jni_zero::JniUniquePtr<GlicActorLoginBridge>
-JNI_GlicActorLoginBridge_Init(JNIEnv* env, JavaRef<jobject> j_profile) {
-  Profile* profile = Profile::FromJavaObject(j_profile);
+JNI_GlicActorLoginBridge_Init(Profile* profile) {
   return jni_zero::MakeUnique<GlicActorLoginBridge>(profile);
 }
 

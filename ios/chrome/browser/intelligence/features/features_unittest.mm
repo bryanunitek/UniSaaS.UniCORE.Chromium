@@ -25,6 +25,7 @@
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_variations_service.h"
 #import "ios/chrome/test/testing_application_context.h"
+#import "ios/web/common/features.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
 #import "ui/base/device_form_factor.h"
@@ -571,12 +572,14 @@ TEST_F(ActorFeaturesTest,
 }
 
 // Tests that `IsActorSustainedPageModeEnabled()` is false by
-// default, even when `kActorTools` is enabled.
+// default, even when `web::features::kSustainedPageMode` and
+// `kActorTools` are enabled.
 TEST_F(ActorFeaturesTest, SustainedPageModeDisabledByDefault) {
   EXPECT_FALSE(IsActorSustainedPageModeEnabled());
 
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(kActorTools);
+  scoped_feature_list.InitWithFeatures(
+      {web::features::kSustainedPageMode, kActorTools}, {});
   EXPECT_FALSE(IsActorSustainedPageModeEnabled());
 }
 
@@ -584,19 +587,117 @@ TEST_F(ActorFeaturesTest, SustainedPageModeDisabledByDefault) {
 // when `kActorSustainedPageMode` is enabled without `kActorTools`.
 TEST_F(ActorFeaturesTest, SustainedPageModeRequiresActorTools) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({kActorSustainedPageMode},
-                                       {kActorTools});
+  scoped_feature_list.InitWithFeatures(
+      {web::features::kSustainedPageMode, kActorSustainedPageMode},
+      {kActorTools});
   EXPECT_FALSE(IsActorSustainedPageModeEnabled());
 }
 
+// Fixture without a task environment so sustained-page feature tests can scope
+// `base::test::ScopedFeatureList` overrides directly without racing worker
+// threads.
+class ActorSustainedPageModeFeaturesTest : public PlatformTest {
+ protected:
+  // Returns the actor feature and its entry timing override.
+  static base::test::FeatureRefAndParams WithEntryTiming(const char* timing) {
+    return {kActorSustainedPageMode,
+            {{kActorSustainedPageModeEntryTimingParam, timing}}};
+  }
+
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Tests that `IsActorSustainedPageModeEnabled()` returns false
+// when `web::features::kSustainedPageMode` is disabled.
+TEST_F(ActorSustainedPageModeFeaturesTest,
+       SustainedPageModeRequiresWebFeature) {
+  feature_list_.InitWithFeatures({kActorTools, kActorSustainedPageMode},
+                                 {web::features::kSustainedPageMode});
+  EXPECT_FALSE(IsActorSustainedPageModeEnabled());
+}
+
+// Tests that background entry is disabled by default.
+TEST_F(ActorSustainedPageModeFeaturesTest, EntryTimingDisabledByDefault) {
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kNever,
+            GetActorSustainedPageModeEntryTiming());
+}
+
+// Tests that enabled tabs enter on backgrounding unless configured otherwise.
+TEST_F(ActorSustainedPageModeFeaturesTest,
+       EntryTimingDefaultsToOnSceneBackgroundWhenEnabled) {
+  feature_list_.InitWithFeatures(
+      {web::features::kSustainedPageMode, kActorTools, kActorSustainedPageMode},
+      {});
+
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kOnSceneBackground,
+            GetActorSustainedPageModeEntryTiming());
+}
+
+// Tests that `on_scene_background` selects background entry.
+TEST_F(ActorSustainedPageModeFeaturesTest, EntryTimingOnSceneBackground) {
+  feature_list_.InitWithFeaturesAndParameters(
+      {{web::features::kSustainedPageMode, {}},
+       {kActorTools, {}},
+       WithEntryTiming(kActorSustainedPageModeEntryTimingOnSceneBackground)},
+      {});
+
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kOnSceneBackground,
+            GetActorSustainedPageModeEntryTiming());
+}
+
+// Tests that `never` prevents entry even when all features are enabled.
+TEST_F(ActorSustainedPageModeFeaturesTest, EntryTimingNever) {
+  feature_list_.InitWithFeaturesAndParameters(
+      {{web::features::kSustainedPageMode, {}},
+       {kActorTools, {}},
+       WithEntryTiming(kActorSustainedPageModeEntryTimingNever)},
+      {});
+
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kNever,
+            GetActorSustainedPageModeEntryTiming());
+}
+
+// Tests that the background entry option has no effect without actor tools.
+TEST_F(ActorSustainedPageModeFeaturesTest, EntryTimingRequiresActorTools) {
+  feature_list_.InitWithFeaturesAndParameters(
+      {{web::features::kSustainedPageMode, {}},
+       WithEntryTiming(kActorSustainedPageModeEntryTimingOnSceneBackground)},
+      {kActorTools});
+
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kNever,
+            GetActorSustainedPageModeEntryTiming());
+}
+
+// Tests that enabling only the web feature and actor tools prevents entry.
+TEST_F(ActorSustainedPageModeFeaturesTest, EntryTimingRequiresActorFeature) {
+  feature_list_.InitWithFeatures(
+      {web::features::kSustainedPageMode, kActorTools},
+      {kActorSustainedPageMode});
+
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kNever,
+            GetActorSustainedPageModeEntryTiming());
+}
+
+// Tests that the background entry option has no effect without the web feature.
+TEST_F(ActorSustainedPageModeFeaturesTest, EntryTimingRequiresWebFeature) {
+  feature_list_.InitWithFeaturesAndParameters(
+      {{kActorTools, {}},
+       WithEntryTiming(kActorSustainedPageModeEntryTimingOnSceneBackground)},
+      {web::features::kSustainedPageMode});
+
+  EXPECT_EQ(ActorSustainedPageModeEntryTiming::kNever,
+            GetActorSustainedPageModeEntryTiming());
+}
+
 // Tests that `IsActorSustainedPageModeEnabled()` returns true when
-// `kActorTools` and `kActorSustainedPageMode` are enabled, even
-// when `kPageActionMenu`, `kGeminiActor`, and
-// `kEnableBackgroundContinuedProcessing` are disabled.
+// `web::features::kSustainedPageMode`, `kActorTools`, and
+// `kActorSustainedPageMode` are enabled, even when
+// `kPageActionMenu`, `kGeminiActor`, and `kEnableBackgroundContinuedProcessing`
+// are disabled.
 TEST_F(ActorFeaturesTest, SustainedPageModeIgnoresProviderSpecificFlags) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures(
-      {kActorTools, kActorSustainedPageMode},
+      {web::features::kSustainedPageMode, kActorTools, kActorSustainedPageMode},
       {kPageActionMenu, kGeminiActor, kEnableBackgroundContinuedProcessing});
   EXPECT_TRUE(IsActorSustainedPageModeEnabled());
 }
@@ -687,4 +788,30 @@ TEST_F(ActorFeaturesTest,
       {});
   EXPECT_EQ(GeminiBottomSheetInitialInputPlateFocus::kNever,
             GetIOSGeminiBottomSheetInitialInputPlateFocus());
+}
+
+// Tests that `IsGeminiZeroStateAlternativeChipsEnabled()` is disabled by
+// default and requires `kIOSGeminiBottomSheetMigration`.
+TEST_F(ActorFeaturesTest,
+       IsGeminiZeroStateAlternativeChipsEnabled_RequiresBottomSheetMigration) {
+  EXPECT_FALSE(IsGeminiZeroStateAlternativeChipsEnabled());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kAssistantContainer, kGeminiZeroStateAlternativeChips},
+      {kIOSGeminiBottomSheetMigration});
+  EXPECT_FALSE(IsGeminiZeroStateAlternativeChipsEnabled());
+}
+
+// Tests that `IsGeminiZeroStateAlternativeChipsEnabled()` is enabled when
+// both `kIOSGeminiBottomSheetMigration` (with `kAssistantContainer`) and
+// `kGeminiZeroStateAlternativeChips` are enabled.
+TEST_F(ActorFeaturesTest,
+       IsGeminiZeroStateAlternativeChipsEnabled_EnabledWithBottomSheet) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kAssistantContainer, kIOSGeminiBottomSheetMigration,
+       kGeminiZeroStateAlternativeChips},
+      {});
+  EXPECT_TRUE(IsGeminiZeroStateAlternativeChipsEnabled());
 }

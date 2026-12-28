@@ -17,7 +17,6 @@
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/bookmarks/managed_bookmark_service_factory.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/collaboration/collaboration_service_factory.h"
 #include "chrome/browser/commerce/shopping_service_factory.h"
 #include "chrome/browser/content_settings/cookie_settings_factory.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -84,6 +83,8 @@
 #include "chrome/browser/ui/focus/browser_focus_controller_webui.h"
 #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_manager.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
 #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
 #include "chrome/browser/ui/performance_controls/memory_saver_bubble_controller.h"
@@ -129,7 +130,6 @@
 #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
 #include "chrome/browser/ui/views/color_provider_browser_helper.h"
 #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_browser_controller.h"
-#include "chrome/browser/ui/views/data_sharing/data_sharing_bubble_controller.h"
 #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
@@ -166,8 +166,6 @@
 #include "chrome/browser/ui/views/translate/translate_bubble_controller.h"
 #include "chrome/browser/ui/views/upgrade_notification_controller.h"
 #include "chrome/browser/ui/views/user_education/impl/browser_user_education_interface_impl.h"
-#include "chrome/browser/ui/waap/initial_web_ui_manager.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/ui/web_modal/browser_window_modal_dialog_delegate.h"
@@ -184,7 +182,6 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "components/breadcrumbs/core/breadcrumbs_status.h"
-#include "components/collaboration/public/collaboration_service.h"
 #include "components/commerce/core/commerce_feature_list.h"
 #include "components/commerce/core/feature_utils.h"
 #include "components/commerce/core/shopping_service.h"
@@ -402,10 +399,6 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
           HostContentSettingsMapFactory::GetForProfile(profile),
           profile->IsIncognitoProfile());
 
-  data_sharing_bubble_controller_ =
-      std::make_unique<DataSharingBubbleController>(browser, profile,
-                                                    tab_strip_model_);
-
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   extension_browser_window_helper_ =
       std::make_unique<extensions::ExtensionBrowserWindowHelper>(browser,
@@ -604,7 +597,7 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
     }
 
     if (!webui_browser::IsWebUIBrowserEnabled()) {
-      initial_web_ui_manager_ = std::make_unique<InitialWebUIManager>(browser);
+      initial_webui_manager_ = std::make_unique<InitialWebUIManager>(browser);
     }
 
     if (search::IsInstantExtendedAPIEnabled()) {
@@ -1086,6 +1079,8 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
                                                                      browser);
     }
 
+    initial_webui_window_metrics_manager_->InitPostWindowConstruction();
+
     if (MobilePromoOnDesktopEnabled()) {
       ios_promo_controller_ =
           GetUserDataFactory().CreateInstance<IOSPromoController>(*browser,
@@ -1220,6 +1215,10 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   omnibox_latency_tracker_.reset();
   memory_saver_opt_in_iph_controller_.reset();
   ios_promo_controller_.reset();
+  if (initial_webui_window_metrics_manager_) {
+    initial_webui_window_metrics_manager_
+        ->TearDownPreBrowserWindowDestruction();
+  }
   if (chrome_labs_coordinator_) {
     chrome_labs_coordinator_->TearDown();
   }
@@ -1314,7 +1313,7 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   glic_split_button_controller_.reset();
   glic_selection_toolbar_controller_.reset();
   glic_iph_controller_.reset();
-  initial_web_ui_manager_.reset();
+  initial_webui_manager_.reset();
   ai_overlay_dialog_controller_.reset();
 
   // Owned-by-all members.

@@ -672,8 +672,8 @@ VirtualCtap2Device::VirtualCtap2Device(scoped_refptr<State> state,
     options_updated = true;
   }
 
-  CHECK_GE(config.maximum_credential_count_per_rp_and_user, 1u);
-  if (config.maximum_credential_count_per_rp_and_user > 1) {
+  CHECK_GE(mutable_state()->maximum_credential_count_per_rp_and_user, 1u);
+  if (mutable_state()->maximum_credential_count_per_rp_and_user > 1) {
     options.supports_restoring_credentials = true;
     options_updated = true;
   }
@@ -724,6 +724,10 @@ VirtualCtap2Device::VirtualCtap2Device(scoped_refptr<State> state,
 
   if (config.cmtg_key_support) {
     extensions.emplace_back(device::kExtensionCmtgKeys);
+  }
+
+  if (config.replaced_credentials_support) {
+    extensions.emplace_back(device::kExtensionReplacedCredentials);
   }
 
   if (!extensions.empty()) {
@@ -1385,6 +1389,26 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
                            static_cast<int>(mutable_state()->min_pin_length));
   }
 
+  if (request.replaced_credentials) {
+    if (!config_.replaced_credentials_support) {
+      DLOG(ERROR) << "Rejecting makeCredential due to unexpected "
+                     "replacedCredentials extension";
+      return CtapDeviceResponseCode::kCtap2ErrUnsupportedExtension;
+    }
+    cbor::Value::ArrayValue replaced_ids;
+    if (request.resident_key_required) {
+      const auto it = mutable_state()->resident_registrations.find(
+          {rp_id_hash, request.user.id});
+      if (it != mutable_state()->resident_registrations.end()) {
+        for (const auto& [cred_id, _] : it->second) {
+          replaced_ids.emplace_back(cred_id);
+        }
+      }
+    }
+    extensions_map.emplace(kExtensionReplacedCredentials,
+                           std::move(replaced_ids));
+  }
+
   if (config_.add_extra_extension) {
     extensions_map.emplace(cbor::Value("unsolicited"), cbor::Value(42));
   }
@@ -1474,7 +1498,7 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
         {rp_id_hash, request.user.id});
     if (it != mutable_state()->resident_registrations.end()) {
       while (it->second.size() >=
-             config_.maximum_credential_count_per_rp_and_user) {
+             mutable_state()->maximum_credential_count_per_rp_and_user) {
         evicted_ids.push_back(std::move(it->second.front().first));
         it->second.erase(it->second.begin());
       }

@@ -9,6 +9,7 @@
 
 #include "base/lazy_instance.h"
 #include "base/time/time.h"
+#include "chrome/android/chrome_jni_headers/BackgroundSyncBackgroundTaskScheduler_shared_jni.h"
 #include "third_party/blink/public/mojom/background_sync/background_sync.mojom.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -45,7 +46,7 @@ class BackgroundSyncLauncherAndroid {
   // for the last used profile.
   // Fires one-shot Background Sync events for registration of |sync_type|.
   void FireBackgroundSyncEvents(blink::mojom::BackgroundSyncType sync_type,
-                                jni_zero::JavaRef<jobject> j_runnable);
+                                jni_zero::JavaRef<JRunnable> j_runnable);
 
  private:
   friend struct base::LazyInstanceTraitsBase<BackgroundSyncLauncherAndroid>;
@@ -59,7 +60,7 @@ class BackgroundSyncLauncherAndroid {
       base::TimeDelta soonest_wakeup_delta);
   void CancelBrowserWakeupImpl(blink::mojom::BackgroundSyncType sync_type);
 
-  jni_zero::ScopedJavaGlobalRef<jobject>
+  jni_zero::ScopedJavaGlobalRef<JBackgroundSyncBackgroundTaskScheduler>
       java_background_sync_background_task_scheduler_launcher_;
 };
 

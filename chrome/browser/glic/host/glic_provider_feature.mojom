@@ -68,7 +68,7 @@ enum GlicFeature {
   // (myactivity.google.com/product/gemini).
   kGeminiAppsActivity,
   // Controls for setting guest URL presets (autopush, staging, ...), which can
-  // replace the guest URL. See `MaybeApplyPresetGuestUrl()`.
+  // replace the guest URL. See `ResolveGuestUrlPreset()`.
   kGuestUrlPresetControls,
   // Capturing and uploading screenshots for experimental triggering.
   kExperimentalTriggeringScreenshot,
@@ -78,4 +78,6 @@ enum GlicFeature {
   kWakeTransportSession,
   // The "Ask Gemini" item in the page context menu.
   kContextMenu,
+  // The Activity Hub split button and activity list bubble.
+  kActivityHub,
 };

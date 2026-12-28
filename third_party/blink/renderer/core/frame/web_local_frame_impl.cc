@@ -285,6 +285,7 @@
 #include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_request.h"
 #include "third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader_factory.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/frame_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/page_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/scheduling_policy.h"
@@ -335,8 +336,9 @@ class DummyFrameOwner final : public GarbageCollected<DummyFrameOwner>,
   void ClearLastNaturalSizingInfo() override {}
   void ClearAllNaturalSizingInfo() override {}
   void SetNeedsOcclusionTracking(bool) override {}
-  AtomicString BrowsingContextContainerName() const override {
-    return AtomicString();
+  bool BrowsingContextContainerNameEquals(
+      const AtomicString& name) const override {
+    return false;
   }
   mojom::blink::ScrollbarMode ScrollbarMode() const override {
     return mojom::blink::ScrollbarMode::kAuto;
@@ -761,7 +763,9 @@ WebLocalFrame* WebLocalFrame::FrameForCurrentContext() {
 
 void WebLocalFrameImpl::NotifyUserActivation(
     mojom::blink::UserActivationNotificationType notification_type) {
-  LocalFrame::NotifyUserActivation(GetFrame(), notification_type);
+  LocalFrame::NotifyUserActivation(
+      GetFrame(), notification_type,
+      RuntimeEnabledFeatures::TrustedUserActivationTriggersEnabled());
 }
 
 bool WebLocalFrameImpl::HasStickyUserActivation() {
@@ -2776,7 +2780,7 @@ LocalFrame* WebLocalFrameImpl::CreateChildFrame(
           ? mojom::blink::TreeScopeType::kDocument
           : mojom::blink::TreeScopeType::kShadow;
   WebFrameOwnerProperties owner_properties(
-      owner_element->BrowsingContextContainerName(),
+      owner_element->BrowsingContextContainerNameDigest(),
       owner_element->ScrollbarMode(), owner_element->MarginWidth(),
       owner_element->MarginHeight(), owner_element->AllowFullscreen(),
       owner_element->AllowPaymentRequest(), owner_element->IsDisplayNone(),

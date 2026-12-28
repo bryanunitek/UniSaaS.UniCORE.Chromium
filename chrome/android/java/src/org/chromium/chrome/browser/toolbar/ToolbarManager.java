@@ -84,6 +84,7 @@ import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopContro
 import org.chromium.chrome.browser.compositor.CompositorViewHolder;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutHelperManager;
+import org.chromium.chrome.browser.customtabs.CustomTabLauncherImpl;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbar;
 import org.chromium.chrome.browser.data_sharing.DataSharingTabManager;
 import org.chromium.chrome.browser.download.DownloadFeatures;
@@ -145,6 +146,7 @@ import org.chromium.chrome.browser.omnibox.voice.VoiceRecognitionHandler;
 import org.chromium.chrome.browser.page_info.ChromePageInfo;
 import org.chromium.chrome.browser.partnercustomizations.PartnerBrowserCustomizations;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.readaloud.ReadAloudController;
 import org.chromium.chrome.browser.reader_mode.ReaderModeTabUtils;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
@@ -1026,14 +1028,14 @@ public class ToolbarManager
                         mTabCreatorManager,
                         mLocationBarModel::isOffTheRecord,
                         () -> {
-                            HomepageManager.getInstance()
+                            getHomepageManager()
                                     .openHomepage(
                                             mLocationBarModel.getTab(),
                                             mTabCreatorManager,
                                             mLocationBarModel.isOffTheRecord());
                         },
                         (homePageUrl) -> {
-                            HomepageManager.getInstance().recordHomeNavigationMetrics(homePageUrl);
+                            getHomepageManager().recordHomeNavigationMetrics(homePageUrl);
                         });
 
         if (backPressManager != null) {
@@ -1170,14 +1172,18 @@ public class ToolbarManager
                                     runOrDeferAfterHubExit(mToolbarTabController::openHomepage);
                                 }
 
-                                Tracker tracker =
-                                        TrackerFactory.getTrackerForProfile(mProfileSupplier);
-                                boolean isPartnerHomepageEnabled =
-                                        PartnerBrowserCustomizations.getInstance()
-                                                .isHomepageProviderAvailableAndEnabled();
-                                if (tracker != null && isPartnerHomepageEnabled) {
-                                    tracker.notifyEvent(
-                                            EventConstants.PARTNER_HOME_PAGE_BUTTON_PRESSED);
+                                Profile profile = mProfileSupplier.get();
+                                if (profile != null) {
+                                    Tracker tracker = TrackerFactory.getTrackerForProfile(profile);
+                                    boolean isPartnerHomepageEnabled =
+                                            PartnerBrowserCustomizations.getInstance()
+                                                    .isHomepageProviderAvailableAndEnabled(
+                                                            ProfileTokenProvider.fromProfile(
+                                                                    profile));
+                                    if (isPartnerHomepageEnabled) {
+                                        tracker.notifyEvent(
+                                                EventConstants.PARTNER_HOME_PAGE_BUTTON_PRESSED);
+                                    }
                                 }
                             },
                             this::onHomeButtonMenuClick,
@@ -2047,7 +2053,7 @@ public class ToolbarManager
                     mIncognitoStateProvider != null
                             && mIncognitoStateProvider.isIncognitoSelected();
             if (currentTab == null || currentTab.isClosing() || currentTab.isDestroyed()) {
-                HomepageManager.getInstance().openHomepage(null, mTabCreatorManager, isIncognito);
+                getHomepageManager().openHomepage(null, mTabCreatorManager, isIncognito);
                 return;
             }
             if (mHubExitNavigationHelper == null) {
@@ -2252,19 +2258,26 @@ public class ToolbarManager
                         mDownloadButtonStateSupplier,
                         this::onDownloadButtonClicked,
                         suppressTabStripAtStart,
-                        mResourceProvider);
+                        mResourceProvider,
+                        new CustomTabLauncherImpl());
 
         mHomepageStateListener =
                 () -> {
                     mHomepageEnabledSupplier.set(
-                            HomepageManager.getInstance()
-                                    .shouldShowHomeButtonOnToolbar(isNewTabPage()));
+                            getHomepageManager().shouldShowHomeButtonOnToolbar(isNewTabPage()));
                 };
 
-        HomepageManager.getInstance().addListener(mHomepageStateListener);
+        getHomepageManager().addListener(mHomepageStateListener);
         mHomepageStateListener.onHomepageStateUpdated();
 
         return toolbar;
+    }
+
+    private HomepageManager getHomepageManager() {
+        Profile profile = mProfileSupplier.get();
+        return profile != null
+                ? HomepageManager.getForProfile(profile)
+                : HomepageManager.getForContext(mActivity);
     }
 
     /**
@@ -2275,7 +2288,7 @@ public class ToolbarManager
      */
     private void onHomeButtonMenuClick(Context context) {
         boolean isNtp = isNewTabPage();
-        HomepageManager.getInstance().onMenuClick(context);
+        getHomepageManager().onMenuClick(context);
         if (isNtp) {
             BrowserUiUtils.recordModuleLongClickHistogram(ModuleTypeOnStartAndNtp.HOME_BUTTON);
         }
@@ -3160,7 +3173,7 @@ public class ToolbarManager
             mLayoutManager = null;
         }
 
-        HomepageManager.getInstance().removeListener(mHomepageStateListener);
+        getHomepageManager().removeListener(mHomepageStateListener);
 
         BottomControlsCoordinator tabGroupUiBottomControlsCoordinator =
                 mTabGroupUiBottomControlsCoordinatorSupplier.get();
@@ -3347,7 +3360,7 @@ public class ToolbarManager
     String homepageUrl() {
         Profile profile = mProfileSupplier.get();
         boolean isIncognito = profile != null && profile.isOffTheRecord();
-        GURL homepageGurl = HomepageManager.getInstance().getHomepageGurl(isIncognito);
+        GURL homepageGurl = getHomepageManager().getHomepageGurl(isIncognito);
         assert !homepageGurl.isEmpty();
         return homepageGurl.getSpec();
     }
@@ -3724,7 +3737,7 @@ public class ToolbarManager
         Tab currentTab = mLocationBarModel.getTab();
         boolean tabCrashed = currentTab != null && SadTab.isShowing(currentTab);
         boolean shouldShowOnToolbar =
-                HomepageManager.getInstance().shouldShowHomeButtonOnToolbar(isNewTabPage());
+                getHomepageManager().shouldShowHomeButtonOnToolbar(isNewTabPage());
         mHomepageEnabledSupplier.set(shouldShowOnToolbar);
 
         mToolbar.updateButtonVisibility();

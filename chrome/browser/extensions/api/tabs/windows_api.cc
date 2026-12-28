@@ -53,7 +53,7 @@
 #include "base/strings/stringprintf.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/waap/window_creation.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/window_sizer/window_sizer.h"
 #include "chrome/browser/web_applications/web_app_filter.h"
@@ -702,8 +702,9 @@ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
 
 #if !BUILDFLAG(IS_ANDROID)
   BrowserWindowInterface* new_window =
-      waap::CreateBrowserWindowAndRecordCreationSource(
-          std::move(create_params), waap::NewWindowCreationSource::kExtension);
+      initial_webui::CreateBrowserWindowAndRecordCreationSource(
+          std::move(create_params),
+          initial_webui::NewWindowCreationSource::kExtension);
   ExtensionFunction::ResponseValue response =
       OnBrowserWindowCreated(new_window);
   return RespondNow(std::move(response));

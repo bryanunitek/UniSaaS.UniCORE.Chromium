@@ -467,6 +467,8 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
     EXPECT_EQ(base::Milliseconds(300), settings->hover_delay);
     EXPECT_EQ(MojoTabIndicator::kRightOfTab, settings->tab_indicator_style);
     EXPECT_EQ(MojoFlyoutContent::kChrome, settings->flyout_content);
+    EXPECT_FALSE(settings->show_notification_center_button);
+    EXPECT_TRUE(settings->show_actuation_overlay);
   }
   expect_toolbar_customized(false);
   expect_agents_customized(false);
@@ -546,6 +548,23 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
   handler().ResetAgentSettingsToDefault();
   expect_agents_customized(false);
 
+  handler().SetAgentShowNotificationCenterButton(true);
+  expect_agents_customized(true);
+  EXPECT_TRUE(
+      agents::prefs::ShouldShowNotificationCenterButton(profile()->GetPrefs()));
+  handler().ResetAgentSettingsToDefault();
+  expect_agents_customized(false);
+  EXPECT_FALSE(
+      agents::prefs::ShouldShowNotificationCenterButton(profile()->GetPrefs()));
+
+  handler().SetAgentShowActuationOverlay(false);
+  expect_agents_customized(true);
+  EXPECT_FALSE(
+      agents::prefs::ShouldShowActuationOverlay(profile()->GetPrefs()));
+  handler().ResetAgentSettingsToDefault();
+  expect_agents_customized(false);
+  EXPECT_TRUE(agents::prefs::ShouldShowActuationOverlay(profile()->GetPrefs()));
+
   // Hover delay clamps negative, infinite, and >1000ms durations cleanly, with
   // interleaved transitions so each call modifies the stored pref.
   handler().SetAgentHoverDelay(base::Milliseconds(-50));  // 300ms -> 0ms
@@ -565,7 +584,7 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
   EXPECT_EQ(base::Milliseconds(500),
             agents::prefs::GetHoverDelay(profile()->GetPrefs()));
 
-  // Update all seven settings together and verify coalesced
+  // Update all nine settings together and verify coalesced
   // ResetAgentSettingsToDefault().
   handler().SetAgentEntryPointPosition(MojoPosition::kTabStrip);
   handler().SetAgentLeftClickAction(MojoClick::kChatAboutCurrentTab);
@@ -574,6 +593,8 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
   handler().SetAgentHoverDelay(base::Milliseconds(1500));  // 500ms -> 1000ms.
   handler().SetAgentTabIndicatorStyle(MojoTabIndicator::kAroundFavicon);
   handler().SetAgentFlyoutContent(MojoFlyoutContent::kAgent);
+  handler().SetAgentShowNotificationCenterButton(true);
+  handler().SetAgentShowActuationOverlay(false);
   mock_page_.FlushForTesting();
 
   EXPECT_EQ(agents::prefs::EntryPointPosition::kTabStrip,
@@ -587,6 +608,10 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
             agents::prefs::GetHoverDelay(profile()->GetPrefs()));
   EXPECT_EQ(agents::prefs::TabIndicatorStyle::kAroundFavicon,
             agents::prefs::GetTabIndicatorStyle(profile()->GetPrefs()));
+  EXPECT_TRUE(
+      agents::prefs::ShouldShowNotificationCenterButton(profile()->GetPrefs()));
+  EXPECT_FALSE(
+      agents::prefs::ShouldShowActuationOverlay(profile()->GetPrefs()));
   ASSERT_TRUE(last_notified);
   EXPECT_EQ(MojoPosition::kTabStrip, last_notified->entry_point_position);
   EXPECT_EQ(MojoClick::kChatAboutCurrentTab, last_notified->left_click_action);
@@ -596,8 +621,10 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
   EXPECT_EQ(MojoTabIndicator::kAroundFavicon,
             last_notified->tab_indicator_style);
   EXPECT_EQ(MojoFlyoutContent::kAgent, last_notified->flyout_content);
+  EXPECT_TRUE(last_notified->show_notification_center_button);
+  EXPECT_FALSE(last_notified->show_actuation_overlay);
 
-  // ResetAgentSettingsToDefault() clears all seven prefs and coalesces into a
+  // ResetAgentSettingsToDefault() clears all nine prefs and coalesces into a
   // single IPC.
   notification_count = 0;
   handler().ResetAgentSettingsToDefault();
@@ -615,6 +642,11 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
             agents::prefs::GetHoverDelay(profile()->GetPrefs()));
   EXPECT_EQ(agents::prefs::kDefaultTabIndicatorStyle,
             agents::prefs::GetTabIndicatorStyle(profile()->GetPrefs()));
+  EXPECT_EQ(
+      agents::prefs::kDefaultShowNotificationCenterButton,
+      agents::prefs::ShouldShowNotificationCenterButton(profile()->GetPrefs()));
+  EXPECT_EQ(agents::prefs::kDefaultShowActuationOverlay,
+            agents::prefs::ShouldShowActuationOverlay(profile()->GetPrefs()));
   ASSERT_TRUE(last_notified);
   EXPECT_EQ(MojoPosition::kRightOfOmnibox, last_notified->entry_point_position);
   EXPECT_EQ(MojoClick::kOpenFlyout, last_notified->left_click_action);
@@ -624,6 +656,8 @@ TEST_F(CustomizeToolbarHandlerAgentsTest,
             last_notified->hover_delay);
   EXPECT_EQ(MojoTabIndicator::kRightOfTab, last_notified->tab_indicator_style);
   EXPECT_EQ(MojoFlyoutContent::kChrome, last_notified->flyout_content);
+  EXPECT_FALSE(last_notified->show_notification_center_button);
+  EXPECT_TRUE(last_notified->show_actuation_overlay);
   expect_agents_customized(false);
 
   // Calling ResetAgentSettingsToDefault() when already at defaults emits zero
@@ -725,4 +759,8 @@ TEST_F(CustomizeToolbarHandlerAgentsDisabledTest,
   expect_bad_message(base::BindOnce([](MojoHandler* h) {
     h->SetAgentFlyoutContent(MojoFlyoutContent::kAgent);
   }));
+  expect_bad_message(base::BindOnce(
+      [](MojoHandler* h) { h->SetAgentShowNotificationCenterButton(true); }));
+  expect_bad_message(base::BindOnce(
+      [](MojoHandler* h) { h->SetAgentShowActuationOverlay(false); }));
 }

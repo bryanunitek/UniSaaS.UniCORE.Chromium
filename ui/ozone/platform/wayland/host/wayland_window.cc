@@ -10,10 +10,10 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "base/auto_reset.h"
-#include "base/containers/adapters.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/scoped_refptr.h"
@@ -65,6 +65,7 @@
 #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
 #include "ui/ozone/platform/wayland/mojom/wayland_overlay_config.mojom.h"
 #include "ui/platform_window/common/platform_window_defaults.h"
+#include "ui/platform_window/platform_window_delegate.h"
 #include "ui/platform_window/wm/wm_drag_handler.h"
 #include "ui/platform_window/wm/wm_drop_handler.h"
 
@@ -570,7 +571,7 @@ std::optional<int64_t> WaylandWindow::GetInFlightAppliedVizSeq() {
       applied_state_.window_state == PlatformWindowState::kMinimized) {
     return std::nullopt;
   }
-  for (const auto& req : base::Reversed(in_flight_requests_)) {
+  for (const auto& req : std::views::reverse(in_flight_requests_)) {
     if (req.applied) {
       return req.viz_seq;
     }
@@ -1675,7 +1676,11 @@ void WaylandWindow::UpdateCursorShape(scoped_refptr<BitmapCursor> cursor) {
 
   // Round cursor scale factor to ceil as wl_surface.set_buffer_scale accepts
   // only integers.
-  if (cursor->type() == CursorType::kNone) {  // Hide the cursor.
+  // A custom cursor without a bitmap (e.g. one scaled down to nothing) has
+  // nothing to draw, so hide the cursor rather than leave the previous one.
+  if (cursor->type() == CursorType::kNone ||
+      (cursor->type() == CursorType::kCustom &&
+       cursor->bitmaps().empty())) {  // Hide the cursor.
     connection_->SetCursorBitmap(
         {}, gfx::Point(), std::ceil(cursor->cursor_image_scale_factor()));
   } else if (connection_->wayland_cursor_shape() && shape.has_value()) {

@@ -4,10 +4,12 @@
 
 #include "chrome/browser/bookmarks/android/bookmark_bridge.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "base/memory/weak_ptr.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/simple_test_clock.h"
@@ -204,8 +206,7 @@ class BookmarkBridgeTest : public testing::Test {
         dual_reading_list_model_.get(), partner_bookmarks_shim_,
         identity_test_environment_->identity_manager());
 
-    bookmark_bridge_->LoadEmptyPartnerBookmarkShimForTesting(
-        AttachCurrentThread());
+    bookmark_bridge_->LoadEmptyPartnerBookmarkShimForTesting();
     partner_bookmarks_shim_->SetPartnerBookmarksRoot(
         PartnerBookmarksReader::CreatePartnerBookmarksRootForTesting());
   }
@@ -1034,7 +1035,7 @@ TEST_F(BookmarkBridgeClipboardTest, JniCanPasteFiltersNonNormalAndNull) {
       AddURL(bar, /*index=*/0, u"Source", GURL("https://jni.example/"));
   bookmark_bridge()->CopyToClipboardImpl(node, /*is_off_the_record=*/false);
 
-  auto can_paste_jni = [&](jni_zero::JavaRef<jobject> parent_id) {
+  auto can_paste_jni = [&](jni_zero::JavaRef<JBookmarkId> parent_id) {
     base::test::TestFuture<bool> future;
     bookmark_bridge()->CanPasteFromClipboard(env, parent_id,
                                              future.GetCallback());
@@ -1045,7 +1046,7 @@ TEST_F(BookmarkBridgeClipboardTest, JniCanPasteFiltersNonNormalAndNull) {
       local_or_syncable_reading_list_manager()->GetRoot();
   EXPECT_FALSE(can_paste_jni(JavaBookmarkIdCreateBookmarkId(
       env, reading_list_root->id(), bookmarks::BOOKMARK_TYPE_READING_LIST)));
-  EXPECT_FALSE(can_paste_jni(jni_zero::ScopedJavaLocalRef<jobject>()));
+  EXPECT_FALSE(can_paste_jni(/*parent_id=*/nullptr));
   EXPECT_TRUE(can_paste_jni(JavaBookmarkIdCreateBookmarkId(
       env, bar->id(), bookmarks::BOOKMARK_TYPE_NORMAL)));
 }
@@ -1139,8 +1140,8 @@ TEST_F(BookmarkBridgeClipboardTest, JniPasteFiltersNonNormalAndNull) {
 
   const BookmarkNode* reading_list_root =
       local_or_syncable_reading_list_manager()->GetRoot();
-  bookmark_bridge()->PasteFromClipboard(
-      env, jni_zero::ScopedJavaLocalRef<jobject>(), /*index=*/0);
+  bookmark_bridge()->PasteFromClipboard(env, /*j_parent_id_obj=*/nullptr,
+                                        /*index=*/0);
   bookmark_bridge()->PasteFromClipboard(
       env,
       JavaBookmarkIdCreateBookmarkId(env, reading_list_root->id(),
@@ -1186,4 +1187,34 @@ TEST_F(BookmarkBridgeClipboardTest, PasteGuardsAndIndexClamping) {
   ASSERT_EQ(3u, bar->children().size());
   EXPECT_EQ(u"First (1)", bar->children()[1]->GetTitle());
   EXPECT_EQ(u"First (2)", bar->children()[2]->GetTitle());
+}
+
+TEST_F(BookmarkBridgeTest, AddFolderGuardsInvalidParentsAndIndex) {
+  JNIEnv* const env = AttachCurrentThread();
+  const BookmarkNode* bar = bookmark_model()->bookmark_bar_node();
+  const BookmarkNode* rl_url = local_or_syncable_reading_list_manager()->Add(
+      GURL("https://rl.example/"), "RL");
+  ASSERT_THAT(rl_url, NotNull());
+
+  auto can_add = [&](int64_t id, int32_t index = 0,
+                     bookmarks::BookmarkType type =
+                         bookmarks::BOOKMARK_TYPE_NORMAL) {
+    return !bookmark_bridge()
+                ->AddFolder(env, JavaBookmarkIdCreateBookmarkId(env, id, type),
+                            index, u"Folder")
+                .is_null();
+  };
+
+  const int32_t bar_size = base::checked_cast<int32_t>(bar->children().size());
+  EXPECT_FALSE(can_add(rl_url->id(), /*index=*/0,
+                       bookmarks::BOOKMARK_TYPE_READING_LIST));
+  EXPECT_FALSE(can_add(/*id=*/999999));
+  EXPECT_FALSE(can_add(managed_bookmark_service_->managed_node()->id()));
+  EXPECT_FALSE(can_add(bar->id(), /*index=*/-1));
+  EXPECT_FALSE(can_add(bar->id(), bar_size + 1));
+  EXPECT_TRUE(can_add(bar->id(), bar_size));
+
+  CreateBookmarkBridge(/*enable_account_bookmarks=*/false,
+                       /*load_reading_list_model=*/false);
+  EXPECT_FALSE(can_add(bookmark_model()->bookmark_bar_node()->id()));
 }

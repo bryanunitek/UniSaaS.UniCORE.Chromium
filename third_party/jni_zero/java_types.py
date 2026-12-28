@@ -140,7 +140,9 @@ class JavaClass:
 
   @property
   def mirror_namespace(self):
-    return self.class_without_prefix.package_with_colons
+    # Prefix with JNI:: so Java package namespaces (e.g. android.content) do not
+    # shadow top-level C++ namespaces (e.g. ::content inside namespace android).
+    return f'JNI::{self.class_without_prefix.package_with_colons}'
 
   @property
   def package_with_slashes(self):
@@ -250,11 +252,12 @@ class JavaType:
   array_dimensions: int = 0
   converted_type: Optional[str] = dataclasses.field(default=None, compare=False)
   nullable: bool = dataclasses.field(default=True, compare=False)
-  generics: Optional[Tuple['JavaType', ...]] = None
+  generics: Tuple['JavaType', ...] = ()
 
   def __post_init__(self):
     assert (self.java_class is None) != (self.primitive_name is None), self
     assert not (self.is_primitive() and self.nullable), self
+    assert isinstance(self.generics, tuple), self
 
   def with_generics(self, generics):
     return dataclasses.replace(self, generics=generics)
@@ -269,7 +272,7 @@ class JavaType:
 
   @property
   def num_generics(self):
-    return 0 if not self.generics else len(self.generics)
+    return len(self.generics)
 
   # Cannot use dataclass(order=True) because some fields are None.
   def __lt__(self, other):
@@ -351,7 +354,8 @@ class JavaType:
     return JavaType(java_class=self.java_class,
                     primitive_name=self.primitive_name,
                     array_dimensions=self.array_dimensions - 1,
-                    nullable=bool(self.java_class or self.array_dimensions > 1))
+                    nullable=bool(self.java_class or self.array_dimensions > 1),
+                    generics=self.generics)
 
   def to_descriptor(self):
     """Converts a Java type into a JNI signature type."""

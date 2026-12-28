@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
@@ -17,6 +18,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "components/omnibox/browser/autocomplete_match.h"
 #include "components/omnibox/browser/autocomplete_scheme_classifier.h"
 #include "components/omnibox/browser/mock_autocomplete_provider_client.h"
@@ -24,6 +26,7 @@
 #include "components/search_engines/search_engines_test_environment.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
+#include "components/search_engines/template_url_starter_pack_data.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
@@ -104,6 +107,11 @@ class KeywordProviderTest : public testing::Test {
 
   void SetUp() override;
 
+  void AddStarterPack(const std::u16string& keyword,
+                      template_url_starter_pack_data::StarterPackId id);
+  std::vector<std::u16string> MatchKeywords(const std::u16string& text,
+                                            bool allow_exact_keyword_match);
+
   template <class ResultType>
   void RunTest(base::span<TestData<ResultType>> keyword_cases,
                ResultType AutocompleteMatch::* member);
@@ -121,6 +129,32 @@ void KeywordProviderTest::SetUp() {
   client_->set_template_url_service(
       search_engines_test_environment_.template_url_service());
   kw_provider_ = new KeywordProvider(client_.get(), nullptr);
+}
+
+void KeywordProviderTest::AddStarterPack(
+    const std::u16string& keyword,
+    template_url_starter_pack_data::StarterPackId id) {
+  TemplateURLData data;
+  data.SetShortName(keyword);
+  data.SetKeyword(keyword);
+  data.SetURL("chrome://test/?q={searchTerms}");
+  data.starter_pack_id = static_cast<int>(id);
+  data.is_active = TemplateURLData::ActiveStatus::kTrue;
+  client_->GetTemplateURLService()->Add(std::make_unique<TemplateURL>(data));
+}
+
+std::vector<std::u16string> KeywordProviderTest::MatchKeywords(
+    const std::u16string& text,
+    bool allow_exact_keyword_match) {
+  AutocompleteInput input(text, metrics::OmniboxEventProto::OTHER,
+                          TestingSchemeClassifier());
+  input.set_allow_exact_keyword_match(allow_exact_keyword_match);
+  kw_provider_->Start(input, /*minimal_changes=*/false);
+  std::vector<std::u16string> keywords;
+  for (const AutocompleteMatch& match : kw_provider_->matches()) {
+    keywords.push_back(match.keyword);
+  }
+  return keywords;
 }
 
 template <class ResultType>
@@ -397,7 +431,8 @@ TEST_F(KeywordProviderTest, GetSubstitutingTemplateURLForInput) {
     input.set_allow_exact_keyword_match(cases[i].allow_exact_keyword_match);
     const TemplateURL* url =
         AutocompleteInput::GetSubstitutingTemplateURLForInput(
-            client_->GetTemplateURLService(), &input);
+            client_->GetTemplateURLService(), &input,
+            /*is_off_the_record=*/false);
     if (cases[i].expected_url.empty())
       EXPECT_FALSE(url);
     else
@@ -448,4 +483,115 @@ TEST_F(KeywordProviderTest, TemplateSchemeKeyword) {
       {u"я://я", 0, {}},
   };
   RunTest<void*>(url_cases, nullptr);
+}
+
+TEST_F(KeywordProviderTest, HistoryStarterPackDisabledInOffTheRecord) {
+  AddStarterPack(u"@history",
+                 template_url_starter_pack_data::StarterPackId::kHistory);
+  AddStarterPack(u"@bookmarks",
+                 template_url_starter_pack_data::StarterPackId::kBookmarks);
+
+  ON_CALL(*client_, IsOffTheRecord()).WillByDefault(testing::Return(false));
+  EXPECT_THAT(MatchKeywords(u"@history ", /*allow_exact_keyword_match=*/true),
+              testing::ElementsAre(u"@history"));
+  EXPECT_THAT(MatchKeywords(u"@hist foo", /*allow_exact_keyword_match=*/false),
+              testing::ElementsAre(u"@history"));
+  EXPECT_THAT(MatchKeywords(u"@bookmarks ", /*allow_exact_keyword_match=*/true),
+              testing::ElementsAre(u"@bookmarks"));
+  EXPECT_NE(nullptr, kw_provider_->GetTemplateUrlForText(
+                         u"@history", client_->GetTemplateURLService()));
+
+  ON_CALL(*client_, IsOffTheRecord()).WillByDefault(testing::Return(true));
+  EXPECT_THAT(MatchKeywords(u"@history ", /*allow_exact_keyword_match=*/true),
+              testing::IsEmpty());
+  EXPECT_THAT(MatchKeywords(u"@hist foo", /*allow_exact_keyword_match=*/false),
+              testing::IsEmpty());
+  EXPECT_THAT(MatchKeywords(u"@bookmarks ", /*allow_exact_keyword_match=*/true),
+              testing::ElementsAre(u"@bookmarks"));
+  EXPECT_EQ(nullptr, kw_provider_->GetTemplateUrlForText(
+                         u"@history", client_->GetTemplateURLService()));
+}
+
+TEST_F(KeywordProviderTest, OnlyMatchesWinningEngineOnConflict) {
+  TemplateURLService* turl_service = client_->GetTemplateURLService();
+
+  // Insert a user-edited custom NORMAL engine first, then a higher-priority
+  // OMNIBOX_API_EXTENSION sharing the same keyword. Both remain in
+  // `keyword_to_turl_`, and KeywordProvider::Start() must match the winning
+  // extension rather than returning early on the shadowed custom engine.
+  TemplateURLData custom_data;
+  custom_data.SetShortName(u"Custom");
+  custom_data.SetKeyword(u"@conflict");
+  custom_data.SetURL("https://custom.example.com/?q={searchTerms}");
+  custom_data.safe_for_autoreplace = false;
+  custom_data.is_active = TemplateURLData::ActiveStatus::kTrue;
+  turl_service->Add(std::make_unique<TemplateURL>(custom_data));
+
+  turl_service->RegisterExtensionControlledTURL(
+      "ext_winner", "Winner Ext", "@conflict",
+      "chrome-extension://ext_winner/?q={searchTerms}",
+      base::Time::FromSecondsSinceUnixEpoch(100),
+      /*unscoped_mode_allowed=*/false);
+  ASSERT_EQ(
+      turl_service->GetTemplateURLForKeyword(u"@conflict")->GetExtensionId(),
+      "ext_winner");
+
+  {
+    AutocompleteInput input(u"@conflict hello",
+                            metrics::OmniboxEventProto::OTHER,
+                            TestingSchemeClassifier());
+    input.set_allow_exact_keyword_match(true);
+    kw_provider_->Start(input, false);
+    ASSERT_EQ(kw_provider_->matches().size(), 1u);
+    EXPECT_EQ(kw_provider_->matches()[0].destination_url,
+              GURL("chrome-extension://ext_winner/?q=hello"));
+  }
+
+  // Insert an older extension before a newer extension sharing "@ext".
+  turl_service->RegisterExtensionControlledTURL(
+      "ext_old", "Old Ext", "@ext",
+      "chrome-extension://ext_old/?q={searchTerms}",
+      base::Time::FromSecondsSinceUnixEpoch(100),
+      /*unscoped_mode_allowed=*/false);
+  turl_service->RegisterExtensionControlledTURL(
+      "ext_new", "New Ext", "@ext",
+      "chrome-extension://ext_new/?q={searchTerms}",
+      base::Time::FromSecondsSinceUnixEpoch(200),
+      /*unscoped_mode_allowed=*/false);
+  ASSERT_EQ(turl_service->GetTemplateURLForKeyword(u"@ext")->GetExtensionId(),
+            "ext_new");
+
+  {
+    AutocompleteInput input(u"@ext hello", metrics::OmniboxEventProto::OTHER,
+                            TestingSchemeClassifier());
+    input.set_allow_exact_keyword_match(true);
+    kw_provider_->Start(input, false);
+    ASSERT_EQ(kw_provider_->matches().size(), 1u);
+    EXPECT_EQ(kw_provider_->matches()[0].destination_url,
+              GURL("chrome-extension://ext_new/?q=hello"));
+  }
+
+  // A deactivated starter pack still outranks an extension on "@tabs", so
+  // neither should match.
+  TemplateURLData inactive_starter;
+  inactive_starter.SetShortName(u"Tabs");
+  inactive_starter.SetKeyword(u"@tabs");
+  inactive_starter.SetURL("chrome://tabs/?q={searchTerms}");
+  inactive_starter.starter_pack_id =
+      static_cast<int>(template_url_starter_pack_data::StarterPackId::kTabs);
+  inactive_starter.is_active = TemplateURLData::ActiveStatus::kFalse;
+  turl_service->Add(std::make_unique<TemplateURL>(inactive_starter));
+  turl_service->RegisterExtensionControlledTURL(
+      "ext_tabs", "Tabs Ext", "@tabs",
+      "chrome-extension://ext_tabs/?q={searchTerms}",
+      base::Time::FromSecondsSinceUnixEpoch(300),
+      /*unscoped_mode_allowed=*/false);
+
+  {
+    AutocompleteInput input(u"@tabs hello", metrics::OmniboxEventProto::OTHER,
+                            TestingSchemeClassifier());
+    input.set_allow_exact_keyword_match(true);
+    kw_provider_->Start(input, false);
+    EXPECT_TRUE(kw_provider_->matches().empty());
+  }
 }

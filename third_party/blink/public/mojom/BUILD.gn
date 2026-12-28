@@ -116,7 +116,6 @@ mojom("mojom_platform") {
     "drag/drag.mojom",
     "favicon/favicon_url.mojom",
     "feature_observer/feature_observer.mojom",
-    "fenced_frame/fenced_frame_config.mojom",
     "fetch/fetch_api_request.mojom",
     "fetch/fetch_api_response.mojom",
     "file/file_utilities.mojom",
@@ -188,6 +187,7 @@ mojom("mojom_platform") {
     "mediastream/media_devices.mojom",
     "mediastream/media_stream.mojom",
     "mime/mime_registry.mojom",
+    "navigation/initiator_navigation_state.mojom",
     "navigation/navigation_api_history_entry_arrays.mojom",
     "navigation/navigation_policy.mojom",
     "navigation/navigation_type_for_navigation_api.mojom",
@@ -579,56 +579,6 @@ mojom("mojom_platform") {
         },
       ]
       traits_headers = [ "//third_party/blink/public/common/navigation/prefetched_signed_exchange_info_mojom_traits.h" ]
-    },
-    {
-      types = [
-        {
-          mojom = "blink.mojom.Opaque"
-          cpp = "::blink::FencedFrame::Opaque"
-        },
-        {
-          mojom = "blink.mojom.AdAuctionData"
-          cpp = "::blink::FencedFrame::AdAuctionData"
-        },
-        {
-          mojom = "blink.mojom.ReportingDestination"
-          cpp = "::blink::FencedFrame::ReportingDestination"
-        },
-        {
-          mojom = "blink.mojom.DeprecatedFencedFrameMode"
-          cpp = "::blink::FencedFrame::DeprecatedFencedFrameMode"
-        },
-        {
-          mojom = "blink.mojom.PotentiallyOpaqueURL"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameProperty<GURL>"
-        },
-        {
-          mojom = "blink.mojom.PotentiallyOpaqueSize"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameProperty<::gfx::Size>"
-        },
-        {
-          mojom = "blink.mojom.PotentiallyOpaqueBool"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameProperty<bool>"
-        },
-        {
-          mojom = "blink.mojom.PotentiallyOpaqueAdAuctionData"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameProperty<::blink::FencedFrame::AdAuctionData>"
-        },
-        {
-          mojom = "blink.mojom.PotentiallyOpaqueConfigVector"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameProperty<std::vector<::blink::FencedFrame::RedactedFencedFrameConfig>>"
-        },
-        {
-          mojom = "blink.mojom.FencedFrameConfig"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameConfig"
-        },
-        {
-          mojom = "blink.mojom.FencedFrameProperties"
-          cpp = "::blink::FencedFrame::RedactedFencedFrameProperties"
-        },
-      ]
-      traits_headers = [ "//third_party/blink/public/common/fenced_frame/redacted_fenced_frame_config_mojom_traits.h" ]
-      traits_public_deps = [ "//third_party/blink/public/common:headers" ]
     },
     {
       types = [
@@ -1176,6 +1126,7 @@ mojom("mojom_core") {
     "frame/deferred_fetch_policy.mojom",
     "frame/find_in_page.mojom",
     "frame/frame.mojom",
+    "frame/frame_name_digest.mojom",
     "frame/frame_owner_properties.mojom",
     "frame/frame_policy.mojom",
     "frame/frame_replication_state.mojom",
@@ -1214,6 +1165,7 @@ mojom("mojom_core") {
 
     # Depends on frame_policy.mojom.
     "navigation/navigation_params.mojom",
+    "persistent_widgets/persistent_widgets.mojom",
 
     # Note that service_worker_object.mojom and service_worker.mojom depend on
     # transferable_message.mojom, and controller_service_worker.mojom and
@@ -1293,6 +1245,15 @@ mojom("mojom_core") {
       ]
       traits_headers = [ "//third_party/blink/public/common/page/color_provider_color_maps_mojom_traits.h" ]
       traits_public_deps = [ "//ui/color" ]
+    },
+    {
+      types = [
+        {
+          mojom = "blink.mojom.FrameNameDigest"
+          cpp = "::blink::FrameNameDigest"
+        },
+      ]
+      traits_headers = [ "//third_party/blink/public/common/frame/frame_name_digest_mojom_traits.h" ]
     },
     {
       types = [
@@ -1423,7 +1384,8 @@ mojom("mojom_core") {
         {
           mojom = "blink.mojom.TransferableMessage"
           cpp = "::blink::BlinkTransferableMessage"
-          forward_declaration = "namespace blink { struct BlinkTransferableMessage; }"
+          forward_declaration =
+              "namespace blink { struct BlinkTransferableMessage; }"
           move_only = true
         },
         {

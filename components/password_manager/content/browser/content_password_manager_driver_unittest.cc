@@ -21,7 +21,6 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
-#include "base/types/optional_ref.h"
 #include "components/autofill/content/common/mojom/autofill_agent.mojom.h"
 #include "components/autofill/core/browser/logging/stub_log_manager.h"
 #include "components/autofill/core/common/aliases.h"
@@ -88,13 +87,9 @@ class MockPasswordManagerClient : public StubPasswordManagerClient {
       delete;
   ~MockPasswordManagerClient() override = default;
 
-  using StubPasswordManagerClient::IsFillingEnabled;
   MOCK_METHOD(autofill::LogManager*, GetCurrentLogManager, (), (override));
   MOCK_METHOD(PasswordManager*, GetPasswordManager, (), (const, override));
-  MOCK_METHOD(bool,
-              IsFillingEnabled,
-              (const url::Origin&, base::optional_ref<const GURL>),
-              (const, override));
+  MOCK_METHOD(bool, IsFillingEnabled, (const url::Origin&), (const, override));
   MOCK_METHOD(url::Origin, GetLastCommittedOrigin, (), (const, override));
 #if BUILDFLAG(SAFE_BROWSING_DB_LOCAL)
   MOCK_METHOD(void,
@@ -171,6 +166,7 @@ class FakePasswordAutofillAgent
               (autofill::FieldRendererId,
                const std::u16string&,
                autofill::FieldPropertiesMask,
+               bool,
                base::OnceCallback<void(bool)>),
               (override));
   MOCK_METHOD(void,
@@ -349,7 +345,7 @@ class ContentPasswordManagerDriverTest
     content::RenderViewHostTestHarness::SetUp();
     ON_CALL(password_manager_client_, GetCurrentLogManager())
         .WillByDefault(Return(&log_manager_));
-    ON_CALL(password_manager_client_, IsFillingEnabled(_, _))
+    ON_CALL(password_manager_client_, IsFillingEnabled)
         .WillByDefault(Return(true));
     ON_CALL(password_manager_client_, GetLastCommittedOrigin())
         .WillByDefault([this] { return main_rfh()->GetLastCommittedOrigin(); });
@@ -623,9 +619,8 @@ TEST_F(ContentPasswordManagerDriverTest,
   base::HistogramTester histogram_tester;
   base::test::TestFuture<const std::optional<autofill::FormData>&> future;
 
-  EXPECT_CALL(
-      password_manager_client_,
-      IsFillingEnabled(url::Origin::Create(url), testing::Optional(url)))
+  EXPECT_CALL(password_manager_client_,
+              IsFillingEnabled(url::Origin::Create(url)))
       .WillOnce(Return(true));
   EXPECT_CALL(fake_agent_, FillChangePasswordForm(
                                old_password_id, new_password_id,
@@ -691,9 +686,8 @@ TEST_F(ContentPasswordManagerDriverTest,
   base::HistogramTester histogram_tester;
   base::test::TestFuture<const std::optional<autofill::FormData>&> future;
 
-  EXPECT_CALL(
-      password_manager_client_,
-      IsFillingEnabled(url::Origin::Create(url), testing::Optional(url)))
+  EXPECT_CALL(password_manager_client_,
+              IsFillingEnabled(url::Origin::Create(url)))
       .WillOnce(Return(false));
   EXPECT_CALL(fake_agent_, FillChangePasswordForm).Times(0);
 
@@ -724,12 +718,10 @@ TEST_F(ContentPasswordManagerDriverTest,
   ContentPasswordManagerDriver driver(child_rfh, &password_manager_client_);
   base::HistogramTester histogram_tester;
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(subframe_url),
-                               testing::Optional(subframe_url)))
+              IsFillingEnabled(url::Origin::Create(subframe_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(main_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(main_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(child_fake_agent,
               FillChangePasswordForm(
@@ -763,12 +755,10 @@ TEST_F(ContentPasswordManagerDriverTest,
   ContentPasswordManagerDriver driver(child_rfh, &password_manager_client_);
   base::HistogramTester histogram_tester;
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(subframe_url),
-                               testing::Optional(subframe_url)))
+              IsFillingEnabled(url::Origin::Create(subframe_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(main_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(main_url)))
       .WillOnce(Return(false));
   EXPECT_CALL(child_fake_agent, FillChangePasswordForm).Times(0);
 
@@ -806,16 +796,13 @@ TEST_F(
   ContentPasswordManagerDriver driver(leaf_rfh, &password_manager_client_);
   base::HistogramTester histogram_tester;
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(leaf_url),
-                               testing::Optional(leaf_url)))
+              IsFillingEnabled(url::Origin::Create(leaf_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(main_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(main_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(middle_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(middle_url)))
       .WillOnce(Return(false));
   EXPECT_CALL(leaf_fake_agent, FillChangePasswordForm).Times(0);
 
@@ -853,12 +840,10 @@ TEST_F(
   ContentPasswordManagerDriver driver(leaf_rfh, &password_manager_client_);
   base::HistogramTester histogram_tester;
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(leaf_url),
-                               testing::Optional(leaf_url)))
+              IsFillingEnabled(url::Origin::Create(leaf_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(middle_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(middle_url)))
       .WillOnce(Return(false));
   EXPECT_CALL(leaf_fake_agent, FillChangePasswordForm).Times(0);
 
@@ -895,16 +880,13 @@ TEST_F(ContentPasswordManagerDriverTest,
   ContentPasswordManagerDriver driver(leaf_rfh, &password_manager_client_);
   base::HistogramTester histogram_tester;
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(leaf_url),
-                               testing::Optional(leaf_url)))
+              IsFillingEnabled(url::Origin::Create(leaf_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(main_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(main_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(middle_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(middle_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(leaf_fake_agent,
               FillChangePasswordForm(
@@ -1110,15 +1092,14 @@ TEST_F(ContentPasswordManagerDriverTest, FillFieldNotSentWhenFillingDisabled) {
   base::HistogramTester histogram_tester;
   base::test::TestFuture<bool> future;
 
-  EXPECT_CALL(
-      password_manager_client_,
-      IsFillingEnabled(url::Origin::Create(url), testing::Optional(url)))
+  EXPECT_CALL(password_manager_client_,
+              IsFillingEnabled(url::Origin::Create(url)))
       .WillOnce(Return(false));
   EXPECT_CALL(fake_agent_, FillField).Times(0);
 
   driver.FillField(autofill::FieldRendererId(1), u"secret",
                    autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                   future.GetCallback());
+                   autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_FALSE(future.IsReady());
   EXPECT_FALSE(future.Get());
   fake_agent_.FlushForTesting();
@@ -1142,7 +1123,7 @@ TEST_F(ContentPasswordManagerDriverBackForwardCacheTest,
 
   driver->FillField(autofill::FieldRendererId(1), u"secret",
                     autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                    future.GetCallback());
+                    autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_FALSE(future.IsReady());
   EXPECT_FALSE(future.Get());
   old_fake_agent.FlushForTesting();
@@ -1158,21 +1139,20 @@ TEST_F(ContentPasswordManagerDriverTest, FillFieldSentWhenFillingEnabled) {
   base::HistogramTester histogram_tester;
   base::test::TestFuture<bool> future;
 
-  EXPECT_CALL(
-      password_manager_client_,
-      IsFillingEnabled(url::Origin::Create(url), testing::Optional(url)))
+  EXPECT_CALL(password_manager_client_,
+              IsFillingEnabled(url::Origin::Create(url)))
       .WillOnce(Return(true));
   EXPECT_CALL(
       fake_agent_,
       FillField(autofill::FieldRendererId(1), std::u16string(u"secret"),
                 static_cast<autofill::FieldPropertiesMask>(
                     autofill::FieldPropertiesFlags::kAutofilledActorLogin),
-                _))
-      .WillOnce(base::test::RunOnceCallback<3>(true));
+                /*is_sensitive=*/true, _))
+      .WillOnce(base::test::RunOnceCallback<4>(true));
 
   driver.FillField(autofill::FieldRendererId(1), u"secret",
                    autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                   future.GetCallback());
+                   autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_TRUE(future.Get());
   histogram_tester.ExpectUniqueSample(
       "PasswordManager.DriverFillCheckResult.FillField",
@@ -1192,19 +1172,17 @@ TEST_F(ContentPasswordManagerDriverTest,
   ContentPasswordManagerDriver driver(child_rfh, &password_manager_client_);
   base::HistogramTester histogram_tester;
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(subframe_url),
-                               testing::Optional(subframe_url)))
+              IsFillingEnabled(url::Origin::Create(subframe_url)))
       .WillOnce(Return(true));
   EXPECT_CALL(password_manager_client_,
-              IsFillingEnabled(url::Origin::Create(main_url),
-                               testing::Eq(std::nullopt)))
+              IsFillingEnabled(url::Origin::Create(main_url)))
       .WillOnce(Return(false));
   EXPECT_CALL(child_fake_agent, FillField).Times(0);
 
   base::test::TestFuture<bool> future;
   driver.FillField(autofill::FieldRendererId(1), u"secret",
                    autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                   future.GetCallback());
+                   autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_FALSE(future.IsReady());
   EXPECT_FALSE(future.Get());
   child_fake_agent.FlushForTesting();
@@ -1235,7 +1213,7 @@ TEST_F(ContentPasswordManagerDriverTest,
 
   driver.FillField(autofill::FieldRendererId(1), u"secret",
                    autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                   future.GetCallback());
+                   autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_FALSE(future.IsReady());
   EXPECT_FALSE(future.Get());
   credentialless_fake_agent.FlushForTesting();
@@ -1258,12 +1236,12 @@ TEST_F(ContentPasswordManagerDriverKillSwitchDisabledTest,
       FillField(autofill::FieldRendererId(1), std::u16string(u"secret"),
                 static_cast<autofill::FieldPropertiesMask>(
                     autofill::FieldPropertiesFlags::kAutofilledActorLogin),
-                _))
-      .WillOnce(base::test::RunOnceCallback<3>(true));
+                /*is_sensitive=*/true, _))
+      .WillOnce(base::test::RunOnceCallback<4>(true));
 
   driver.FillField(autofill::FieldRendererId(1), u"secret",
                    autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                   future.GetCallback());
+                   autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_TRUE(future.Get());
   histogram_tester.ExpectTotalCount(
       "PasswordManager.DriverFillCheckResult.FillField", 0);
@@ -1290,7 +1268,7 @@ TEST_F(ContentPasswordManagerDriverKillSwitchDisabledTest,
 
   driver.FillField(autofill::FieldRendererId(1), u"secret",
                    autofill::FieldPropertiesFlags::kAutofilledActorLogin,
-                   future.GetCallback());
+                   autofill::IsSensitiveValue(true), future.GetCallback());
   EXPECT_FALSE(future.IsReady());
   EXPECT_FALSE(future.Get());
   credentialless_fake_agent.FlushForTesting();
@@ -1536,6 +1514,48 @@ TEST_F(ContentPasswordManagerDriverTest, FillIntoFocusedField) {
       .WillOnce(base::test::RunClosure(run_loop.QuitClosure()));
   driver.FillIntoFocusedField(/*is_password=*/true, u"secret");
   run_loop.Run();
+}
+
+TEST_F(ContentPasswordManagerDriverTest, FillFieldForwardsIsSensitive) {
+  NavigateAndCommit(GURL("https://example.com"));
+  ContentPasswordManagerDriver driver(main_rfh(), &password_manager_client_);
+  constexpr autofill::FieldRendererId kFieldId(42);
+
+  {
+    base::RunLoop run_loop;
+    EXPECT_CALL(fake_agent_,
+                FillField(kFieldId, std::u16string(u"secret"),
+                          autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                          /*is_sensitive=*/true, _))
+        .WillOnce([&](autofill::FieldRendererId, const std::u16string&,
+                      autofill::FieldPropertiesMask, bool,
+                      base::OnceCallback<void(bool)> callback) {
+          std::move(callback).Run(true);
+          run_loop.Quit();
+        });
+    driver.FillField(kFieldId, u"secret",
+                     autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                     autofill::IsSensitiveValue(true), base::DoNothing());
+    run_loop.Run();
+  }
+
+  {
+    base::RunLoop run_loop;
+    EXPECT_CALL(fake_agent_,
+                FillField(kFieldId, std::u16string(u"alice"),
+                          autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                          /*is_sensitive=*/false, _))
+        .WillOnce([&](autofill::FieldRendererId, const std::u16string&,
+                      autofill::FieldPropertiesMask, bool,
+                      base::OnceCallback<void(bool)> callback) {
+          std::move(callback).Run(true);
+          run_loop.Quit();
+        });
+    driver.FillField(kFieldId, u"alice",
+                     autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                     autofill::IsSensitiveValue(false), base::DoNothing());
+    run_loop.Run();
+  }
 }
 
 TEST_F(ContentPasswordManagerDriverTest,

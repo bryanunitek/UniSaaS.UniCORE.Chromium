@@ -17,46 +17,47 @@ using jni_zero::ScopedJavaLocalRef;
 
 namespace android_webview {
 
-AwNavigationClient::AwNavigationClient(JNIEnv* env,
-                                       jni_zero::JavaRef<jobject> obj)
+AwNavigationClient::AwNavigationClient(
+    JNIEnv* env,
+    jni_zero::JavaRef<JAwNavigationClient> obj)
     : java_ref_(env, obj) {}
 
 void AwNavigationClient::OnFirstContentfulPaint(
     content::Page& page,
     const base::TimeDelta& duration) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwNavigationClient> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwNavigationClient_onFirstContentfulPaint(env, obj, page.GetJavaPage(),
-                                                 duration.InMilliseconds());
+  obj->onFirstContentfulPaint(env, page.GetJavaPage(),
+                              duration.InMilliseconds());
 }
 
 void AwNavigationClient::OnLargestContentfulPaint(
     content::Page& page,
     const base::TimeDelta& duration) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwNavigationClient> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwNavigationClient_onLargestContentfulPaint(env, obj, page.GetJavaPage(),
-                                                   duration.InMilliseconds());
+  obj->onLargestContentfulPaint(env, page.GetJavaPage(),
+                                duration.InMilliseconds());
 }
 
 void AwNavigationClient::OnPerformanceMark(content::Page& page,
                                            std::string mark_name,
                                            const base::TimeDelta& mark_time) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwNavigationClient> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwNavigationClient_onPerformanceMark(
-      env, obj, page.GetJavaPage(), mark_name, mark_time.InMilliseconds());
+  obj->onPerformanceMark(env, page.GetJavaPage(), mark_name,
+                         mark_time.InMilliseconds());
 }
 }  // namespace android_webview

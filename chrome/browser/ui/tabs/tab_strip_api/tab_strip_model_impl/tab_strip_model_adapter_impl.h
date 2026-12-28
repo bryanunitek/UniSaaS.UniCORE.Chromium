@@ -5,12 +5,17 @@
 #ifndef CHROME_BROWSER_UI_TABS_TAB_STRIP_API_TAB_STRIP_MODEL_IMPL_TAB_STRIP_MODEL_ADAPTER_IMPL_H_
 #define CHROME_BROWSER_UI_TABS_TAB_STRIP_API_TAB_STRIP_MODEL_IMPL_TAB_STRIP_MODEL_ADAPTER_IMPL_H_
 
+#include <optional>
+
 #include "base/memory/raw_ptr.h"
+#include "base/types/expected.h"
 #include "base/types/pass_key.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/browser_apis/tab_strip/adapters/tab_strip_model_adapter.h"
 #include "components/tabs/public/tab_collection.h"
+
+class BrowserWindowInterface;
 
 namespace tabs_api {
 
@@ -18,8 +23,12 @@ namespace tabs_api {
 // class. It should *only* forward requests to the tab strip model.
 class TabStripModelAdapterImpl : public TabStripModelAdapter {
  public:
-  explicit TabStripModelAdapterImpl(TabStripModel* tab_strip_model,
-                                    std::string window_id);
+  // `tab_strip_model` must outlive this object. `browser_window_interface` may
+  // be nullptr; if non-null, it must outlive this object.
+  explicit TabStripModelAdapterImpl(
+      TabStripModel* tab_strip_model,
+      std::string window_id,
+      BrowserWindowInterface* browser_window_interface = nullptr);
   TabStripModelAdapterImpl(const TabStripModelAdapterImpl&&) = delete;
   TabStripModelAdapterImpl operator=(const TabStripModelAdapterImpl&) = delete;
   ~TabStripModelAdapterImpl() override;
@@ -30,10 +39,22 @@ class TabStripModelAdapterImpl : public TabStripModelAdapter {
   void RemoveCollectionObserver(
       tabs::TabCollectionObserver* collection_observer);
 
+  // Returns the subtree rooted directly at `collection_handle` without a
+  // Data::Window wrapper (used for detached collection insertion events).
+  mojom::ContainerPtr GetCollectionSubtree(
+      tabs::TabCollection::Handle collection_handle) const;
+
+  // Tracks an in-progress close-all operation so GetTabStripTopology() and
+  // GetCollectionSubtree() report accurate TabStrip.is_closing state (unlike
+  // TabStripModel::closing_all(), which stays true if close-all is canceled).
+  bool IsClosingAll() const { return is_closing_all_; }
+  void SetClosingAll(bool is_closing_all) { is_closing_all_ = is_closing_all; }
+
   // TabStripModelAdapter:
   std::vector<tabs::TabHandle> GetTabs() const override;
   types::TabStates GetTabStates(tabs::TabHandle) const override;
   const ui::ColorProvider& GetColorProvider() const override;
+  float GetDeviceScaleFactor() const override;
   void CloseTab(size_t tab_index) override;
   void CloseTabGroup(const tab_groups::TabGroupId& group_id) override;
   std::optional<int> GetIndexForHandle(
@@ -82,11 +103,30 @@ class TabStripModelAdapterImpl : public TabStripModelAdapter {
   }
 
  private:
+  struct MoveDestination {
+    bool to_pinned = false;
+    std::optional<tab_groups::TabGroupId> to_group;
+  };
+
+  // Resolves the parent collection targeted by `position`, defaulting an empty
+  // path to the unpinned collection. Returns kInvalidArgument for an invalid
+  // path or kNotFound if the collection no longer exists.
+  base::expected<const tabs::TabCollection*, mojo_base::mojom::ErrorPtr>
+  ResolveTargetCollection(const Position& position) const;
+
+  // Validates `target_collection` as a destination for a tab or split move
+  // (PINNED, UNPINNED, or GROUP belonging to this strip) and returns the
+  // corresponding pinned/group target.
+  base::expected<MoveDestination, mojo_base::mojom::ErrorPtr>
+  ResolveMoveDestination(const tabs::TabCollection* target_collection) const;
+
   tabs::TabCollectionHandle GetPinnedTabsCollectionHandle() const;
   tabs::TabCollectionHandle GetUnpinnedTabsCollectionHandle() const;
 
   raw_ptr<TabStripModel> tab_strip_model_;
   std::string window_id_;
+  raw_ptr<BrowserWindowInterface> browser_window_interface_;
+  bool is_closing_all_ = false;
 };
 
 }  // namespace tabs_api

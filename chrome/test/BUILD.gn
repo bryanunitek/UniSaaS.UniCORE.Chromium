@@ -104,6 +104,7 @@ if (is_android) {
       "//base:base_java",
       "//build/android:build_java",
       "//chrome/android:chrome_all_java",
+      "//chrome/android:tab_web_contents_delegate_jni_java",
       "//chrome/browser/autofill/android:test_support_java",
       "//chrome/browser/commerce/price_tracking/android:java",
       "//chrome/browser/feedback/android:java",
@@ -1293,7 +1294,6 @@ if (!is_android) {
       "//chrome/browser/contextual_cueing:browser_tests",
       "//chrome/browser/custom_handlers:browser_tests",
       "//chrome/browser/data_saver:browser_tests",
-      "//chrome/browser/data_sharing:browser_tests",
       "//chrome/browser/device_api:browser_tests",
       "//chrome/browser/devtools:browser_tests",
       "//chrome/browser/dictation:browser_tests",
@@ -1419,6 +1419,7 @@ if (!is_android) {
       "//chrome/browser/ui/exclusive_access:browser_tests",
       "//chrome/browser/ui/extensions:browser_tests",
       "//chrome/browser/ui/hats:browser_tests",
+      "//chrome/browser/ui/initial_webui:browser_tests",
       "//chrome/browser/ui/javascript_dialogs:browser_tests",
       "//chrome/browser/ui/login:browser_tests",
       "//chrome/browser/ui/navigator:browser_tests",
@@ -1452,7 +1453,6 @@ if (!is_android) {
       "//chrome/browser/ui/views/autofill/payments:browser_tests",
       "//chrome/browser/ui/views/autofill/popup:browser_tests",
       "//chrome/browser/ui/views/bubble:browser_tests",
-      "//chrome/browser/ui/views/data_sharing:browser_tests",
       "//chrome/browser/ui/views/digital_credentials:browser_tests",
       "//chrome/browser/ui/views/download:browser_tests",
       "//chrome/browser/ui/views/eye_dropper:browser_tests",
@@ -1482,7 +1482,6 @@ if (!is_android) {
       "//chrome/browser/ui/views/web_apps:browser_tests",
       "//chrome/browser/ui/views/webauthn:browser_tests",
       "//chrome/browser/ui/views/webid:browser_tests",
-      "//chrome/browser/ui/waap:browser_tests",
       "//chrome/browser/ui/web_applications:browser_tests",
       "//chrome/browser/ui/webauthn:browser_tests",
       "//chrome/browser/ui/webid:browser_tests",
@@ -1653,6 +1652,10 @@ if (!is_android) {
     ]
 
     sources = []
+
+    # TODO(crbug.com/599860400): This binary is too large to fuzz in a 32-bit
+    # address space. Re-enable once it is split and confirmed to run on x86.
+    enable_fuzztest_fuzzers = current_cpu != "x86"
     fuzztests = [ "SafeXmlParserFixture.ParseXML" ]
     fuzztest_additional_args = [
       "--single-process-tests",
@@ -2027,6 +2030,7 @@ if (!is_android) {
         "//chrome/browser/invalidation:browser_tests",
         "//chrome/browser/media_galleries/fileapi:browser_tests",
         "//chrome/browser/metrics/structured:browser_tests",
+        "//chrome/browser/nearby_sharing:browser_tests",
         "//chrome/browser/resources/chromeos/accessibility:browser_tests",
         "//chrome/browser/support_tool/ash:browser_tests",
         "//chrome/browser/ui/ash:browser_tests",
@@ -2704,6 +2708,7 @@ test("unit_tests") {
     "//chrome/browser/ui/file_system_access:unit_tests",
     "//chrome/browser/ui/find_bar:unit_tests",
     "//chrome/browser/ui/fuzzy_search:unit_tests",
+    "//chrome/browser/ui/initial_webui:unit_tests",
     "//chrome/browser/ui/login:unit_tests",
     "//chrome/browser/ui/navigator:unit_tests",
     "//chrome/browser/ui/page_info:unit_tests",
@@ -2716,7 +2721,6 @@ test("unit_tests") {
     "//chrome/browser/ui/startup:unit_tests",
     "//chrome/browser/ui/sync:unit_tests",
     "//chrome/browser/ui/tabs/alert:unit_tests",
-    "//chrome/browser/ui/waap:unit_tests",
     "//chrome/browser/ui/webui:unit_tests",
     "//chrome/browser/ui/webui/actor_internals:unit_tests",
     "//chrome/browser/ui/webui/actor_task/shared:unit_tests",
@@ -3134,7 +3138,6 @@ test("unit_tests") {
       "//chrome/browser/ui/views/autofill/popup:unit_tests",
       "//chrome/browser/ui/views/autofill/popup/email_verifier:unit_tests",
       "//chrome/browser/ui/views/contextual_tasks:unit_tests",
-      "//chrome/browser/ui/views/data_sharing:unit_tests",
       "//chrome/browser/ui/views/dictation:unit_tests",
       "//chrome/browser/ui/views/drive_picker_host:unit_tests",
       "//chrome/browser/ui/views/frame:unit_tests",
@@ -3167,7 +3170,6 @@ test("unit_tests") {
       "//chrome/browser/ui/webui/commerce:unit_tests",
       "//chrome/browser/ui/webui/critical_actions:unit_tests",
       "//chrome/browser/ui/webui/customize_toolbar:unit_tests",
-      "//chrome/browser/ui/webui/data_sharing:unit_tests",
       "//chrome/browser/ui/webui/feedback:unit_tests",
       "//chrome/browser/ui/webui/flags:unit_tests",
       "//chrome/browser/ui/webui/history:unit_tests",
@@ -3576,6 +3578,7 @@ test("unit_tests") {
   }
   if (toolkit_views) {
     deps += [
+      "//chrome/browser/text_selection/views:unit_tests",
       "//chrome/browser/ui/location_bar:unit_tests",
       "//chrome/browser/ui/toolbar:unit_tests",
       "//chrome/browser/ui/views:unit_tests",
@@ -3655,6 +3658,9 @@ test("unit_tests") {
   # TODO(b:597782662): Debug ASan unit_tests exceeds the 2 GiB relocation
   # limit when linked as a fuzztest target. Re-enable once it fits again.
   if (!(is_debug && is_asan)) {
+    # TODO(crbug.com/599860400): This binary is too large to fuzz in a 32-bit
+    # address space. Re-enable once it is split and confirmed to run on x86.
+    enable_fuzztest_fuzzers = current_cpu != "x86"
     fuzztests = [
       "ActorProtoConversionFuzzTest.CanConvertAnyProto",
       "SearchBoxUtilFuzzTest.ParseFrameTokenAndRestrictedIdDoesNotCrash",
@@ -3832,6 +3838,7 @@ if (!is_android && !is_chromeos_device) {
       "//chrome/browser/ui/web_applications:interactive_ui_tests",
       "//chrome/browser/ui/webauthn:interactive_ui_tests",
       "//chrome/browser/ui/webui/access_code_cast:interactive_ui_tests",
+      "//chrome/browser/ui/webui/new_tab_footer:interactive_ui_tests",
       "//chrome/browser/ui/webui/organizer_panel:interactive_ui_tests",
       "//chrome/browser/ui/webui/searchbox:interactive_ui_tests",
       "//chrome/browser/ui/webui/settings:interactive_ui_tests",
@@ -3939,7 +3946,6 @@ if (!is_android && !is_chromeos_device) {
         "//chrome/browser/ui/views/bookmarks:interactive_ui_tests",
         "//chrome/browser/ui/views/bookmarks/saved_tab_groups:interactive_ui_tests",
         "//chrome/browser/ui/views/commerce:interactive_ui_tests",
-        "//chrome/browser/ui/views/data_sharing:interactive_ui_tests",
         "//chrome/browser/ui/views/exclusive_access:interactive_ui_tests",
         "//chrome/browser/ui/views/fullscreen_control:interactive_ui_tests",
         "//chrome/browser/ui/views/media_router:interactive_ui_tests",
@@ -4391,7 +4397,7 @@ if (!is_android) {
     deps = [ "//tools/perf/chrome_telemetry_build:telemetry_chrome_test_without_chrome" ]
     data = [
       # For GpuProcess.video
-      "//content/test/data/media/bear.ogv",
+      "//content/test/data/media/bear.webm",
 
       # For webgl_conformance_expectations_unittest
       "//third_party/webgl/src/sdk/tests/",

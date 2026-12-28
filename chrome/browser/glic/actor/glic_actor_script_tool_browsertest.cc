@@ -23,8 +23,11 @@ using apc::Actions;
 class GlicActorWithScriptToolsTest : public GlicActorUiTest {
  public:
   GlicActorWithScriptToolsTest() {
+    // `kWebMCPv2` for `window.toolManager`, which actor/script_tool.html uses.
     scoped_feature_list_.InitWithFeatures(
-        {blink::features::kWebMCP, actor::kGlicActorEnableScriptTools}, {});
+        {blink::features::kWebMCP, blink::features::kWebMCPv2,
+         actor::kGlicActorEnableScriptTools},
+        {});
   }
   ~GlicActorWithScriptToolsTest() override = default;
 
@@ -109,7 +112,8 @@ IN_PROC_BROWSER_TEST_F(GlicActorWithScriptToolsTest, Basic) {
   const GURL task_url = embedded_https_test_server().GetURL(
       "example.com", "/actor/script_tool.html");
 
-  const std::string expected_result = "This is an example sentence.";
+  // The tool's result, a string, as the JSON that the tool's document reports.
+  const std::string expected_result = R"("This is an example sentence.")";
   const std::string input_arguments =
       "{ \"text\": \"This is an example sentence.\" }";
   RunTestSequence(InitializeWithOpenGlicWindow(),

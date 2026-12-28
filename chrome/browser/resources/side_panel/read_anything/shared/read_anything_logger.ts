@@ -275,6 +275,10 @@ export class ReadAnythingLogger {
     this.metrics.recordLineFocusToggled(enabled);
   }
 
+  logImmersivePrintInitiated() {
+    this.metrics.recordBoolean(UmaName.IMMERSIVE_PRINT_INITIATED, true);
+  }
+
   logLinkStatusCount(status: LinkStatus, count: number) {
     const umaName =
         `Accessibility.ReadAnything.Readability.PageLinks${status}Count`;
@@ -336,10 +340,28 @@ export class ReadAnythingLogger {
     for (const outcome of stats.longParagraphOutcomes) {
       this.metrics.recordSmartSpacingParagraphOutcome(outcome);
     }
+    for (const score of stats.breakScores) {
+      this.metrics.recordPercentage(
+          UmaName.SMART_SPACING_BREAK_SCORE, Math.round(score * 100));
+    }
     if (stats.scoredParagraphs > 0) {
       this.metrics.recordPercentage(
           UmaName.SMART_SPACING_NO_SIGNAL_PARAGRAPH_PERCENT,
           Math.round(stats.noSignalParagraphs / stats.scoredParagraphs * 100));
+    }
+    if (stats.longParagraphs > 0) {
+      this.metrics.recordMediumCount(
+          UmaName.SMART_SPACING_BREAK_COUNT, stats.breakScores.length);
+      this.metrics.recordMediumCount(
+          UmaName.SMART_SPACING_OVERSIZED_CHUNK_COUNT, stats.oversizedChunks);
+    }
+    for (const wordCount of stats.chunks.wordCounts) {
+      this.metrics.recordMediumCount(
+          UmaName.SMART_SPACING_CHUNK_WORD_COUNT, wordCount);
+    }
+    for (const sentenceCount of stats.chunks.sentenceCounts) {
+      this.metrics.recordSmallCount(
+          UmaName.SMART_SPACING_CHUNK_SENTENCE_COUNT, sentenceCount);
     }
   }
 

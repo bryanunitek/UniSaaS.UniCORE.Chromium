@@ -21,10 +21,13 @@ from resources import fuzzy_types
 import gatt_aliases
 import wbt_fakes
 
+HANDLES = ('device', 'gatt', 'services', 'characteristics', 'descriptors')
+
 # Strings that are used to generate the beginning of a test. The replacement
 # fields are replaced by Get*Base() functions below to generate valid test
 # cases.
 BASIC_BASE = (
+    '  let ' + ', '.join(HANDLES) + ';\n'
     '  return setBluetoothFakeAdapter({fake_adapter_name})\n'
     '    .then(() => {{\n'
 )
@@ -33,54 +36,62 @@ DEVICE_DISCOVERY_BASE = (
     BASIC_BASE + '      return requestDeviceWithTrustedClick({{\n'
     '        filters: [{{services: [{service_uuid}]}}]}});\n'
     '    }})\n'
-    '    .then(device => {{\n'
+    '    .then(result => {{\n'
+    '      device = result;\n'
 )
 
 CONNECTABLE_BASE = (
     DEVICE_DISCOVERY_BASE + '      return device.gatt.connect();\n'
     '    }})\n'
-    '    .then(gatt => {{\n'
+    '    .then(result => {{\n'
+    '      gatt = result;\n'
 )
 
 SERVICE_RETRIEVED_BASE = (
     CONNECTABLE_BASE + '      return gatt.getPrimaryService({service_uuid});\n'
     '    }})\n'
-    '    .then(services => {{\n'
+    '    .then(result => {{\n'
+    '      services = result;\n'
 )
 
 SERVICES_RETRIEVED_BASE = (
     CONNECTABLE_BASE
     + '      return gatt.getPrimaryServices({optional_service_uuid});\n'
     '    }})\n'
-    '    .then(services => {{\n'
+    '    .then(result => {{\n'
+    '      services = result;\n'
 )
 
 CHARACTERISTIC_RETRIEVED_BASE = (
     '      TRANSFORM_PICK_A_SERVICE;\n'
     '      return service.getCharacteristic({characteristic_uuid});\n'
     '    }})\n'
-    '    .then(characteristics => {{\n'
+    '    .then(result => {{\n'
+    '      characteristics = result;\n'
 )
 
 CHARACTERISTICS_RETRIEVED_BASE = (
     '      TRANSFORM_PICK_A_SERVICE;\n'
     '      return service.getCharacteristics({optional_characteristic_uuid});\n'
     '    }})\n'
-    '    .then(characteristics => {{\n'
+    '    .then(result => {{\n'
+    '      characteristics = result;\n'
 )
 
 DESCRIPTOR_RETRIEVED_BASE = (
     '      TRANSFORM_PICK_A_CHARACTERISTIC;\n'
     '      return characteristic.getDescriptor({descriptor_uuid});\n'
     '    }})\n'
-    '    .then(descriptors => {{\n'
+    '    .then(result => {{\n'
+    '      descriptors = result;\n'
 )
 
 DESCRIPTORS_RETRIEVED_BASE = (
     '      TRANSFORM_PICK_A_CHARACTERISTIC;\n'
     '      return characteristic.getDescriptors({optional_descriptor_uuid});\n'
     '    }})\n'
-    '    .then(descriptors => {{\n'
+    '    .then(result => {{\n'
+    '      descriptors = result;\n'
 )
 
 
@@ -370,7 +381,7 @@ def GetConnectableBase():
       3. Connects to it.
     """
     adapter, services = random.choice(wbt_fakes.ADAPTERS_WITH_DEVICES)
-    return DEVICE_DISCOVERY_BASE.format(
+    return CONNECTABLE_BASE.format(
         fake_adapter_name=_ToJsStr(adapter),
         service_uuid=_ToJsStr(random.choice(services)),
     )
@@ -525,6 +536,11 @@ def get_descriptors_call():
     )
 
 
+def get_device_index():
+    """Returns a non-negative integer index for picking a device."""
+    return str(random.randint(0, 2**31 - 1))
+
+
 def get_pick_a_service():
     """Returns a string that picks a service from 'services'."""
     # 'services' may be defined by the GetPrimaryService(s) tokens.
@@ -562,6 +578,16 @@ def get_pick_a_descriptor():
         ' : descriptors'
     )
     return string.format(random.randint(0, sys.maxsize))
+
+
+def get_clear_handles():
+    """Returns a statement clearing a random non-empty subset of handles."""
+    if random.random() < 0.5:
+        handles = HANDLES
+    else:
+        count = random.randint(1, len(HANDLES) - 1)
+        handles = random.sample(HANDLES, count)
+    return ' = '.join(handles) + ' = undefined'
 
 
 def get_reload_id():

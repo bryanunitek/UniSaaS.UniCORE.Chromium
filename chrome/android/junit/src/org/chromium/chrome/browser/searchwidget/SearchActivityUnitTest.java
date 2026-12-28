@@ -85,8 +85,6 @@ import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteCoordinator;
 import org.chromium.chrome.browser.omnibox.suggestions.OmniboxLoadUrlParams;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
-import org.chromium.chrome.browser.profiles.ProfileResolver;
-import org.chromium.chrome.browser.profiles.ProfileResolverJni;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactoryJni;
@@ -167,7 +165,6 @@ public class SearchActivityUnitTest {
     @Mock private Profile mProfile;
     @Mock private Profile mSecondaryProfile;
     @Mock private Profile mSecondaryOtrProfile;
-    @Mock private ProfileResolver.Natives mProfileResolverJni;
     @Mock private TemplateUrlServiceFactoryJni mTemplateUrlFactoryJni;
     @Mock private WebContents mWebContents;
     @Mock private Tab mTab;
@@ -1290,11 +1287,8 @@ public class SearchActivityUnitTest {
 
     @Test
     public void onNewIntent_recreatesWhenProfileOrIncognitoChanges() {
-        ProfileResolverJni.setInstanceForTesting(mProfileResolverJni);
-        doReturn(new byte[] {1}).when(mProfileResolverJni).tokenizeProfileToBytes(mProfile);
-        doReturn(new byte[] {2})
-                .when(mProfileResolverJni)
-                .tokenizeProfileToBytes(mSecondaryProfile);
+        doReturn("Default").when(mProfile).getBaseName();
+        doReturn("Profile 1").when(mSecondaryProfile).getBaseName();
         setProfile(mProfile);
 
         // Same profile token and incognito state: reuse activity without recreating.
@@ -1423,5 +1417,42 @@ public class SearchActivityUnitTest {
 
         Intent launchedIntent = mShadowActivity.getNextStartedActivity();
         assertEquals(7, launchedIntent.getIntExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, -1));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void openChromeBrowser_stampsOriginalProfileToken() {
+        doReturn("Default").when(mProfile).getBaseName();
+        doReturn(mProfile).when(mProfile).getOriginalProfile();
+        doReturn(true).when(mSecondaryOtrProfile).isOffTheRecord();
+        doReturn(mSecondaryOtrProfile).when(mProfile).getPrimaryOtrProfile(true);
+        doReturn(mProfile).when(mSecondaryOtrProfile).getOriginalProfile();
+        setProfile(mProfile);
+
+        Intent intent = newIntentBuilder(IntentOrigin.HUB, TEST_URL).build();
+        intent.putExtra(SearchActivityExtras.EXTRA_IS_INCOGNITO, true);
+        mActivity.setIntent(intent);
+        mActivity.createProfileProvider();
+        mActivity.handleNewIntent(intent, false);
+        mActivity.finish(TerminationReason.NAVIGATION, LOAD_URL_PARAMS_SIMPLE);
+
+        Intent launchedIntent = mShadowActivity.getNextStartedActivity();
+        assertNotNull(launchedIntent);
+        String token = ProfileTokenUtils.getProfileToken(launchedIntent);
+        assertEquals("Default", ProfileTokenUtils.getOriginalProfileBaseName(token));
+        assertTrue(ProfileTokenUtils.parseProfileToken(token).getOtrProfileId().isEmpty());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void openChromeBrowser_omitsProfileTokenWhenFlagDisabled() {
+        setProfile(mProfile);
+
+        mActivity.handleNewIntent(newIntentBuilder(IntentOrigin.HUB, TEST_URL).build(), false);
+        mActivity.finish(TerminationReason.NAVIGATION, LOAD_URL_PARAMS_SIMPLE);
+
+        Intent launchedIntent = mShadowActivity.getNextStartedActivity();
+        assertNotNull(launchedIntent);
+        assertFalse(ProfileTokenUtils.hasProfileToken(launchedIntent));
     }
 }

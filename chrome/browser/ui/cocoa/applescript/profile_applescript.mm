@@ -27,8 +27,8 @@
 
 @property(nonatomic, readonly) ProfileAttributesEntry* profileAttributesEntry;
 
-// Designated initializer.
-- (instancetype)initWithProfilePath:(const base::FilePath&)profilePath;
+- (instancetype)initWithProfilePath:(const base::FilePath&)profilePath
+    NS_DESIGNATED_INITIALIZER;
 
 @end
 
@@ -87,7 +87,6 @@
   return [self initWithProfilePath:profilePath];
 }
 
-// Designated initializer.
 - (instancetype)initWithProfilePath:(const base::FilePath&)profilePath {
   CHECK(!profilePath.empty());
 
@@ -160,8 +159,10 @@
 }
 
 - (void)removeFromAppleScriptWindowsAtIndex:(int)index {
-  // Closing a window is executed as a command; is this ever actually called?
-  [self.appleScriptWindows[index] handlesCloseScriptCommand:nil];
+  // Invoked by `NSDeleteCommand` (e.g. `delete window 1 of profile ...`). Note
+  // that while AppleScript is 1-based, this call is scripting KVC, so that
+  // offset has already been handled and the index passed in is 0-based.
+  AppleScript::RemoveWindowFromContainerAtIndex(index, _profilePath);
 }
 
 @end

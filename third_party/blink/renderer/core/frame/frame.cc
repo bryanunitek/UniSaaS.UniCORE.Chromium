@@ -218,7 +218,8 @@ bool Frame::IsMainFrame() const {
 }
 
 bool Frame::IsOutermostMainFrame() const {
-  return IsMainFrame() && !IsInFencedFrameTree();
+  return IsMainFrame() && !IsInFencedFrameTree() &&
+         !IsInPersistentWidgetFrameTree();
 }
 
 bool Frame::IsCrossOriginToNearestMainFrame() const {
@@ -473,9 +474,12 @@ bool Frame::IsFencedFrameRoot() const {
   return false;
 }
 
-std::optional<blink::FencedFrame::DeprecatedFencedFrameMode>
-Frame::GetDeprecatedFencedFrameMode() const {
-  return std::nullopt;
+bool Frame::IsInPersistentWidgetFrameTree() const {
+  return GetPage() && GetPage()->IsMainFramePersistentWidgetRoot();
+}
+
+bool Frame::IsPersistentWidgetRoot() const {
+  return IsInPersistentWidgetFrameTree() && IsMainFrame();
 }
 
 void Frame::SetOwner(FrameOwner* owner) {
@@ -600,7 +604,7 @@ void Frame::ApplyFrameOwnerProperties(
   // for frames with a remote owner.
   auto* owner = To<RemoteFrameOwner>(Owner());
 
-  owner->SetBrowsingContextContainerName(properties->name);
+  owner->SetBrowsingContextContainerNameDigest(properties->name_digest);
   owner->SetScrollbarMode(properties->scrollbar_mode);
   owner->SetMarginWidth(properties->margin_width);
   owner->SetMarginHeight(properties->margin_height);

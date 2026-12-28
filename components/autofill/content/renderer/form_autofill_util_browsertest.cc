@@ -329,7 +329,8 @@ class FormAutofillUtilsTest : public content::RenderViewTest {
   FormAutofillUtilsTest() {
     scoped_feature_list_.InitWithFeatures(
         /*enabled_features=*/
-        {features::kAutofillExtractShadowDomIframes},
+        {features::kAutofillExtractShadowDomIframes,
+         features::kBetterValidationForStringsFromRenderer},
         /*disabled_features=*/{});
   }
   ~FormAutofillUtilsTest() override = default;
@@ -530,6 +531,47 @@ TEST_F(FormAutofillUtilsTest, TruncateLargeOptionValuesAndContents) {
               ElementsAre(SelectOption{.value = trimmed_option,
                                        .text = trimmed_option}));
   EXPECT_TRUE(IsValidOption(form_data.fields()[0].options()[0]));
+}
+
+// Tests that during filling, DOM option values and text are truncated the same
+// way so they match the truncated data sent back from the browser.
+TEST_F(FormAutofillUtilsTest, FillSelectOptionWithTruncatedSurrogate) {
+  // `&#x1F600;` is the HTML counterpart of the 2-code-unit grinning-face emoji
+  // U+1F600. Placed after `kMaxStringLength - 1` ASCII units, it straddles
+  // `kMaxStringLength` and would otherwise be cut in half, leaving a lone
+  // surrogate.
+  const std::string long_value =
+      std::string(kMaxStringLength - 1, 'a') + "&#x1F600;";
+  const std::string long_text =
+      std::string(kMaxStringLength - 1, 'b') + "&#x1F600;";
+  const std::u16string expected_value(kMaxStringLength - 1, u'a');
+  const std::u16string expected_text(kMaxStringLength - 1, u'b');
+  LoadHTML(base::StrCat({
+      "<select id='s'>"
+      "<option value='default'>default</option>"
+      "<option value='",
+      long_value,
+      "'>first</option>"
+      "<option value='",
+      long_value,
+      "'>",
+      long_text,
+      "</option></select>",
+  }));
+
+  FormFieldData::FillData fill_data;
+  fill_data.renderer_id =
+      GetFieldRendererId(GetFormControlElementById(GetDocument(), "s"));
+  fill_data.value = expected_value;
+  fill_data.selected_option_text = expected_text;
+  fill_data.is_autofilled = true;
+  ApplyFieldsAction(GetDocument(), {fill_data}, mojom::FormActionType::kFill,
+                    mojom::ActionPersistence::kFill, field_data_manager());
+
+  std::optional<FormData> form = ExtractFormData(WebFormElement());
+  ASSERT_TRUE(form);
+  EXPECT_EQ(form->fields()[0].value(), expected_value);
+  EXPECT_EQ(form->fields()[0].selected_option_text(), expected_text);
 }
 
 // Tests that the SelectOption::value and SelectOption::text are extracted
@@ -950,6 +992,44 @@ TEST_F(FormAutofillUtilsTest, GetButtonTitles_TooLongTitle) {
     total_length += title.length();
   }
   EXPECT_EQ(200, total_length);
+}
+
+// Since buttons share a budget for the combined length of their titles, a
+// button can have only 1 character provisioned while its title begins with a
+// 2-character symbol, such as an emoji. In such a case
+// `base::i18n::TruncateUTF16ToCodeUnitSize` returns an empty string; tests that
+// empty button titles are omitted.
+TEST_F(FormAutofillUtilsTest,
+       GetButtonTitles_SkipsTitleTruncatedToEmptyAtSurrogateBoundary) {
+  constexpr size_t kMaxLengthForAllButtonTitles = 200;
+  constexpr size_t kMaxSingleTitle = 30;
+  constexpr size_t kFullTitleCount = 6;
+  // Leaves 1 code unit remaining in the budget
+  // (6 * 30 + 19 = 199 = kMaxLengthForAllButtonTitles - 1).
+  constexpr size_t kPartialTitleLength =
+      kMaxLengthForAllButtonTitles - kFullTitleCount * kMaxSingleTitle - 1;
+
+  std::string html = "<form id='target'>";
+  for (size_t i = 0; i < kFullTitleCount; ++i) {
+    base::StrAppend(&html,
+                    {"<input type='button' value='", base::NumberToString(i),
+                     std::string(kMaxSingleTitle - 1, 'a'), "'>"});
+  }
+  base::StrAppend(&html, {"<input type='button' value='",
+                          std::string(kPartialTitleLength, 'b'), "'>"});
+  // A button whose leading 2-code-unit emoji (`&#x1F600;`) straddles
+  // `kMaxLengthForAllButtonTitles` is added last, with only 1 code unit
+  // remaining.
+  html.append("<input type='button' value='&#x1F600;submit'>");
+  html.append("</form>");
+
+  LoadHTML(html);
+  WebFormElement form = GetFormElementById(GetDocument(), "target");
+  ButtonTitleList actual =
+      GetButtonTitles(form, GetOwnedFormControls(GetDocument(), form),
+                      /*button_titles_cache=*/nullptr);
+  ASSERT_EQ(actual.size(), kFullTitleCount + 1);
+  EXPECT_EQ(actual.back().first, std::u16string(kPartialTitleLength, u'b'));
 }
 
 TEST_F(FormAutofillUtilsTest, GetButtonTitles_NoCache) {
@@ -2779,6 +2859,31 @@ TEST_F(FormAutofillUtilsTest, FindFormForContentEditableAbridgedSuccess) {
       u"01000313783875288658753320838142061717766914730359825349042875546873115"
       u"95628638823537875937519577818577805321712268066130019278766111959092164"
       u"2019893809525720106548586327");
+}
+
+// Tests that abridged contenteditable text drops a trailing lead surrogate
+// while keeping an intact surrogate pair at the truncation boundary.
+TEST_F(FormAutofillUtilsTest,
+       FindFormForContentEditableAbridgedDropsTrailingSurrogate) {
+  LoadHTML(base::StrCat({
+      "<div id='split' contenteditable>",
+      std::string(kMaxStringLength - 1, 'a'),
+      "&#x1F600;</div><div id='intact' contenteditable>",
+      std::string(kMaxStringLength - 2, 'a'),
+      "&#x1F600;b</div>",
+  }));
+
+  std::optional<FormData> split_form = FindFormForContentEditable(
+      GetDocument(), GetDocument().GetElementById("split"));
+  ASSERT_TRUE(split_form);
+  EXPECT_EQ(split_form->fields()[0].value(),
+            std::u16string(kMaxStringLength - 1, u'a'));
+
+  std::optional<FormData> intact_form = FindFormForContentEditable(
+      GetDocument(), GetDocument().GetElementById("intact"));
+  ASSERT_TRUE(intact_form);
+  EXPECT_EQ(intact_form->fields()[0].value(),
+            std::u16string(kMaxStringLength - 2, u'a') + u"\U0001F600");
 }
 
 TEST_F(FormAutofillUtilsTest, FindFormForContentEditableFailures) {
@@ -7545,6 +7650,35 @@ TEST_P(FormAutofillNegativeMaxLengthTest, FillFormNegativeMaxLength) {
                                         .value = u"brotherj@example.com"})));
 }
 
+// Tests that filling text inputs truncates the `FieldDataManager` value to
+// positive `MaxLength()` on a UTF-16 boundary while keeping the full value
+// when `MaxLength()` is negative.
+TEST_F(FormAutofillUtilsTest, FillFormField_FieldDataManagerMaxLength) {
+  constexpr std::u16string_view kValue = u"a\U0001F600b";
+  LoadHTML("<input id='pos' maxlength='2'><input id='neg' maxlength='-1'>");
+
+  WebFormControlElement pos = GetFormControlElementById(GetDocument(), "pos");
+  WebFormControlElement neg = GetFormControlElementById(GetDocument(), "neg");
+  ASSERT_EQ(pos.MaxLength(), 2);
+  ASSERT_LT(neg.MaxLength(), 0);
+
+  FieldRendererId pos_id = GetFieldRendererId(pos);
+  FieldRendererId neg_id = GetFieldRendererId(neg);
+  FormFieldData::FillData pos_fill;
+  pos_fill.renderer_id = pos_id;
+  pos_fill.value = std::u16string(kValue);
+  pos_fill.is_autofilled = true;
+  FormFieldData::FillData neg_fill = pos_fill;
+  neg_fill.renderer_id = neg_id;
+
+  form_util::ApplyFieldsAction(
+      GetDocument(), {pos_fill, neg_fill}, mojom::FormActionType::kFill,
+      mojom::ActionPersistence::kFill, field_data_manager());
+
+  EXPECT_EQ(field_data_manager().GetUserInput(pos_id), u"a");
+  EXPECT_EQ(field_data_manager().GetUserInput(neg_id), kValue);
+}
+
 class FormAutofillEmptyNameTest
     : public FormAutofillWithConstraintsTest,
       public WithParamInterface<FormAutofillTestParam> {};
@@ -8250,6 +8384,77 @@ TEST_F(FormAutofillUtilsCrossDocumentTest, ApplyFieldsAction) {
   EXPECT_THAT(filled, ElementsAre(Pair(GetFieldRendererId(main_input), _)));
   EXPECT_EQ(main_input.Value().Utf16(), u"main_value");
   EXPECT_EQ(iframe_owned.Value().Utf16(), u"");
+}
+
+TEST_F(FormAutofillUtilsTest, ApplyFieldsActionSetsSensitiveValueFilled) {
+  LoadHTML(R"(
+    <form id="f">
+      <input id="cc" type="text">
+      <input id="name" type="text">
+      <textarea id="notes"></textarea>
+      <select id="exp_month">
+        <option value="">Month</option>
+        <option value="05">May</option>
+      </select>
+      <select id="exp_year">
+        <option value="">Year</option>
+        <option value="2030">2030</option>
+      </select>
+    </form>
+  )");
+
+  WebDocument doc = GetMainFrame()->GetDocument();
+  WebFormControlElement cc = GetFormControlElementById(doc, "cc");
+  WebFormControlElement name = GetFormControlElementById(doc, "name");
+  WebFormControlElement notes = GetFormControlElementById(doc, "notes");
+  WebFormControlElement exp_month = GetFormControlElementById(doc, "exp_month");
+  WebFormControlElement exp_year = GetFormControlElementById(doc, "exp_year");
+
+  auto make_fill = [](const WebFormControlElement& el, std::u16string value,
+                      bool is_sensitive,
+                      std::optional<std::u16string> option_text =
+                          std::nullopt) {
+    FormFieldData::FillData fill;
+    fill.renderer_id = GetFieldRendererId(el);
+    fill.value = std::move(value);
+    fill.selected_option_text = std::move(option_text);
+    fill.is_autofilled = true;
+    fill.is_sensitive = is_sensitive;
+    return fill;
+  };
+
+  form_util::ApplyFieldsAction(
+      doc,
+      {
+          make_fill(cc, u"4111111111111111", /*is_sensitive=*/true),
+          make_fill(name, u"Jane Doe", /*is_sensitive=*/false),
+          make_fill(notes, u"123", /*is_sensitive=*/true),
+          // Select filled via SetAutofillOption() (matching value/text):
+          make_fill(exp_month, u"05", /*is_sensitive=*/true, u"May"),
+          // Select filled via value match:
+          make_fill(exp_year, u"2030", /*is_sensitive=*/true),
+      },
+      mojom::FormActionType::kFill, mojom::ActionPersistence::kFill,
+      field_data_manager());
+
+  EXPECT_TRUE(cc.SensitiveValueFilled());
+  EXPECT_FALSE(name.SensitiveValueFilled());
+  EXPECT_TRUE(notes.SensitiveValueFilled());
+  EXPECT_TRUE(exp_month.SensitiveValueFilled());
+  EXPECT_TRUE(exp_year.SensitiveValueFilled());
+
+  // Undo with is_sensitive = false clears SensitiveValueFilled on <select> and
+  // empty text controls.
+  FormFieldData::FillData undo_cc = make_fill(cc, u"", /*is_sensitive=*/false);
+  undo_cc.is_autofilled = false;
+  FormFieldData::FillData undo_month =
+      make_fill(exp_month, u"", /*is_sensitive=*/false);
+  undo_month.is_autofilled = false;
+  form_util::ApplyFieldsAction(
+      doc, {undo_cc, undo_month}, mojom::FormActionType::kUndo,
+      mojom::ActionPersistence::kFill, field_data_manager());
+  EXPECT_FALSE(cc.SensitiveValueFilled());
+  EXPECT_FALSE(exp_month.SensitiveValueFilled());
 }
 
 }  // namespace

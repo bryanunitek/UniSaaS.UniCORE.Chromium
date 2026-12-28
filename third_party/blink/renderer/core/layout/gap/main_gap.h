@@ -5,6 +5,8 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_LAYOUT_GAP_MAIN_GAP_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_LAYOUT_GAP_MAIN_GAP_H_
 
+#include <stdint.h>
+
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/layout/gap/cross_gap.h"
 #include "third_party/blink/renderer/core/layout/gap/gap_utils.h"
@@ -16,7 +18,7 @@ namespace blink {
 // * `kStart`: The gap is at the start of the spanner.
 // * `kEnd`: The gap is at the end of the spanner.
 // * `kNone`: The gap is not associated with a spanner.
-enum class SpannerMainGapType { kStart, kEnd, kNone };
+enum class SpannerMainGapType : uint8_t { kStart, kEnd, kNone };
 
 // Represents the gap in the primary axis. For example, in a row-based flex
 // container the MainGaps represent the gaps between flex lines, while the
@@ -79,7 +81,7 @@ class CORE_EXPORT MainGap {
   }
 
   bool HasGapSegmentStateRanges() const {
-    return gap_segment_state_ranges_.has_value();
+    return !gap_segment_state_ranges_.empty();
   }
 
   // Returns true if any gap segment range has a `kBlocked` state, indicating
@@ -115,7 +117,7 @@ class CORE_EXPORT MainGap {
   CrossGapRange range_of_cross_gaps_before_;
   CrossGapRange range_of_cross_gaps_after_;
 
-  // If present, holds slices of this main gap, each with a `GapSegmentState`
+  // If non-empty, holds slices of this main gap, each with a `GapSegmentState`
   // (Blocked / Empty). A main gap usually spans range [1, N) in one piece, but
   // the presence of spanning items or empty cells can break it into multiple
   // state-specific sub‑ranges.
@@ -130,7 +132,7 @@ class CORE_EXPORT MainGap {
   // blocking from these ranges, and emptiness from paint. Investigate whether
   // spanner blocking can also be determined in paint, so that grid-lanes uses
   // one source for all segment states.
-  std::optional<GapSegmentStateRanges> gap_segment_state_ranges_;
+  GapSegmentStateRanges gap_segment_state_ranges_;
 
   // Set to true when any gap segment range has a `kBlocked` state. This avoids
   // iterating all ranges to check for spanning items at fragmentation time.

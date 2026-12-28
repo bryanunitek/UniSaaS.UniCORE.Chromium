@@ -7,6 +7,8 @@
 #include <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 
+#include <string>
+#include <string_view>
 #include <utility>
 
 #import "base/apple/foundation_util.h"
@@ -16,11 +18,9 @@
 #import "chrome/browser/app_controller_mac.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_init_params.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/profiles/profile_test_util.h"
 #import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
 #import "chrome/browser/ui/cocoa/applescript/applescript_test_utils.h"
 #import "chrome/browser/ui/cocoa/applescript/constants_applescript.h"
@@ -77,6 +77,55 @@ namespace {
 
 using ChromeCreateCommandTest = InProcessBrowserTest;
 
+// Registers an unloaded profile named `name` in `ProfileAttributesStorage` and
+// returns its path.
+base::FilePath AddUnloadedProfile(ProfileManager* profile_manager,
+                                  std::u16string_view name) {
+  base::FilePath path = profile_manager->GenerateNextProfileDirectoryPath();
+  ProfileAttributesInitParams params;
+  params.profile_path = path;
+  params.profile_name = std::u16string(name);
+  profile_manager->GetProfileAttributesStorage().AddProfile(std::move(params));
+  EXPECT_EQ(nullptr, profile_manager->GetProfileByPath(path));
+  return path;
+}
+
+// Evaluates `result` as a `WindowAppleScript` object specifier.
+WindowAppleScript* ResolveWindowFromResult(id result) {
+  NSScriptObjectSpecifier* window_specifier =
+      base::apple::ObjCCast<NSScriptObjectSpecifier>(result);
+  if (!window_specifier) {
+    return nil;
+  }
+  return base::apple::ObjCCast<WindowAppleScript>(
+      window_specifier.objectsByEvaluatingSpecifier);
+}
+
+// Executes `command` expecting it to suspend for async profile loading, waits
+// for it to resume, verifies `expected_loaded_path` was loaded without error,
+// and returns the resulting `WindowAppleScript`.
+WindowAppleScript* ExecuteSuspendedCreateCommand(
+    TestableChromeCreateCommand* command,
+    ProfileManager* profile_manager,
+    const base::FilePath& expected_loaded_path) {
+  base::RunLoop run_loop;
+  [command setOnResume:run_loop.QuitClosure()];
+
+  id sync_result = nil;
+  {
+    AppleScript::ScopedCurrentScriptCommand scoped_command(command);
+    sync_result = [command executeCommand];
+  }
+
+  EXPECT_FALSE(sync_result);
+  EXPECT_TRUE(command.suspended);
+  run_loop.Run();
+
+  EXPECT_NE(nullptr, profile_manager->GetProfileByPath(expected_loaded_path));
+  EXPECT_EQ(0, command.scriptErrorNumber);
+  return ResolveWindowFromResult(command.resumedResult);
+}
+
 // Creating windows targeting loaded/unloaded profiles via ChromeCreateCommand,
 // keySubjectAttr, and Location.
 IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
@@ -84,9 +133,7 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
   ASSERT_TRUE(EnsureAppleScriptSuiteLoaded());
 
   NSScriptCommandDescription* command_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          commandDescriptionWithAppleEventClass:kAECoreSuite
-                              andAppleEventCode:kAECreateElement];
+      GetCoreSuiteCommandDescription(kAECreateElement);
   ASSERT_TRUE(command_desc);
 
   ProfileManager* profile_manager = g_browser_process->profile_manager();
@@ -96,13 +143,7 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
   // Case: Loaded profile targeted via `keySubjectAttr` (`tell p to make new
   // window`).
   {
-    Profile& work_profile = profiles::testing::CreateProfileSync(
-        profile_manager, profile_manager->GenerateNextProfileDirectoryPath());
-    ProfileAttributesEntry* entry =
-        profile_manager->GetProfileAttributesStorage()
-            .GetProfileAttributesWithPath(work_profile.GetPath());
-    ASSERT_TRUE(entry);
-    entry->SetLocalProfileName(u"Work", /*is_default_name=*/false);
+    Profile& work_profile = CreateTestProfile(profile_manager, u"Work");
 
     ProfileAppleScript* work_profile_as =
         [[ProfileAppleScript alloc] initWithProfile:&work_profile];
@@ -110,12 +151,7 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
         work_profile_as.objectSpecifier.descriptor;
     ASSERT_TRUE(subject_desc);
 
-    NSAppleEventDescriptor* apple_event =
-        [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                                 eventID:kAECreateElement
-                                        targetDescriptor:nil
-                                                returnID:kAutoGenerateReturnID
-                                           transactionID:kAnyTransactionID];
+    NSAppleEventDescriptor* apple_event = MakeCoreSuiteEvent(kAECreateElement);
     [apple_event setAttributeDescriptor:subject_desc forKeyword:keySubjectAttr];
 
     TestableChromeCreateCommand* command = [[TestableChromeCreateCommand alloc]
@@ -131,11 +167,7 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
 
     EXPECT_FALSE(command.suspended);
     EXPECT_EQ(0, command.scriptErrorNumber);
-    NSScriptObjectSpecifier* window_specifier =
-        base::apple::ObjCCast<NSScriptObjectSpecifier>(result);
-    ASSERT_TRUE(window_specifier);
-    WindowAppleScript* window = base::apple::ObjCCast<WindowAppleScript>(
-        window_specifier.objectsByEvaluatingSpecifier);
+    WindowAppleScript* window = ResolveWindowFromResult(result);
     ASSERT_TRUE(window);
     EXPECT_NSEQ(work_profile_as.uniqueID, window.profile.uniqueID);
     EXPECT_NSEQ(@"Work", window.profile.name);
@@ -145,14 +177,7 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
   // Case: Unloaded profile targeted via `KeyDictionary[@"profile"]`.
   {
     base::FilePath unloaded_path1 =
-        profile_manager->GenerateNextProfileDirectoryPath();
-    ProfileAttributesInitParams params;
-    params.profile_path = unloaded_path1;
-    params.profile_name = u"Unloaded1";
-    profile_manager->GetProfileAttributesStorage().AddProfile(
-        std::move(params));
-    ASSERT_EQ(nullptr, profile_manager->GetProfileByPath(unloaded_path1));
-
+        AddUnloadedProfile(profile_manager, u"Unloaded1");
     ProfileAppleScript* unloaded_as1 = [[ProfileAppleScript alloc]
         initWithProfilePathForTesting:unloaded_path1];
     NSMutableDictionary* key_dict = [NSMutableDictionary dictionary];
@@ -164,26 +189,8 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
       kObjectClassArgument : @(cWindow),
       kKeyDictionaryArgument : key_dict,
     };
-    base::RunLoop run_loop;
-    [command setOnResume:run_loop.QuitClosure()];
-
-    id sync_result = nil;
-    {
-      AppleScript::ScopedCurrentScriptCommand scoped_command(command);
-      sync_result = [command executeCommand];
-    }
-
-    EXPECT_FALSE(sync_result);
-    EXPECT_TRUE(command.suspended);
-    run_loop.Run();
-
-    EXPECT_NE(nullptr, profile_manager->GetProfileByPath(unloaded_path1));
-    EXPECT_EQ(0, command.scriptErrorNumber);
-    NSScriptObjectSpecifier* window_specifier =
-        base::apple::ObjCCast<NSScriptObjectSpecifier>(command.resumedResult);
-    ASSERT_TRUE(window_specifier);
-    WindowAppleScript* window = base::apple::ObjCCast<WindowAppleScript>(
-        window_specifier.objectsByEvaluatingSpecifier);
+    WindowAppleScript* window =
+        ExecuteSuspendedCreateCommand(command, profile_manager, unloaded_path1);
     ASSERT_TRUE(window);
     EXPECT_NSEQ(AppleScript::kNormalWindowMode, window.mode);
     EXPECT_NSEQ(@"Unloaded1", window.profile.name);
@@ -193,26 +200,14 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
   // Case: Unloaded profile targeted via `keySubjectAttr` with incognito mode.
   {
     base::FilePath unloaded_path2 =
-        profile_manager->GenerateNextProfileDirectoryPath();
-    ProfileAttributesInitParams params;
-    params.profile_path = unloaded_path2;
-    params.profile_name = u"Unloaded2";
-    profile_manager->GetProfileAttributesStorage().AddProfile(
-        std::move(params));
-    ASSERT_EQ(nullptr, profile_manager->GetProfileByPath(unloaded_path2));
-
+        AddUnloadedProfile(profile_manager, u"Unloaded2");
     ProfileAppleScript* unloaded_as2 = [[ProfileAppleScript alloc]
         initWithProfilePathForTesting:unloaded_path2];
     NSAppleEventDescriptor* subject_desc =
         unloaded_as2.objectSpecifier.descriptor;
     ASSERT_TRUE(subject_desc);
 
-    NSAppleEventDescriptor* apple_event =
-        [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                                 eventID:kAECreateElement
-                                        targetDescriptor:nil
-                                                returnID:kAutoGenerateReturnID
-                                           transactionID:kAnyTransactionID];
+    NSAppleEventDescriptor* apple_event = MakeCoreSuiteEvent(kAECreateElement);
     [apple_event setAttributeDescriptor:subject_desc forKeyword:keySubjectAttr];
 
     NSMutableDictionary* key_dict = [NSMutableDictionary dictionary];
@@ -225,26 +220,8 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
       kObjectClassArgument : @(cWindow),
       kKeyDictionaryArgument : key_dict,
     };
-    base::RunLoop run_loop;
-    [command setOnResume:run_loop.QuitClosure()];
-
-    id sync_result = nil;
-    {
-      AppleScript::ScopedCurrentScriptCommand scoped_command(command);
-      sync_result = [command executeCommand];
-    }
-
-    EXPECT_FALSE(sync_result);
-    EXPECT_TRUE(command.suspended);
-    run_loop.Run();
-
-    EXPECT_NE(nullptr, profile_manager->GetProfileByPath(unloaded_path2));
-    EXPECT_EQ(0, command.scriptErrorNumber);
-    NSScriptObjectSpecifier* window_specifier =
-        base::apple::ObjCCast<NSScriptObjectSpecifier>(command.resumedResult);
-    ASSERT_TRUE(window_specifier);
-    WindowAppleScript* window = base::apple::ObjCCast<WindowAppleScript>(
-        window_specifier.objectsByEvaluatingSpecifier);
+    WindowAppleScript* window =
+        ExecuteSuspendedCreateCommand(command, profile_manager, unloaded_path2);
     ASSERT_TRUE(window);
     EXPECT_NSEQ(AppleScript::kIncognitoWindowMode, window.mode);
     EXPECT_NSEQ(@"Unloaded2", window.profile.name);
@@ -259,25 +236,13 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
   // finishes loading.
   {
     base::FilePath unloaded_path3 =
-        profile_manager->GenerateNextProfileDirectoryPath();
-    ProfileAttributesInitParams params;
-    params.profile_path = unloaded_path3;
-    params.profile_name = u"Unloaded3";
-    profile_manager->GetProfileAttributesStorage().AddProfile(
-        std::move(params));
-    ASSERT_EQ(nullptr, profile_manager->GetProfileByPath(unloaded_path3));
-
+        AddUnloadedProfile(profile_manager, u"Unloaded3");
     ProfileAppleScript* unloaded_as3 = [[ProfileAppleScript alloc]
         initWithProfilePathForTesting:unloaded_path3];
     NSScriptObjectSpecifier* profile_specifier = unloaded_as3.objectSpecifier;
     ASSERT_TRUE(profile_specifier);
-    NSScriptClassDescription* profile_class_desc =
-        profile_specifier.keyClassDescription;
-    ASSERT_TRUE(profile_class_desc);
-    NSPropertySpecifier* windows_specifier = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:profile_class_desc
-                       containerSpecifier:profile_specifier
-                                      key:AppleScript::kWindowsProperty];
+    NSPropertySpecifier* windows_specifier =
+        MakePropertySpecifier(profile_specifier, AppleScript::kWindowsProperty);
     NSPositionalSpecifier* location =
         [[NSPositionalSpecifier alloc] initWithPosition:NSPositionEnd
                                         objectSpecifier:windows_specifier];
@@ -288,26 +253,8 @@ IN_PROC_BROWSER_TEST_F(ChromeCreateCommandTest,
       kObjectClassArgument : @(cWindow),
       kLocationArgument : location,
     };
-    base::RunLoop run_loop;
-    [command setOnResume:run_loop.QuitClosure()];
-
-    id sync_result = nil;
-    {
-      AppleScript::ScopedCurrentScriptCommand scoped_command(command);
-      sync_result = [command executeCommand];
-    }
-
-    EXPECT_FALSE(sync_result);
-    EXPECT_TRUE(command.suspended);
-    run_loop.Run();
-
-    EXPECT_NE(nullptr, profile_manager->GetProfileByPath(unloaded_path3));
-    EXPECT_EQ(0, command.scriptErrorNumber);
-    NSScriptObjectSpecifier* window_specifier =
-        base::apple::ObjCCast<NSScriptObjectSpecifier>(command.resumedResult);
-    ASSERT_TRUE(window_specifier);
-    WindowAppleScript* window = base::apple::ObjCCast<WindowAppleScript>(
-        window_specifier.objectsByEvaluatingSpecifier);
+    WindowAppleScript* window =
+        ExecuteSuspendedCreateCommand(command, profile_manager, unloaded_path3);
     ASSERT_TRUE(window);
     EXPECT_NSEQ(AppleScript::kNormalWindowMode, window.mode);
     EXPECT_NSEQ(unloaded_as3.uniqueID, window.profile.uniqueID);

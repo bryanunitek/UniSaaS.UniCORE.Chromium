@@ -110,6 +110,14 @@ struct EpWorkarounds {
   // with a NotSupportedError.
   bool conv_transpose2d_depthwise_multiplier_unsupported = false;
 
+  // ONNX ConvTranspose `pads` crop the full transposed convolution output, so
+  // they may be larger than the effective filter extent, i.e.
+  // (filter_size - 1) * dilation at the beginning and
+  // (filter_size - 1) * dilation + output_padding at the end. Some EPs
+  // mishandle such pads. When set, the graph builder rejects such a
+  // ConvTranspose with a NotSupportedError.
+  bool conv_transpose2d_padding_beyond_filter_extent_unsupported = false;
+
   // The maximum supported effective (dilated) kernel size, i.e.
   // `(filter_size - 1) * dilation + 1`, of a 1-D conv2d or convTranspose2d
   // kernel, whose filter height or width is 1, with one input channel per
@@ -117,6 +125,23 @@ struct EpWorkarounds {
   // such a conv2d or convTranspose2d whose effective kernel size exceeds it
   // with a NotSupportedError.
   std::optional<uint32_t> conv2d_max_single_channel_1d_kernel_size;
+
+  // The OpenVINO NPU compiler mishandles an ONNX Not node whose input is
+  // computed only from constants. When set, the graph builder rejects a
+  // logicalNot or notEqual whose inputs are all computed only from constants.
+  // This is a conservative workaround: it rejects all constant-only
+  // logicalNot/notEqual, which is broader than the precise condition the
+  // compiler mishandles (for constants whose storage type differs from their
+  // element type).
+  // TODO(crbug.com/597875120): Remove once the OpenVINO NPU compiler fix ships.
+  bool logical_not_constant_input_unsupported = false;
+
+  // The OpenVINO NPU compiler does not correctly handle some conv2d, pool2d,
+  // reduce and pow operations whose inputs are computed only from constants.
+  // When set, the graph builder rejects such a conv2d, pool2d, reduce, or pow
+  // with a broadcast base.
+  // TODO(crbug.com/597052927): Remove once the OpenVINO NPU compiler fix ships.
+  bool constant_only_ops_unsupported = false;
 
   // Whether the EP may report the NPU driver version in legacy concatenated
   // format (e.g., "1004404") instead of 4-part dot-separated format. This is
@@ -131,6 +156,8 @@ struct EpWorkarounds {
         other.gather_scatter_indices_require_nonnegative;
     conv_transpose2d_depthwise_multiplier_unsupported |=
         other.conv_transpose2d_depthwise_multiplier_unsupported;
+    conv_transpose2d_padding_beyond_filter_extent_unsupported |=
+        other.conv_transpose2d_padding_beyond_filter_extent_unsupported;
     if (other.conv2d_max_single_channel_1d_kernel_size.has_value()) {
       conv2d_max_single_channel_1d_kernel_size =
           conv2d_max_single_channel_1d_kernel_size.has_value()
@@ -138,6 +165,9 @@ struct EpWorkarounds {
                          *other.conv2d_max_single_channel_1d_kernel_size)
               : *other.conv2d_max_single_channel_1d_kernel_size;
     }
+    logical_not_constant_input_unsupported |=
+        other.logical_not_constant_input_unsupported;
+    constant_only_ops_unsupported |= other.constant_only_ops_unsupported;
     return *this;
   }
 };
@@ -268,9 +298,13 @@ inline constexpr auto kKnownEPs = base::MakeFixedFlatMap<std::string_view,
                     .resample2d_limit_to_nchw = true,
                     .gather_scatter_indices_require_nonnegative = true,
                     .conv_transpose2d_depthwise_multiplier_unsupported = true,
+                    .conv_transpose2d_padding_beyond_filter_extent_unsupported =
+                        true,
                     // The smallest maximum kernel size across Intel NPU
                     // generations.
                     .conv2d_max_single_channel_1d_kernel_size = 11u,
+                    .logical_not_constant_input_unsupported = true,
+                    .constant_only_ops_unsupported = true,
                     // The OpenVINO EP currently reports NPU driver versions in
                     // legacy concatenated format (e.g., "1004404").
                     .npu_concatenated_driver_version = true,

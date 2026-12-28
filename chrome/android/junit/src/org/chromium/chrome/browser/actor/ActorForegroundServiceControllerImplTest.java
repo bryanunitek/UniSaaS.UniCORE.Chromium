@@ -42,8 +42,10 @@ import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Callback;
 import org.chromium.base.ContextUtils;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.IntentUtils;
+import org.chromium.base.UserDataHost;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.chrome.browser.IntentHandler;
@@ -53,6 +55,7 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicIntentConstants;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingCaller;
 import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
@@ -64,6 +67,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelectorSupplier;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.components.browser_ui.notifications.NotificationProxyUtils;
 import org.chromium.components.embedder_support.util.UrlConstants;
+import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.url.GURL;
 
@@ -75,6 +79,7 @@ public class ActorForegroundServiceControllerImplTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Mock private ActorBackgroundActuationManager mMockBackgroundManager;
+    @Mock private ActorKeyedService mMockActorService;
     @Mock private ActorForegroundServiceImpl mServiceImpl;
     @Mock private ActorForegroundServiceImpl.LocalBinder mBinder;
     @Mock private Notification mNotification;
@@ -97,10 +102,13 @@ public class ActorForegroundServiceControllerImplTest {
         ApplicationStatus.destroyForJUnitTests();
         ApplicationStatus.initialize(RuntimeEnvironment.getApplication());
         TabModelSelectorSupplier.setInstanceForTesting(mTabModelSelector);
+        ActorKeyedServiceFactory.setForTesting(mMockActorService);
     }
 
     @After
     public void tearDown() {
+        DeviceInfo.resetIsDesktopForTesting();
+        ActorKeyedServiceFactory.setForTesting(null);
         TabModelSelectorSupplier.setInstanceForTesting(null);
         ApplicationStatus.destroyForJUnitTests();
     }
@@ -611,8 +619,10 @@ public class ActorForegroundServiceControllerImplTest {
     }
 
     @Test
-    public void testResolveActorIntentTask_PrefersConversationIdAndFallsBackToTaskId() {
-        assertNull(ActorForegroundServiceController.resolveActorIntentTask(null));
+    public void testResolveActorIntentTaskId_PrefersConversationIdAndFallsBackToTaskId() {
+        assertEquals(
+                ActorTask.INVALID_TASK_ID,
+                ActorForegroundServiceController.resolveActorIntentTaskId(null));
 
         Profile profile = mock(Profile.class);
         ProfileManager.setLastUsedProfileForTesting(profile);
@@ -620,31 +630,32 @@ public class ActorForegroundServiceControllerImplTest {
         ActorKeyedServiceFactory.setForTesting(actorKeyedService);
 
         ActorTask conversationTask = mock(ActorTask.class);
+        when(conversationTask.getId()).thenReturn(999);
         ActorTask taskIdTask = mock(ActorTask.class);
+        when(taskIdTask.getId()).thenReturn(123);
 
         Intent bothExtrasIntent = new Intent(Intent.ACTION_VIEW);
         bothExtrasIntent.putExtra(GlicIntentConstants.EXTRA_CONVERSATION_ID, "conv_active");
         bothExtrasIntent.putExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, 123);
 
         when(actorKeyedService.getTaskByConversationId("conv_active")).thenReturn(conversationTask);
-        assertSame(
+        assertEquals(
                 "Conversation ID should take precedence over task ID.",
-                conversationTask,
-                ActorForegroundServiceController.resolveActorIntentTask(bothExtrasIntent));
+                999,
+                ActorForegroundServiceController.resolveActorIntentTaskId(bothExtrasIntent));
         verify(actorKeyedService, never()).getTask(123);
 
         when(actorKeyedService.getTaskByConversationId("conv_active")).thenReturn(null);
         when(actorKeyedService.getTask(123)).thenReturn(taskIdTask);
-        assertSame(
+        assertEquals(
                 "Should fall back to task ID when conversation lookup returns null.",
-                taskIdTask,
-                ActorForegroundServiceController.resolveActorIntentTask(bothExtrasIntent));
+                123,
+                ActorForegroundServiceController.resolveActorIntentTaskId(bothExtrasIntent));
 
         Intent taskIdOnlyIntent = new Intent(Intent.ACTION_VIEW);
         taskIdOnlyIntent.putExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, 123);
-        assertSame(
-                taskIdTask,
-                ActorForegroundServiceController.resolveActorIntentTask(taskIdOnlyIntent));
+        assertEquals(
+                123, ActorForegroundServiceController.resolveActorIntentTaskId(taskIdOnlyIntent));
         verify(actorKeyedService, never()).getTaskByConversationId(null);
 
         ActorKeyedServiceFactory.setForTesting(null);
@@ -694,7 +705,10 @@ public class ActorForegroundServiceControllerImplTest {
 
         OffscreenRenderingManager mockOffscreenManager = mock(OffscreenRenderingManager.class);
         ActivityWindowAndroid mockWindowAndroid = mock(ActivityWindowAndroid.class);
+        WebContents mockWebContents = mock(WebContents.class);
         when(mockOffscreenManager.getOffscreenWindow()).thenReturn(mockWindowAndroid);
+        when(mTab.getWebContents()).thenReturn(mockWebContents);
+        when(mTab.getUserDataHost()).thenReturn(new UserDataHost());
         OffscreenRenderingManager.setInstanceForTesting(mockOffscreenManager);
         TabBuilder.setTabForTesting(mTab);
 
@@ -706,7 +720,12 @@ public class ActorForegroundServiceControllerImplTest {
             assertNotNull(
                     "provisionBackgroundTabForTask should lazily initialize the manager.",
                     mController.getBackgroundActuationManager());
-            verify(mockOffscreenManager).startOffscreenRendering(eq(mTab), anyInt(), anyInt());
+            verify(mockOffscreenManager)
+                    .acquire(
+                            eq(mockWebContents),
+                            anyInt(),
+                            anyInt(),
+                            eq(OffscreenRenderingCaller.ACTOR_BACKGROUND));
         } finally {
             TabBuilder.setTabForTesting(null);
             OffscreenRenderingManager.setInstanceForTesting(null);
@@ -844,6 +863,41 @@ public class ActorForegroundServiceControllerImplTest {
         assertEquals(
                 ActorForegroundServiceController.ActorRoutingSource.INVALID,
                 ActorForegroundServiceController.getActorRoutingSource(outOfRangeIntent));
+    }
+
+    @Test
+    public void testStartBackgroundActuation_Desktop_ActivityNotVisible_NotifiesFailure() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        mController.setBackgroundManagerForTesting(null);
+
+        mController.startBackgroundActuation(mProfile, "test-message-id");
+
+        assertNull(
+                "Should not create manager on desktop when activity is not visible.",
+                mController.getBackgroundActuationManager());
+        verify(mMockActorService).notifyBackgroundSetupFailed("test-message-id");
+    }
+
+    @Test
+    public void testStartBackgroundActuation_Desktop_ActivityVisible_SetsTabReady() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        MultiWindowUtils.setLastAccessedWindowIdForTesting(42);
+        MultiWindowUtils.setActivityByWindowIdForTesting(42, mChromeActivity);
+        ApplicationStatus.onStateChangeForTesting(mChromeActivity, ActivityState.CREATED);
+        ApplicationStatus.onStateChangeForTesting(mChromeActivity, ActivityState.RESUMED);
+
+        mController.setBackgroundManagerForTesting(null);
+        when(mTab.getUrl()).thenReturn(new GURL(UrlConstants.NTP_URL));
+        when(mTab.isIncognito()).thenReturn(false);
+        when(mTabModelSelector.getCurrentTab()).thenReturn(mTab);
+
+        mController.startBackgroundActuation(mProfile, "test-message-id");
+
+        assertNull(
+                "Should not create manager when activity is visible.",
+                mController.getBackgroundActuationManager());
+        verify(mMockActorService).setTabReady(mTab, "test-message-id");
+        verify(mMockActorService, never()).notifyBackgroundSetupFailed(any());
     }
 
     public ServiceConnection getServiceConnectionForTesting() {

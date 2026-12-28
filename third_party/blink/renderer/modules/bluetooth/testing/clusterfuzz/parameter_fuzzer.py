@@ -80,6 +80,12 @@ def FuzzParameters(test_file_data):
     )
 
     test_file_data = FillInParameter(
+        'TRANSFORM_DEVICE_INDEX',
+        constraints.get_device_index,
+        test_file_data,
+    )
+
+    test_file_data = FillInParameter(
         'TRANSFORM_PICK_A_SERVICE',
         constraints.get_pick_a_service,
         test_file_data,
@@ -94,6 +100,12 @@ def FuzzParameters(test_file_data):
     test_file_data = FillInParameter(
         'TRANSFORM_PICK_A_DESCRIPTOR',
         constraints.get_pick_a_descriptor,
+        test_file_data,
+    )
+
+    test_file_data = FillInParameter(
+        'TRANSFORM_CLEAR_HANDLES',
+        constraints.get_clear_handles,
         test_file_data,
     )
 

@@ -98,14 +98,11 @@ class TtcMultiProfileBrowserTest : public TtcCoreBrowserTestBase {
       java_feature_;
 };
 
-// TODO(crbug.com/597022324): Enable once a profile's session stops waiting for
-// the windows of other profiles.
-//
 // A profile's session ends when that profile's last window closes, even though
 // a window of another profile is still visible. Microphone capture must not
 // carry on for a profile that has no window left.
 IN_PROC_BROWSER_TEST_F(TtcMultiProfileBrowserTest,
-                       DISABLED_ClosingProfilesLastWindowEndsItsSession) {
+                       ClosingProfilesLastWindowEndsItsSession) {
   BrowserWindowInterface* second_window = OpenWindowInSecondProfile();
   ASSERT_TRUE(second_window);
   Profile* second_profile = second_window->GetProfile();
@@ -130,6 +127,27 @@ IN_PROC_BROWSER_TEST_F(TtcMultiProfileBrowserTest,
       [&]() { return !second_service.is_session_active(); }));
   // The first profile never had a session.
   EXPECT_FALSE(ttc_service().is_session_active());
+}
+
+// Only one session runs at a time. Starting one in a profile ends the session
+// that another profile has.
+IN_PROC_BROWSER_TEST_F(TtcMultiProfileBrowserTest,
+                       StartingSessionEndsOtherProfilesSession) {
+  BrowserWindowInterface* second_window = OpenWindowInSecondProfile();
+  ASSERT_TRUE(second_window);
+  ASSERT_NE(second_window->GetProfile(), profile());
+  TtcKeyedService* second_service =
+      TtcKeyedService::Get(second_window->GetProfile());
+  ASSERT_TRUE(second_service);
+  second_service->StartSession();
+  ASSERT_TRUE(second_service->is_session_active());
+
+  ttc_service().StartSession();
+  EXPECT_FALSE(second_service->is_session_active());
+  EXPECT_TRUE(ttc_service().is_session_active());
+
+  // No session is left running for the test's teardown.
+  ttc_service().EndSession();
 }
 
 }  // namespace

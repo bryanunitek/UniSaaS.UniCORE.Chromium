@@ -30,7 +30,6 @@
 #import "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
 #import "components/autofill/core/browser/form_import/addresses/autofill_save_update_address_profile_delegate_ios.h"
 #import "components/autofill/core/browser/form_import/form_data_importer.h"
-#import "components/autofill/core/browser/form_predictions_tracker.h"
 #import "components/autofill/core/browser/foundations/autofill_driver.h"
 #import "components/autofill/core/browser/foundations/autofill_manager.h"
 #import "components/autofill/core/browser/logging/log_manager.h"
@@ -169,15 +168,12 @@ ChromeAutofillClientIOS::ChromeAutofillClientIOS(
           ios::HistoryServiceFactory::GetForProfile(profile_))),
       infobar_manager_(infobar_manager),
       log_router_(AutofillLogRouterFactory::GetForProfile(profile_)),
-      ablation_study_(GetApplicationContext()->GetLocalState()),
-      form_predictions_tracker_(
-          std::make_unique<FormPredictionsTracker>(this)) {
+      ablation_study_(GetApplicationContext()->GetLocalState()) {
   if (infobar_manager_) {
     infobar_manager_observation_.Observe(infobar_manager_);
   }
   if (base::FeatureList::IsEnabled(features::kAutofillAiWithDataSchema)) {
-    autofill_ai_manager_ = std::make_unique<AutofillAiManager>(
-        this, StrikeDatabaseFactory::GetForProfile(profile));
+    autofill_ai_manager_ = std::make_unique<AutofillAiManager>(this);
   }
   // TODO(crbug.com/449708427): Remove once `AccountInfo` supports full_name on
   // IOS.
@@ -464,10 +460,6 @@ ChromeAutofillClientIOS::GetAffiliationService() {
 
 FormDataImporter* ChromeAutofillClientIOS::GetFormDataImporter() {
   return form_data_importer_.get();
-}
-
-FormPredictionsTracker* ChromeAutofillClientIOS::GetFormPredictionsTracker() {
-  return form_predictions_tracker_.get();
 }
 
 const GoogleGroupsManager* ChromeAutofillClientIOS::GetGoogleGroupsManager()

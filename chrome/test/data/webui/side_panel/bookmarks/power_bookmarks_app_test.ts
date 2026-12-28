@@ -2,34 +2,34 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://bookmarks-side-panel.top-chrome/power_bookmarks_list.js';
-import 'chrome://bookmarks-side-panel.top-chrome/power_bookmarks_app.js';
+import 'chrome/browser/resources/side_panel/bookmarks/power_bookmarks_app.js';
+import 'chrome/browser/resources/side_panel/bookmarks/power_bookmarks_list.js';
 
-import {SortOrder, ViewType} from 'chrome://bookmarks-side-panel.top-chrome/bookmarks.mojom-webui.js';
-import {BookmarksApiProxyImpl} from 'chrome://bookmarks-side-panel.top-chrome/bookmarks_api_proxy.js';
-import type {PowerBookmarkRowElement} from 'chrome://bookmarks-side-panel.top-chrome/power_bookmark_row.js';
-import {BOOKMARK_ROW_LOAD_EVENT} from 'chrome://bookmarks-side-panel.top-chrome/power_bookmark_row.js';
-import type {PowerBookmarksAddFolderButtonElement} from 'chrome://bookmarks-side-panel.top-chrome/power_bookmarks_add_folder_button.js';
-import type {PowerBookmarksAppElement} from 'chrome://bookmarks-side-panel.top-chrome/power_bookmarks_app.js';
-import {browserProxyFactory as priceTrackingBrowserProxyFactory, PriceTrackingHandlerRemote} from 'chrome://resources/cr_components/commerce/price_tracking.mojom-webui.js';
-import type {PageRemote} from 'chrome://resources/cr_components/commerce/price_tracking.mojom-webui.js';
-import {PageImageServiceBrowserProxy} from 'chrome://resources/cr_components/page_image_service/browser_proxy.js';
-import {PageImageServiceHandlerRemote} from 'chrome://resources/cr_components/page_image_service/page_image_service.mojom-webui.js';
-import type {CrButtonElement} from 'chrome://resources/cr_elements/cr_button/cr_button.js';
-import type {CrCheckboxElement} from 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
-import type {CrInputElement} from 'chrome://resources/cr_elements/cr_input/cr_input.js';
-import type {CrUrlListItemElement} from 'chrome://resources/cr_elements/cr_url_list_item/cr_url_list_item.js';
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import {PluralStringProxyImpl} from 'chrome://resources/js/plural_string_proxy.js';
-import {assertArrayEquals, assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
-import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
-import {TestMock} from 'chrome://webui-test/test_mock.js';
-import {TestPluralStringProxy} from 'chrome://webui-test/test_plural_string_proxy.js';
-import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
-
-import {createTestBookmarks, getBookmarks, getBookmarksInList, getBookmarkWithId, getPowerBookmarksRowElement, getPowerBookmarksRowItemElement} from './power_bookmarks_app_test_util.js';
-import {TestBookmarksApiProxy} from './test_bookmarks_api_proxy.js';
+import {BookmarksApiProxyImpl} from 'chrome/browser/resources/side_panel/bookmarks/bookmarks_api_proxy.js';
+import type {PowerBookmarkRowElement} from 'chrome/browser/resources/side_panel/bookmarks/power_bookmark_row.js';
+import {BOOKMARK_ROW_LOAD_EVENT} from 'chrome/browser/resources/side_panel/bookmarks/power_bookmark_row.js';
+import type {PowerBookmarksAddFolderButtonElement} from 'chrome/browser/resources/side_panel/bookmarks/power_bookmarks_add_folder_button.js';
+import type {PowerBookmarksAppElement} from 'chrome/browser/resources/side_panel/bookmarks/power_bookmarks_app.js';
+import {SortOrder, ViewType} from 'chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom-webui.js';
+import {assertArrayEquals, assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import type {MetricsTracker} from 'chrome/test/data/webui/metrics_test_support.js';
+import {fakeMetricsPrivate} from 'chrome/test/data/webui/metrics_test_support.js';
+import {createTestBookmarks, getBookmarks, getBookmarksInList, getBookmarkWithId, getPowerBookmarksRowElement, getPowerBookmarksRowItemElement} from 'chrome/test/data/webui/side_panel/bookmarks/power_bookmarks_app_test_util.js';
+import {TestBookmarksApiProxy} from 'chrome/test/data/webui/side_panel/bookmarks/test_bookmarks_api_proxy.js';
+import {TestMock} from 'chrome/test/data/webui/test_mock.js';
+import {TestPluralStringProxy} from 'chrome/test/data/webui/test_plural_string_proxy.js';
+import {eventToPromise, microtasksFinished} from 'chrome/test/data/webui/test_util.js';
+import type {PageRemote} from 'ui/webui/resources/cr_components/commerce/price_tracking.mojom-webui.js';
+import {browserProxyFactory as priceTrackingBrowserProxyFactory, PriceTrackingHandlerRemote} from 'ui/webui/resources/cr_components/commerce/price_tracking.mojom-webui.js';
+import type {BookmarkProductInfo} from 'ui/webui/resources/cr_components/commerce/shared.mojom-webui.js';
+import {PageImageServiceBrowserProxy} from 'ui/webui/resources/cr_components/page_image_service/browser_proxy.js';
+import {PageImageServiceHandlerRemote} from 'ui/webui/resources/cr_components/page_image_service/page_image_service.mojom-webui.js';
+import type {CrButtonElement} from 'ui/webui/resources/cr_elements/cr_button/cr_button.js';
+import type {CrCheckboxElement} from 'ui/webui/resources/cr_elements/cr_checkbox/cr_checkbox.js';
+import type {CrInputElement} from 'ui/webui/resources/cr_elements/cr_input/cr_input.js';
+import type {CrUrlListItemElement} from 'ui/webui/resources/cr_elements/cr_url_list_item/cr_url_list_item.js';
+import {loadTimeData} from 'ui/webui/resources/js/load_time_data.js';
+import {PluralStringProxyImpl} from 'ui/webui/resources/js/plural_string_proxy.js';
 
 suite('General', () => {
   const FOLDERS = createTestBookmarks();
@@ -61,6 +61,34 @@ suite('General', () => {
       return null;
     }
     return powerBookmarkRowItemElement.$.crUrlListItem;
+  }
+
+  function createTrackedProduct(
+      bookmarkId: bigint, clusterId: bigint = BigInt(12345),
+      overrides: Partial<BookmarkProductInfo['info']> = {}):
+      BookmarkProductInfo {
+    return {
+      bookmarkId,
+      info: {
+        title: 'Product',
+        clusterTitle: 'Product Cluster',
+        domain: 'example.com',
+        imageUrl: 'https://example.com/image',
+        productUrl: 'http://child/bookmark/1/',
+        currentPrice: '$56',
+        previousPrice: '',
+        clusterId,
+        categoryLabels: [],
+        priceSummary: '',
+        ...overrides,
+      },
+    };
+  }
+
+  function getPriceTrackingBadge(id: string): HTMLElement|null {
+    const rowItem = getPowerBookmarksRowItemElement(powerBookmarksApp, id);
+    assertTrue(!!rowItem);
+    return rowItem.shadowRoot.querySelector('sp-list-item-badge');
   }
 
   // Checks if the element is hidden. Unlike `element.matches('[hidden] *')`,
@@ -1348,6 +1376,85 @@ suite('General', () => {
           searchedRowItem.shadowRoot.querySelector('sp-list-item-badge');
       assertTrue(!!searchedBadge);
       assertFalse(isHidden(searchedBadge));
+    });
+
+    test('PriceTrackingChipHiddenOnUrlChange', async () => {
+      callbackRouterRemote.priceTrackedForBookmark(
+          createTrackedProduct(BigInt(3), BigInt(12345), {
+            previousPrice: '$78',
+          }));
+      await microtasksFinished();
+
+      const labels = powerBookmarksApp.$.labels;
+      assertFalse(isHidden(labels));
+      assertTrue(!!getPriceTrackingBadge('3'));
+
+      const shoppingDataCallsBeforeChange = priceTrackingHandler.getCallCount(
+          'getAllShoppingBookmarkProductInfo');
+
+      // Changing only the title preserves price tracking state and skips
+      // refreshing shopping data.
+      bookmarksApi.callbackRouterRemote.onBookmarkNodeChanged(
+          '3', 'Renamed product', 'http://child/bookmark/1/');
+      await microtasksFinished();
+
+      assertFalse(isHidden(labels));
+      assertTrue(!!getPriceTrackingBadge('3'));
+      assertEquals(
+          shoppingDataCallsBeforeChange,
+          priceTrackingHandler.getCallCount(
+              'getAllShoppingBookmarkProductInfo'));
+
+      // Changing the URL clears price tracking state, hides the chips, and
+      // refreshes shopping data.
+      bookmarksApi.callbackRouterRemote.onBookmarkNodeChanged(
+          '3', 'Renamed product', 'https://example.com/');
+      await microtasksFinished();
+
+      assertTrue(isHidden(labels));
+      assertFalse(!!getPriceTrackingBadge('3'));
+      assertEquals(
+          shoppingDataCallsBeforeChange + 1,
+          priceTrackingHandler.getCallCount(
+              'getAllShoppingBookmarkProductInfo'));
+    });
+
+    test('PriceTrackingFilterUpdatesOnUrlChange', async () => {
+      callbackRouterRemote.priceTrackedForBookmark(
+          createTrackedProduct(BigInt(3), BigInt(12345)));
+      callbackRouterRemote.priceTrackedForBookmark(
+          createTrackedProduct(BigInt(4), BigInt(12345), {
+            productUrl: 'http://child/bookmark/2/',
+          }));
+      await microtasksFinished();
+
+      const labels = powerBookmarksApp.$.labels;
+      const chip = labels.shadowRoot.querySelector<HTMLElement>('cr-chip');
+      assertTrue(!!chip);
+      chip.click();
+      await microtasksFinished();
+
+      assertEquals(2, getBookmarks(powerBookmarksApp).length);
+
+      // Changing one bookmark's URL removes it from the tracked filter list
+      // while keeping the other tracked bookmark.
+      bookmarksApi.callbackRouterRemote.onBookmarkNodeChanged(
+          '3', 'First child bookmark', 'https://example.com/other');
+      await microtasksFinished();
+
+      assertFalse(isHidden(labels));
+      assertArrayEquals(['4'], getBookmarks(powerBookmarksApp).map(b => b.id));
+
+      // Changing the last tracked bookmark's URL clears the filter chip and
+      // restores the unfiltered list without price tracking badges.
+      bookmarksApi.callbackRouterRemote.onBookmarkNodeChanged(
+          '4', 'Second child bookmark', 'https://example.com/other2');
+      await microtasksFinished();
+
+      assertTrue(isHidden(labels));
+      assertEquals(4, getBookmarks(powerBookmarksApp).length);
+      assertFalse(!!getPriceTrackingBadge('3'));
+      assertFalse(!!getPriceTrackingBadge('4'));
     });
 
     test('PreventsClickDuringDrag', async () => {

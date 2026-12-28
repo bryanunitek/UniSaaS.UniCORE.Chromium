@@ -138,8 +138,9 @@ source_set("android") {
     "ui/actor_ui_tab_controller_android.h",
   ]
 
+  public_deps = [ ":jni_headers" ]
+
   deps = [
-    ":jni_headers",
     "//base",
     "//chrome/browser/actor",
     "//chrome/browser/actor/ui",
@@ -325,6 +326,7 @@ android_library("javatests") {
     "//components/browser_ui/notifications/android:java",
     "//components/browser_ui/notifications/android:test_support_java",
     "//components/embedder_support/android:context_menu_java",
+    "//components/embedder_support/android:util_java",
     "//components/tab_groups:tab_groups_java",
     "//content/public/android:content_java",
     "//third_party/androidx:androidx_activity_activity_java",

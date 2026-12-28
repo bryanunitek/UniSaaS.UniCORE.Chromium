@@ -12,7 +12,7 @@ export function getHtml(this: ContextualActionMenuElement) {
 <cr-action-menu id="menu" role-description="${this.i18n('menu')}"
     @close="${this.onMenuClose_}"
     ?auto-reposition="${!this.disableAutoReposition}"
-    .keepOpenOnResize="${this.keepOpenOnResize}">
+    .keepOpenOnResize="${this.keepOpenOnResize}" .nonModal="${this.nonModal}">
   <div class="menu-outer-wrapper" role="presentation">
     <div class="main-menu-card" role="presentation">
       ${(this.tabSuggestions?.length > 0 || this.smartTabSharingActive) &&
@@ -20,7 +20,7 @@ export function getHtml(this: ContextualActionMenuElement) {
           html`
         ${this.contextManagementInComposeboxEnabled ? html`
           ${this.shouldShowSingleTabItem_() ? html`
-            ${this.showContextMenuHeaders_ ? html`
+            ${this.showContextMenuHeaders_ && this.tabsHeaderEnabled_ ? html`
               <h4 id="tabHeader" aria-hidden="true">
                 ${this.i18n('tabsHeader')}
               </h4>

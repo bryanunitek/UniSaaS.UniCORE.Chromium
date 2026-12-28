@@ -19,18 +19,22 @@
 #import "base/apple/foundation_util.h"
 #import "base/check.h"
 #import "base/check_op.h"
+#import "base/functional/bind.h"
 #import "base/ios/ios_util.h"
+#import "base/location.h"
+#import "base/memory/scoped_refptr.h"
 #import "base/metrics/histogram_functions.h"
+#import "base/not_fatal_until.h"
 #import "base/notreached.h"
 #import "base/numerics/math_constants.h"
+#import "base/task/single_thread_task_runner.h"
 #import "base/trace_event/trace_event.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/util/rtl_geometry.h"
+#import "ios/chrome/common/ui/util/dynamic_type_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
-#import "ios/web/public/thread/web_task_traits.h"
-#import "ios/web/public/thread/web_thread.h"
 #import "ui/base/device_form_factor.h"
 #import "ui/base/l10n/l10n_util.h"
 #import "ui/base/l10n/l10n_util_mac.h"
@@ -165,30 +169,21 @@ UIFont* PreferredFontForTextStyle(UIFontTextStyle style,
     return [UIFont preferredFontForTextStyle:style];
   }
 
-  // Get a "base font", with the given style and weight.
+  if (weight.has_value()) {
+    return PreferredFontForTextStyleWithWeight(style, weight.value(), max_size);
+  }
+
+  // Return a version of the default font of `style` that can be adjusted
+  // automatically by setting adjustsFontForContentSizeCategory, up to
+  // `max_size`.
   UITraitCollection* default_traits =
       [UITraitCollection traitCollectionWithPreferredContentSizeCategory:
                              UIContentSizeCategoryLarge];
-  UIFont* base_font;
-  if (weight.has_value()) {
-    UIFontDescriptor* descriptor =
-        [UIFontDescriptor preferredFontDescriptorWithTextStyle:style
-                                 compatibleWithTraitCollection:default_traits];
-    base_font = [UIFont systemFontOfSize:descriptor.pointSize
-                                  weight:weight.value()];
-  } else {
-    base_font = [UIFont preferredFontForTextStyle:style
-                    compatibleWithTraitCollection:default_traits];
-  }
-
-  // Return a scaled version of the base font, that can be adjusted
-  // automatically by setting adjustsFontForContentSizeCategory.
-  UIFontMetrics* metrics = [UIFontMetrics metricsForTextStyle:style];
-  if (max_size.has_value()) {
-    return [metrics scaledFontForFont:base_font
-                     maximumPointSize:max_size.value()];
-  }
-  return [metrics scaledFontForFont:base_font];
+  UIFont* base_font = [UIFont preferredFontForTextStyle:style
+                          compatibleWithTraitCollection:default_traits];
+  return [[UIFontMetrics metricsForTextStyle:style]
+      scaledFontForFont:base_font
+       maximumPointSize:max_size.value()];
 }
 
 UIImage* CaptureViewWithOption(UIView* view,
@@ -684,6 +679,7 @@ size_t MemoryFootprintForImage(UIImage* image) {
 
 void ExecuteWhenTransitionsComplete(ProceduralBlock action,
                                     UIViewController* viewController) {
+  CHECK(NSThread.isMainThread, base::NotFatalUntil::M168);
   if (!viewController) {
     return;
   }
@@ -694,13 +690,21 @@ void ExecuteWhenTransitionsComplete(ProceduralBlock action,
       viewController.transitionCoordinator;
   if (transitionCoordinator) {
     __weak UIViewController* weakViewController = viewController;
+    // Captures the task runner now: the completion block can run after the
+    // main thread's task runner is torn down, when `GetCurrentDefault()` would
+    // crash. Posting to the captured runner then fails without crashing.
+    scoped_refptr<base::SingleThreadTaskRunner> taskRunner =
+        base::SingleThreadTaskRunner::GetCurrentDefault();
     [transitionCoordinator
         animateAlongsideTransition:nil
                         completion:^(
                             id<UIViewControllerTransitionCoordinatorContext>
                                 context) {
+                          if (!weakViewController) {
+                            return;
+                          }
                           // Re-evaluate in the next run loop turn.
-                          web::GetUIThreadTaskRunner({})->PostTask(
+                          taskRunner->PostTask(
                               FROM_HERE, base::BindOnce(^{
                                 ExecuteWhenTransitionsComplete(
                                     action, weakViewController);
@@ -717,12 +721,18 @@ void ExecuteWhenTransitionsComplete(ProceduralBlock action,
 
   if (provider.activeContextMenuAnimator) {
     __weak UIViewController* weakViewController = viewController;
+    // Captured before registering the block, for the same reason as above.
+    scoped_refptr<base::SingleThreadTaskRunner> taskRunner =
+        base::SingleThreadTaskRunner::GetCurrentDefault();
     [provider.activeContextMenuAnimator addCompletion:^{
+      if (!weakViewController) {
+        return;
+      }
       // Re-evaluate in the next run loop turn.
-      web::GetUIThreadTaskRunner({})->PostTask(
-          FROM_HERE, base::BindOnce(^{
-            ExecuteWhenTransitionsComplete(action, weakViewController);
-          }));
+      taskRunner->PostTask(FROM_HERE, base::BindOnce(^{
+                             ExecuteWhenTransitionsComplete(action,
+                                                            weakViewController);
+                           }));
     }];
   } else {
     action();

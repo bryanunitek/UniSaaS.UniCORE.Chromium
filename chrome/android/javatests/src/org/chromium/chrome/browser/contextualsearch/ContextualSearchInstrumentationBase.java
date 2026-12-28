@@ -39,13 +39,13 @@ import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.PackageManagerWrapper;
 import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanel.StateChangeReason;
+import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanelAnimation;
 import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanelContentProgressObserver;
 import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanelManager;
 import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanelManagerWrapper;
@@ -673,7 +673,13 @@ public class ContextualSearchInstrumentationBase {
      * @param nodeId A string containing the node ID.
      */
     public void clickNode(String nodeId) throws TimeoutException {
-        DOMUtils.clickNode(mActivityTestRule.getWebContents(), nodeId);
+        WebContents webContents = mActivityTestRule.getWebContents();
+        waitForPageHitTestReady(webContents, nodeId);
+        DOMUtils.clickNode(
+                webContents,
+                nodeId,
+                /* goThroughRootAndroidView= */ true,
+                /* shouldScrollIntoView= */ false);
     }
 
     /**
@@ -925,7 +931,6 @@ public class ContextualSearchInstrumentationBase {
     protected void clickWordNode(String nodeId) throws TimeoutException {
         int lastPeekSequence =
                 ThreadUtils.runOnUiThreadBlocking(() -> mPanel.getLastPeekSequence());
-        waitForPageHitTestReady(mActivityTestRule.getWebContents(), nodeId);
         clickNode(nodeId);
         waitForPanelToFreshlyPeek(lastPeekSequence);
     }
@@ -947,13 +952,7 @@ public class ContextualSearchInstrumentationBase {
                 DEFAULT_POLLING_INTERVAL);
         DOMUtils.waitForNonZeroNodeBounds(webContents, nodeId);
         DOMUtils.scrollNodeIntoView(webContents, nodeId);
-        CallbackHelper framePresented = new CallbackHelper();
-        ThreadUtils.runOnUiThreadBlocking(
-                () ->
-                        webContents
-                                .getMainFrame()
-                                .insertVisualStateCallback(r -> framePresented.notifyCalled()));
-        framePresented.waitForNext();
+        WebContentsUtils.waitForCopyableViewInWebContents(webContents);
     }
 
     /**
@@ -1001,6 +1000,17 @@ public class ContextualSearchInstrumentationBase {
     /** Asserts that a Search Term has been requested. */
     protected void assertSearchTermRequested() {
         Assert.assertNotNull(mFakeServer.getSearchTermRequested());
+    }
+
+    /** Waits until a search term resolution request has been sent to the fake server. */
+    protected void waitForSearchTermRequested() {
+        CriteriaHelper.pollInstrumentationThread(
+                () -> {
+                    Criteria.checkThat(
+                            mFakeServer.getSearchTermRequested(), Matchers.notNullValue());
+                },
+                TEST_TIMEOUT,
+                DEFAULT_POLLING_INTERVAL);
     }
 
     /** Asserts that there has not been any Search Term requested. */
@@ -1307,7 +1317,61 @@ public class ContextualSearchInstrumentationBase {
 
     /** Flings the panel up to its expanded state. */
     protected void flingPanelUp() {
-        fling(0.5f, 0.95f, 0.5f, 0.55f, 1000);
+        final int stepCount = 8;
+        final long durationMs = 80;
+        ChromeActivity activity = mActivityTestRule.getActivity();
+        float[] dragCoords =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> {
+                            View compositorView = activity.getCompositorViewHolderForTesting();
+                            assertNotNull(compositorView);
+                            int[] locationOnScreen = new int[2];
+                            compositorView.getLocationOnScreen(locationOnScreen);
+
+                            float startXDp = mPanel.getOffsetX() + mPanel.getWidth() / 2f;
+                            float barContentHeightDp =
+                                    Math.max(
+                                            1f,
+                                            mPanel.getBarContainerHeight()
+                                                    - mPanel.getBarMarginBottomPx() / mDpToPx);
+                            float startYDp =
+                                    mPanel.getOffsetY()
+                                            + Math.min(
+                                                            mPanel.getBarContainerHeight(),
+                                                            barContentHeightDp)
+                                                    / 2f;
+
+                            // Target projected height at EXPANDED (70% of tab height) instead of
+                            // MAXIMIZED (95%). OverlayPanelAnimation projects height via:
+                            //   projectedHeight = currentHeight
+                            //       + |velocity| * BASE_ANIMATION_DURATION_MS / 2000
+                            // where currentHeight ~= peekedHeight + dragDp - touchSlopDp and
+                            // |velocity| = dragDp / (durationMs / 1000f).
+                            float peekedHeightDp =
+                                    mPanel.getPanelHeightFromState(PanelState.PEEKED);
+                            float expandedHeightDp =
+                                    mPanel.getPanelHeightFromState(PanelState.EXPANDED);
+                            float velocityFactor =
+                                    1f
+                                            + (OverlayPanelAnimation.BASE_ANIMATION_DURATION_MS
+                                                            / 2000f)
+                                                    / (durationMs / 1000f);
+                            float dragDistanceDp =
+                                    (expandedHeightDp - peekedHeightDp) / velocityFactor;
+
+                            float fromScreenX = locationOnScreen[0] + startXDp * mDpToPx;
+                            float fromScreenY = locationOnScreen[1] + startYDp * mDpToPx;
+                            float toScreenY = fromScreenY - dragDistanceDp * mDpToPx;
+                            return new float[] {fromScreenX, fromScreenY, toScreenY};
+                        });
+        TouchCommon.performDrag(
+                activity,
+                dragCoords[0],
+                dragCoords[0],
+                dragCoords[1],
+                dragCoords[2],
+                stepCount,
+                durationMs);
     }
 
     /** Swipes the panel down to its peeked state. */

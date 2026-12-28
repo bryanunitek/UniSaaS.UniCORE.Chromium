@@ -16,12 +16,13 @@ using jni_zero::JavaRef;
 namespace content {
 
 // static
-BrowserContext* BrowserContextFromJavaHandle(JavaRef<jobject> jhandle) {
+BrowserContext* BrowserContextFromJavaHandle(
+    JavaRef<JBrowserContextHandle> jhandle) {
   if (!jhandle)
     return nullptr;
 
   return reinterpret_cast<BrowserContext*>(
-      Java_BrowserContextHandleImpl_getNativeBrowserContextPointer(
+      BrowserContextHandleImplJni::getNativeBrowserContextPointer(
           AttachCurrentThread(), jhandle));
 }
 

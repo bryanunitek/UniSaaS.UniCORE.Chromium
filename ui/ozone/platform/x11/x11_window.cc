@@ -303,6 +303,14 @@ base::WeakPtr<X11Window> X11Window::GetWeakPtr() {
 void X11Window::Initialize(PlatformWindowInitProperties properties) {
   CreateXWindow(properties);
 
+  // On a broken connection (e.g. the X server exited), every generated XID is
+  // the same invalid value, so the window can't be registered. Like a failed
+  // status icon below, don't provide a native window handle.
+  if (!connection_->Ready()) {
+    CloseXWindow();
+    return;
+  }
+
   std::string startup_id = properties.startup_id;
   if (startup_id.empty()) {
     if (auto token = base::nix::TakeXdgActivationToken()) {
@@ -610,9 +618,7 @@ bool X11Window::IsVisible() const {
 }
 
 void X11Window::PrepareForShutdown() {
-  if (HasCapture()) {
-    X11WindowManager::GetInstance()->UngrabEvents(this);
-  }
+  ReleaseCapture();
   connection_->RemoveEventObserver(this);
   CHECK(X11EventSource::HasInstance(), base::NotFatalUntil::M163);
   X11EventSource::GetInstance()->RemovePlatformEventDispatcher(this);
@@ -974,11 +980,15 @@ void X11Window::Activate() {
                       connection_->GetAtom("_NET_ACTIVE_WINDOW"), data);
   } else {
     connection_->RaiseWindow(xwindow_);
-    // Directly ask the X server to give focus to the window. Note that the call
-    // would have raised an X error if the window is not mapped.
+    // Directly ask the X server to give focus to the window. The request fails
+    // if the window is not viewable and is ignored if `timestamp` is stale, so
+    // only treat the window as focused if the X server actually focused it.
     connection_->SetInputFocus({x11::InputFocus::Parent, xwindow_, timestamp})
         .IgnoreError();
-    connection_->Flush();
+    auto focus = connection_->GetInputFocus().Sync();
+    if (!focus || focus->focus != xwindow_) {
+      return;
+    }
 
     // Clear focus on any other in-process X11Window before marking `this`
     // active so two windows never report active simultaneously and the
@@ -991,9 +1001,9 @@ void X11Window::Activate() {
 
     BeforeActivationStateChanged();
     ignore_keyboard_input_ = false;
-    // At this point, we know we will receive focus, and some webdriver tests
-    // depend on a window being IsActive() immediately after an Activate(), so
-    // just set this state now.
+    // At this point, the window has focus, and some webdriver tests depend on
+    // a window being IsActive() immediately after an Activate(), so just set
+    // this state now.
     has_pointer_focus_ = false;
     has_window_focus_ = true;
     window_mapped_in_server_ = true;
@@ -2323,6 +2333,10 @@ void X11Window::CloseXWindow() {
   }
 
   geometry_cache_.reset();
+  // A stale grab window would be mistaken for a move loop's input window.
+  if (ui::GetActivePointerGrabWindow() == xwindow_) {
+    UngrabPointer();
+  }
   connection_->DestroyWindow({xwindow_});
   if (auto* window_cache = x11::WindowCache::instance()) {
     window_cache->OnWindowUnmappedLocally(xwindow_);
@@ -2782,11 +2796,13 @@ void X11Window::HandleEvent(const x11::Event& xev) {
   } else if (xev.As<x11::UnmapNotifyEvent>()) {
     window_mapped_in_server_ = false;
     map_pending_ = false;
+    BeforeActivationStateChanged();
     has_pointer_ = false;
     has_pointer_for_focus_ = false;
     has_pointer_grab_ = false;
     has_pointer_focus_ = false;
     has_window_focus_ = false;
+    AfterActivationStateChanged();
   } else if (auto* client = xev.As<x11::ClientMessageEvent>()) {
     x11::Atom message_type = client->type;
     if (message_type == connection_->GetAtom("WM_PROTOCOLS")) {

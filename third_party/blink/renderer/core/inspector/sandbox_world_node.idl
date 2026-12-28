@@ -18,24 +18,82 @@
     [RaisesException] readonly attribute DOMString nodeName;
     [RaisesException] readonly attribute DOMString? nodeValue;
     [RaisesException] readonly attribute DOMString? textContent;
+    [RaisesException] readonly attribute DOMString? innerText;
     [RaisesException] readonly attribute DOMString? tagName;
     [RaisesException] readonly attribute DOMString id;
     [RaisesException] readonly attribute DOMString className;
 
-    // Returns the document's body element, or null for non-Document nodes and
-    // when Document::body() is null.
+    // Document-only properties, except `title`, which also applies to
+    // HTMLElement. Each returns null for unsupported node types. `hidden`
+    // reflects Document.hidden only (not HTMLElement.hidden, which can be
+    // "until-found"). `location` returns a fresh frozen plain object snapshot
+    // on each access (`document.location !== document.location` and
+    // `document.location !== window.location`), or null for a detached/foreign
+    // Document.
     [RaisesException] readonly attribute SandboxWorldNode? body;
+    [RaisesException] readonly attribute SandboxWorldNode? documentElement;
+    [RaisesException] readonly attribute SandboxWorldNode? head;
+    [RaisesException] readonly attribute SandboxWorldNode? scrollingElement;
+    [RaisesException] readonly attribute USVString? URL;
+    [RaisesException] readonly attribute DOMString? title;
+    [RaisesException] readonly attribute DOMString? readyState;
+    [RaisesException] readonly attribute USVString? referrer;
+    [RaisesException] readonly attribute DOMString? visibilityState;
+    [RaisesException] readonly attribute boolean? hidden;
+    [RaisesException, CallWith=ScriptState] readonly attribute any location;
+
+    // Document and ShadowRoot (TreeScope) members. Return null or an empty
+    // array for other node types.
+    [RaisesException] readonly attribute SandboxWorldNode? activeElement;
+    [RaisesException] SandboxWorldNode? getElementById(DOMString elementId);
+    [RaisesException] SandboxWorldNode? elementFromPoint(double x, double y);
+    [RaisesException] sequence<SandboxWorldNode> elementsFromPoint(double x, double y);
+
     [RaisesException] readonly attribute SandboxWorldNode? parentNode;
+    [RaisesException] readonly attribute SandboxWorldNode? parentElement;
     [RaisesException] readonly attribute SandboxWorldNode? firstChild;
     [RaisesException] readonly attribute SandboxWorldNode? lastChild;
     [RaisesException] readonly attribute SandboxWorldNode? previousSibling;
     [RaisesException] readonly attribute SandboxWorldNode? nextSibling;
+    [RaisesException] readonly attribute SandboxWorldNode? firstElementChild;
+    [RaisesException] readonly attribute SandboxWorldNode? lastElementChild;
+    [RaisesException] readonly attribute SandboxWorldNode? previousElementSibling;
+    [RaisesException] readonly attribute SandboxWorldNode? nextElementSibling;
+    [RaisesException] readonly attribute unsigned long childElementCount;
+    [RaisesException] readonly attribute boolean isConnected;
+    [RaisesException] boolean contains(SandboxWorldNode? other);
+    // Prototype omits optional GetRootNodeOptions ({composed}).
+    [RaisesException] SandboxWorldNode getRootNode();
     [RaisesException] readonly attribute SandboxWorldNode? shadowRoot;
+    [RaisesException] readonly attribute SandboxWorldNode? host;
+    [RaisesException] readonly attribute SandboxWorldNode? assignedSlot;
+    // Prototype omits optional AssignedNodesOptions ({flatten}).
+    [RaisesException] sequence<SandboxWorldNode> assignedNodes();
+    [RaisesException] sequence<SandboxWorldNode> assignedElements();
     [RaisesException] readonly attribute FrozenArray<SandboxWorldNode> children;
     [RaisesException] sequence<SandboxWorldNode> getChildNodes();
+    [RaisesException] sequence<SandboxWorldNode> getElementsByTagName(DOMString qualifiedName);
+    [RaisesException] sequence<SandboxWorldNode> getElementsByClassName(DOMString classNames);
 
     [RaisesException] readonly attribute DOMString? value;
     [RaisesException] readonly attribute boolean? checked;
+    [RaisesException] readonly attribute boolean? disabled;
+    [RaisesException] readonly attribute boolean? readOnly;
+    [RaisesException] readonly attribute boolean? required;
+    [RaisesException] readonly attribute boolean? multiple;
+    [RaisesException] readonly attribute boolean? selected;
+    [RaisesException] readonly attribute long? selectedIndex;
+    // Returns a fresh frozen array on each access (empty frozen array for
+    // non-<select> nodes).
+    [RaisesException] readonly attribute FrozenArray<SandboxWorldNode> options;
+    [RaisesException] readonly attribute FrozenArray<SandboxWorldNode> selectedOptions;
+    [RaisesException] readonly attribute DOMString? placeholder;
+    [RaisesException] readonly attribute DOMString? type;
+    [RaisesException] readonly attribute DOMString? name;
+    [RaisesException] readonly attribute USVString? href;
+    [RaisesException] readonly attribute USVString? src;
+    [RaisesException] readonly attribute DOMString? alt;
+    [RaisesException] readonly attribute long? tabIndex;
 
     [RaisesException] boolean hasAttribute(DOMString name);
     [RaisesException] DOMString? getAttribute(DOMString name);
@@ -49,6 +107,21 @@
     [RaisesException] SandboxWorldNode? closest(DOMString selectors);
     [RaisesException] boolean matches(DOMString selectors);
     [RaisesException, CallWith=ScriptState] any getBoundingClientRect();
+    // Returns a frozen array of frozen rect objects (empty frozen array for
+    // non-Element nodes).
+    [RaisesException, CallWith=ScriptState] any getClientRects();
+    [RaisesException] readonly attribute long? scrollWidth;
+    [RaisesException] readonly attribute long? scrollHeight;
+    [RaisesException] readonly attribute double? scrollTop;
+    [RaisesException] readonly attribute double? scrollLeft;
+    [RaisesException] readonly attribute long? clientWidth;
+    [RaisesException] readonly attribute long? clientHeight;
+    [RaisesException] readonly attribute long? offsetWidth;
+    [RaisesException] readonly attribute long? offsetHeight;
+    [RaisesException] readonly attribute long? offsetTop;
+    [RaisesException] readonly attribute long? offsetLeft;
+    // Returns false for non-Element nodes.
+    [RaisesException] boolean checkVisibility(optional CheckVisibilityOptions options = {});
 
     // Read-only fallback into SandboxWorldObjectMirror for main-world own data
     // properties attached to this node (e.g. React fiber expandos). Prototype

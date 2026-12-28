@@ -12,12 +12,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.format.DateUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -66,6 +69,7 @@ import org.chromium.chrome.browser.compositor.CompositorViewHolder;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityTabController;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityTabProvider;
+import org.chromium.chrome.browser.customtabs.features.branding.MismatchNotificationData;
 import org.chromium.chrome.browser.customtabs.features.minimizedcustomtab.CustomTabMinimizeDelegate;
 import org.chromium.chrome.browser.customtabs.features.partialcustomtab.PartialCustomTabBaseStrategy.PartialCustomTabType;
 import org.chromium.chrome.browser.customtabs.features.partialcustomtab.PartialCustomTabDisplayManager;
@@ -74,6 +78,7 @@ import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbar;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbarButtonsCoordinator;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbarCoordinator;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbarTestUtils;
+import org.chromium.chrome.browser.enterprise.net.EnterpriseProxySigninDelegate;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ActivityType;
@@ -90,6 +95,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.signin.SigninAndHistorySyncActivityLauncherImpl;
 import org.chromium.chrome.browser.signin.services.IdentityServicesProvider;
+import org.chromium.chrome.browser.signin.services.SigninManager;
 import org.chromium.chrome.browser.signin.services.SigninPreferencesManager;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
@@ -123,6 +129,8 @@ import org.chromium.components.messages.ManagedMessageDispatcher;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.identitymanager.IdentityManager;
+import org.chromium.components.signin.metrics.SigninAccessPoint;
+import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.ActivityWindowAndroid;
@@ -132,6 +140,7 @@ import org.chromium.ui.edge_to_edge.EdgeToEdgeManager;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 
 import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -237,9 +246,6 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
         when(mWindowAndroid.getUnownedUserDataHost()).thenReturn(new UnownedUserDataHost());
         when(mWindowAndroid.getContext()).thenReturn(new WeakReference<>(mActivity));
         when(mIntentDataProvider.get()).thenReturn(mBrowserServicesIntentDataProvider);
-        // HandoffController observes the current tab from HANDOFF_SDK_VERSION on.
-        when(mTabModelSelector.getCurrentTabSupplier())
-                .thenReturn(ObservableSuppliers.alwaysNull());
         mBrowserStateBrowserControlsVisibilityDelegate =
                 new BrowserStateBrowserControlsVisibilityDelegate(
                         ObservableSuppliers.alwaysFalse());
@@ -465,6 +471,49 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     }
 
     @Test
+    @DisableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
+    public void testInitProfileDependantFeatures_EnterpriseProxySigninCoordinatorSupplier() {
+        SigninAndHistorySyncActivityLauncher launcherMock =
+                Mockito.mock(SigninAndHistorySyncActivityLauncher.class);
+        BottomSheetSigninAndHistorySyncCoordinator defaultCoordinatorMock =
+                Mockito.mock(BottomSheetSigninAndHistorySyncCoordinator.class);
+        BottomSheetSigninAndHistorySyncCoordinator enterpriseCoordinatorMock =
+                Mockito.mock(BottomSheetSigninAndHistorySyncCoordinator.class);
+        when(launcherMock.createBottomSheetSigninCoordinatorAndObserveAddAccountResult(
+                        any(), any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(defaultCoordinatorMock);
+        doReturn(enterpriseCoordinatorMock)
+                .when(launcherMock)
+                .createBottomSheetSigninCoordinatorAndObserveAddAccountResult(
+                        any(),
+                        any(),
+                        any(),
+                        isA(EnterpriseProxySigninDelegate.class),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        eq(SigninAccessPoint.ENTERPRISE_PROXY));
+        SigninAndHistorySyncActivityLauncherImpl.setLauncherForTest(launcherMock);
+
+        mBaseCustomTabRootUiCoordinator.initProfileDependentFeatures(mProfile);
+
+        Assert.assertEquals(
+                "Coordinator retrieved from supplier should match the one created by the launcher",
+                enterpriseCoordinatorMock,
+                BottomSheetSigninAndHistorySyncCoordinatorSupplier.getValueForFlow(
+                        mWindowAndroid, SupplierFlow.ENTERPRISE_PROXY));
+
+        mBaseCustomTabRootUiCoordinator.onDestroy();
+
+        verify(enterpriseCoordinatorMock).destroy();
+        assertNull(
+                BottomSheetSigninAndHistorySyncCoordinatorSupplier.getValueForFlow(
+                        mWindowAndroid, SupplierFlow.ENTERPRISE_PROXY));
+    }
+
+    @Test
     @Config(sdk = 30)
     public void testEdgeToEdgeForMediaViewer() {
         doReturn(true)
@@ -558,6 +607,52 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
                 "Should NOT create checker for an OTR session",
                 mBaseCustomTabRootUiCoordinator.createMismatchNotificationChecker("app-id"));
         mismatchNoticeSuppressedWatcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures({
+        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT,
+        SigninFeatures.MAKE_IDENTITY_MANAGER_SOURCE_OF_ACCOUNTS_PART2,
+    })
+    @DisableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void testCreateMismatchNotificationChecker_delegatesToController() {
+        CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
+        CustomTabsConnection.setInstanceForTesting(connection);
+        when(connection.isAppForAccountMismatchNotification(mBrowserServicesIntentDataProvider))
+                .thenReturn(true);
+        when(connection.getAppAccountName(mBrowserServicesIntentDataProvider))
+                .thenReturn(TestAccounts.ACCOUNT1.getEmail());
+        mProfileSupplier.set(mProfile);
+        when(mProfile.isOffTheRecord()).thenReturn(false);
+
+        when(mIdentityManager.getRefreshTokensLoadingState())
+                .thenReturn(IdentityManager.RefreshTokensLoadingState.SUCCEEDED);
+        when(mIdentityManager.getExtendedAccountInfoForAccountsWithRefreshToken())
+                .thenReturn(List.of(TestAccounts.ACCOUNT1));
+        SigninManager signinManager = Mockito.mock(SigninManager.class);
+        when(mIdentityServicesProvider.getSigninManager(mProfile)).thenReturn(signinManager);
+        when(signinManager.isSigninAllowed()).thenReturn(true);
+
+        var mimData = new MismatchNotificationData();
+        var appData = new MismatchNotificationData.AppUiData();
+        appData.showCount = MismatchNotificationController.MISMATCH_NOTIFICATION_SHOW_LIMIT;
+        mimData.setAppData(/* accountId= */ "", /* appId= */ "app-id", appData);
+
+        long expiredLastShowTime =
+                SystemClock.elapsedRealtime()
+                        - MismatchNotificationController.MISMATCH_NOTIFICATION_CADENCE_MS
+                        - 1;
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Signin.CctAccountMismatchNoticeSuppressed",
+                        MismatchNotificationController.SuppressedReason.NOTICE_DISPLAY_LIMIT_MET);
+
+        var checker = mBaseCustomTabRootUiCoordinator.createMismatchNotificationChecker("app-id");
+        assertNotNull(checker);
+        assertFalse(checker.maybeShow("app-id", expiredLastShowTime, mimData, data -> {}));
+        watcher.assertExpected();
+        verify(connection, never())
+                .shouldShowAccountMismatchNotification(any(), any(), any(), anyLong(), any());
     }
 
     @Test

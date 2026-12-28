@@ -23,10 +23,6 @@ class HistoricalCachedPointerDataView;
 class EVENTS_EXPORT CachedHistoricalEventSource
     : public MotionEventAndroidSource {
  public:
-  static std::unique_ptr<MotionEventAndroidSource> Create(
-      jni_zero::JavaRef<jobject> event,
-      bool is_latest_event_time_resampled);
-
   CachedHistoricalEventSource(const CachedHistoricalEventSource&) = delete;
   CachedHistoricalEventSource& operator=(const CachedHistoricalEventSource&) =
       delete;
@@ -58,7 +54,7 @@ class EVENTS_EXPORT CachedHistoricalEventSource
                           size_t historical_index) const override;
   bool IsLatestEventTimeResampled() const override;
   int GetSource() const override;
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() const override;
+  jni_zero::ScopedJavaLocalRef<JMotionEvent> GetJavaObject() const override;
   int GetMetaState() const override;
   std::unique_ptr<MotionEventAndroidSource> Clone() const override;
 

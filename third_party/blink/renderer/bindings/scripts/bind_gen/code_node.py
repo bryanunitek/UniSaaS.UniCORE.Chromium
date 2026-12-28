@@ -13,6 +13,7 @@ from .codegen_format import format_template
 from .codegen_tracing import CodeGenTracing
 from .mako_renderer import MakoRenderer
 from .mako_renderer import MakoTemplate
+from .mako_renderer import Renderable
 
 
 def render_code_node(code_node):
@@ -61,7 +62,7 @@ class Likeliness(object):
     ALWAYS = Level(3)
 
 
-class CodeNode(object):
+class CodeNode(Renderable):
     """
     This is the base class of all code fragment nodes.  CodeNode represents
     a tree of templated text.
@@ -83,51 +84,6 @@ class CodeNode(object):
     times.
     See also |SymbolScopeNode| and |SymbolNode|.
     """
-
-    class _RenderState(object):
-        """
-        Represents a set of per-render states.  Every call to CodeNode.render
-        resets all the per-render states.
-        """
-
-        def __init__(self):
-            # List of SymbolNodes that are defined at this point of rendering.
-            # Used to determine whether a certain symbol is already defined by
-            # this point of rendering.
-            self.defined_code_symbols = []
-
-            # List of SymbolNodes that are not yet defined at this point of
-            # rendering.  SymbolNodes are accumulated in order of their first
-            # appearance.  The order affects the insertion order of
-            # SymbolDefinitionNodes.
-            self.undefined_code_symbols = []
-
-            # Dict from a SymbolNode to a set of tuples of SymbolScopeNodes
-            # where the symbol was used.
-            #
-            # For example, given a code symbol |x|, the following code
-            # structure:
-            #   {  // Scope1
-            #     {  // Scope2A
-            #       {  // Scope3
-            #         x;          // [1]
-            #       }
-            #       x;            // [2]
-            #     }
-            #     x;              // [3]
-            #     {  // Scope2B
-            #       x;            // [4]
-            #     }
-            #     x;              // [5]
-            #   }
-            # is translated into an entry of the dict below:
-            #   set([
-            #     (Scope1),                   # [3], [5]
-            #     (Scope1, Scope2A),          # [2]
-            #     (Scope1, Scope2A, Scope3),  # [1]
-            #     (Scope1, Scope2B),          # [4]
-            #   ])
-            self.symbol_to_scope_chains = {}
 
     _gensym_seq_id = 0
 
@@ -188,8 +144,10 @@ class CodeNode(object):
 
         self._renderer = None  # MakoRenderer
 
-        self._render_state = CodeNode._RenderState()
-        self._is_rendering = False
+        # Lazily allocated dict from a SymbolNode to a set of tuples of
+        # SymbolScopeNodes where the symbol was used during the current or
+        # previous render pass.
+        self._symbol_to_scope_chains = None
 
         if template_vars:
             self.add_template_vars(template_vars)
@@ -220,17 +178,12 @@ class CodeNode(object):
         not only to this object but also other related objects, the resulting
         text may change on each invocation.
         """
-        last_render_state = self._render_state
-        self._render_state = CodeNode._RenderState()
-        self._is_rendering = True
+        last_symbol_to_scope_chains = self._symbol_to_scope_chains
+        self._symbol_to_scope_chains = None
 
-        try:
-            self._render(renderer=renderer, last_render_state=last_render_state)
-            if CodeGenTracing.is_enabled():
-                if self._cg_tracing_caller_callframe:
-                    renderer.render_text(str(self._cg_tracing_caller_callframe))
-        finally:
-            self._is_rendering = False
+        self._render(renderer, last_symbol_to_scope_chains)
+        if self._cg_tracing_caller_callframe and CodeGenTracing.is_enabled():
+            renderer.render_text(str(self._cg_tracing_caller_callframe))
 
         if self._accumulate_requests:
             accumulator = self.accumulator
@@ -239,7 +192,7 @@ class CodeNode(object):
                 request(accumulator)
             self._accumulate_requests = None
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         """
         Renders this CodeNode object as a text string and also propagates
         updates to related CodeNode objects.
@@ -282,18 +235,18 @@ class CodeNode(object):
 
     def outer_scope(self):
         """Returns the outer scope closest to this scope or None."""
-        node = self.outer
+        node = self._outer
         while node is not None:
             if isinstance(node, SymbolScopeNode):
                 return node
-            node = node.outer
+            node = node._outer
         return None
 
     def outermost(self):
         """Returns the outermost node, i.e. the node whose |outer| is None."""
         node = self
-        while node.outer is not None:
-            node = node.outer
+        while node._outer is not None:
+            node = node._outer
         return node
 
     def inclusive_outers(self):
@@ -305,7 +258,7 @@ class CodeNode(object):
         node = self
         while node is not None:
             outers.append(node)
-            node = node.outer
+            node = node._outer
         return outers
 
     @property
@@ -314,33 +267,37 @@ class CodeNode(object):
         Returns the template variable bindings available at this point, i.e.
         bound at this node or outer nodes.
 
-        CAUTION: This accessor caches the result.  This accessor must not be
-        called during construction of a code node tree.
+        CAUTION: This accessor caches and may share the returned dict across
+        nodes; callers must treat it as read-only and must not call this
+        accessor during construction of a code node tree.
         """
         if self._cached_template_vars is not None:
             return self._cached_template_vars
 
-        outers = self.inclusive_outers()
-        bindings = None
+        if self._base_template_vars is None:
+            parent_vars = (
+                self._outer.template_vars if self._outer is not None else {}
+            )
+            if self._own_template_vars is None:
+                self._cached_template_vars = parent_vars
+                return parent_vars
+            bindings = dict(parent_vars)
+            own_vars_nodes = (self,)
+        else:
+            bindings = dict(self._base_template_vars)
+            own_vars_nodes = self.inclusive_outers()
 
-        for node in outers:
-            if node.base_template_vars is not None:
-                bindings = dict(node.base_template_vars)
-                break
-        if bindings is None:
-            bindings = {}
-
-        for node in outers:
-            if node.own_template_vars is None:
+        for node in own_vars_nodes:
+            if node._own_template_vars is None:
                 continue
-            for name, value in node.own_template_vars.items():
+            for name, value in node._own_template_vars.items():
                 assert name not in bindings, (
                     "Duplicated template variable binding: {}".format(name)
                 )
                 bindings[name] = value
 
         self._cached_template_vars = bindings
-        return self._cached_template_vars
+        return bindings
 
     @property
     def own_template_vars(self):
@@ -348,6 +305,7 @@ class CodeNode(object):
         return self._own_template_vars
 
     def add_template_var(self, name, value):
+        assert self._cached_template_vars is None
         if self._own_template_vars is None:
             self._own_template_vars = {}
         assert isinstance(name, str)
@@ -375,6 +333,7 @@ class CodeNode(object):
         return self._base_template_vars
 
     def set_base_template_vars(self, template_vars):
+        assert self._cached_template_vars is None
         assert isinstance(template_vars, dict)
         for name, value in template_vars.items():
             assert isinstance(name, str)
@@ -385,9 +344,9 @@ class CodeNode(object):
     @property
     def accumulator(self):
         # Always consistently use the accumulator of the root node.
-        if self.outer is None:
+        if self._outer is None:
             return self._accumulator
-        return self.outermost().accumulator
+        return self.outermost()._accumulator
 
     def set_accumulator(self, accumulator):
         assert isinstance(accumulator, CodeGenAccumulator)
@@ -407,35 +366,14 @@ class CodeNode(object):
     @property
     def renderer(self):
         # Always consistently use the renderer of the root node.
-        if self.outer is None:
+        if self._outer is None:
             return self._renderer
-        return self.outermost().renderer
+        return self.outermost()._renderer
 
     def set_renderer(self, renderer):
         assert isinstance(renderer, MakoRenderer)
         assert self._renderer is None
         self._renderer = renderer
-
-    @property
-    def current_render_state(self):
-        assert self._is_rendering
-        return self._render_state
-
-    @property
-    def last_render_state(self):
-        assert not self._is_rendering
-        return self._render_state
-
-    def on_code_symbol_referenced(self, symbol_node, symbol_scope_chain):
-        """Receives a report of use of a symbol node."""
-        assert isinstance(symbol_node, SymbolNode)
-        assert isinstance(symbol_scope_chain, tuple)
-        assert all(
-            isinstance(scope, SymbolScopeNode) for scope in symbol_scope_chain
-        )
-        self.current_render_state.symbol_to_scope_chains.setdefault(
-            symbol_node, set()
-        ).add(symbol_scope_chain)
 
     def capture_caller_for_tracing(self):
         """Captures the caller function information for a debugging purpose."""
@@ -449,7 +387,7 @@ class EmptyNode(CodeNode):
     def __init__(self):
         CodeNode.__init__(self)
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         pass
 
 
@@ -465,7 +403,7 @@ class LiteralNode(CodeNode):
 
         self._literal_text = literal_text
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         renderer.push_caller(self)
         try:
             renderer.render_text(str(self._literal_text))
@@ -540,7 +478,8 @@ class CompositeNode(CodeNode):
     """
 
     # Cache mapping (template_format_str, len(args), frozenset(kwargs)) to
-    # (formatted_template_text, positional_var_names, keyword_var_names).
+    # (formatted_template_text, positional_var_names, keyword_var_names,
+    # uses_outer_vars).
     _template_cache = {}
 
     def __init__(self, template_format_str, *args, **kwargs):
@@ -569,10 +508,13 @@ class CompositeNode(CodeNode):
             template_text = format_template(
                 template_format_str, *gensym_args, **gensym_kwargs
             )
-            cached = (template_text, arg_names, kwarg_names)
+            uses_outer_vars = (
+                "$" in template_format_str or "%" in template_format_str
+            )
+            cached = (template_text, arg_names, kwarg_names, uses_outer_vars)
             self._template_cache[cache_key] = cached
         else:
-            template_text, arg_names, kwarg_names = cached
+            template_text, arg_names, kwarg_names, uses_outer_vars = cached
 
         composite_vars = {}
         for i, arg in enumerate(args):
@@ -591,9 +533,14 @@ class CompositeNode(CodeNode):
             if isinstance(value, CodeNode):
                 value.set_outer(self)
         self._composite_vars = composite_vars
-        self._composite_template_vars = None
+        # When the template references no outer variables, reuse
+        # |composite_vars| directly instead of leaving this None to merge with
+        # |self.template_vars| lazily in _render().
+        self._composite_template_vars = (
+            None if uses_outer_vars else composite_vars
+        )
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         if self._composite_template_vars is None:
             # Overlay this node's placeholder bindings onto the inherited
             # template variables only for this node's own template evaluation.
@@ -650,7 +597,7 @@ class ListNode(CodeNode):
     def __len__(self):
         return len(self._element_nodes)
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         renderer.push_caller(self)
         try:
             if self._element_nodes:
@@ -740,20 +687,25 @@ class SequenceNode(ListNode):
 
         self._to_be_removed = []
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         if self._to_be_removed:
             for node in self._to_be_removed:
                 self.remove(node)
             self._to_be_removed = []
 
-        super(SequenceNode, self)._render(
-            renderer=renderer, last_render_state=last_render_state
-        )
+        super(SequenceNode, self)._render(renderer, last_symbol_to_scope_chains)
 
     def schedule_to_remove(self, node):
         """Schedules a task to remove the |node| in the next rendering cycle."""
         assert node in self
         self._to_be_removed.append(node)
+
+
+def _chain_likeliness(scope_chain, start_index):
+    # Returns the likeliness of reaching the end of |scope_chain| starting from
+    # |start_index|. Each scope's likeliness is relative to its parent, so a
+    # nested chain is only as likely as its least likely scope.
+    return min(scope.likeliness for scope in scope_chain[start_index:])
 
 
 class SymbolScopeNode(SequenceNode):
@@ -776,102 +728,135 @@ class SymbolScopeNode(SequenceNode):
         self._likeliness = Likeliness.ALWAYS
         self._registered_code_symbols = set()
         self._referenced_code_symbols = set()
+        # Set of SymbolNodes defined so far during the current render pass.
+        self._defined_code_symbols = set()
+        # List of SymbolNodes seen undefined during the current render pass,
+        # accumulated in order of first appearance (which determines
+        # SymbolDefinitionNode insertion order).
+        self._undefined_code_symbols = []
 
-    def _render(self, renderer, last_render_state):
-        for symbol_node in last_render_state.undefined_code_symbols:
+    def _render(self, renderer, last_symbol_to_scope_chains):
+        last_undefined = self._undefined_code_symbols
+        self._defined_code_symbols = set()
+        self._undefined_code_symbols = []
+
+        for symbol_node in last_undefined:
             assert self.is_code_symbol_registered(symbol_node)
             self._referenced_code_symbols.add(symbol_node)
             if not self.is_code_symbol_defined(symbol_node):
-                self._insert_symbol_definition(symbol_node, last_render_state)
+                self._insert_symbol_definition(
+                    symbol_node, last_symbol_to_scope_chains
+                )
 
-        super(SymbolScopeNode, self)._render(
-            renderer=renderer, last_render_state=last_render_state
-        )
+        renderer.push_scope(self)
+        try:
+            super(SymbolScopeNode, self)._render(
+                renderer, last_symbol_to_scope_chains
+            )
+        finally:
+            renderer.pop_scope()
 
-        if self.current_render_state.undefined_code_symbols:
+        if self._undefined_code_symbols:
             renderer.invalidate_rendering_result()
 
-    def _insert_symbol_definition(self, symbol_node, last_render_state):
-        DIRECT_USES = "u"
-        DIRECT_CHILD_SCOPES = "s"
-        ANALYSIS_RESULT_KEYS = (
-            # Number of direct uses in this scope
-            DIRECT_USES,
-            # Number of direct child scopes
-            DIRECT_CHILD_SCOPES,
-            # Number of direct child scopes per likeliness
-            Likeliness.ALWAYS,
-            Likeliness.LIKELY,
-            Likeliness.UNLIKELY,
-        )
-
-        def analyze_symbol_usage(render_state):
-            counts = dict.fromkeys(ANALYSIS_RESULT_KEYS, 0)
-
-            scope_chains = render_state.symbol_to_scope_chains.get(symbol_node)
-            if not scope_chains:
-                return counts
-
-            self_index = next(iter(scope_chains)).index(self)
-            scope_chains = map(
-                lambda scope_chain: scope_chain[self_index + 1 :], scope_chains
-            )
-            scope_to_likeliness = {}
-            for scope_chain in scope_chains:
-                if not scope_chain:
-                    counts[DIRECT_USES] += 1
-                else:
-                    likeliness = min(
-                        map(lambda scope: scope.likeliness, scope_chain)
-                    )
-                    scope = scope_chain[0]
-                    scope_to_likeliness[scope] = max(
-                        likeliness, scope_to_likeliness.get(scope, likeliness)
-                    )
-            for likeliness in scope_to_likeliness.values():
-                counts[DIRECT_CHILD_SCOPES] += 1
-                counts[likeliness] += 1
-            return counts
-
-        def likeliness_at(render_state):
-            counts = analyze_symbol_usage(render_state)
-            if counts[DIRECT_USES] >= 1:
-                return Likeliness.ALWAYS
-            for likeliness in (
-                Likeliness.ALWAYS,
-                Likeliness.LIKELY,
-                Likeliness.UNLIKELY,
-            ):
-                if counts[likeliness] > 0:
-                    return likeliness
+    def _likeliness_at(self, symbol_node, symbol_to_scope_chains):
+        # Returns the highest likeliness with which |symbol_node| was used
+        # inside the node owning |symbol_to_scope_chains|, relative to |self|.
+        if symbol_to_scope_chains is None:
+            return Likeliness.NEVER
+        scope_chains = symbol_to_scope_chains.get(symbol_node)
+        if not scope_chains:
             return Likeliness.NEVER
 
-        def insert_before_threshold(sequence_node, threshold):
-            for index, node in enumerate(sequence_node):
-                if isinstance(node, SequenceNode) and not isinstance(
-                    node, SymbolScopeNode
-                ):
-                    did_insert = insert_before_threshold(node, threshold)
-                    if did_insert:
-                        return True
-                elif likeliness_at(node.last_render_state) >= threshold:
-                    sequence_node.insert(
-                        index, symbol_node.create_definition_node()
-                    )
-                    return True
-            return False
+        # Every chain recorded under |self| shares the same prefix up to |self|.
+        self_index = next(iter(scope_chains)).index(self)
+        max_likeliness = Likeliness.NEVER
+        for scope_chain in scope_chains:
+            # A chain ending at |self| is a direct use in this scope.
+            if len(scope_chain) == self_index + 1:
+                return Likeliness.ALWAYS
+            chain_likeliness = _chain_likeliness(scope_chain, self_index + 1)
+            if chain_likeliness > max_likeliness:
+                max_likeliness = chain_likeliness
+                if max_likeliness == Likeliness.ALWAYS:
+                    return Likeliness.ALWAYS
+        return max_likeliness
 
-        counts = analyze_symbol_usage(last_render_state)
-        if counts[DIRECT_USES] >= 1:
-            did_insert = insert_before_threshold(self, Likeliness.UNLIKELY)
+    def _insert_before_threshold(self, sequence_node, symbol_node, threshold):
+        # Inserts |symbol_node|'s definition immediately before the first node
+        # in |sequence_node| whose usage likeliness reaches |threshold|.
+        for index, node in enumerate(sequence_node):
+            # Recurse into non-scope SequenceNodes because they share |self|'s
+            # scope, but stop at nested SymbolScopeNodes so the definition stays
+            # in |self|.
+            if isinstance(node, SequenceNode) and not isinstance(
+                node, SymbolScopeNode
+            ):
+                if self._insert_before_threshold(node, symbol_node, threshold):
+                    return True
+            elif (
+                self._likeliness_at(symbol_node, node._symbol_to_scope_chains)
+                >= threshold
+            ):
+                sequence_node.insert(
+                    index, symbol_node.create_definition_node()
+                )
+                return True
+        return False
+
+    def _insert_symbol_definition(
+        self, symbol_node, last_symbol_to_scope_chains
+    ):
+        if last_symbol_to_scope_chains is None:
+            return
+        scope_chains = last_symbol_to_scope_chains.get(symbol_node)
+        if not scope_chains:
+            return
+
+        # Decide whether to define |symbol_node| in |self| or defer to
+        # descendant scopes:
+        #   - Direct use in |self|: insert before the first use with likeliness
+        #     >= UNLIKELY so earlier branches can reuse it too.
+        #   - Used with likeliness >= LIKELY in at least two distinct direct
+        #     child scopes: hoist before the first such use (>= LIKELY); earlier
+        #     UNLIKELY branches define it locally if needed.
+        #   - Otherwise (at most one likely direct child scope): leave it to
+        #     descendant SymbolScopeNodes.
+        # Every chain recorded under |self| shares the same prefix up to |self|.
+        self_index = next(iter(scope_chains)).index(self)
+        # Count distinct direct child scopes with likeliness >= LIKELY up to 2
+        # without allocating a set.
+        first_likely_scope = None
+        has_multiple_likely_scopes = False
+        for scope_chain in scope_chains:
+            if len(scope_chain) == self_index + 1:
+                # Direct use takes precedence over hoisting, so insert and
+                # return immediately.
+                did_insert = self._insert_before_threshold(
+                    self, symbol_node, Likeliness.UNLIKELY
+                )
+                assert did_insert
+                return
+            # Keep scanning even after |has_multiple_likely_scopes| is True in
+            # case a later chain is a direct use, which lowers the threshold to
+            # UNLIKELY.
+            if not has_multiple_likely_scopes:
+                child_scope = scope_chain[self_index + 1]
+                if (
+                    child_scope is not first_likely_scope
+                    and _chain_likeliness(scope_chain, self_index + 1)
+                    >= Likeliness.LIKELY
+                ):
+                    if first_likely_scope is None:
+                        first_likely_scope = child_scope
+                    else:
+                        has_multiple_likely_scopes = True
+
+        if has_multiple_likely_scopes:
+            did_insert = self._insert_before_threshold(
+                self, symbol_node, Likeliness.LIKELY
+            )
             assert did_insert
-        elif counts[DIRECT_CHILD_SCOPES] == 1:
-            pass  # Let the child SymbolScopeNode do the work.
-        elif counts[Likeliness.ALWAYS] + counts[Likeliness.LIKELY] >= 2:
-            did_insert = insert_before_threshold(self, Likeliness.LIKELY)
-            assert did_insert
-        else:
-            pass  # Let descendant SymbolScopeNodes do the work.
 
     def is_code_symbol_registered(self, symbol_node):
         """
@@ -915,11 +900,6 @@ class SymbolScopeNode(SequenceNode):
             self.register_code_symbol(symbol_node)
 
     @property
-    def referenced_code_symbols(self):
-        """Returns SymbolNodes that have once been referenced in this scope."""
-        return frozenset(self._referenced_code_symbols)
-
-    @property
     def likeliness(self):
         """
         Returns how much likely that this SymbolScopeNode will be executed in
@@ -939,7 +919,7 @@ class SymbolScopeNode(SequenceNode):
         """
         assert isinstance(symbol_node, SymbolNode)
 
-        if symbol_node in self.current_render_state.defined_code_symbols:
+        if symbol_node in self._defined_code_symbols:
             return True
 
         outer = self.outer_scope()
@@ -950,14 +930,13 @@ class SymbolScopeNode(SequenceNode):
     def on_code_symbol_defined(self, symbol_node):
         """Receives a report that a symbol gets defined."""
         assert isinstance(symbol_node, SymbolNode)
-        self.current_render_state.defined_code_symbols.append(symbol_node)
+        self._defined_code_symbols.add(symbol_node)
 
     def on_undefined_code_symbol_found(self, symbol_node):
         """Receives a report of use of an undefined symbol node."""
         assert isinstance(symbol_node, SymbolNode)
-        state = self.current_render_state
-        if symbol_node not in state.undefined_code_symbols:
-            state.undefined_code_symbols.append(symbol_node)
+        if symbol_node not in self._undefined_code_symbols:
+            self._undefined_code_symbols.append(symbol_node)
 
 
 class SymbolNode(CodeNode):
@@ -1018,32 +997,51 @@ class SymbolNode(CodeNode):
 
             self._definition_constructor = definition_constructor
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         self._request_symbol_definition(renderer)
 
         renderer.render_text(self.name)
 
-    def request_symbol_definition(self):
-        self._request_symbol_definition(self.renderer)
-
     def _request_symbol_definition(self, renderer):
-        symbol_scope_chain = tuple(
-            filter(
-                lambda node: isinstance(node, SymbolScopeNode),
-                renderer.callers_from_first_to_last,
-            )
-        )
+        # Active SymbolScopeNodes from outermost to innermost. Kept as an
+        # immutable tuple so it can be stored directly in the sets below.
+        symbol_scope_chain = renderer.scope_chain
+        assert symbol_scope_chain
+        # The SymbolScopeNode where this symbol is registered (the outermost
+        # scope that may insert its definition).
+        outer = self._outer
 
-        for caller in renderer.callers_from_last_to_first:
-            caller.on_code_symbol_referenced(self, symbol_scope_chain)
-            if caller is self.outer:
+        # Record this reference's scope chain on each active ancestor node up to
+        # |outer| (including non-scope nodes). On the next render pass,
+        # _insert_symbol_definition() inspects these sets on each scope and its
+        # child nodes to choose where to place the definition.
+        for caller in reversed(renderer.caller_stack):
+            chains = caller._symbol_to_scope_chains
+            if chains is None:
+                caller._symbol_to_scope_chains = {self: {symbol_scope_chain}}
+            else:
+                scope_set = chains.get(self)
+                if scope_set is None:
+                    chains[self] = {symbol_scope_chain}
+                else:
+                    scope_set.add(symbol_scope_chain)
+            if caller is outer:
                 break
 
-        if not symbol_scope_chain[-1].is_code_symbol_defined(self):
-            for scope in reversed(symbol_scope_chain):
-                scope.on_undefined_code_symbol_found(self)
-                if scope is self.outer:
-                    break
+        # Do nothing further if this symbol is already defined in an enclosing
+        # scope during this pass. Walk the chain directly to avoid recursive
+        # is_code_symbol_defined() calls.
+        for scope in reversed(symbol_scope_chain):
+            if self in scope._defined_code_symbols:
+                return
+
+        # Otherwise, mark this symbol as undefined in every enclosing scope up
+        # to |outer| so the next render pass inserts its definition (e.g.,
+        # hoisting it if multiple likely sibling scopes use it).
+        for scope in reversed(symbol_scope_chain):
+            scope.on_undefined_code_symbol_found(self)
+            if scope is outer:
+                break
 
     @property
     def name(self):
@@ -1072,23 +1070,44 @@ class SymbolDefinitionNode(SequenceNode):
 
         self._symbol_node = symbol_node
 
-    def _render(self, renderer, last_render_state):
-        scope = self.outer_scope()
-        if scope.is_code_symbol_defined(self._symbol_node):
-            assert isinstance(self.outer, SequenceNode)
-            self.outer.schedule_to_remove(self)
-            self.outer.skip_separator()
-            return
+    def _render(self, renderer, last_symbol_to_scope_chains):
+        symbol_node = self._symbol_node
+        for scope in reversed(renderer.scope_chain):
+            if symbol_node in scope._defined_code_symbols:
+                assert isinstance(self._outer, SequenceNode)
+                self._outer.schedule_to_remove(self)
+                self._outer.skip_separator()
+                return
 
-        scope.on_code_symbol_defined(self._symbol_node)
+        renderer.scope_chain[-1].on_code_symbol_defined(symbol_node)
 
         super(SymbolDefinitionNode, self)._render(
-            renderer=renderer, last_render_state=last_render_state
+            renderer, last_symbol_to_scope_chains
         )
 
     @property
     def target_symbol(self):
         return self._symbol_node
+
+
+class SymbolRequestNode(CodeNode):
+    """Requests a SymbolNode to define itself without rendering any text."""
+
+    def __init__(self, symbol_name):
+        assert isinstance(symbol_name, str) and symbol_name
+        CodeNode.__init__(self)
+        self._symbol_name = symbol_name
+        if CodeGenTracing.is_enabled():
+            self.capture_caller_for_tracing()
+
+    def _render(self, renderer, last_symbol_to_scope_chains):
+        renderer.push_caller(self)
+        try:
+            self.template_vars[self._symbol_name]._request_symbol_definition(
+                renderer
+            )
+        finally:
+            renderer.pop_caller()
 
 
 class WeakDependencyNode(CodeNode):
@@ -1122,26 +1141,28 @@ class WeakDependencyNode(CodeNode):
         # SymbolNodes that already turned into strong references.
         self._strong_dep_symbol_nodes = []
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         renderer.push_caller(self)
         try:
-            self._render_internal()
+            self._render_internal(renderer)
         finally:
             renderer.pop_caller()
 
-    def _render_internal(self):
+    def _render_internal(self, renderer):
         for symbol_node in self._strong_dep_symbol_nodes:
-            symbol_node.request_symbol_definition()
+            symbol_node._request_symbol_definition(renderer)
 
         if not self._weak_dep_sym_queue:
             return
 
-        referenced_code_symbols = self.outer_scope().referenced_code_symbols
+        referenced_code_symbols = renderer.scope_chain[
+            -1
+        ]._referenced_code_symbols
         unprocessed_sym_names = []
         for weak_sym_name in self._weak_dep_sym_queue:
             for symbol_node in referenced_code_symbols:
                 if symbol_node.name == weak_sym_name:
-                    symbol_node.request_symbol_definition()
+                    symbol_node._request_symbol_definition(renderer)
                     self._strong_dep_symbol_nodes.append(symbol_node)
                     break
             else:
@@ -1215,7 +1236,7 @@ class SymbolSensitiveSelectionNode(CodeNode):
         for choice in self._choices:
             choice.code_node.set_outer(self)
 
-    def _render(self, renderer, last_render_state):
+    def _render(self, renderer, last_symbol_to_scope_chains):
         renderer.push_caller(self)
         try:
             self._render_internal(renderer)
@@ -1223,7 +1244,7 @@ class SymbolSensitiveSelectionNode(CodeNode):
             renderer.pop_caller()
 
     def _render_internal(self, renderer):
-        scope = self.outer_scope()
+        scope = renderer.scope_chain[-1]
 
         for choice in self._choices:
             for name in choice.symbol_names:

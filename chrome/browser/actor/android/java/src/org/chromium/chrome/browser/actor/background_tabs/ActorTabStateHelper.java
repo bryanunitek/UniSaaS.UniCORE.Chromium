@@ -7,6 +7,8 @@ package org.chromium.chrome.browser.actor.background_tabs;
 import org.chromium.base.Callback;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.TimeUtils;
+import org.chromium.base.UserData;
+import org.chromium.base.UserDataHost;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.NullMarked;
@@ -19,6 +21,7 @@ import org.chromium.chrome.browser.actor.ActorUtils;
 import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServiceController;
 import org.chromium.chrome.browser.layouts.LayoutManager;
 import org.chromium.chrome.browser.layouts.LayoutType;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingCaller;
 import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
@@ -45,6 +48,7 @@ import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupId;
+import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.WindowAndroid;
 
 import java.util.ArrayList;
@@ -61,6 +65,37 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @NullMarked
 public class ActorTabStateHelper {
+    private static final class BackgroundOffscreenHold implements UserData {
+        private static final Class<BackgroundOffscreenHold> USER_DATA_KEY =
+                BackgroundOffscreenHold.class;
+
+        private final OffscreenRenderingManager.Hold mHold;
+
+        BackgroundOffscreenHold(OffscreenRenderingManager.Hold hold) {
+            mHold = hold;
+        }
+
+        @Override
+        public void destroy() {
+            mHold.close();
+        }
+    }
+
+    private static final class PipOffscreenHold implements UserData {
+        private static final Class<PipOffscreenHold> USER_DATA_KEY = PipOffscreenHold.class;
+
+        private final OffscreenRenderingManager.Hold mHold;
+
+        PipOffscreenHold(OffscreenRenderingManager.Hold hold) {
+            mHold = hold;
+        }
+
+        @Override
+        public void destroy() {
+            mHold.close();
+        }
+    }
+
     private ActorTabStateHelper() {}
 
     /**
@@ -86,6 +121,126 @@ public class ActorTabStateHelper {
         }
 
         return findAndDetachActiveSessions(model, service, windowId, onTabDetaching);
+    }
+
+    /** Acquires a background-actuation offscreen rendering hold for {@code tab}. */
+    public static void acquireOffscreenHold(Tab tab, int width, int height) {
+        ThreadUtils.assertOnUiThread();
+        if (tab.isDestroyed()) {
+            return;
+        }
+        UserDataHost host = tab.getUserDataHost();
+        if (host == null) {
+            return;
+        }
+        BackgroundOffscreenHold existing = host.getUserData(BackgroundOffscreenHold.USER_DATA_KEY);
+        if (existing != null) {
+            if (existing.mHold.isActive()) {
+                return;
+            }
+            host.removeUserData(BackgroundOffscreenHold.USER_DATA_KEY).destroy();
+        }
+        WebContents webContents = tab.getWebContents();
+        if (webContents == null || webContents.isDestroyed()) {
+            return;
+        }
+        OffscreenRenderingManager.Hold hold =
+                OffscreenRenderingManager.getInstance()
+                        .acquire(
+                                webContents,
+                                width,
+                                height,
+                                OffscreenRenderingCaller.ACTOR_BACKGROUND);
+        if (hold != null) {
+            if (tab.isDestroyed()) {
+                hold.close();
+                return;
+            }
+            BackgroundOffscreenHold current =
+                    host.getUserData(BackgroundOffscreenHold.USER_DATA_KEY);
+            host.setUserData(
+                    BackgroundOffscreenHold.USER_DATA_KEY, new BackgroundOffscreenHold(hold));
+            if (current != null) {
+                current.destroy();
+            }
+        }
+    }
+
+    /** Releases the background-actuation offscreen rendering hold for {@code tab}, if any. */
+    public static void releaseOffscreenHold(Tab tab) {
+        ThreadUtils.assertOnUiThread();
+        if (tab.isDestroyed()) {
+            return;
+        }
+        UserDataHost host = tab.getUserDataHost();
+        if (host == null) {
+            return;
+        }
+        BackgroundOffscreenHold existing = host.getUserData(BackgroundOffscreenHold.USER_DATA_KEY);
+        if (existing != null) {
+            host.removeUserData(BackgroundOffscreenHold.USER_DATA_KEY);
+            existing.destroy();
+        }
+    }
+
+    /**
+     * Acquires a PiP offscreen rendering hold for {@code tab}, replacing any existing PiP hold
+     * after the new hold is acquired so the offscreen compositor stays warm.
+     */
+    public static void acquirePipOffscreenHold(Tab tab, int width, int height) {
+        ThreadUtils.assertOnUiThread();
+        if (tab.isDestroyed()) {
+            return;
+        }
+        UserDataHost host = tab.getUserDataHost();
+        if (host == null) {
+            return;
+        }
+        PipOffscreenHold previous = host.getUserData(PipOffscreenHold.USER_DATA_KEY);
+        WebContents webContents = tab.getWebContents();
+        OffscreenRenderingManager.Hold newHold = null;
+        if (webContents != null && !webContents.isDestroyed()) {
+            newHold =
+                    OffscreenRenderingManager.getInstance()
+                            .acquire(
+                                    webContents, width, height, OffscreenRenderingCaller.ACTOR_PIP);
+        }
+        if (tab.isDestroyed()) {
+            if (newHold != null) {
+                newHold.close();
+            }
+            return;
+        }
+        if (newHold != null) {
+            PipOffscreenHold current = host.getUserData(PipOffscreenHold.USER_DATA_KEY);
+            host.setUserData(PipOffscreenHold.USER_DATA_KEY, new PipOffscreenHold(newHold));
+            if (current != null && current != previous) {
+                current.destroy();
+            }
+        } else if (previous != null
+                && host.getUserData(PipOffscreenHold.USER_DATA_KEY) == previous) {
+            host.removeUserData(PipOffscreenHold.USER_DATA_KEY);
+        }
+        if (previous != null) {
+            previous.destroy();
+        }
+    }
+
+    /** Releases the PiP offscreen rendering hold for {@code tab}, if any. */
+    public static void releasePipOffscreenHold(Tab tab) {
+        ThreadUtils.assertOnUiThread();
+        if (tab.isDestroyed()) {
+            return;
+        }
+        UserDataHost host = tab.getUserDataHost();
+        if (host == null) {
+            return;
+        }
+        PipOffscreenHold existing = host.getUserData(PipOffscreenHold.USER_DATA_KEY);
+        if (existing != null) {
+            host.removeUserData(PipOffscreenHold.USER_DATA_KEY);
+            existing.destroy();
+        }
     }
 
     /**
@@ -255,7 +410,8 @@ public class ActorTabStateHelper {
             @Nullable WindowAndroid window,
             @Nullable TabDelegateFactory tabDelegateFactory) {
         ThreadUtils.assertOnUiThread();
-        OffscreenRenderingManager.getInstance().stopOffscreenRendering(tab);
+        releaseOffscreenHold(tab);
+        releasePipOffscreenHold(tab);
         if (window != null && tabDelegateFactory != null) {
             tab.updateAttachment(window, tabDelegateFactory);
         }
@@ -469,10 +625,25 @@ public class ActorTabStateHelper {
         if (model != null) {
             TabModelUtils.setIndex(model, model.indexOf(target));
         }
-        if (layoutManager != null && layoutManager.isLayoutVisible(LayoutType.HUB)) {
+        showBrowsingLayoutIfHubShowingOrPending(layoutManager);
+        return target;
+    }
+
+    /**
+     * Shows the browsing layout if the Hub is visible or queued to show next, so a routed tab is
+     * not left behind the Hub.
+     *
+     * @param layoutManager The {@link LayoutManager} for switching layouts.
+     */
+    public static void showBrowsingLayoutIfHubShowingOrPending(
+            @Nullable LayoutManager layoutManager) {
+        if (layoutManager == null) return;
+        // Closing the last regular tab queues the Hub behind the hiding browsing layout until the
+        // next frame, so isLayoutVisible() alone misses it and the Hub would cover the routed tab.
+        if (layoutManager.isLayoutVisible(LayoutType.HUB)
+                || layoutManager.getNextLayoutType() == LayoutType.HUB) {
             layoutManager.showLayout(LayoutType.BROWSING, /* animate= */ false);
         }
-        return target;
     }
 
     /**

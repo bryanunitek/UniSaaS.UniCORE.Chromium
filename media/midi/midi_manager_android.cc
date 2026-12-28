@@ -28,7 +28,7 @@ namespace {
 
 bool HasSystemFeatureMidi() {
   // Check if the MIDI service actually runs on the system.
-  return Java_MidiManagerAndroid_hasSystemFeatureMidi(
+  return MidiManagerAndroidJni::hasSystemFeatureMidi(
       jni_zero::AttachCurrentThread());
 }
 
@@ -56,7 +56,7 @@ MidiManagerAndroid::~MidiManagerAndroid() {
 
   // Finalization steps should be implemented after the UnbindInstance() call.
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_MidiManagerAndroid_stop(env, raw_manager_);
+  raw_manager_->stop(env);
 }
 
 void MidiManagerAndroid::StartInitialization() {
@@ -67,9 +67,9 @@ void MidiManagerAndroid::StartInitialization() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
   raw_manager_.Reset(
-      Java_MidiManagerAndroid_create(env, jni_zero::MakeRaw(this)));
+      MidiManagerAndroidJni::create(env, jni_zero::MakeRaw(this)));
 
-  Java_MidiManagerAndroid_initialize(env, raw_manager_);
+  raw_manager_->initialize(env);
 }
 
 void MidiManagerAndroid::DispatchSendMidiData(MidiManagerClient* client,
@@ -127,9 +127,11 @@ void MidiManagerAndroid::OnReceivedData(MidiInputPortAndroid* port,
   ReceiveMidiData(index, data, timestamp);
 }
 
-void MidiManagerAndroid::OnInitialized(JNIEnv* env,
-                                       JavaRef<jobjectArray> devices) {
-  for (auto raw_device : devices.CreateView(env)) {
+void MidiManagerAndroid::OnInitialized(
+    JNIEnv* env,
+    JavaRef<JArray<JMidiDeviceAndroid>> devices) {
+  for (jni_zero::ScopedJavaLocalRef<JMidiDeviceAndroid> raw_device :
+       devices.CreateView(env)) {
     AddDevice(std::make_unique<MidiDeviceAndroid>(env, raw_device, this));
   }
   service()->task_service()->PostBoundTask(
@@ -138,18 +140,20 @@ void MidiManagerAndroid::OnInitialized(JNIEnv* env,
                      base::Unretained(this), Result::OK));
 }
 
-void MidiManagerAndroid::OnInitializationFailed(JNIEnv* env) {
+void MidiManagerAndroid::OnInitializationFailed() {
   service()->task_service()->PostBoundTask(
       TaskService::kDefaultRunnerId,
       base::BindOnce(&MidiManagerAndroid::CompleteInitialization,
                      base::Unretained(this), Result::INITIALIZATION_ERROR));
 }
 
-void MidiManagerAndroid::OnAttached(JNIEnv* env, JavaRef<jobject> raw_device) {
+void MidiManagerAndroid::OnAttached(JNIEnv* env,
+                                    JavaRef<JMidiDeviceAndroid> raw_device) {
   AddDevice(std::make_unique<MidiDeviceAndroid>(env, raw_device, this));
 }
 
-void MidiManagerAndroid::OnDetached(JNIEnv* env, JavaRef<jobject> raw_device) {
+void MidiManagerAndroid::OnDetached(JNIEnv* env,
+                                    JavaRef<JMidiDeviceAndroid> raw_device) {
   base::AutoLock auto_lock(lock_);
   for (auto& device : devices_) {
     if (device->HasRawDevice(env, raw_device)) {

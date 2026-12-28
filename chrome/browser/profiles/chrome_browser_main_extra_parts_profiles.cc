@@ -408,6 +408,8 @@
 #include "chrome/browser/ui/desktop_to_mobile_promos/ios_promo_trigger_service_factory.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
 #include "chrome/browser/ui/global_media_controls/media_notification_service_factory.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_metrics_service_factory.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_profile_service_factory.h"
 #include "chrome/browser/ui/lens/lens_keyed_service_factory.h"
 #include "chrome/browser/ui/media_router/media_router_ui_service_factory.h"
 #include "chrome/browser/ui/performance_controls/performance_controls_hats_service_factory.h"
@@ -417,8 +419,6 @@
 #include "chrome/browser/ui/views/context_hub/memory_banks_hotkey_manager_factory.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_pool_factory.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.h"
-#include "chrome/browser/ui/waap/initial_webui_profile_service_factory.h"
-#include "chrome/browser/ui/waap/waap_ui_metrics_service_factory.h"
 #include "chrome/browser/usb/usb_connection_tracker_factory.h"
 #include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/browser/web_applications/isolated_web_apps/window_management/isolated_web_apps_window_open_permission_service_factory.h"
@@ -499,7 +499,6 @@
 #include "chrome/browser/ui/omnibox/omnibox_everywhere_service_factory.h"
 #include "chrome/browser/webauthn/gpm_pin_service_factory.h"
 #include "chrome/browser/webauthn/passkey_unlock_manager_factory.h"
-#include "device/fido/public/features.h"
 #endif
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/policy/messaging_layer/util/manual_test_heartbeat_event_factory.h"
@@ -630,6 +629,7 @@
 #if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID) || \
     BUILDFLAG(FULL_SAFE_BROWSING)
 #include "chrome/browser/enterprise/connectors/reporting/browser_crash_event_router.h"
+#include "chrome/browser/enterprise/connectors/reporting/enterprise_critical_action_observer_factory.h"
 #include "chrome/browser/enterprise/connectors/reporting/reporting_event_router_factory.h"
 #endif
 
@@ -993,6 +993,10 @@ void ChromeBrowserMainExtraPartsProfiles::
   enterprise_connectors::ConnectorsServiceFactory::GetInstance();
   enterprise_connectors::DeviceTrustConnectorServiceFactory::GetInstance();
   enterprise_connectors::DeviceTrustServiceFactory::GetInstance();
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID) || \
+    BUILDFLAG(FULL_SAFE_BROWSING)
+  enterprise_connectors::EnterpriseCriticalActionObserverFactory::GetInstance();
+#endif
 #if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && \
     BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   enterprise_connectors::ExtensionInstallEventRouterFactory::GetInstance();
@@ -1119,6 +1123,8 @@ void ChromeBrowserMainExtraPartsProfiles::
   if (base::FeatureList::IsEnabled(features::kIndigo)) {
     indigo::IndigoServiceFactory::GetInstance();
   }
+  InitialWebUIMetricsServiceFactory::GetInstance();
+  InitialWebUIProfileServiceFactory::GetInstance();
 #endif  // !BUILDFLAG(IS_ANDROID)
   InMemoryURLIndexFactory::GetInstance();
   visited_url_ranking::VisitedURLRankingServiceFactory::GetInstance();
@@ -1591,10 +1597,6 @@ void ChromeBrowserMainExtraPartsProfiles::
 #if BUILDFLAG(IS_ANDROID)
   visited_url_ranking::GroupSuggestionsServiceFactory::GetInstance();
 #endif
-#if !BUILDFLAG(IS_ANDROID)
-  InitialWebUIProfileServiceFactory::GetInstance();
-  WaapUIMetricsServiceFactory::GetInstance();
-#endif
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   web_app::IsolatedWebAppReaderRegistryFactory::GetInstance();
   web_app::IsolatedWebAppURLLoaderFactory::EnsureAssociatedFactoryBuilt();
@@ -1605,9 +1607,7 @@ void ChromeBrowserMainExtraPartsProfiles::
   WebApkInstallServiceFactory::GetInstance();
 #endif
 #if !BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(device::kWebAuthnLocalGpmPasskeys)) {
-    webauthn::GpmPinServiceFactory::GetInstance();
-  }
+  webauthn::GpmPinServiceFactory::GetInstance();
   webauthn::ImmediateRequestRateLimiterFactory::GetInstance();
 #endif
   WebDataServiceFactory::GetInstance();

@@ -20,12 +20,12 @@ namespace android_webview {
 
 net::HttpRequestHeaders GetAdditionalHeadersFromPrefetchParameters(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> prefetch_params) {
+    jni_zero::JavaRef<JAwPrefetchParameters> prefetch_params) {
   // TODO(crbug.com/372915075): Implement tests for adding additional headers.
   net::HttpRequestHeaders additional_headers = {};
   if (prefetch_params) {
     std::map<std::string, std::string> additional_headers_map =
-        Java_AwPrefetchParameters_getAdditionalHeaders(env, prefetch_params);
+        prefetch_params->getAdditionalHeaders(env);
 
     for (const auto& header : additional_headers_map) {
       additional_headers.SetHeader(header.first, header.second);
@@ -37,32 +37,29 @@ net::HttpRequestHeaders GetAdditionalHeadersFromPrefetchParameters(
 std::optional<net::HttpNoVarySearchData>
 GetExpectedNoVarySearchFromPrefetchParameters(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> prefetch_params) {
+    jni_zero::JavaRef<JAwPrefetchParameters> prefetch_params) {
   // TODO(crbug.com/372915075): Implement tests for constructing expected no
   // vary search.
   std::optional<net::HttpNoVarySearchData> expected_no_vary_search;
   if (prefetch_params) {
-    jni_zero::ScopedJavaLocalRef<jobject> no_vary_search_jobj =
-        Java_AwPrefetchParameters_getExpectedNoVarySearch(env, prefetch_params);
+    jni_zero::ScopedJavaLocalRef<JAwNoVarySearchData> no_vary_search_jobj =
+        prefetch_params->getExpectedNoVarySearch(env);
 
     if (no_vary_search_jobj) {
-      const bool vary_on_key_order = static_cast<bool>(
-          Java_AwNoVarySearchData_getVaryOnKeyOrder(env, no_vary_search_jobj));
-      const bool ignore_differences_in_params = static_cast<bool>(
-          Java_AwNoVarySearchData_getIgnoreDifferencesInParameters(
-              env, no_vary_search_jobj));
+      const bool vary_on_key_order =
+          no_vary_search_jobj->getVaryOnKeyOrder(env);
+      const bool ignore_differences_in_params =
+          no_vary_search_jobj->getIgnoreDifferencesInParameters(env);
 
       if (ignore_differences_in_params) {
         expected_no_vary_search =
             net::HttpNoVarySearchData::CreateFromVaryParams(
-                Java_AwNoVarySearchData_getConsideredQueryParameters(
-                    env, no_vary_search_jobj),
+                no_vary_search_jobj->getConsideredQueryParameters(env),
                 vary_on_key_order);
       } else {
         expected_no_vary_search =
             net::HttpNoVarySearchData::CreateFromNoVaryParams(
-                Java_AwNoVarySearchData_getIgnoredQueryParameters(
-                    env, no_vary_search_jobj),
+                no_vary_search_jobj->getIgnoredQueryParameters(env),
                 vary_on_key_order);
       }
     }
@@ -72,27 +69,27 @@ GetExpectedNoVarySearchFromPrefetchParameters(
 
 bool GetIsJavaScriptEnabledFromPrefetchParameters(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> prefetch_params) {
+    jni_zero::JavaRef<JAwPrefetchParameters> prefetch_params) {
   if (!prefetch_params) {
     return false;
   }
-  return Java_AwPrefetchParameters_getIsJavascriptEnabled(env, prefetch_params);
+  return prefetch_params->getIsJavascriptEnabled(env);
 }
 
 std::optional<int> GetVariationsIdFromPrefetchParameters(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> prefetch_params) {
+    jni_zero::JavaRef<JAwPrefetchParameters> prefetch_params) {
   if (!prefetch_params) {
     return std::nullopt;
   }
 
-  jni_zero::ScopedJavaLocalRef<jobject> j_integer =
-      Java_AwPrefetchParameters_getVariationsId(env, prefetch_params);
+  jni_zero::ScopedJavaLocalRef<JInteger> j_integer =
+      prefetch_params->getVariationsId(env);
   if (!j_integer) {
     return std::nullopt;
   }
 
-  return jni_zero::FromJniType<int32_t>(j_integer.As<JInteger>());
+  return jni_zero::FromJniType<int32_t>(j_integer);
 }
 
 // TODO(crbug.com/455296998): Remove this code for M145.

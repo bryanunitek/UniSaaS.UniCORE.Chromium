@@ -17,11 +17,11 @@
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
 #include "components/signin/public/identity_manager/account_info.h"
+#include "components/trusted_vault/domain_state_handler.h"
 #include "components/trusted_vault/local_recovery_factor.h"
 #include "components/trusted_vault/proto/local_trusted_vault.pb.h"
 #include "components/trusted_vault/standalone_trusted_vault_storage.h"
 #include "components/trusted_vault/trusted_vault_client.h"
-#include "components/trusted_vault/trusted_vault_degraded_recoverability_handler.h"
 #include "components/trusted_vault/trusted_vault_histograms.h"
 #include "components/trusted_vault/trusted_vault_server_constants.h"
 #include "components/trusted_vault/trusted_vault_throttling_connection.h"
@@ -40,8 +40,7 @@ struct TrustedVaultKeyAndVersion;
 // This class performs expensive operations and expected to be run from
 // dedicated sequence (using thread pool). Can be constructed on any thread/
 // sequence.
-class StandaloneTrustedVaultBackend
-    : public TrustedVaultDegradedRecoverabilityHandler::Observer {
+class StandaloneTrustedVaultBackend : public DomainStateHandler::Delegate {
  public:
   using FetchKeysCallback = base::OnceCallback<void(
       const std::vector<TrustedVaultKeyAndVersion>& vault_keys)>;
@@ -130,13 +129,9 @@ class StandaloneTrustedVaultBackend
       const StandaloneTrustedVaultBackend& other) = delete;
   ~StandaloneTrustedVaultBackend() override;
 
-  // TrustedVaultDegradedRecoverabilityHandler::Observer implementation.
+  // DomainStateHandler::Delegate implementation.
   void OnDegradedRecoverabilityChanged(
       SecurityDomainId security_domain) override;
-
-  // Restores state saved on disk, should be called before using the object.
-  void ReadDataFromDisk();
-
   // Populates vault keys corresponding to |account_info| into |callback|. If
   // recent keys are locally available, |callback| will be called immediately.
   // Otherwise, attempts to download new keys from the server. In case of
@@ -144,7 +139,10 @@ class StandaloneTrustedVaultBackend
   // available keys regardless of their freshness.
   void FetchKeys(const CoreAccountInfo& account_info,
                  SecurityDomainId security_domain,
-                 FetchKeysCallback callback);
+                 FetchKeysCallback callback) override;
+
+  // Restores state saved on disk, should be called before using the object.
+  void ReadDataFromDisk();
 
   // Replaces keys for given `gaia_id` both in memory and on disk and notifies
   // the delegate if the vault keys have changed.
@@ -264,13 +262,22 @@ class StandaloneTrustedVaultBackend
       std::optional<TrustedVaultUserActionTriggerForUMA> trigger,
       KeyUpdateOrigin key_update_origin);
 
+  // Evaluates externally provided keys against currently stored keys for
+  // `security_domain`, records `TrustedVault.StoreKeysStatus.*`, and returns
+  // whether local domain state should be reset.
+  bool ShouldResetDomainStateOnExternalStoreKeys(
+      const GaiaId& gaia_id,
+      SecurityDomainId security_domain,
+      const std::vector<std::vector<uint8_t>>& new_keys,
+      int new_last_key_version) const;
+
   // Cancels any ongoing registration attempts for `security_domain` across all
   // local recovery factors for the current primary account.
   void CancelOngoingRegistrations(SecurityDomainId security_domain);
 
-  // Resets the degraded recoverability handler for `security_domain` on the
-  // current primary account, if one exists.
-  void ResetDegradedRecoverabilityHandler(SecurityDomainId security_domain);
+  // Resets the domain state handler for `security_domain` on the current
+  // primary account, if one exists.
+  void ResetDomainStateHandler(SecurityDomainId security_domain);
 
   // Attempts to register local recovery factors in case they're not yet
   // registered and currently available local data is sufficient to do it. Also
@@ -425,12 +432,11 @@ class StandaloneTrustedVaultBackend
   base::flat_map<SecurityDomainId, std::unique_ptr<EnrollmentHandler>>
       enrollment_handlers_;
 
-  // Used to take care of polling the degraded recoverability state from the
-  // server for the |primary_account|. Instance changes whenever
-  // |primary_account| changes.
-  base::flat_map<SecurityDomainId,
-                 std::unique_ptr<TrustedVaultDegradedRecoverabilityHandler>>
-      degraded_recoverability_handlers_;
+  // Manages per-domain server-side state (such as degraded recoverability
+  // polling) for `primary_account_`. Instances change whenever
+  // `primary_account_` changes.
+  base::flat_map<SecurityDomainId, std::unique_ptr<DomainStateHandler>>
+      domain_state_handlers_;
 
   std::vector<uint8_t> last_added_recovery_method_public_key_for_testing_;
 

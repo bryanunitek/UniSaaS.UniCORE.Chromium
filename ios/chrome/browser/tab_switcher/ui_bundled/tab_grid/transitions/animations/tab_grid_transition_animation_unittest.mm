@@ -14,8 +14,10 @@
 #import "base/time/time.h"
 #import "ios/chrome/browser/shared/public/commands/tab_grid_commands.h"
 #import "ios/chrome/browser/shared/ui/elements/top_aligned_image_view.h"
+#import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/transitions/animations/grid_to_tab_animation.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/transitions/animations/tab_grid_animation_parameters.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/transitions/animations/tab_grid_animation_utils.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/transitions/animations/tab_grid_reduced_animation.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/transitions/animations/tab_to_grid_animation.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
@@ -44,8 +46,19 @@ constexpr CGFloat kSnapshotHeight = 500.0;
 constexpr CGFloat kInitialScale = 0.5;
 constexpr CGFloat kColumnWidth = 80.0;
 
+// Scale of `TabGridReducedAnimation`'s animated view when scaled down.
+constexpr CGFloat kReducedAnimationScale = 0.75;
+
+// Estimated radius of the iPhone Duo cover screen's corners away from the
+// system vertical bar.
+constexpr CGFloat kDuoCoverScreenOuterCornerRadius = 8.0;
+
 // Tolerance for comparing frames computed with scale ratios.
 constexpr CGFloat kFrameTolerance = 0.01;
+
+// Tolerance for comparing points of a layer rendered mid-animation, which go
+// through Core Animation's transform interpolation.
+constexpr CGFloat kRenderedFrameTolerance = 0.5;
 
 // Extra width beyond the window width, representing a snapshot captured in a
 // wider layout (e.g. unfolded or landscape).
@@ -350,6 +363,20 @@ TEST_F(TabGridTransitionAnimationTest,
     NSArray* values = fade_in.values;
     EXPECT_NSEQ(values.firstObject, @0);
     EXPECT_NSEQ(values.lastObject, @1);
+
+    // The mask ends on the content area, with the cover screen's outer corner
+    // radius.
+    UIBezierPath* expected_path = TabGridAnimationContentPath(
+        bounds, UIEdgeInsetsMake(0, kColumnWidth, 0, 0),
+        kDuoCoverScreenOuterCornerRadius);
+    CABasicAnimation* mask_animation = base::apple::ObjCCast<CABasicAnimation>(
+        [mask animationForKey:@"maskAnimation"]);
+    ASSERT_TRUE(mask_animation);
+    EXPECT_TRUE(CGPathEqualToPath((__bridge CGPathRef)mask_animation.toValue,
+                                  expected_path.CGPath));
+    EXPECT_TRUE(
+        CGPathEqualToPath(base::apple::ObjCCastStrict<CAShapeLayer>(mask).path,
+                          expected_path.CGPath));
   });
 }
 
@@ -390,7 +417,8 @@ TEST_F(TabGridTransitionAnimationTest,
 // the grid cell.
 TEST_F(TabGridTransitionAnimationTest, TabToGridAnimationZoomsContentIntoCell) {
   UIView* animated_view = CreateAnimatedView();
-  CGFloat content_width = CGRectGetWidth(animated_view.bounds) - kColumnWidth;
+  CGRect bounds = animated_view.bounds;
+  CGFloat content_width = CGRectGetWidth(bounds) - kColumnWidth;
   TabGridAnimationParameters* params = CreateAnimationParametersWithSideInsets(
       animated_view, UIEdgeInsetsMake(0, kColumnWidth, 0, 0),
       AnimationDirection::kTabToGrid);
@@ -416,13 +444,24 @@ TEST_F(TabGridTransitionAnimationTest, TabToGridAnimationZoomsContentIntoCell) {
             animated_view.superview);
     ASSERT_TRUE(blur_view);
     EXPECT_EQ(CGRectGetMinX(blur_view.frame), kColumnWidth);
+
+    // The mask starts on the content area, with the cover screen's outer corner
+    // radius.
+    UIBezierPath* expected_path = TabGridAnimationContentPath(
+        bounds, UIEdgeInsetsMake(0, kColumnWidth, 0, 0),
+        kDuoCoverScreenOuterCornerRadius);
+    CABasicAnimation* mask_animation = base::apple::ObjCCast<CABasicAnimation>(
+        [animated_view.layer.mask animationForKey:@"maskAnimation"]);
+    ASSERT_TRUE(mask_animation);
+    EXPECT_TRUE(CGPathEqualToPath((__bridge CGPathRef)mask_animation.fromValue,
+                                  expected_path.CGPath));
   });
 }
 
-// Tests that a content snapshot spanning the columns (e.g. the NTP's) is laid
-// out at full width, so that it isn't shrunk into the content area.
+// Tests that a content snapshot spanning the columns (e.g. cached before the
+// sidebar's insets applied) is still laid out in the content area.
 TEST_F(TabGridTransitionAnimationTest,
-       TabToGridAnimationLaysOutFullWidthSnapshotAtFullWidth) {
+       TabToGridAnimationKeepsFullWidthSnapshotInContentArea) {
   UIView* animated_view = CreateAnimatedView();
   CGFloat width = CGRectGetWidth(animated_view.bounds);
   TabGridAnimationParameters* params = CreateAnimationParameters(
@@ -437,8 +476,8 @@ TEST_F(TabGridTransitionAnimationTest,
     TopAlignedImageView* image_view =
         chrome_test_util::FindViewByClass<TopAlignedImageView>(animated_view);
     ASSERT_TRUE(image_view);
-    EXPECT_EQ(CGRectGetMinX(image_view.frame), 0);
-    EXPECT_EQ(CGRectGetWidth(image_view.frame), width);
+    EXPECT_EQ(CGRectGetMinX(image_view.frame), kColumnWidth);
+    EXPECT_EQ(CGRectGetWidth(image_view.frame), width - kColumnWidth);
   });
 }
 
@@ -542,4 +581,122 @@ TEST_F(TabGridTransitionAnimationTest, TabGridReducedAnimationMasksColumns) {
   RunAnimationAndVerifyCleanup(animation_without_columns, animated_view, ^{
     EXPECT_FALSE(animated_view.layer.mask);
   });
+}
+
+// Tests that the screen corner radius is the device's without columns, and the
+// iPhone Duo cover screen's tighter outer one with columns.
+TEST_F(TabGridTransitionAnimationTest, ScreenCornerRadiusMatchesOuterCorners) {
+  EXPECT_EQ(TabGridAnimationScreenCornerRadius(UIEdgeInsetsZero),
+            DeviceCornerRadius());
+  EXPECT_EQ(TabGridAnimationScreenCornerRadius(
+                UIEdgeInsetsMake(0, 0, 0, kColumnWidth)),
+            kDuoCoverScreenOuterCornerRadius);
+  EXPECT_EQ(TabGridAnimationScreenCornerRadius(
+                UIEdgeInsetsMake(0, kColumnWidth, 0, 0)),
+            kDuoCoverScreenOuterCornerRadius);
+}
+
+// Tests that, with columns, TabGridReducedAnimation ends presenting with the
+// iPhone Duo cover screen's outer corner radius.
+TEST_F(TabGridTransitionAnimationTest,
+       TabGridReducedAnimationUsesScreenCornerRadiusWithColumns) {
+  UIView* animated_view = CreateAnimatedView();
+  TabGridReducedAnimation* animation = [[TabGridReducedAnimation alloc]
+      initWithAnimatedView:animated_view
+            beingPresented:YES
+                sideInsets:UIEdgeInsetsMake(0, 0, 0, kColumnWidth)];
+
+  RunAnimationAndVerifyCleanup(animation, animated_view, ^{
+    // The model value is the final one once the animation started.
+    EXPECT_EQ(animated_view.layer.cornerRadius,
+              kDuoCoverScreenOuterCornerRadius);
+  });
+}
+
+// Tests that TabGridReducedAnimation scales around the content area's center,
+// which stays still, rather than around the view's center.
+TEST_F(TabGridTransitionAnimationTest,
+       TabGridReducedAnimationScalesAroundContentCenter) {
+  UIView* animated_view = CreateAnimatedView();
+  UIView* superview = animated_view.superview;
+  CGRect bounds = animated_view.bounds;
+  UIEdgeInsets side_insets = UIEdgeInsetsMake(0, 0, 0, kColumnWidth);
+  CGPoint content_center = CGPointMake(
+      (CGRectGetWidth(bounds) - kColumnWidth) / 2, CGRectGetMidY(bounds));
+  CGPoint content_center_in_superview =
+      [animated_view convertPoint:content_center toView:superview];
+  CGFloat initial_width = CGRectGetWidth(animated_view.frame);
+  CGPoint initial_position = animated_view.layer.position;
+  TabGridReducedAnimation* animation =
+      [[TabGridReducedAnimation alloc] initWithAnimatedView:animated_view
+                                             beingPresented:NO
+                                                 sideInsets:side_insets];
+
+  RunAnimationAndVerifyCleanup(animation, animated_view, ^{
+    // The model values are the final, scaled down, ones once the animation
+    // started.
+    EXPECT_NEAR(CGRectGetWidth(animated_view.frame),
+                initial_width * kReducedAnimationScale, kFrameTolerance);
+    CGPoint scaled_content_center = [animated_view convertPoint:content_center
+                                                         toView:superview];
+    EXPECT_NEAR(scaled_content_center.x, content_center_in_superview.x,
+                kFrameTolerance);
+    EXPECT_NEAR(scaled_content_center.y, content_center_in_superview.y,
+                kFrameTolerance);
+  });
+
+  // The anchor point is moved back once the animation completed.
+  EXPECT_TRUE(CGPointEqualToPoint(animated_view.layer.anchorPoint,
+                                  CGPointMake(0.5, 0.5)));
+  EXPECT_NEAR(animated_view.layer.position.x, initial_position.x,
+              kFrameTolerance);
+  EXPECT_NEAR(animated_view.layer.position.y, initial_position.y,
+              kFrameTolerance);
+}
+
+// Tests that, when presenting, TabGridReducedAnimation scales up from around
+// the content area's center, which stays still during the animation.
+TEST_F(TabGridTransitionAnimationTest,
+       TabGridReducedAnimationPresentationScalesAroundContentCenter) {
+  UIView* animated_view = CreateAnimatedView();
+  CALayer* superlayer = animated_view.superview.layer;
+  CGRect bounds = animated_view.bounds;
+  UIEdgeInsets side_insets = UIEdgeInsetsMake(0, 0, 0, kColumnWidth);
+  CGPoint content_center = CGPointMake(
+      (CGRectGetWidth(bounds) - kColumnWidth) / 2, CGRectGetMidY(bounds));
+  CGPoint content_center_in_superview =
+      [animated_view.layer convertPoint:content_center toLayer:superlayer];
+  CGFloat final_width = CGRectGetWidth(animated_view.frame);
+  CGPoint initial_position = animated_view.layer.position;
+  TabGridReducedAnimation* animation =
+      [[TabGridReducedAnimation alloc] initWithAnimatedView:animated_view
+                                             beingPresented:YES
+                                                 sideInsets:side_insets];
+
+  RunAnimationAndVerifyCleanup(animation, animated_view, ^{
+    // Wait for the rendered layer to be partway through the animation, still
+    // scaled down. A fixed delay could overshoot the end of the animation.
+    __block CALayer* presentation_layer = nil;
+    ASSERT_TRUE(
+        base::test::ios::WaitUntilConditionOrTimeout(kAnimationTimeout, ^bool {
+          presentation_layer = animated_view.layer.presentationLayer;
+          CGFloat width = CGRectGetWidth(presentation_layer.frame);
+          return width > final_width * kReducedAnimationScale &&
+                 width < final_width;
+        }));
+    CGPoint rendered_content_center =
+        [presentation_layer convertPoint:content_center toLayer:superlayer];
+    EXPECT_NEAR(rendered_content_center.x, content_center_in_superview.x,
+                kRenderedFrameTolerance);
+    EXPECT_NEAR(rendered_content_center.y, content_center_in_superview.y,
+                kRenderedFrameTolerance);
+  });
+
+  // The anchor point is moved back once the animation completed.
+  EXPECT_TRUE(CGPointEqualToPoint(animated_view.layer.anchorPoint,
+                                  CGPointMake(0.5, 0.5)));
+  EXPECT_NEAR(animated_view.layer.position.x, initial_position.x,
+              kFrameTolerance);
+  EXPECT_NEAR(animated_view.layer.position.y, initial_position.y,
+              kFrameTolerance);
 }

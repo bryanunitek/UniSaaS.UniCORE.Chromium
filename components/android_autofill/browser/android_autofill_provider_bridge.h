@@ -11,6 +11,7 @@
 #include <string>
 
 #include "base/containers/span.h"
+#include "components/android_autofill/browser/jni_headers/AutofillProvider_shared_jni.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/autofill/core/common/mojom/autofill_types.mojom.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -37,7 +38,7 @@ class AndroidAutofillProviderBridge {
 
     virtual void OnAutofillAvailable() = 0;
     virtual void OnAcceptDatalistSuggestion(const std::u16string& value) = 0;
-    virtual void SetAnchorViewRect(jni_zero::JavaRef<jobject> anchor,
+    virtual void SetAnchorViewRect(jni_zero::JavaRef<JView> anchor,
                                    const gfx::RectF& bounds) = 0;
     virtual void OnShowBottomSheetResult(bool is_shown,
                                          bool provided_autofill_structure) = 0;
@@ -63,8 +64,9 @@ class AndroidAutofillProviderBridge {
   };
 
   // Attaches the bridge to its Java counterpart.
-  virtual void AttachToJavaAutofillProvider(JNIEnv* env,
-                                            jni_zero::JavaRef<jobject> obj) = 0;
+  virtual void AttachToJavaAutofillProvider(
+      JNIEnv* env,
+      jni_zero::JavaRef<JAutofillProvider> obj) = 0;
 
   // Sends a prefill request to the Android Autofill framework.
   virtual void SendPrefillRequest(FormDataAndroid& form) = 0;

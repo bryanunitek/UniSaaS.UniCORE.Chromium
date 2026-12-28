@@ -3008,182 +3008,6 @@ TEST_F(LensOverlayQueryControllerTest,
             second_analytics_id);
 }
 
-TEST_F(LensOverlayQueryControllerTest,
-       SendFullPageTranslateQuery_UpdatesRequestIdCorrectly) {
-  base::test::TestFuture<std::vector<lens::mojom::OverlayObjectPtr>,
-                         lens::mojom::TextPtr, bool>
-      full_image_response_future;
-  base::test::TestFuture<lens::proto::LensOverlayUrlResponse>
-      url_response_future;
-  base::test::TestFuture<const std::string&, const SkBitmap&>
-      thumbnail_created_future;
-  TestLensOverlayQueryController query_controller(
-      full_image_response_future.GetRepeatingCallback(),
-      url_response_future.GetRepeatingCallback(), base::NullCallback(),
-      thumbnail_created_future.GetRepeatingCallback(), base::NullCallback(),
-      fake_variations_client_.get(),
-      IdentityManagerFactory::GetForProfile(profile()), profile(),
-      lens::LensOverlayInvocationSource::kAppMenu,
-      /*use_dark_mode=*/false, GetGen204Controller());
-
-  // Set up the query controller responses.
-  lens::LensOverlayObjectsResponse fake_objects_response;
-  fake_objects_response.mutable_cluster_info()->set_server_session_id(
-      kTestServerSessionId);
-  query_controller.set_fake_objects_response(fake_objects_response);
-  lens::LensOverlayInteractionResponse fake_interaction_response;
-  fake_interaction_response.set_encoded_response(kTestSuggestSignals);
-  query_controller.set_fake_interaction_response(fake_interaction_response);
-
-  SkBitmap bitmap = CreateNonEmptyBitmap(100, 100);
-  std::map<std::string, std::string> additional_search_query_params;
-  query_controller.StartQueryFlow(
-      bitmap, bitmap, GURL(kTestPageUrl),
-      std::make_optional<std::string>(kTestPageTitle),
-      std::vector<lens::mojom::CenterRotatedBoxPtr>(),
-      /*underlying_page_contents=*/{},
-      /*primary_content_type=*/lens::MimeType::kUnknown,
-      /*pdf_current_page=*/std::nullopt, 0, base::TimeTicks::Now());
-  ASSERT_TRUE(full_image_response_future.Wait());
-  CheckClusterInfoRequestMatchesDefaultClientContentRequest(
-      *query_controller.last_cluster_info_request());
-
-  // Check initial fetch objects request id is correct.
-  ASSERT_TRUE(full_image_response_future.IsReady());
-  auto initial_sent_object_request =
-      query_controller.sent_full_image_objects_request();
-  ASSERT_EQ(initial_sent_object_request.request_context()
-                .request_id()
-                .image_sequence_id(),
-            1);
-  ASSERT_EQ(
-      initial_sent_object_request.request_context().request_id().sequence_id(),
-      1);
-  ASSERT_TRUE(initial_sent_object_request.request_context()
-                  .request_id()
-                  .has_chrome_tab_data());
-  ASSERT_TRUE(initial_sent_object_request.request_context()
-                  .request_id()
-                  .is_implicit_upload());
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageObjectsRequestFetchLatency),
-            1);
-
-  auto region = lens::mojom::CenterRotatedBox::New();
-  region->box = gfx::RectF(30, 40, 50, 60);
-  region->coordinate_type =
-      lens::mojom::CenterRotatedBox_CoordinateType::kImage;
-  query_controller.SendMultimodalRequest(
-      kTestTime, std::move(region), kTestQueryText, lens::MULTIMODAL_SEARCH,
-      additional_search_query_params, std::nullopt);
-
-  // Verify the interaction request id sequence was incremented.
-  ASSERT_TRUE(url_response_future.Wait());
-  auto initial_sent_interaction_request =
-      query_controller.sent_interaction_request();
-  ASSERT_EQ(initial_sent_interaction_request.request_context()
-                .request_id()
-                .sequence_id(),
-            2);
-  ASSERT_TRUE(initial_sent_interaction_request.request_context()
-                  .request_id()
-                  .has_chrome_tab_data());
-  ASSERT_TRUE(initial_sent_interaction_request.request_context()
-                  .request_id()
-                  .is_implicit_upload());
-  std::string interaction_analytics_id =
-      GetAnalyticsIdFromUrl(url_response_future.Get().url());
-  ASSERT_NE(interaction_analytics_id,
-            initial_sent_object_request.request_context()
-                .request_id()
-                .analytics_id());
-
-  // Now issue a fullpage translate request.
-  full_image_response_future.Clear();
-  query_controller.SendFullPageTranslateQuery("en", "de");
-  ASSERT_TRUE(full_image_response_future.Wait());
-
-  // Check that the image sequence id and sequence id were incremented by
-  // the fullpage translate request, and a new analytics id was generated.
-  ASSERT_TRUE(full_image_response_future.IsReady());
-  auto second_sent_object_request =
-      query_controller.sent_full_image_objects_request();
-  ASSERT_EQ(second_sent_object_request.request_context()
-                .request_id()
-                .image_sequence_id(),
-            2);
-  ASSERT_NE(
-      second_sent_object_request.request_context().request_id().analytics_id(),
-      interaction_analytics_id);
-  // Interactions increment the sequence twice (once for Lens requests and once
-  // in the search url) so the sequence id should now be 4.
-  ASSERT_EQ(
-      second_sent_object_request.request_context().request_id().sequence_id(),
-      4);
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageObjectsRequestFetchLatency),
-            1);
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageTranslateRequestFetchLatency),
-            1);
-
-  // Now change the languages.
-  full_image_response_future.Clear();
-  query_controller.SendFullPageTranslateQuery("en", "es");
-  ASSERT_TRUE(full_image_response_future.Wait());
-
-  // Check that the image sequence id and sequence id were incremented by
-  // the fullpage translate request, and a new analytics id was generated.
-  ASSERT_TRUE(full_image_response_future.IsReady());
-  auto third_sent_object_request =
-      query_controller.sent_full_image_objects_request();
-  ASSERT_EQ(third_sent_object_request.request_context()
-                .request_id()
-                .image_sequence_id(),
-            3);
-  ASSERT_NE(
-      third_sent_object_request.request_context().request_id().analytics_id(),
-      second_sent_object_request.request_context().request_id().analytics_id());
-  ASSERT_EQ(
-      third_sent_object_request.request_context().request_id().sequence_id(),
-      5);
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageObjectsRequestFetchLatency),
-            1);
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageTranslateRequestFetchLatency),
-            2);
-
-  // Now disable translate mode.
-  full_image_response_future.Clear();
-  query_controller.SendEndTranslateModeQuery();
-  ASSERT_TRUE(full_image_response_future.Wait());
-
-  // Check that the image sequence id and sequence id were incremented by
-  // the end translate mode request.
-  ASSERT_TRUE(full_image_response_future.IsReady());
-  auto fourth_sent_object_request =
-      query_controller.sent_full_image_objects_request();
-  ASSERT_EQ(fourth_sent_object_request.request_context()
-                .request_id()
-                .image_sequence_id(),
-            4);
-  ASSERT_EQ(
-      fourth_sent_object_request.request_context().request_id().sequence_id(),
-      6);
-  ASSERT_NE(
-      fourth_sent_object_request.request_context().request_id().analytics_id(),
-      third_sent_object_request.request_context().request_id().analytics_id());
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageObjectsRequestFetchLatency),
-            2);
-  ASSERT_EQ(query_controller.latency_gen_204_counter(
-                LatencyType::kFullPageTranslateRequestFetchLatency),
-            2);
-
-  query_controller.EndQuery();
-}
-
 TEST_F(LensOverlayQueryControllerTest, GetVsridForNewTab) {
   base::test::TestFuture<std::vector<lens::mojom::OverlayObjectPtr>,
                          lens::mojom::TextPtr, bool>
@@ -4842,21 +4666,21 @@ TEST_F(LensOverlayQueryControllerTest,
 }
 
 TEST_F(LensOverlayQueryControllerTest,
-       SendContextualTextQuery_AimM3Disabled_StripsAimModeParam) {
+       SendContextualTextQuery_CsbIneligible_StripsAimModeParam) {
   feature_list_.Reset();
-  // Enable kWebUIOmniboxAimPopup but disable kLensSearchAimM3.
-  feature_list_.InitWithFeatures(
-      {omnibox::internal::kWebUIOmniboxAimPopup},
-      {lens::features::kLensSearchAimM3, lens::features::kLensSearchAimM3EnUs});
+  feature_list_.InitWithFeatures({omnibox::internal::kWebUIOmniboxAimPopup},
+                                 {});
 
-  // Set up the AimEligibilityService to be eligible so IsAimPopupEnabled is
-  // true.
+  // Set up the AimEligibilityService to be AIM-eligible so IsAimPopupEnabled()
+  // is true, but CSB-ineligible so IsAimAndCsbEligible() is false.
   auto* mock_aim_eligibility_service = static_cast<MockAimEligibilityService*>(
       AimEligibilityServiceFactory::GetForProfile(profile()));
   EXPECT_CALL(*mock_aim_eligibility_service, IsAimEligible())
       .WillRepeatedly(testing::Return(true));
   EXPECT_CALL(*mock_aim_eligibility_service, IsFuseboxEligible())
       .WillRepeatedly(testing::Return(true));
+  EXPECT_CALL(*mock_aim_eligibility_service, IsCsbEligible())
+      .WillRepeatedly(testing::Return(false));
 
   base::test::TestFuture<std::vector<lens::mojom::OverlayObjectPtr>,
                          lens::mojom::TextPtr, bool>
@@ -4907,7 +4731,7 @@ TEST_F(LensOverlayQueryControllerTest,
 
   ASSERT_TRUE(url_response_future.Wait());
 
-  // Verify that udm=50 was stripped since AimM3 is disabled.
+  // Verify that udm=50 was stripped since CSB is ineligible.
   GURL url(url_response_future.Get().url());
   std::string udm_val;
   EXPECT_FALSE(net::GetValueForKeyInQuery(url, "udm", &udm_val) &&
@@ -4917,11 +4741,9 @@ TEST_F(LensOverlayQueryControllerTest,
 }
 
 TEST_F(LensOverlayQueryControllerTest,
-       SendContextualTextQuery_AimM3Enabled_AppendsAimModeParam) {
+       SendContextualTextQuery_AimAndCsbEligible_AppendsAimModeParam) {
   feature_list_.Reset();
-  // Enable kWebUIOmniboxAimPopup and kLensSearchAimM3.
-  feature_list_.InitWithFeatures({omnibox::internal::kWebUIOmniboxAimPopup,
-                                  lens::features::kLensSearchAimM3},
+  feature_list_.InitWithFeatures({omnibox::internal::kWebUIOmniboxAimPopup},
                                  {});
 
   // Set up the AimEligibilityService to be eligible so IsAimPopupEnabled is
@@ -4981,8 +4803,8 @@ TEST_F(LensOverlayQueryControllerTest,
 
   ASSERT_TRUE(url_response_future.Wait());
 
-  // Verify that udm=50 is correctly appended since both AIM popup and M3
-  // features are enabled.
+  // Verify that udm=50 is correctly appended since AIM popup is enabled and the
+  // profile is AIM and CSB eligible.
   GURL url(url_response_future.Get().url());
   std::string udm_val;
   EXPECT_TRUE(net::GetValueForKeyInQuery(url, "udm", &udm_val) &&

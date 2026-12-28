@@ -25,6 +25,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "base/time/time_override.h"
@@ -92,6 +93,7 @@
 #include "components/sync_sessions/open_tabs_ui_delegate.h"
 #include "components/sync_sessions/session_sync_service.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -210,6 +212,10 @@ void AppMenuBrowserTest::ShowUi(const std::string& name) {
        AppMenuModel::kProfileMenuPlaceholder},
       {"profile_menu_in_app_menu_two_consecutive_rings",
        AppMenuModel::kProfileMenuPlaceholder},
+      {"other_device_tabs_with_devices",
+       AppMenuModel::kOtherDeviceTabsMenuPlaceholder},
+      {"other_device_tabs_no_devices",
+       AppMenuModel::kOtherDeviceTabsMenuPlaceholder},
   });
   const auto id_entry = kSubmenus.find(name);
   if (id_entry == kSubmenus.end()) {
@@ -718,15 +724,20 @@ IN_PROC_BROWSER_TEST_F(AppMenuBrowserTest, Safety_Hub_shown_notification) {
   safety_hub_test_util::GenerateSafetyHubMenuNotification(
       browser()->GetProfile());
   app_menu_test_accessor().ShowMenu(views::MenuRunner::SHOULD_SHOW_MNEMONICS);
-  // Set the elapsed timer of the menu to start 10 seconds ago.
+  // Set the elapsed timer of the menu to start 10 seconds ago. The override
+  // applies process-wide, so only backdate the clock on the UI thread: other
+  // threads (e.g. the IO thread's ThreadController) DCHECK if time goes
+  // backwards.
   {
     base::subtle::ScopedTimeClockOverrides override(
         /*time_override=*/
         nullptr,
         /*time_ticks_override=*/
         []() {
-          return base::subtle::TimeTicksNowIgnoringOverride() -
-                 base::Seconds(10);
+          base::TimeTicks now = base::subtle::TimeTicksNowIgnoringOverride();
+          return content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
+                     ? now - base::Seconds(10)
+                     : now;
         },
         /*thread_ticks_override=*/nullptr);
     app_menu_test_accessor().SetMenuTimerForTesting(base::ElapsedTimer());
@@ -1054,10 +1065,87 @@ IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsBrowserTest,
   open_tabs->DeleteForeignSession(
       "session_tag" + base::NumberToString(helper.GetSessionID(0).id()));
   EXPECT_FALSE(app_menu->HasCommandIdForTesting(d0_flyout_tab_command));
-  EXPECT_TRUE(!other_device_tabs_item->HasSubmenu() ||
-              other_device_tabs_item->GetSubmenu()->GetMenuItems().empty());
+  std::vector<std::u16string> expected_titles;
+  if (switches::IsCrossDeviceSigninFromDesktopEnabled()) {
+    expected_titles = {
+        l10n_util::GetStringUTF16(
+            IDS_SEND_TAB_TO_SELF_NO_OTHER_DEVICE_FOUND_TITLE),
+        l10n_util::GetStringUTF16(IDS_SEND_TAB_TO_SELF_SIGN_IN_ON_PHONE)};
+  }
+  std::vector<std::u16string> titles;
+  if (other_device_tabs_item->HasSubmenu()) {
+    for (views::MenuItemView* item :
+         other_device_tabs_item->GetSubmenu()->GetMenuItems()) {
+      titles.push_back(item->title());
+    }
+  }
+  EXPECT_THAT(titles, testing::ElementsAreArray(expected_titles));
 
   app_menu_test_accessor().CloseMenu();
+}
+
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsBrowserTest,
+                       OtherDeviceTabsSubmenuOpenMetrics) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  base::HistogramTester histogram_tester;
+  app_menu_test_accessor().ShowMenu(views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(app_menu_test_accessor().IsMenuShowing());
+
+  views::MenuItemView* root = app_menu_test_accessor().GetRootMenuItemView();
+  ASSERT_TRUE(root);
+  auto* app_menu = static_cast<AppMenu*>(root->GetDelegate());
+  ASSERT_TRUE(app_menu);
+
+  views::MenuItemView* other_device_tabs_item =
+      root->GetMenuItemByID(AppMenuModel::kOtherDeviceTabsMenuPlaceholder);
+  ASSERT_TRUE(other_device_tabs_item);
+
+  app_menu->WillShowMenu(other_device_tabs_item);
+  histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                     MENU_ACTION_SHOW_OTHER_DEVICE_TABS, 1);
+
+  app_menu->WillShowMenu(other_device_tabs_item);
+  histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                     MENU_ACTION_SHOW_OTHER_DEVICE_TABS, 2);
+
+  app_menu_test_accessor().CloseMenu();
+}
+
+class AppMenuOtherDeviceTabsVisibilityBrowserTest
+    : public AppMenuOtherDeviceTabsBrowserTest {
+ public:
+  AppMenuOtherDeviceTabsVisibilityBrowserTest() {
+    visibility_feature_list_.InitAndEnableFeature(
+        syncer::kDeviceTabVisibilitySettings);
+  }
+
+ private:
+  base::test::ScopedFeatureList visibility_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsVisibilityBrowserTest,
+                       InvokeUi_other_device_tabs_with_devices) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.SetSessionName(0, "Laptop");
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(1), u"Tab 1");
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(2), u"Tab 2");
+  helper.ExportToSessionSync(sync_processor.get());
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsVisibilityBrowserTest,
+                       InvokeUi_other_device_tabs_no_devices) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+  RecentTabsBuilderTestHelper().ExportToSessionSync(sync_processor.get());
+  ShowAndVerifyUi();
 }
 
 }  // namespace

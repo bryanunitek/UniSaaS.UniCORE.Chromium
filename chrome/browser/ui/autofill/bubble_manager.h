@@ -94,6 +94,15 @@ class BubbleManager {
       BubbleControllerBase& controller_to_hide,
       bool show_next_bubble) = 0;
 
+  // Removes `controller` from the pending queue if it is currently queued,
+  // without calling `OnBubbleDiscarded()`. Has no effect if `controller` is
+  // currently active or not queued.
+  virtual void RemovePendingBubble(BubbleControllerBase& controller) = 0;
+
+  // Returns the currently showing bubble controller managed by this
+  // `BubbleManager`, or nullptr if no bubble is currently showing.
+  [[nodiscard]] virtual const BubbleControllerBase* GetActiveBubble() const = 0;
+
   // Returns true if ANY bubble of the specified `bubble_type` is currently
   // in the queue and has not timed out, regardless of preemption policy.
   [[nodiscard]] virtual bool HasPendingBubbleOfSameType(

@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">Incognito</translation>
 <translation id="1053651653201045802">Te-ai deconectat. Conectează-te din nou pentru a folosi marcajele, parolele și altele în contul tău.</translation>
 <translation id="1054745118061919935">Dacă alegi să continui, ești de acord cu <ph name="BEGIN_LINK" />Termenii și condițiile<ph name="END_LINK" />.</translation>
+<translation id="1058710515475358002">Șterge <ph name="USER_EMAIL" /> de pe acest dispozitiv</translation>
 <translation id="10614374240317010">Nu se salvează niciodată</translation>
 <translation id="1062138828266376352">PIN-ul nu a fost schimbat. Verifică-ți conexiunea la internet și încearcă din nou.</translation>
 <translation id="1063070031224282617">Alege unde vrei să salvezi <ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" /> (<ph name="FILE_SIZE" />)</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">Desenează, evidențiază sau atinge orice element de pe ecran pentru a căuta</translation>
 <translation id="1678855624321223424">Conform politicilor organizației, acest fișier poate conține informații sensibile.</translation>
 <translation id="1689333818294560261">Pseudonim</translation>
+<translation id="1689639016934054624">Redă controlul</translation>
 <translation id="169048873465870056">Elimini fila și ștergi grupul?</translation>
 <translation id="1692115862433274081">Folosește alt cont</translation>
 <translation id="1692775886887472370">Examinează planul de navigare automată</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Adresa se va șterge de pe acest dispozitiv.}few{Adresele se vor șterge de pe dispozitiv.}other{Adresele se vor șterge de pe dispozitiv.}}</translation>
 <translation id="2297989278479054870">După ce te deconectezi, marcajele, parolele și altele din Contul Google vor fi eliminate de pe acest dispozitiv.</translation>
 <translation id="2299218006564889602">Parolele tale sunt criptate pe dispozitiv înainte să se salveze în Managerul de parole Google.</translation>
+<translation id="2306203494839222173">Returnează activitatea</translation>
 <translation id="2306265833370324042">Afișează detaliile despre <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="2309265394777270359">Închide fila</translation>
 <translation id="2310789833878085574">Salvează și completează automat</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">Ce pot face cu Gemini în Chrome?</translation>
 <translation id="2473876017985765807">Ai salvat deja o parolă pentru <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Poți seta un memento pentru a reveni la această pagină mai târziu</translation>
-<translation id="2476554421818031422">Contribui la îmbunătățirea completării automate îmbunătățite</translation>
 <translation id="2479148705183875116">Accesează Setările</translation>
 <translation id="2482878487686419369">Notificări</translation>
 <translation id="2484459871750294497">Cum activez această funcție?</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">Chaturile tale vor fi salvate în Istoricul Gemini. Istoricul include conținutul audio, videoclipurile și înregistrările de ecran din Gemini Live, ceea ce trimiți către Gemini (cum ar fi solicitările, <ph name="BEGIN_LINK" />atașamentele<ph name="END_LINK" /> și <ph name="BEGIN_LINK" />capturile de ecran<ph name="END_LINK" />), răspunsurile de la Gemini, activitățile și apelurile de instrumente, feedbackul, informațiile de pe site-urile pe care le accesezi cu Gemini, datele privind utilizarea produsului, locația aproximativă a dispozitivului, adresa IP și adresele de acasă sau de la serviciu din Contul Google. Poate include și date din aplicațiile pe care le conectezi la Gemini.</translation>
 <translation id="2962516096219646456">Vezi toate datele de completare automată</translation>
 <translation id="2965594942405840553">Această acțiune nu se poate anula</translation>
+<translation id="2966390291095181124">{count,plural, =1{Grup de file, {title}, o filă. Gemini lucrează în acest grup.}few{Grup de file, {title}, {count} file. Gemini lucrează în acest grup.}other{Grup de file, {title}, {count} de file. Gemini lucrează în acest grup.}}</translation>
 <translation id="2969979262385602596">Nu te-ai conectat. Încearcă din nou mai târziu.</translation>
 <translation id="2975761176769946178">Este necesară o adresă URL</translation>
 <translation id="2976021065742004496">Fă cumpărături, planifică și întreabă despre orice element din pagină</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">Gemini poate folosi Managerul de parole Google pentru a te conecta</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">25 octombrie 2023</translation>
-<translation id="3419787211763835342">Ajută la optimizarea completării automate îmbunătățite</translation>
 <translation id="3422958112451181446">Apasă lung pentru a fixa instrumentul preferat aici</translation>
 <translation id="3430407169377889553">Folosește Gemini cu atenție și preia controlul dacă este necesar. Îți revine responsabilitatea pentru acțiunile realizate de Gemini în timpul activităților.</translation>
 <translation id="3432601291244612633">Închide pagina</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">Fă fotografii și trimite-le la Gemini ca să creezi și să remixezi imagini.</translation>
 <translation id="3622175633937495219">Istoricul căutărilor (găsite: <ph name="COUNT" />)</translation>
 <translation id="3622367523017909177">Gemini are nevoie de ajutorul tău pentru acest pas</translation>
+<translation id="3623571857570510177">Adaugă</translation>
 <translation id="3625008969091706597">Poți să glisezi pe margine pentru a te deplasa înapoi.</translation>
 <translation id="362709345066740529">Personalizează-ți aici cardurile, feedul și multe altele</translation>
 <translation id="3630104167004786843">Nu doresc să primesc noutăți</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">Terminat</translation>
 <translation id="3955822496205734389">Ai parole slabe.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, abonament Google.</translation>
-<translation id="3958312024468322930">Trage-o în bara de andocare din partea de jos a ecranului de pornire</translation>
 <translation id="3962326069546168954">Salvează</translation>
 <translation id="3967327056943561740">Marcaje</translation>
 <translation id="3967822245660637423">Descărcare finalizată</translation>
@@ -1495,6 +1497,7 @@ Trebuie să activezi Handoff în secțiunea General din Setări, iar dispozitive
 <translation id="565364728543769472">Filmează</translation>
 <translation id="5656431592348714536">Calendar îmbunătățit</translation>
 <translation id="5659593005791499971">Adresă de e-mail</translation>
+<translation id="5662313186118174711">Preiei controlul</translation>
 <translation id="5666313630530585305">Conectează-te la un site.</translation>
 <translation id="5669335982068190158">Te-ai deconectat în cadrul resetării dispozitivului iPhone. Atinge Continuă pentru a te conecta.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@ Trebuie să activezi Handoff în secțiunea General din Setări, iar dispozitive
 <translation id="6406506848690869874">Sincronizare</translation>
 <translation id="6410390304316730527">Navigarea sigură te protejează împotriva atacatorilor care ar putea să te păcălească să faci lucruri periculoase, cum ar fi să instalezi software rău intenționat sau să dezvălui informații cu caracter personal, cum ar fi parole, numere de telefon sau carduri de credit. Dacă o dezactivezi, ai grijă atunci când navighezi pe site-uri nefamiliare sau nelegitime.</translation>
 <translation id="6410883413783534063">Deschide file pentru a accesa pagini diferite în același timp</translation>
+<translation id="6411025555607159333">Continuă activitatea</translation>
 <translation id="6412195388778525440">Elimină fila</translation>
 <translation id="6417468503703810114">Comportament prestabilit</translation>
 <translation id="6418346271604475326">Se pregătește fișierul PDF</translation>
@@ -2517,6 +2521,7 @@ Poți reporni oricând.</translation>
 <translation id="8739546376441802490">Site-ul fixat există deja</translation>
 <translation id="8741627442233023406">{count,plural, =1{Examinează fila…}few{Examinează toate filele…}other{Examinează toate filele…}}</translation>
 <translation id="8741995161408053644">Contul Google poate să ofere alte forme ale istoricului de navigare la <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">Răspuns</translation>
 <translation id="8748678031495824833">Deschide instrumentele AI din pagină</translation>
 <translation id="8750037785291841318">Aici vei vedea filele</translation>
 <translation id="8751126814549746156">Istoricul este șters automat după 18 luni. Poți modifica acest interval de timp în Setări. Chaturile examinate de furnizorii de servicii sunt separate de contul tău și păstrate timp de până la trei ani. Poți <ph name="BEGIN_LINK" />să dezactivezi<ph name="END_LINK" /> oricând setarea Istoric.</translation>

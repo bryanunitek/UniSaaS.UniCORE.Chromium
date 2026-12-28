@@ -162,17 +162,22 @@ class OmniboxPopupViewFullWebUI : public OmniboxPopupViewWebUI,
     return last_sent_text_.has_value();
   }
 
- private:
-  // Gets the OmniboxPopupHandler associated with this view's WebUI.
-  OmniboxPopupHandler* GetPopupHandler();
+ protected:
+  // Gets the OmniboxPopupHandler associated with this view's WebUI. Virtual so
+  // unit tests can supply a handler directly without a live WebUI host.
+  virtual OmniboxPopupHandler* GetPopupHandler();
 
+ private:
   // Implements `SyncNativeStateToWebUI()` and
   // `SyncNativeStateToWebUIPreservingMatches()`. For
   // `MatchesUpdate::kPreserveMatches`, the input state is sent even if
-  // unchanged, so that WebUI stops any in-flight query.
+  // unchanged, so that WebUI stops any in-flight query. When
+  // `end_latency_journey` is true (only from `OnFocus()`), a focused state sent
+  // while the popup is open can end the active `OmniboxLatencyTracker` journey.
   void SyncNativeStateToWebUIImpl(
       omnibox_popup::mojom::MatchesUpdate matches_update,
-      bool show_full_url);
+      bool show_full_url,
+      bool end_latency_journey = false);
 
   // Caches the last text string sent to the WebUI to avoid redundant IPCs.
   // Null after a state reset (e.g., tab switch).
@@ -197,6 +202,12 @@ class OmniboxPopupViewFullWebUI : public OmniboxPopupViewWebUI,
   bool has_completed_first_tab_changed_ = false;
   bool is_reverting_ = false;
   bool focused_ = false;
+  // Zero-prefix query and unelide requests made before the WebUI page handler
+  // connected. Flushed on the first sync once the handler connects (either in
+  // `OnPopupHandlerReady()` or `RequestInputState()`), and cleared on blur or
+  // tab change so a stale request never leaks into a later focus session.
+  bool pending_query_zps_ = false;
+  bool pending_show_full_url_ = false;
   // Invoked when the WebUI Mojo handler connects, or when this window adopts a
   // page whose handler is connected, to hand focus off from `OmniboxViewViews`
   // to `OmniboxPopupViewFullWebUI`.

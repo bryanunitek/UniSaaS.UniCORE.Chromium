@@ -7,8 +7,24 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/web_ui_mocha_browser_test.h"
 #include "content/public/test/browser_test.h"
+#include "ui/webui/buildflags.h"
 
-typedef WebUIMochaBrowserTest CrElementsTest;
+#if BUILDFLAG(IS_ANDROID)
+#include "base/command_line.h"
+#include "ui/gfx/switches.h"
+#endif
+
+class CrElementsTest : public WebUIMochaBrowserTest {
+ protected:
+#if BUILDFLAG(IS_ANDROID)
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    WebUIMochaBrowserTest::SetUpCommandLine(command_line);
+    // Lab devices run with animations off, which makes pages prefer reduced
+    // motion. Pass this switch so transition tests run on Android as well.
+    command_line->AppendSwitch(switches::kForcePrefersNoReducedMotion);
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+};
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrA11yAnnouncer) {
   RunTest("cr_elements/cr_a11y_announcer_test.js", "mocha.run()");
@@ -70,8 +86,16 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrTooltip) {
   RunTest("cr_elements/cr_tooltip_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrTooltipIcon) {
+  RunTest("cr_elements/cr_tooltip_icon_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrTree) {
   RunTest("cr_elements/cr_tree_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrTreeItem) {
+  RunTest("cr_elements/cr_tree_item_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrUrlListItem) {
@@ -82,17 +106,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, I18nHtml) {
   RunTest("cr_elements/i18n_html_test.js", "mocha.run()");
 }
 
-#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
-IN_PROC_BROWSER_TEST_F(CrElementsTest, AsyncMapDirective) {
-  RunTest("cr_elements/async_map_directive_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSegmentedButton) {
-  RunTest("cr_elements/cr_segmented_button_test.js", "mocha.run()");
-}
-#endif  // !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
-
-#if !BUILDFLAG(IS_ANDROID)
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrCollapse) {
   RunTest("cr_elements/cr_collapse_test.js", "mocha.run()");
 }
@@ -123,10 +136,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrIconset) {
   RunTest("cr_elements/cr_iconset_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(CrElementsTest, FindShortcutMixinLit) {
-  RunTest("cr_elements/find_shortcut_mixin_lit_test.js", "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(CrElementsTest, I18nMixinLit) {
   RunTest("cr_elements/i18n_mixin_lit_test.js", "mocha.run()");
 }
@@ -148,8 +157,9 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrRadioButton) {
   RunTest("cr_elements/cr_radio_button_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrCardRadioButton) {
-  RunTest("cr_elements/cr_card_radio_button_test.js", "mocha.run()");
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrRadioButtonMixinLit) {
+  RunTest("cr_elements/cr_radio_button_mixin_lit_test.js",
+          "runMochaSuite('CrRadioButtonMixinLitTest')");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrRadioGroup) {
@@ -158,6 +168,10 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrRadioGroup) {
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSearchField) {
   RunTest("cr_elements/cr_search_field_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSearchFieldMixinLit) {
+  RunTest("cr_elements/cr_search_field_mixin_lit_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSelectableMixin) {
@@ -176,10 +190,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrPageSelector) {
   RunTest("cr_elements/cr_page_selector_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrPolicyIndicator) {
-  RunTest("cr_elements/cr_policy_indicator_test.js", "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrProgress) {
   RunTest("cr_elements/cr_progress_test.js", "mocha.run()");
 }
@@ -188,16 +198,52 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrToolbar) {
   RunTest("cr_elements/cr_toolbar_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(CrElementsTest, MouseHoverableMixinLit) {
+  RunTest("cr_elements/mouse_hoverable_mixin_lit_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(CrElementsTest, WebUiListenerMixinLit) {
   RunTest("cr_elements/web_ui_listener_mixin_lit_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLoadingGradient) {
-  RunTest("cr_elements/cr_loading_gradient_test.js", "mocha.run()");
+#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
+IN_PROC_BROWSER_TEST_F(CrElementsTest, AsyncMapDirective) {
+  RunTest("cr_elements/async_map_directive_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrCardRadioButton) {
+  RunTest("cr_elements/cr_card_radio_button_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrFeedbackButtons) {
   RunTest("cr_elements/cr_feedback_buttons_test.js", "mocha.run()");
 }
 
-#endif  // !BUILDFLAG(IS_ANDROID)
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLoadingGradient) {
+  RunTest("cr_elements/cr_loading_gradient_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrPolicyIndicator) {
+  RunTest("cr_elements/cr_policy_indicator_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSegmentedButton) {
+  RunTest("cr_elements/cr_segmented_button_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSegmentedButtonOption) {
+  RunTest("cr_elements/cr_segmented_button_option_test.js", "mocha.run()");
+}
+#endif  // !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
+
+#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID) || \
+    BUILDFLAG(ENABLE_WEBUI_BOOKMARKS)
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrToolbarSelectionOverlay) {
+  RunTest("cr_elements/cr_toolbar_selection_overlay_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, FindShortcutMixinLit) {
+  RunTest("cr_elements/find_shortcut_mixin_lit_test.js", "mocha.run()");
+}
+#endif  // !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID) ||
+        // BUILDFLAG(ENABLE_WEBUI_BOOKMARKS)

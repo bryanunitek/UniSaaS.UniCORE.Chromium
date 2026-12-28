@@ -85,11 +85,11 @@ static void JNI_WebsiteParentApproval_OnCompletion(JNIEnv* env,
 // Returns it via the provided callback.
 static void JNI_WebsiteParentApproval_FetchFavicon(
     JNIEnv* env,
-    JavaRef<jobject> j_url,
+    JavaRef<JGURL> j_url,
     int32_t min_source_size_in_pixel,
     int32_t desired_size_in_pixel,
     Profile* profile,
-    JavaRef<jobject> on_favicon_fetched_callback) {
+    JavaRef<JCallback<JBitmap>> on_favicon_fetched_callback) {
   GURL url = url::GURLAndroid::ToNativeGURL(env, j_url);
 
   FaviconFetcher* faviconFetcher = new FaviconFetcher(
@@ -97,7 +97,8 @@ static void JNI_WebsiteParentApproval_FetchFavicon(
 
   faviconFetcher->FetchFavicon(
       url, true, min_source_size_in_pixel, desired_size_in_pixel,
-      jni_zero::ScopedJavaGlobalRef<jobject>(on_favicon_fetched_callback));
+      jni_zero::ScopedJavaGlobalRef<JCallback<JBitmap>>(
+          on_favicon_fetched_callback));
 }
 
 DEFINE_JNI(WebsiteParentApproval)

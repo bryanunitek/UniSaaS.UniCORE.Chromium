@@ -143,6 +143,7 @@ domain Page
       media-playback-while-not-visible
       microphone
       midi
+      monetization
       on-device-speech-recognition
       otp-credentials
       payment
@@ -162,7 +163,7 @@ domain Page
       sub-apps
       summarizer
       sync-xhr
-      tools
+      tool-composition
       translator
       unbounded-element
       unload

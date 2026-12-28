@@ -316,6 +316,22 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kDataUrlWorkerOpaqueOrigin);
 // data shared with v8.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kDecodeScriptsInBlink);
 
+// When `kDelayLayerTreeViewDeletionOnLocalSwap` is enabled, defer tearing down
+// the detached `LayerTreeView` until no visible main frame in the renderer is
+// waiting for First Contentful Paint presentation, bounded by `max_delay` on
+// devices meeting `min_ram_mb`.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kDeferLayerTreeViewDeletionUntilPostFcp);
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    base::TimeDelta,
+    kDeferLayerTreeViewDeletionUntilPostFcpRetryDelayParam);
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    base::TimeDelta,
+    kDeferLayerTreeViewDeletionUntilPostFcpMaxDelayParam);
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kDeferLayerTreeViewDeletionUntilPostFcpMinRamMbParam);
+
 // When enabled, HTMLTreeBuilder::Flush() will be throttled in kTextMode
 // to reduce O(n^2) string copies.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kDeferTreeBuilderFlush);
@@ -1821,10 +1837,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
 // Feature flag for driving encoding with the Metronome by VSyncs.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kVSyncEncoding);
 
-#if BUILDFLAG(IS_ANDROID)
-BLINK_COMMON_EXPORT bool IsVirtualKeyboardGeometryAndInsetFixesEnabled();
-#endif
-
 // Server-side kill switch for applying the local VisualViewport transform
 // (page scale + visual viewport location) when mapping visual rects into
 // viewport space in LayoutView's slow path (ancestor == nullptr). This keeps
@@ -1865,6 +1877,12 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebFontsCacheAwareTimeoutAdaption);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                                kWebMCPContinuationTimeout);
 
+// Returns true if either legacy WebMCP (`kWebMCP`) or WebMCP v2 (`kWebMCPv2`)
+// is enabled. Use this for shared browser-side WebMCP infrastructure; use
+// `kWebMCP` or `kWebMCPv2` directly for version-specific checks and origin
+// trial kill-switching.
+BLINK_COMMON_EXPORT bool IsAnyWebMCPEnabled();
+
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebRtcHideLocalIpsWithMdns);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebRtcIgnoreUnspecifiedColorSpace);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebRtcMacSharedImageEncode);
@@ -1893,6 +1911,10 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
 // Enables certain features which are not needed on other platforms.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kXrDevice);
 
+// If enabled, content capture requests PIXEL_FORMAT_UNKNOWN so
+// FrameSinkVideoCaptureDevice can select zero-copy NV12 mappable SharedImages
+// when supported by the GPU.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kZeroCopyTabCapture);
 // When adding new features or constants for features, please keep the features
 // sorted by identifier name (e.g. `kAwesomeFeature`), and the constants for
 // that feature grouped with the associated feature.

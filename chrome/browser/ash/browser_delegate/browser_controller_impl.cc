@@ -31,6 +31,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/intent_picker_tab_helper.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -39,7 +40,6 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/simple_web_view_dialog.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
@@ -392,8 +392,10 @@ BrowserDelegate* BrowserControllerImpl::NewTabWithPostData(
     BrowserWindowCreateParams create_params(profile,
                                             navigate_params.user_gesture);
     create_params.should_trigger_session_restore = false;
-    navigate_params.browser = waap::CreateBrowserWindowAndRecordCreationSource(
-        std::move(create_params), waap::NewWindowCreationSource::kNavigation);
+    navigate_params.browser =
+        initial_webui::CreateBrowserWindowAndRecordCreationSource(
+            std::move(create_params),
+            initial_webui::NewWindowCreationSource::kNavigation);
   }
 
   Navigate(&navigate_params);

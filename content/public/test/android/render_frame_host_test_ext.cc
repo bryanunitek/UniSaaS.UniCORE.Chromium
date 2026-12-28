@@ -29,7 +29,8 @@ namespace {
 
 const void* const kRenderFrameHostTestExtKey = &kRenderFrameHostTestExtKey;
 
-void OnExecuteJavaScriptResult(JavaRef<jobject> jcallback, base::Value value) {
+void OnExecuteJavaScriptResult(JavaRef<JCallback<jstring>> jcallback,
+                               base::Value value) {
   std::optional<std::string> result = base::WriteJsonWithOptions(
       value, base::JSONWriter::OPTIONS_OMIT_BINARY_VALUES);
   DCHECK(result);
@@ -39,7 +40,6 @@ void OnExecuteJavaScriptResult(JavaRef<jobject> jcallback, base::Value value) {
 }  // namespace
 
 static int64_t JNI_RenderFrameHostTestExt_Init(
-    JNIEnv* env,
     int64_t render_frame_host_android_ptr) {
   RenderFrameHostAndroid* rfha =
       reinterpret_cast<RenderFrameHostAndroid*>(render_frame_host_android_ptr);
@@ -54,14 +54,15 @@ RenderFrameHostTestExt::RenderFrameHostTestExt(RenderFrameHostImpl* rfhi)
                                   base::WrapUnique(this));
 }
 
-void RenderFrameHostTestExt::ExecuteJavaScript(JNIEnv* env,
-                                               JavaRef<jstring> jscript,
-                                               JavaRef<jobject> jcallback,
-                                               bool with_user_gesture) {
+void RenderFrameHostTestExt::ExecuteJavaScript(
+    JNIEnv* env,
+    JavaRef<jstring> jscript,
+    JavaRef<JCallback<jstring>> jcallback,
+    bool with_user_gesture) {
   std::u16string script(base::android::ConvertJavaStringToUTF16(env, jscript));
-  auto callback =
-      base::BindOnce(&OnExecuteJavaScriptResult,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(env, jcallback));
+  auto callback = base::BindOnce(
+      &OnExecuteJavaScriptResult,
+      jni_zero::ScopedJavaGlobalRef<JCallback<jstring>>(env, jcallback));
   if (with_user_gesture) {
     render_frame_host_->ExecuteJavaScriptWithUserGestureForTests(
         script, std::move(callback), ISOLATED_WORLD_ID_GLOBAL);
@@ -71,16 +72,15 @@ void RenderFrameHostTestExt::ExecuteJavaScript(JNIEnv* env,
   }
 }
 
-void RenderFrameHostTestExt::UpdateVisualState(JNIEnv* env,
-                                               JavaRef<jobject> jcallback) {
-  auto result_callback =
-      base::BindOnce(&base::android::RunBooleanCallbackAndroid,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(env, jcallback));
+void RenderFrameHostTestExt::UpdateVisualState(
+    JavaRef<JCallback<JBoolean>> jcallback) {
+  auto result_callback = base::BindOnce(
+      &base::android::RunBooleanCallbackAndroid,
+      jni_zero::ScopedJavaGlobalRef<JCallback<JBoolean>>(jcallback));
   render_frame_host_->InsertVisualStateCallback(std::move(result_callback));
 }
 
-void RenderFrameHostTestExt::NotifyVirtualKeyboardOverlayRect(JNIEnv* env,
-                                                              int32_t x,
+void RenderFrameHostTestExt::NotifyVirtualKeyboardOverlayRect(int32_t x,
                                                               int32_t y,
                                                               int32_t width,
                                                               int32_t height) {

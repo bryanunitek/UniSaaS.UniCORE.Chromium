@@ -760,7 +760,7 @@ TEST_F(ActiveTaskContextProviderImplTest,
 
   base::UnguessableToken token = base::UnguessableToken::Create();
   dummy_handle_.GetUploadedContextTokensForTesting().push_back(token);
-  dummy_handle_.AttachTabPendingUpload(token, id1.id(), url1, "Example 1");
+  dummy_handle_.AttachTabPendingUpload(token, id1, url1, "Example 1");
 
   EXPECT_CALL(*contextual_tasks_panel_controller_,
               GetSessionHandleForActiveTabOrPanel())
@@ -796,7 +796,7 @@ TEST_F(ActiveTaskContextProviderImplTest,
   content::WebContentsTester::For(tab1->GetContents())->NavigateAndCommit(url2);
   EXPECT_TRUE(dummy_handle_.GetTabContextState().attached.empty());
 
-  // Even after `TakeRemovedContexts()` drains `displaced_submitted_tabs_`,
+  // Even after `TakeRemovedContexts()` drains pending-removal submitted tabs,
   // navigating `tab1` back to `url1` must not restore the backend underline.
   dummy_handle_.TakeRemovedContexts();
   EXPECT_CALL(observer_, OnContextTabsChanged(std::set<tabs::TabHandle>()))
@@ -819,7 +819,7 @@ TEST_F(ActiveTaskContextProviderImplTest,
   ContextualTask task(task_id);
 
   contextual_search::TabInfo restored_tab;
-  restored_tab.tab_id = id1.id();
+  restored_tab.tab_id = id1;
   restored_tab.url = url1;
   restored_tab.title = "Example 1";
   restored_tab.submitted = true;

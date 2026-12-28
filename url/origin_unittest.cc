@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -78,7 +79,7 @@ class OriginTest : public ::testing::Test {
   static bool HasNonceTokenBeenInitialized(const url::Origin& origin) {
     EXPECT_TRUE(origin.opaque());
     // Avoid calling nonce_.token() here, to not trigger lazy initialization.
-    return !origin.nonce_->token_.is_empty();
+    return !origin.nonce_->raw_token().is_empty();
   }
 
   Origin::Nonce CreateNonce() { return Origin::Nonce(); }
@@ -108,10 +109,6 @@ class OriginTest : public ::testing::Test {
 
   static std::optional<std::string> SerializeWithNonce(const Origin& origin) {
     return origin.SerializeWithNonce();
-  }
-
-  std::optional<std::string> SerializeWithNonceAndInitIfNeeded(Origin& origin) {
-    return origin.SerializeWithNonceAndInitIfNeeded();
   }
 
   static std::optional<Origin> Deserialize(const std::string& value) {
@@ -762,13 +759,25 @@ TEST_F(OriginTest, DeserializeInvalid) {
 
   // A non-opaque origin needs a valid tuple. "data:,foo" is a valid URL, but it
   // doesn't have a valid tuple.
-  base::Pickle pickle;
-  pickle.WriteString("data:,foo");
-  EXPECT_EQ(std::nullopt, Deserialize(base::Base64Encode(pickle.AsBytes())));
+  {
+    base::Pickle pickle;
+    pickle.WriteString("data:,foo");
+    EXPECT_EQ(std::nullopt, Deserialize(base::Base64Encode(pickle.AsBytes())));
+  }
+
+  // Opaque origins with a zero (0, 0) nonce are invalid and must be rejected.
+  for (std::string_view precursor : {"https://example.com", ""}) {
+    SCOPED_TRACE(precursor);
+    base::Pickle pickle;
+    pickle.WriteString(precursor);
+    pickle.WriteUInt64(0);
+    pickle.WriteUInt64(0);
+    EXPECT_EQ(std::nullopt, Deserialize(base::Base64Encode(pickle.AsBytes())));
+  }
 }
 
 TEST_F(OriginTest, SerializeTBDNonce) {
-  std::vector<GURL> invalid_urls = {
+  const GURL invalid_urls[] = {
       GURL("data:uniqueness"),       GURL("data:,"),
       GURL("data:text/html,Hello!"), GURL("javascript:alert(1)"),
       GURL("about:blank"),           GURL("google.com"),
@@ -776,40 +785,29 @@ TEST_F(OriginTest, SerializeTBDNonce) {
   for (const GURL& url : invalid_urls) {
     SCOPED_TRACE(url.spec());
     Origin origin = Origin::Create(url);
+    EXPECT_FALSE(HasNonceTokenBeenInitialized(origin));
     std::optional<std::string> serialized = SerializeWithNonce(origin);
+    ASSERT_TRUE(serialized.has_value());
+    EXPECT_TRUE(HasNonceTokenBeenInitialized(origin));
+
     std::optional<Origin> deserialized = Deserialize(std::move(*serialized));
     ASSERT_TRUE(deserialized.has_value());
-
-    // Can't use DoEqualityComparisons here since empty nonces are never ==
-    // unless they are the same object.
+    EXPECT_TRUE(DoEqualityComparisons(origin, deserialized.value(), true));
     EXPECT_EQ(origin.GetDebugString(), deserialized.value().GetDebugString());
   }
 
   {
     // Same basic test as above, but without a GURL to create tuple_.
     Origin opaque;
+    EXPECT_FALSE(HasNonceTokenBeenInitialized(opaque));
     std::optional<std::string> serialized = SerializeWithNonce(opaque);
-    ASSERT_TRUE(serialized);
+    ASSERT_TRUE(serialized.has_value());
+    EXPECT_TRUE(HasNonceTokenBeenInitialized(opaque));
 
     std::optional<Origin> deserialized = Deserialize(std::move(*serialized));
     ASSERT_TRUE(deserialized.has_value());
-
-    // Can't use DoEqualityComparisons here since empty nonces are never ==
-    // unless they are the same object.
+    EXPECT_TRUE(DoEqualityComparisons(opaque, deserialized.value(), true));
     EXPECT_EQ(opaque.GetDebugString(), deserialized.value().GetDebugString());
-  }
-
-  // Now force initialization of the nonce prior to serialization.
-  for (const GURL& url : invalid_urls) {
-    SCOPED_TRACE(url.spec());
-    Origin origin = Origin::Create(url);
-    std::optional<std::string> serialized =
-        SerializeWithNonceAndInitIfNeeded(origin);
-    std::optional<Origin> deserialized = Deserialize(std::move(*serialized));
-    ASSERT_TRUE(deserialized.has_value());
-
-    // The nonce should have been initialized prior to Serialization().
-    EXPECT_EQ(origin, deserialized.value());
   }
 }
 
@@ -918,31 +916,17 @@ void CheckDeserializedOrigin(const std::string& serialized_origin) {
     return;
   }
 
+  if (origin->opaque()) {
+    EXPECT_TRUE(OriginTest::HasNonceTokenBeenInitialized(*origin));
+    ExpectOpaqueOriginInvariants(*origin);
+  } else {
+    ExpectNonOpaqueOriginInvariants(*origin);
+  }
+
   std::optional<std::string> serialized =
       OriginTest::SerializeWithNonce(*origin);
   ASSERT_TRUE(serialized.has_value());
-
-  if (origin->opaque()) {
-    ExpectOpaqueOriginInvariants(*origin);
-    if (OriginTest::HasNonceTokenBeenInitialized(*origin)) {
-      EXPECT_EQ(*origin, OriginTest::Deserialize(*serialized));
-    } else {
-      // `SerializeWithNonce()` does not initialize an uninitialized nonce, so
-      // `Deserialize()` produces a separate uninitialized nonce. Comparing two
-      // distinct uninitialized nonces triggers independent lazy initializations
-      // and compares unequal, so verify the opaque/uninitialized state and
-      // precursor tuple directly.
-      std::optional<Origin> roundtrip = OriginTest::Deserialize(*serialized);
-      ASSERT_TRUE(roundtrip.has_value());
-      EXPECT_TRUE(roundtrip->opaque());
-      EXPECT_FALSE(OriginTest::HasNonceTokenBeenInitialized(*roundtrip));
-      EXPECT_EQ(origin->GetTupleOrPrecursorTupleIfOpaque(),
-                roundtrip->GetTupleOrPrecursorTupleIfOpaque());
-    }
-  } else {
-    ExpectNonOpaqueOriginInvariants(*origin);
-    EXPECT_EQ(*origin, OriginTest::Deserialize(*serialized));
-  }
+  EXPECT_EQ(*origin, OriginTest::Deserialize(*serialized));
 }
 
 class OriginFuzzTest {
@@ -969,18 +953,27 @@ class OriginFuzzTest {
   }
 
   // Non-const as required by FuzzTest's member-function seed provider API.
-  std::vector<std::tuple<std::string>> ValidSerializedOriginSeeds() {
+  std::vector<std::tuple<std::string>> SerializedOriginSeeds() {
+    base::Pickle zero_nonce_pickle;
+    zero_nonce_pickle.WriteString("https://example.com");
+    zero_nonce_pickle.WriteUInt64(0);
+    zero_nonce_pickle.WriteUInt64(0);
+
     std::vector<std::tuple<std::string>> seeds = {
         {""},
         {"not-valid-base64!"},
         {base::Base64Encode("abcd")},
+        {base::Base64Encode(zero_nonce_pickle.AsBytes())},
     };
     const Origin seed_origins[] = {
         Origin::Create(GURL("https://example.com")),
         Origin::Create(GURL("file:///etc/hosts")),
         Origin::Create(GURL("local-nonstandard://host:123/")),
-        Origin(),
-        Origin::Create(GURL("https://example.com")).DeriveNewOpaqueOrigin(),
+        OriginTest::UnsafelyCreateOpaqueOriginWithoutNormalization(
+            "", "", 0,
+            OriginTest::CreateNonce(
+                base::UnguessableToken::CreateForTesting(3, 4)))
+            .value(),
         OriginTest::UnsafelyCreateOpaqueOriginWithoutNormalization(
             "https", "example.com", 443,
             OriginTest::CreateNonce(
@@ -1016,7 +1009,7 @@ FUZZ_TEST_F(OriginFuzzTest, DeserializePickleInvariants)
 
 FUZZ_TEST_F(OriginFuzzTest, DeserializeStringInvariants)
     .WithDomains(fuzztest::Arbitrary<std::string>())
-    .WithSeeds(&OriginFuzzTest::ValidSerializedOriginSeeds);
+    .WithSeeds(&OriginFuzzTest::SerializedOriginSeeds);
 
 }  // namespace
 

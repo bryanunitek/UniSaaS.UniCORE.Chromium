@@ -11,9 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check_deref.h"
 #include "base/memory/raw_ref.h"
 #include "third_party/jni_zero/default_conversions.h"
@@ -49,9 +47,9 @@ class HungRendererDialogBridgeAndroid : public HungRendererDialogBridge {
     if (!window_android) {
       return false;
     }
-    JNIEnv* env = base::android::AttachCurrentThread();
-    base::android::ScopedJavaLocalRef<jobject> dialog =
-        Java_HungRendererDialogBridge_show(
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    jni_zero::ScopedJavaLocalRef<JHungRendererDialogBridge> dialog =
+        HungRendererDialogBridgeJni::show(
             env, window_android, jni_zero::MakeRaw(this), title, message,
             wait_button_text, exit_button_text, page_titles, page_favicons);
     if (dialog.is_null()) {
@@ -65,10 +63,10 @@ class HungRendererDialogBridgeAndroid : public HungRendererDialogBridge {
     if (java_dialog_.is_null()) {
       return;
     }
-    JNIEnv* env = base::android::AttachCurrentThread();
-    base::android::ScopedJavaGlobalRef<jobject> dialog =
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    jni_zero::ScopedJavaGlobalRef<JHungRendererDialogBridge> dialog =
         std::move(java_dialog_);
-    Java_HungRendererDialogBridge_dismiss(env, dialog);
+    dialog->dismiss(env);
   }
 
   // JNI callbacks from HungRendererDialogBridge.java:
@@ -84,7 +82,7 @@ class HungRendererDialogBridgeAndroid : public HungRendererDialogBridge {
   }
 
   const raw_ref<Delegate> delegate_;
-  base::android::ScopedJavaGlobalRef<jobject> java_dialog_;
+  jni_zero::ScopedJavaGlobalRef<JHungRendererDialogBridge> java_dialog_;
 };
 
 // static

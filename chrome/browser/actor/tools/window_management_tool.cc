@@ -30,7 +30,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
-#include "chrome/browser/ui/waap/window_creation.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "url/url_constants.h"
 #endif
 
@@ -137,9 +137,9 @@ void WindowManagementTool::Invoke(DeprecatedToolCallback callback) {
                          weak_ptr_factory_.GetWeakPtr()));
 #else
       BrowserWindowInterface* browser =
-          waap::CreateBrowserWindowAndRecordCreationSource(
+          initial_webui::CreateBrowserWindowAndRecordCreationSource(
               std::move(params),
-              waap::NewWindowCreationSource::kNewEmptyWindow);
+              initial_webui::NewWindowCreationSource::kNewEmptyWindow);
       if (!browser) {
         OnInvokeFinished(
             MakeResult(mojom::ActionResultCode::kNewTabCreationFailed,

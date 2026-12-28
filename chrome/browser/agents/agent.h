@@ -156,6 +156,10 @@ struct Agent {
       Permissions permissions;
       // Per-tab activity overrides set via `AgentService::SetTabStates()`.
       base::flat_map<tabs::TabHandle, TabState> tab_states;
+      // Subset of `permissions.allowed_write_tabs` for which the agent has
+      // temporarily unlocked Chrome's input-blocking scrim via
+      // `AgentService::SetTabInputLocked()`.
+      base::flat_set<tabs::TabHandle> input_unlocked_tabs;
     };
 
     Conversation();
@@ -180,18 +184,14 @@ struct Agent {
     // Whether this completed (`kFinished`) or failed (`kFailed`) conversation
     // has not yet been seen by the user. Managed by `AgentService`.
     bool unseen = false;
-    // Tab group collection associated with this conversation, if one has been
-    // created. At most one group is tracked per conversation; managed by
-    // `AgentService`.
-    tabs::TabCollectionHandle tab_group_handle;
-    // Active task write tabs that could not be pulled into `tab_group_handle`
-    // (for example, pinned, split, already grouped, or in another window) and
-    // are tracked individually instead. Managed by `AgentService`.
-    base::flat_set<tabs::TabHandle> standalone_tabs;
     // Tabs marked as done when this conversation's task stopped, cleared when
     // the user activates or closes the tab or when a new task starts. Managed
     // by `AgentService`.
     base::flat_set<tabs::TabHandle> done_tabs;
+    // Snapshot of the effective allowed origins (and their grant sources)
+    // captured when this conversation's most recent task stopped via
+    // `StopTask()`, cleared when a new task starts. Managed by `AgentService`.
+    std::optional<std::vector<AllowedOriginEntry>> last_task_allowed_origins;
   };
 
   // An additional item shown in the agent's flyout menu.
@@ -211,11 +211,39 @@ struct Agent {
     std::u16string title;
   };
 
+  // Optional toolbar/tabstrip icon badge set via
+  // `chrome.agent.action.setBadge`.
+  struct Badge {
+    enum class Type {
+      kWorking,
+      kNeedsAttention,
+      kDone,
+      kError,
+    };
+
+    Badge();
+    Badge(const Badge&);
+    Badge& operator=(const Badge&);
+    Badge(Badge&&) noexcept;
+    Badge& operator=(Badge&&) noexcept;
+    ~Badge();
+
+    friend bool operator==(const Badge&, const Badge&) = default;
+
+    Type type = Type::kWorking;
+    // Optional positive count (>= 1; unset for `kWorking`).
+    // TODO(crbug.com/593046030): Render numeric badge counts in
+    // `AgentButtonBase`.
+    std::optional<int> count;
+    // Optional sanitized tooltip suffix (max 256 chars).
+    std::u16string tooltip;
+  };
+
   // Highest-priority status across an agent's conversations, used to drive
   // toolbar iconography and notifications.
   enum class Status {
-    // No failed conversations, active work, pending user input, or unseen
-    // completed requests.
+    // No unseen failed conversations, active work, pending user input, or
+    // unseen completed requests.
     kIdle,
     // At least one completed conversation has not yet been seen by the user.
     kUnseenCompleted,
@@ -223,7 +251,7 @@ struct Agent {
     kOngoing,
     // At least one conversation is blocked waiting for user input.
     kNeedsHumanInput,
-    // At least one conversation has failed.
+    // At least one failed conversation has not yet been seen by the user.
     kFailed,
   };
 
@@ -238,17 +266,38 @@ struct Agent {
   Agent& operator=(Agent&&);
   ~Agent();
 
-  // Returns the highest-priority status across `conversations`:
-  // kFailed > kNeedsHumanInput > kOngoing > kUnseenCompleted > kIdle.
+  // Returns the highest-priority status across `conversations` and `badge`:
+  // Chrome's active-actuation indicator and non-idle conversation states take
+  // precedence over `badge`.
   Status GetStatus() const;
+
+  // Returns `badge->tooltip` only when `badge` is driving the button's status
+  // (i.e. Chrome's active-actuation indicator and conversations are idle).
+  // Returns an empty string otherwise so partner tooltips cannot override
+  // Chrome-owned working/attention labels.
+  std::u16string GetEffectiveBadgeTooltip() const;
 
   extensions::ExtensionId extension_id;
   ui::ImageModel icon = GetPlaceholderIcon();
   std::u16string title;
   // The agent's homepage URL derived from its manifest (if any).
   GURL website_url;
+  // Effective extension flyout URL initialized from `agent.default_flyout` and
+  // overridable at runtime via `chrome.agent.action.setFlyout()`. Empty when
+  // no partner flyout page is configured.
+  GURL flyout_url;
+  // True when the agent explicitly disabled its flyout via
+  // `chrome.agent.action.setFlyout("")` so toolbar clicks fire
+  // `chrome.agent.action.onEntryPointAction({type: "click"})` instead of
+  // opening a flyout.
+  bool flyout_disabled = false;
+  // Optional partner-controlled badge set via `chrome.agent.action.setBadge()`.
+  std::optional<Badge> badge;
   std::vector<Conversation> conversations;
   std::vector<Shortcut> shortcuts;
+  // Tab groups created by this agent via `chrome.tabs.group()`. Managed by
+  // `AgentService` so tab-strip UI can render the agent's icon and styling.
+  base::flat_set<tabs::TabCollectionHandle> tab_group_handles;
 };
 
 }  // namespace agents

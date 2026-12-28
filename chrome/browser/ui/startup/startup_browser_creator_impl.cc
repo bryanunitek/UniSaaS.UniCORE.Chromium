@@ -44,6 +44,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/startup/infobar_utils.h"
@@ -57,7 +58,6 @@
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/webui/whats_new/whats_new_util.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/chrome_version.h"
@@ -371,8 +371,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
           command_line_->GetSwitchValueUTF8(switches::kWindowName);
     }
 
-    browser = waap::CreateBrowserWindowAndRecordCreationSource(
-        std::move(params), waap::NewWindowCreationSource::kLaunch,
+    browser = initial_webui::CreateBrowserWindowAndRecordCreationSource(
+        std::move(params), initial_webui::NewWindowCreationSource::kLaunch,
         trigger_time_);
     if (!browser) {
       return nullptr;

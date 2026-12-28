@@ -19,8 +19,8 @@ void WebappRegistry::UnregisterWebappsForUrls(
   // |filter_bridge| is destroyed from its Java counterpart.
   UrlFilterBridge* filter_bridge = new UrlFilterBridge(url_filter);
 
-  Java_WebappRegistry_unregisterWebappsForUrls(jni_zero::AttachCurrentThread(),
-                                               filter_bridge->j_bridge());
+  WebappRegistryJni::unregisterWebappsForUrls(jni_zero::AttachCurrentThread(),
+                                              filter_bridge->j_bridge());
 }
 
 void WebappRegistry::ClearWebappHistoryForUrls(
@@ -28,15 +28,15 @@ void WebappRegistry::ClearWebappHistoryForUrls(
   // |filter_bridge| is destroyed from its Java counterpart.
   UrlFilterBridge* filter_bridge = new UrlFilterBridge(url_filter);
 
-  Java_WebappRegistry_clearWebappHistoryForUrls(jni_zero::AttachCurrentThread(),
-                                                filter_bridge->j_bridge());
+  WebappRegistryJni::clearWebappHistoryForUrls(jni_zero::AttachCurrentThread(),
+                                               filter_bridge->j_bridge());
 }
 
 std::vector<std::string> WebappRegistry::GetOriginsWithWebApk() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobjectArray> java_result =
-      Java_WebappRegistry_getOriginsWithWebApkAsArray(env);
+  ScopedJavaLocalRef<JArray<jstring>> java_result =
+      WebappRegistryJni::getOriginsWithWebApkAsArray(env);
 
   std::vector<std::string> origins;
   base::android::AppendJavaStringArrayToStringVector(env, java_result,
@@ -47,8 +47,8 @@ std::vector<std::string> WebappRegistry::GetOriginsWithWebApk() {
 std::vector<std::string> WebappRegistry::GetOriginsWithInstalledApp() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobjectArray> java_result =
-      Java_WebappRegistry_getOriginsWithInstalledAppAsArray(env);
+  ScopedJavaLocalRef<JArray<jstring>> java_result =
+      WebappRegistryJni::getOriginsWithInstalledAppAsArray(env);
 
   std::vector<std::string> origins;
   base::android::AppendJavaStringArrayToStringVector(env, java_result,

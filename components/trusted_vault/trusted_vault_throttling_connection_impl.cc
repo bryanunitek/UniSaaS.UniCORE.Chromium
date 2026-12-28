@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/memory/ptr_util.h"
 #include "base/time/clock.h"
 #include "base/time/default_clock.h"
@@ -106,6 +108,18 @@ TrustedVaultThrottlingConnectionImpl::RegisterLocalDeviceWithoutKeys(
 }
 
 std::unique_ptr<TrustedVaultConnection::Request>
+TrustedVaultThrottlingConnectionImpl::ReregisterLocalDevice(
+    const CoreAccountInfo& account_info,
+    SecurityDomainId security_domain,
+    const std::vector<TrustedVaultKeyAndVersion>& trusted_vault_keys,
+    const SecureBoxPublicKey& device_public_key,
+    RegisterAuthenticationFactorCallback callback) {
+  return delegate_->ReregisterLocalDevice(account_info, security_domain,
+                                          trusted_vault_keys, device_public_key,
+                                          std::move(callback));
+}
+
+std::unique_ptr<TrustedVaultConnection::Request>
 TrustedVaultThrottlingConnectionImpl::DownloadNewKeys(
     const CoreAccountInfo& account_info,
     SecurityDomainId security_domain,
@@ -118,12 +132,12 @@ TrustedVaultThrottlingConnectionImpl::DownloadNewKeys(
 }
 
 std::unique_ptr<TrustedVaultConnection::Request>
-TrustedVaultThrottlingConnectionImpl::DownloadIsRecoverabilityDegraded(
+TrustedVaultThrottlingConnectionImpl::DownloadSecurityDomainState(
     const CoreAccountInfo& account_info,
     SecurityDomainId security_domain,
-    IsRecoverabilityDegradedCallback callback) {
-  return delegate_->DownloadIsRecoverabilityDegraded(
-      account_info, security_domain, std::move(callback));
+    DownloadSecurityDomainStateCallback callback) {
+  return delegate_->DownloadSecurityDomainState(account_info, security_domain,
+                                                std::move(callback));
 }
 
 std::unique_ptr<TrustedVaultConnection::Request>
@@ -170,6 +184,28 @@ TrustedVaultThrottlingConnectionImpl::
   return delegate_->DownloadAuthenticationFactorsRegistrationState(
       account_info, security_domain, std::move(recovery_factor_filter),
       force_strong_read, std::move(callback), std::move(keep_alive_callback));
+}
+
+std::unique_ptr<TrustedVaultConnection::Request>
+TrustedVaultThrottlingConnectionImpl::DownloadProductKeys(
+    const CoreAccountInfo& account_info,
+    std::string_view product_name,
+    const std::vector<TrustedVaultKeyAndVersion>& domain_keys,
+    DownloadProductKeysCallback callback) {
+  return delegate_->DownloadProductKeys(account_info, product_name, domain_keys,
+                                        std::move(callback));
+}
+
+std::unique_ptr<TrustedVaultConnection::Request>
+TrustedVaultThrottlingConnectionImpl::UploadProductKey(
+    const CoreAccountInfo& account_info,
+    std::string_view product_name,
+    const TrustedVaultKeyAndVersion& wrapping_domain_key,
+    base::span<const uint8_t> product_key,
+    UploadProductKeyCallback callback) {
+  return delegate_->UploadProductKey(account_info, product_name,
+                                     wrapping_domain_key, product_key,
+                                     std::move(callback));
 }
 
 }  // namespace trusted_vault

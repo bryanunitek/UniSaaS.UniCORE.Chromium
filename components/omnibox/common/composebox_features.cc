@@ -47,8 +47,6 @@ BASE_FEATURE(kDynamicAimFulfillment, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kComposeboxRealboxOutsideClick, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSuggestRequestSendsMultifileCgiParam,
              base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kComposeboxUnselectMatchOnTabExit,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kComposeboxPersonalizedHintText,
              base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kComposeboxImageFileSizeLimit, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -79,11 +77,21 @@ const base::FeatureParam<bool> kContextManagementInComposeboxSingleTabMenuItem(
     "enable_single_tab_menu_item",
     true);
 
+const base::FeatureParam<bool> kContextManagementInComposeboxTabsHeader(
+    &kContextManagementInComposebox,
+    "enable_tabs_header",
+    true);
+
 const base::FeatureParam<bool>
     kContextManagementInComposeboxTabStateUnification(
         &kContextManagementInComposebox,
         "enable_tab_state_unification",
         true);
+
+const base::FeatureParam<bool> kContextManagementInComposeboxTabChips(
+    &kContextManagementInComposebox,
+    "enable_tab_chips",
+    false);
 
 const base::FeatureParam<int> kContextMenuAnimationDailyLimit(
     &kContextMenuAnimationLimiting,
@@ -137,6 +145,11 @@ bool IsSingleTabMenuItemInComposeboxEnabled() {
 bool IsTabStateUnificationInComposeboxEnabled() {
   return base::FeatureList::IsEnabled(kContextManagementInComposebox) &&
          kContextManagementInComposeboxTabStateUnification.Get();
+}
+
+bool IsTabChipsInComposeboxEnabled() {
+  return base::FeatureList::IsEnabled(kContextManagementInComposebox) &&
+         kContextManagementInComposeboxTabChips.Get();
 }
 
 bool IsComposeboxHeifMimeType(std::string_view mime_type) {

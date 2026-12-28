@@ -10,6 +10,7 @@
 #include "cc/mojom/root_scroll_offset_update_frequency.mojom-shared.h"
 #include "content/browser/android/render_widget_host_connector.h"
 #include "content/common/content_export.h"
+#include "content/public/android/content_jni_headers/GestureListenerManagerImpl_shared_jni.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
@@ -41,17 +42,18 @@ class CONTENT_EXPORT GestureListenerManager
 
   ~GestureListenerManager() override;
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(JNIEnv* env);
+  jni_zero::ScopedJavaLocalRef<JGestureListenerManagerImpl> GetJavaObject(
+      JNIEnv* env);
 
-  void ResetGestureDetection(JNIEnv* env);
-  void SetDoubleTapSupportEnabled(JNIEnv* env, bool enabled);
-  void SetMultiTouchZoomSupportEnabled(JNIEnv* env, bool enabled);
+  void ResetGestureDetection();
+  void SetDoubleTapSupportEnabled(bool enabled);
+  void SetMultiTouchZoomSupportEnabled(bool enabled);
   cc::mojom::RootScrollOffsetUpdateFrequency
   root_scroll_offset_update_frequency() const {
     return root_scroll_offset_update_frequency_.value_or(
         cc::mojom::RootScrollOffsetUpdateFrequency::kNone);
   }
-  void SetRootScrollOffsetUpdateFrequency(JNIEnv* env, int32_t frequency);
+  void SetRootScrollOffsetUpdateFrequency(int32_t frequency);
   void GestureEventAck(const blink::WebGestureEvent& event,
                        blink::mojom::InputEventResultState ack_result);
   void DidStopFlinging();

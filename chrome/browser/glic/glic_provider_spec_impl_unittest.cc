@@ -210,6 +210,13 @@ TEST(GlicProviderSpecImplTest, GeminiPinOnBindEnabledAlwaysTrue) {
   }
 }
 
+TEST(GlicProviderSpecImplTest, RequiresExplicitConversationStatus) {
+  EXPECT_FALSE(CreateGlicProviderSpec(GlicProvider::kGemini, {})
+                   ->RequiresExplicitConversationStatus());
+  EXPECT_TRUE(CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {})
+                  ->RequiresExplicitConversationStatus());
+}
+
 TEST(GlicProviderSpecImplTest, GeminiEnterprisePinOnBindEnabledByDefault) {
   EXPECT_TRUE(CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {})
                   ->PinOnBindEnabled());
@@ -445,8 +452,6 @@ TEST(GlicProviderSpecImplTest, GeminiDrivePickerFollowsGlicDrivePicker) {
 }
 
 TEST(GlicProviderSpecImplTest, GeminiSupportsGuestUrlPresetControls) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kGlicGuestUrlPresets);
   EXPECT_TRUE(GeminiSupportsFeature(GlicFeature::kGuestUrlPresetControls));
 }
 
@@ -512,11 +517,11 @@ TEST(GlicProviderSpecImplTest, GeminiEnterpriseSupportsOnlyContextMenu) {
   std::vector<base::test::FeatureRef> enabled_features = {
       browser_actuator::kBrowserActuator,
       features::kGlicWakeTransportSession,
+      features::kGlicActivityHub,
       features::kGlicLiveMode,
       features::kGlicShareImage,
       features::kGlicExperimentalTriggering,
       features::kGlicExperimentalTriggeringScreenshot,
-      features::kGlicGuestUrlPresets,
       features::kGlicDynamicChromeTools,
       features::kGlicSelectionPrompt,
       features::kSmartSelectionInlineCue,
@@ -541,13 +546,43 @@ TEST(GlicProviderSpecImplTest, GeminiEnterpriseSupportsOnlyContextMenu) {
 #endif
   };
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(enabled_features, {});
+  feature_list.InitWithFeatures(enabled_features, {features::kGeicActivityHub});
   auto spec = CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {});
   for (int i = 0; i <= static_cast<int>(GlicFeature::kMaxValue); ++i) {
     const auto feature = static_cast<GlicFeature>(i);
     EXPECT_EQ(spec->SupportsFeature(feature),
               feature == GlicFeature::kContextMenu)
         << i;
+  }
+}
+
+TEST(GlicProviderSpecImplTest, GeminiActivityHubFollowsGlicActivityHub) {
+  ExpectGeminiFeatureFollowsFlag(GlicFeature::kActivityHub,
+                                 features::kGlicActivityHub);
+}
+
+TEST(GlicProviderSpecImplTest, GeminiActivityHubIgnoresGeicFlag) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kGeicActivityHub},
+                                {features::kGlicActivityHub});
+  EXPECT_FALSE(GeminiSupportsFeature(GlicFeature::kActivityHub));
+}
+
+TEST(GlicProviderSpecImplTest,
+     GeminiEnterpriseActivityHubFollowsGeicFlag) {
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGeicActivityHub},
+                                  {features::kGlicActivityHub});
+    auto spec = CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {});
+    EXPECT_TRUE(spec->SupportsFeature(GlicFeature::kActivityHub));
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGlicActivityHub},
+                                  {features::kGeicActivityHub});
+    auto spec = CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {});
+    EXPECT_FALSE(spec->SupportsFeature(GlicFeature::kActivityHub));
   }
 }
 
@@ -723,7 +758,7 @@ TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
 
   auto geic_spec = CreateGlicProviderSpec(
       GlicProvider::kGeminiEnterprise,
-      {.guest_url =
+      {.geic_guest_url =
            geic::GeicGuestUrl::FromPolicy("https://business.gemini.google/")
                .value()});
   EXPECT_EQ(geic_spec->CanonicalizeGuestNavigationUrl(GURL("not a url")),
@@ -750,11 +785,12 @@ TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
 
   // Custom local dev origin (`--geic-allow-any-guest-url`) matches its own
   // configured guest origin.
-  auto custom_dev_spec = CreateGlicProviderSpec(
-      GlicProvider::kGeminiEnterprise,
-      {.guest_url = geic::GeicGuestUrl::FromSwitch("http://localhost:8001/",
-                                                   /*allow_any_http_url=*/true)
-                        .value()});
+  auto custom_dev_spec =
+      CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise,
+                             {.geic_guest_url = geic::GeicGuestUrl::FromSwitch(
+                                                    "http://localhost:8001/",
+                                                    /*allow_any_http_url=*/true)
+                                                    .value()});
   EXPECT_EQ(custom_dev_spec->CanonicalizeGuestNavigationUrl(
                 GURL("http://localhost:8001/home/cid/dev123")),
             GURL("http://localhost:8001/side-panel?configId=dev123"));
@@ -763,7 +799,7 @@ TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
   // server redirects that strip `idp`.
   auto byoid_spec = CreateGlicProviderSpec(
       GlicProvider::kGeminiEnterprise,
-      {.guest_url =
+      {.geic_guest_url =
            geic::GeicGuestUrl::FromPolicy(
                "https://auth.business.gemini.google/signin/locations/global/"
                "workforcePools/biz-pool/providers/biz-idp?"
@@ -786,7 +822,7 @@ TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
   // and preserve `?idp=` across same-origin `/cid/<cid>/side-panel` redirects.
   auto enterprise_spec = CreateGlicProviderSpec(
       GlicProvider::kGeminiEnterprise,
-      {.guest_url =
+      {.geic_guest_url =
            geic::GeicGuestUrl::FromPolicy(
                "https://auth.cloud.google/signin/locations/global/"
                "workforcePools/ent-pool/providers/ent-idp?"
@@ -808,7 +844,7 @@ TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
   // it.
   auto enterprise_byoid_spec = CreateGlicProviderSpec(
       GlicProvider::kGeminiEnterprise,
-      {.guest_url =
+      {.geic_guest_url =
            geic::GeicGuestUrl::FromPolicy(
                "https://auth.cloud.google/signin/locations/global/"
                "workforcePools/enterprise-pool/providers/enterprise-idp?"
@@ -831,9 +867,9 @@ TEST(GlicProviderSpecImplTest, ShouldRestoreGuestQueryParams) {
 
   auto geic_spec = CreateGlicProviderSpec(
       GlicProvider::kGeminiEnterprise,
-      {.guest_url = geic::GeicGuestUrl::FromPolicy(
-                        "https://enterprise.gemini.google.com/")
-                        .value()});
+      {.geic_guest_url = geic::GeicGuestUrl::FromPolicy(
+                             "https://enterprise.gemini.google.com/")
+                             .value()});
   EXPECT_FALSE(geic_spec->ShouldRestoreGuestQueryParams(GURL("not a url")));
   EXPECT_TRUE(geic_spec->ShouldRestoreGuestQueryParams(
       GURL("https://enterprise.gemini.google.com/side-panel")));

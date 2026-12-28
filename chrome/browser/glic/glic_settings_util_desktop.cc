@@ -17,10 +17,10 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/passwords/ui_utils.h"
 #include "chrome/browser/ui/user_education/show_promo_in_page.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/user_education/user_education_service.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/webui_url_constants.h"
@@ -45,9 +45,9 @@ void OpenGlicSettingsPageWithPromo(Profile* profile,
     // At this point we don't have a browser window open for profile.
     // User Education resources are initialized when browser view is created,
     // so create a browser window prior to using the service
-    browser = waap::CreateBrowserWindowAndRecordCreationSource(
+    browser = initial_webui::CreateBrowserWindowAndRecordCreationSource(
         BrowserWindowCreateParams(profile, /*from_user_gesture=*/true),
-        waap::NewWindowCreationSource::kNewEmptyWindow);
+        initial_webui::NewWindowCreationSource::kNewEmptyWindow);
     if (!browser) {
       return;
     }

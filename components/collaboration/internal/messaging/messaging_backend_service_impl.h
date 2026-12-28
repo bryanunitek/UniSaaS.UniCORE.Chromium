@@ -12,7 +12,6 @@
 #include "base/memory/raw_ptr.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
-#include "components/collaboration/internal/messaging/configuration.h"
 #include "components/collaboration/internal/messaging/data_sharing_change_notifier.h"
 #include "components/collaboration/internal/messaging/instant_message_processor.h"
 #include "components/collaboration/internal/messaging/storage/messaging_backend_store.h"
@@ -44,7 +43,6 @@ class MessagingBackendServiceImpl : public MessagingBackendService,
                                     public DataSharingChangeNotifier::Observer {
  public:
   MessagingBackendServiceImpl(
-      const MessagingBackendConfiguration& configuration,
       std::unique_ptr<TabGroupChangeNotifier> tab_group_change_notifier,
       std::unique_ptr<DataSharingChangeNotifier> data_sharing_change_notifier,
       std::unique_ptr<MessagingBackendStore> messaging_backend_store,
@@ -101,8 +99,7 @@ class MessagingBackendServiceImpl : public MessagingBackendService,
                     const tab_groups::SavedTabGroupTab& after,
                     tab_groups::TriggerSource source,
                     bool is_selected) override;
-  void OnTabSelectionChanged(const tab_groups::LocalTabID& tab_id,
-                             bool is_selected) override;
+  void OnTabSelected(const tab_groups::LocalTabID& tab_id) override;
   void OnTabLastSeenTimeChanged(const base::Uuid& tab_id,
                                 tab_groups::TriggerSource source) override;
   void OnTabGroupOpened(const tab_groups::SavedTabGroup& tab_group) override;
@@ -239,9 +236,6 @@ class MessagingBackendServiceImpl : public MessagingBackendService,
       const data_sharing::GroupId& collaboration_group_id,
       const tab_groups::SavedTabGroupTab tab,
       CollaborationEvent collaboration_event);
-
-  // A configuration for how the MessagingBackendService should behave.
-  MessagingBackendConfiguration configuration_;
 
   // Provides functionality to go from observing the TabGroupSyncService to
   // a delta based observer API.

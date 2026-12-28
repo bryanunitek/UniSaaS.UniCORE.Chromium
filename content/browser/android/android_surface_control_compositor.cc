@@ -52,7 +52,7 @@ AndroidSurfaceControlCompositor::~AndroidSurfaceControlCompositor() {
 
 bool AndroidSurfaceControlCompositor::Initialize(
     ui::WindowAndroid& window_android,
-    jni_zero::JavaRef<jobject> j_surface_control,
+    jni_zero::JavaRef<JSurfaceControl> j_surface_control,
     cc::slim::LayerTreeClient* client,
     scoped_refptr<cc::slim::Layer> root_layer,
     const gfx::Size& size_pixels,
@@ -153,7 +153,6 @@ void AndroidSurfaceControlCompositor::OnGpuChannelEstablished(
   viz::RendererSettings renderer_settings;
   renderer_settings.partial_swap_enabled = true;
   renderer_settings.allow_antialiasing = false;
-  renderer_settings.highp_threshold_min = 2048;
   renderer_settings.requires_alpha_channel = true;
 
   root_params->frame_sink_id = frame_sink_id_;

@@ -4,6 +4,9 @@
 
 #import "ios/chrome/browser/settings/ui_bundled/password/password_sharing/family_picker_view_controller.h"
 
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+
 #import "base/check.h"
 #import "ios/chrome/browser/authentication/ui_bundled/authentication_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/cells/settings_image_detail_text_item.h"
@@ -39,10 +42,10 @@ const CGFloat kAccessorySymbolSize = 22;
 @interface FamilyPickerViewController () <PopoverLabelViewControllerDelegate>
 @end
 
-@implementation FamilyPickerViewController
-
-// Contains information about the potential recipients of the user.
-NSArray<RecipientInfoForIOSDisplay*>* _recipients;
+@implementation FamilyPickerViewController {
+  // Contains information about the potential recipients of the user.
+  NSArray<RecipientInfoForIOSDisplay*>* _recipients;
+}
 
 #pragma mark - UIViewController
 
@@ -150,6 +153,17 @@ NSArray<RecipientInfoForIOSDisplay*>* _recipients;
 #pragma mark - FamilyPickerConsumer
 
 - (void)setRecipients:(NSArray<RecipientInfoForIOSDisplay*>*)recipients {
+  NSArray<RecipientInfoForIOSDisplay*>* previousRecipients = _recipients;
+  NSMutableSet<RecipientInfoForIOSDisplay*>* selectedRecipients =
+      [NSMutableSet set];
+  UITableView* tableView = self.viewLoaded ? self.tableView : nil;
+  for (NSIndexPath* indexPath in tableView.indexPathsForSelectedRows) {
+    NSInteger row = indexPath.row;
+    if (row >= 0 && row < static_cast<NSInteger>(_recipients.count)) {
+      [selectedRecipients addObject:_recipients[row]];
+    }
+  }
+
   NSSortDescriptor* eligibility =
       [[NSSortDescriptor alloc] initWithKey:@"isEligible" ascending:NO];
   NSSortDescriptor* fullName = [[NSSortDescriptor alloc] initWithKey:@"fullName"
@@ -158,10 +172,23 @@ NSArray<RecipientInfoForIOSDisplay*>* _recipients;
       [recipients sortedArrayUsingDescriptors:@[ eligibility, fullName ]];
 
   [self loadModel];
-  [self.tableView reloadData];
-  if (_recipients.count == 1 && _recipients[0].isEligible) {
-    [self selectFirstRow];
+  if (!tableView) {
+    tableView = self.tableView;
   }
+  [tableView reloadData];
+  if (_recipients.count == 1 && _recipients[0].isEligible &&
+      ![previousRecipients containsObject:_recipients[0]]) {
+    [self selectRowAtIndex:0];
+    return;
+  }
+
+  for (NSUInteger i = 0; i < _recipients.count; ++i) {
+    RecipientInfoForIOSDisplay* recipient = _recipients[i];
+    if (recipient.isEligible && [selectedRecipients containsObject:recipient]) {
+      [self selectRowAtIndex:static_cast<NSInteger>(i)];
+    }
+  }
+  [self setShareButtonStatus];
 }
 
 #pragma mark - Items
@@ -309,9 +336,9 @@ NSArray<RecipientInfoForIOSDisplay*>* _recipients;
       self.tableView.indexPathsForSelectedRows.count > 0;
 }
 
-// Selects first row of the table view.
-- (void)selectFirstRow {
-  NSIndexPath* indexPath = [NSIndexPath indexPathForRow:0 inSection:0];
+// Selects the row at `index` in the table view.
+- (void)selectRowAtIndex:(NSInteger)index {
+  NSIndexPath* indexPath = [NSIndexPath indexPathForRow:index inSection:0];
   UITableView* tableView = self.tableView;
   [tableView selectRowAtIndexPath:indexPath
                          animated:NO

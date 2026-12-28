@@ -105,6 +105,7 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
   void SetUpdateVSyncParametersCallback(
       UpdateVSyncParametersCallback callback) override;
   void SetVSyncDisplayID(int64_t display_id, bool force_update) override;
+  void UpdateVSyncSubsamplingFactor(int vsync_subsampling_factor) override;
   void SetDisplayTransformHint(gfx::OverlayTransform transform) override;
   gfx::OverlayTransform GetDisplayTransform() override;
   void SwapBuffers(OutputSurfaceFrame frame) override;
@@ -242,8 +243,6 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
                       std::vector<gpu::SyncToken> sync_tokens,
                       bool make_current,
                       bool need_framebuffer);
-  void ScheduleOrRetainGpuTask(base::OnceClosure callback,
-                               std::vector<gpu::SyncToken> tokens);
 
   enum class SyncMode {
     kNoWait = 0,
@@ -268,10 +267,10 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
                                      bool force_rgbx);
   void MakePromiseSkImageMultiPlane(ImageContextImpl* image_context);
 
-  // Creates a YUV-sampled promise image for packed single-plane YUV formats
-  // (Y210), whose textures are sampled through aliased formats of the same bit
-  // layout. Ganesh only for now: with Graphite no image is created, so the
-  // quad isn't drawn.
+  // Creates a YUV-sampled promise image for packed single-plane YUV formats,
+  // whose textures are sampled through aliased formats of the same bit layout.
+  // Ganesh only for now: with Graphite no image is created, so the quad isn't
+  // drawn.
   void MakePromiseSkImagePackedYuv(ImageContextImpl* image_context);
   void ContextLost();
   void RecreateRootDDLRecorder();

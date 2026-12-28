@@ -241,6 +241,11 @@ Si vous activez cette règle, les utilisateurs peuvent utiliser le matériel sur
 <translation id="1149841949061115313">Version LTC</translation>
 <translation id="1150742937785306405">Autorisez les utilisateurs à activer ou à désactiver le paramètre des annonces suggérées par le site de <ph name="PRIVACY_SANDBOX_NAME" /> sur leur appareil.</translation>
 <translation id="1151353063931113432">Autoriser les images sur ces sites</translation>
+<translation id="1151555469379944357">Permet de lister les formats d'URL pour les sites autorisés à afficher du contenu mixte blocable (actif) (c'est-à-dire du contenu HTTP affiché sur des sites HTTPS) et pour lesquels la mise à niveau du contenu mixte blocable de manière facultative est désactivée.
+
+          Si cette règle n'est pas configurée, le contenu mixte blocable est bloqué, et le contenu mixte blocable de manière facultative est mis à niveau. Les utilisateurs sur ordinateur peuvent définir des exceptions autorisant l'affichage de ce contenu sur des sites spécifiques.
+
+          Pour en savoir plus sur les formats d'URL valides, veuillez consulter https://chromeenterprise.google/policies/url-patterns. Les caractères génériques (<ph name="WILDCARD_VALUE" />) sont autorisés.</translation>
 <translation id="1151987132434751822">Méthodes d'authentification pour lesquelles les identifiants spécifiés dans la règle peuvent être appliqués. La méthode employée peut être l'une des trois suivantes :
             * basic
             * digest
@@ -702,6 +707,15 @@ Sachez que d'autres paramètres de mise à jour de l'appareil, tels que l'éping
 
       Si la règle n'est pas définie, la valeur par défaut "MultiProfileUserBehaviorMustBePrimary'' s'applique aux utilisateurs gérés par l'entreprise et la valeur "MultiProfileUserBehaviorUnrestricted" est utilisée pour les utilisateurs non gérés.</translation>
 <translation id="1465619815762735808">Cliquer pour lire</translation>
+<translation id="1466701484007313081">Permet d'utiliser un moteur de recherche par défaut dans le menu contextuel.
+
+          Si vous désactivez cette règle, l'élément de menu contextuel de recherche qui dépend de votre moteur de recherche par défaut ne sera pas disponible.
+
+          Si cette règle est activée ou si elle n'est pas configurée, l'élément de menu contextuel de votre moteur de recherche par défaut sera disponible.
+
+          La valeur de la règle ne s'applique que si la règle <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> est activée, et pas autrement.
+
+          Sur <ph name="ANDROID_NAME" />, cette règle contrôle l'élément de recherche sur le Web dans le menu de sélection de texte, et elle s'applique que <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> soit activé ou non.</translation>
 <translation id="1467633031685836974">Cette fonctionnalité permet aux URL de pointer directement vers un fragment de texte spécifique dans une page Web de sorte que, une fois chargée, la page défile jusqu'à ce fragment de texte.
 
 Si vous activez cette règle ou ne la configurez pas, le défilement des pages Web vers des fragments de texte spécifiques via URL sera activé.
@@ -793,6 +807,9 @@ Si la règle n'est pas configurée, son comportement est déterminé par la règ
 <translation id="1523587744262636189">port 10080 (peut être débloqué jusqu'au 01/04/2022)</translation>
 <translation id="1523774894176285446">Navigateur secondaire à lancer pour les sites Web configurés.</translation>
 <translation id="152657506688053119">Liste d'URL alternatives pour le moteur de recherche par défaut</translation>
+<translation id="1531695173928612601">Cette règle active ou désactive le mode Haute efficacité. Avec ce paramètre, les onglets sont supprimés en arrière-plan après un certain temps afin de récupérer de la mémoire.
+
+Si cette règle n'est pas configurée, l'utilisateur final peut contrôler ce paramètre dans chrome://settings/performance sur ordinateur et ChromeOS. Sur Android, il n'existe aucun paramètre visible par l'utilisateur. Par conséquent, si cette règle n'est pas configurée, le mode Haute efficacité est désactivé.</translation>
 <translation id="1533353321560451784">Vids (compatible depuis la version 143)</translation>
 <translation id="1534007181698071943">Autoriser les gestionnaires d'événements "unload" à être désactivés par défaut pendant le processus d'abandon</translation>
 <translation id="1534485784652519884">Cette règle permet de lister les formats d'URL pour lesquels les sites peuvent exécuter JavaScript.
@@ -2061,25 +2078,6 @@ Si cette règle est désactivée ou qu'elle n'est pas configurée, le transfert 
 <translation id="225340736558643885">Activer les avertissements pour les formulaires non sécurisés</translation>
 <translation id="2258126710006312594">Autoriser le transfert de fichiers vers et depuis l'hôte pour les utilisateurs connectés à distance</translation>
 <translation id="225830954785359083">Empêcher les pages d'afficher des pop-ups pendant le déchargement</translation>
-<translation id="2260635608598936994">Configure des filtres pour sélectionner les certificats client à inclure dans les rapports sur le signal de sécurité <ph name="PRODUCT_NAME" />. Ces rapports envoient des informations sur la stratégie du navigateur et de l'appareil à <ph name="GOOGLE_WORKSPACE_PRODUCT_NAME" />, que les administrateurs peuvent utiliser pour configurer des règles <ph name="GOOGLE_CONTEXT_AWARE_ACCESS" />.
-
-Cette règle vous permet de définir des filtres basés sur les attributs du certificat client, tels que les noms distinctifs ISSUER et/ou SUBJECT. <ph name="PRODUCT_NAME" /> n'inclura les certificats dans les rapports sur le signal que s'ils correspondent à au moins un des filtres spécifiés.
-
-     Exemples pour l'utilisation de la section <ph name="SELECTOR_PLACEHOLDER" /> :
-
-      * Lorsque le filtre <ph name="SELECTOR_PLACEHOLDER" /> est défini sur <ph name="SECURITY_SIGNALS_CLIENT_CERTIFICATE_SELECTORS_FILTER_EXAMPLE" />, seuls les certificats client émis par un certificat dont la valeur CommonName est <ph name="ISSUER_CN_PLACEHOLDER" /> sont sélectionnés.
-
-      * Lorsque le filtre <ph name="SELECTOR_PLACEHOLDER" /> contient à la fois une section <ph name="ISSUER_STRING_VALUE" /> et une section <ph name="SUBJECT_STRING_VALUE" />, le certificat client doit satisfaire les deux conditions pour être sélectionné.
-
-      * Lorsque le filtre <ph name="SELECTOR_PLACEHOLDER" /> contient une section <ph name="SUBJECT_STRING_VALUE" /> avec la valeur <ph name="FILTER_STRING_ORGANIZATION" />, le certificat doit contenir au moins une organisation correspondant à la valeur spécifiée pour être sélectionné.
-
-      * Lorsque le filtre <ph name="SELECTOR_PLACEHOLDER" /> contient une section <ph name="SUBJECT_STRING_VALUE" /> avec la valeur <ph name="FILTER_STRING_ORGANIZATIONAL_UNIT" />, le certificat doit contenir au moins une unité organisationnelle correspondant à la valeur spécifiée pour être sélectionné.
-
-      * Lorsque le filtre <ph name="SELECTOR_PLACEHOLDER" /> est défini sur <ph name="EMPTY_DICTIONARY" />, les détails vides sont ignorés pour cette règle.
-
-      Si cette règle n'est pas configurée, aucun certificat client n'est sélectionné lors de la création de rapports sur le signal.
-
-*Important* : Cette règle ne s'applique que si la règle <ph name="USER_SECURITY_SIGNALS_REPORTING_POLICY_NAME" />, qui contrôle l'envoi global de signaux de sécurité depuis Chrome, est activée.</translation>
 <translation id="2261648512244797294">Désactiver l'impression Privet (obsolète)</translation>
 <translation id="2262701937800507517">Utiliser l'ordre des algorithmes de chiffrement par défaut de <ph name="PRODUCT_OS_NAME" /></translation>
 <translation id="2263881357524831360">Autoriser l'utilisation de gestionnaires de mots de passe tiers dans <ph name="PRODUCT_NAME" /> sous <ph name="ANDROID_NAME" /></translation>
@@ -2268,6 +2266,15 @@ Lorsque cette règle est définie, l'utilisateur ne peut pas remplacer la valeur
 
 Si elle n'est pas définie, l'écran de confidentialité est désactivé initialement, mais l'utilisateur peut le modifier.</translation>
 <translation id="2413899611035194909">Afficher les options d'accessibilité dans le menu de la barre d'état système de l'écran de connexion</translation>
+<translation id="2414296226525933804">Cette règle permet de définir si le contenu Web en arrière-plan doit être exécuté avec la priorité au premier plan.
+
+Par défaut, le navigateur optimise les ressources en réduisant la priorité du contenu des onglets en arrière-plan. L'activation de cette règle remplace ce comportement. Les onglets en arrière-plan sont donc traités de la même manière que l'onglet actif.
+
+Sachez que forcer l'exécution du contenu en arrière-plan avec la priorité au premier plan peut légèrement affecter la réactivité de l'onglet actif.
+
+Si cette règle est activée, tout le contenu Web s'exécute avec la priorité au premier plan, quel que soit son état de visibilité.
+
+Si cette règle est désactivée ou n'est pas configurée, le navigateur détermine la priorité en fonction de paramètres standards (par exemple, en réduisant la priorité du contenu qui n'est pas visible, qui ne lit pas de contenu audio, qui ne participe pas à des appels vidéo, etc.).</translation>
 <translation id="2414712434655365347">Configurer l'injection d'en-tête HTTP pour des formats d'URL spécifiques</translation>
 <translation id="2415715982424988916">Explorer (disponible depuis la version 91)</translation>
 <translation id="2420958105721932612">Cette règle permet de configurer l'installation d'une appli. AVAILABLE : l'appli n'est pas installée automatiquement, mais l'utilisateur peut l'installer. Il s'agit du paramètre par défaut si cette règle n'est pas configurée. FORCE_INSTALLED : l'appli est installée automatiquement, et l'utilisateur ne peut pas la désinstaller. BLOCKED : l'appli est bloquée et ne peut pas être installée. Si elle a été installée d'après une règle précédente, elle sera désinstallée.</translation>
@@ -2801,9 +2808,6 @@ Si la règle est définie sur 1 (activée sans badges), l'intégration du Googl
 Si la règle est définie sur 2 (désactivée), l'intégration du Google Developer Program à <ph name="CHROME_DEVTOOLS_NAME" /> n'est pas autorisée.</translation>
 <translation id="268134026533587276">Écran de verrouillage de l'économiseur d'écran de l'utilisateur activé.</translation>
 <translation id="268577405881275241">Activer la fonctionnalité de proxy pour la compression de données</translation>
-<translation id="268695908564263739">Cette règle active ou désactive le mode Haute efficacité. Avec ce paramètre, les onglets sont supprimés en arrière-plan après un certain temps afin de récupérer de la mémoire.
-      Si cette règle n'est pas configurée, l'utilisateur final peut contrôler ce paramètre dans chrome://settings/performance.
-      </translation>
 <translation id="2687600966277668971">Le préchargement SpeculationRules ne peut pas être envoyé aux URL contrôlées par ServiceWorker (ancien comportement).</translation>
 <translation id="2691668238491124549">Cette règle (recommandation uniquement) permet de placer les langues recommandées pour une session gérée en haut de la liste, conformément à leur ordre d'affichage dans la règle. La première langue recommandée est présélectionnée.
 
@@ -2966,6 +2970,17 @@ Définir "command_line" empêche le chargement de l'extension à partir de la li
 
       À moins que les supports de stockage externes ne soient bloqués, si vous définissez la règle ExternalStorageReadOnly sur "False" ou qu'elle n'est pas configurée, les utilisateurs peuvent créer et modifier des fichiers sur les périphériques de stockage externes accessibles en écriture. (Vous pouvez bloquer les supports de stockage externes en définissant la règle ExternalStorageDisable sur "True".)</translation>
 <translation id="2789742777235177478">Limiter la durée pendant laquelle un utilisateur authentifié via GAIA sans SAML peut se connecter hors connexion sur l'écran de verrouillage</translation>
+<translation id="279048546458017868">Cette règle permet de lister les types de fichiers à ouvrir automatiquement une fois téléchargés. Les types de fichiers doivent être indiqués sans le séparateur qui les précède (par exemple "txt" et non ".txt").
+
+Ces fichiers à ouvrir automatiquement restent soumis aux vérifications de la navigation sécurisée (si activée) et ne seront ouverts que si le résultat est conforme aux attentes.
+
+Si cette règle n'est pas configurée, les seuls types de fichiers qui s'ouvriront automatiquement une fois téléchargés sont ceux que l'utilisateur aura spécifiés auparavant.
+
+Sur Android, l'analyse du contenu téléchargé par la navigation sécurisée ne couvre que les fichiers .apk (et pas les autres types de fichiers non dangereux). Les téléchargements correspondants dont le type MIME est cohérent avec leur extension de fichier s'ouvrent dans l'application par défaut ou en interne dans <ph name="PRODUCT_NAME" /> (comme les PDF ou les types de contenus compatibles) une fois terminés, sous réserve des restrictions de lancement d'activité en arrière-plan de l'OS Android. Les téléchargements en mode réduit, du gestionnaire de téléchargement du système ou encore les téléchargements OMA ne sont pas affectés.
+
+Sous <ph name="MS_WIN_NAME" />, cette règle n'est disponible que sur les instances associées à un domaine <ph name="MS_AD_NAME" />, à <ph name="MS_AAD_NAME" /> ou qui bénéficient de la <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
+
+Sous <ph name="MAC_OS_NAME" />, cette règle n'est disponible que sur les instances gérées via MDM, associées à un domaine via MCX ou qui bénéficient de la <ph name="CHROME_ENTERPRISE_CORE_NAME" />.</translation>
 <translation id="2794180170614133361">Active le clavier virtuel tactile en fonction de l'heuristique système par défaut sur l'écran de connexion</translation>
 <translation id="2795923835422513629">Si cette règle est définie sur "1", les sites Web peuvent afficher des pop-ups. Si cette règle est définie sur "2", les sites ne sont pas autorisés à afficher de pop-ups.
 
@@ -4404,6 +4419,17 @@ Le transfert de données avec Takeout doit aussi être activé pour que l'appli 
 <translation id="3711895659073496551">Arrêter</translation>
 <translation id="3712861436661566358">Activer la séparation des profils</translation>
 <translation id="3719826155360621982">Page d'accueil</translation>
+<translation id="3720566628264200106">Configurez la liste des domaines sur lesquels <ph name="PRODUCT_NAME" /> doit désactiver le <ph name="PASSWORD_MANAGER_NAME" />. Cela signifie que les workflows d'enregistrement et de remplissage seront désactivés, de sorte que les mots de passe de ces sites Web ne pourront pas être enregistrés ou remplis automatiquement dans des formulaires Web.
+
+Si un domaine figure dans la liste, le <ph name="PASSWORD_MANAGER_NAME" /> sera désactivé pour ce domaine.
+
+Si un domaine n'est pas présent dans la liste, le <ph name="PASSWORD_MANAGER_NAME" /> sera disponible pour ce domaine.
+
+Si cette règle n'est pas configurée, le <ph name="PASSWORD_MANAGER_NAME" /> sera disponible pour tous les domaines.
+
+Pour en savoir plus sur les formats d’<ph name="URL_LABEL" /> valides, veuillez consulter https://support.google.com/chrome/a?p=url_blocklist_filter_format.
+
+Sur <ph name="ANDROID_NAME" />, cette règle ne s'applique qu'au <ph name="PASSWORD_MANAGER_NAME" /> intégré. Elle n'a aucun effet lorsque les utilisateurs sont passés à un gestionnaire de mots de passe tiers, ce que la règle <ph name="THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED_POLICY_NAME" /> peut empêcher.</translation>
 <translation id="3724039569609354541">Utiliser le comportement par défaut pour déterminer si des sites Web peuvent envoyer des requêtes aux points de terminaison du réseau</translation>
 <translation id="3726715125055227414">Cette règle configure <ph name="PRODUCT_OS_NAME" /> afin que, lors de l'envoi de requêtes réseau depuis l'écran de connexion, ses algorithmes d'accord de clé préférés (groupes compatibles) soient ordonnés dans TLS 1.3 selon une préférence pour ceux qui ont été approuvés par un régime de conformité spécifique.
 
@@ -5969,6 +5995,11 @@ Cette règle nécessite une licence <ph name="CHROME_ENTERPRISE_PREMIUM_NAME" />
 <translation id="4674542060943819878">Activer la fermeture des alertes de mot de passe compromis</translation>
 <translation id="4674871290487541952">Autoriser les algorithmes non sécurisés dans les vérifications de l'intégrité des mises à jour et des installations d'extension</translation>
 <translation id="4680961954980851756">Activer la saisie automatique</translation>
+<translation id="4683649855646206165">Cette règle permet aux administrateurs de configurer l'ordre des langues préférées dans les paramètres de <ph name="PRODUCT_NAME" />.
+
+      Sur les plates-formes de bureau, l'ordre de la liste sera le même que celui de la section "Classer les langues selon vos préférences" dans chrome://settings/languages. Sur Android, cet ordre s'applique dans les paramètres de langue de Chrome. Les utilisateurs ne pourront pas supprimer ni réorganiser les langues définies par la règle, mais pourront en ajouter sous celles définies. Les utilisateurs auront un contrôle total de la langue de l'UI du navigateur et des paramètres de traduction/du correcteur orthographique, sauf si d'autres règles s'appliquent.
+
+      Si cette règle n'est pas définie, les utilisateurs peuvent manipuler toute la liste des langues préférées.</translation>
 <translation id="46845898956959634">Autoriser Aide-moi à écrire et améliorer les modèles d'IA.</translation>
 <translation id="4685721728282448265">Algorithme clé-contrat post-quantique CECPQ2 activé pour TLS</translation>
 <translation id="468822697351680932">Utiliser la règle SiteList d'Internet Explorer comme source des règles</translation>
@@ -8370,6 +8401,15 @@ Pour en savoir plus sur les formats <ph name="URL_LABEL" /> valides, veuillez co
 <translation id="6203715554101884845">Cette règle permet de lister les URL indiquant quels sites sont automatiquement autorisés à accéder à un appareil HID à l'aide des ID de fournisseur et de produit indiqués sur l'écran de connexion. Pour être valide, chaque élément listé doit comporter les champs <ph name="DEVICES_FIELD_NAME" /> et <ph name="URLS_FIELD_NAME" /> sous peine d'être ignoré. Chaque élément du champ <ph name="DEVICES_FIELD_NAME" /> doit avoir un champ <ph name="VENDOR_ID_FIELD_NAME" /> et peut avoir un champ <ph name="PRODUCT_ID_FIELD_NAME" />. Si le champ <ph name="PRODUCT_ID_FIELD_NAME" /> est omis, une règle est créée, laquelle établit une correspondance avec n'importe quel appareil ayant l'ID de fournisseur spécifié. Un élément qui a un champ <ph name="PRODUCT_ID_FIELD_NAME" />, mais pas de champ <ph name="VENDOR_ID_FIELD_NAME" />, n'est pas valide et est ignoré.
 
 Si cette règle n'est pas configurée, la valeur globale par défaut est utilisée pour tous les sites (aucun accès automatique).</translation>
+<translation id="6206931465239817290">Cette règle contrôle le chiffrement d'en-tête RTP tel que défini dans la RFC 9335 ("cryptex") pour WebRTC.
+
+Si cette règle est activée, le chiffrement d'en-tête RTP est négocié pour WebRTC, sauf si le site définit l'option rtpHeaderEncryptionPolicy de sa configuration WebRTC sur "disable".
+
+Si cette règle est désactivée, le chiffrement d'en-tête RTP n'est ni proposé, ni accepté pour WebRTC, sauf si le site définit l'option rtpHeaderEncryptionPolicy de sa configuration WebRTC sur "require".
+
+Si cette règle n'est pas configurée, la valeur est définie par le processus de déploiement par défaut pour le chiffrement d'en-tête RTP pour WebRTC.
+
+Cette règle est une mesure temporaire qui sera supprimée dans une version future.</translation>
 <translation id="6207607210601267301">Désactiver l'authentification sans code PIN pour l'hôte d'accès à distance</translation>
 <translation id="6207673917710036736">Activer les invites d'avis et les liens d'évaluation natifs des extensions</translation>
 <translation id="6219841576688651072">Ne pas autoriser le regroupement des fenêtres d'aperçu de l'IA générative.</translation>
@@ -11334,6 +11374,19 @@ Si cette règle est configurée, les utilisateurs ne peuvent pas la modifier dan
 
       Si elle est activée, l'utilisateur peut se servir du navigateur <ph name="LACROS_NAME" />.</translation>
 <translation id="8016036090567963459">Ne pas autoriser Chrome à lire automatiquement le contenu multimédia</translation>
+<translation id="8016154596000279074">Cette règle est obsolète, car la fonctionnalité de comparateur d'onglets a été supprimée dans M147 et la règle n'a plus aucun effet.
+
+Le comparateur d'onglets est un outil optimisé par l'IA qui compare les informations entre les onglets d'un utilisateur. Par exemple, cette fonctionnalité peut être proposée à l'utilisateur lorsque plusieurs onglets contenant des produits d'une catégorie similaire sont ouverts.
+
+0 = Permettre d'utiliser la fonctionnalité tout en autorisant Google à utiliser des données pertinentes pour améliorer ses modèles d'IA. Selon la fonctionnalité, les données pertinentes peuvent inclure des prompts, des entrées, des sorties, des sources et des retours écrits. Elles pourront également être examinées par des réviseurs humains afin d'améliorer les modèles d'IA. 0 est la valeur par défaut, sauf pour les exceptions ci-dessous.
+
+1 = Permettre d'utiliser la fonctionnalité, mais ne pas autoriser Google à améliorer ses modèles à l'aide du contenu des utilisateurs (y compris les prompts, les entrées, les sorties, les sources et les retours écrits). 1 est la valeur par défaut pour les utilisateurs de la version Enterprise gérés par <ph name="GOOGLE_ADMIN_CONSOLE_PRODUCT_NAME" /> et pour les comptes Education gérés par <ph name="GOOGLE_WORKSPACE_PRODUCT_NAME" />.
+
+2 = Ne pas autoriser la fonctionnalité.
+
+Si la règle n'est pas configurée, son comportement est déterminé par la règle <ph name="GEN_AI_DEFAULT_SETTINGS_POLICY_NAME" />.
+
+Pour en savoir plus sur la gestion des données pour les fonctionnalités d'IA générative, veuillez consulter https://support.google.com/chrome/a?p=generative_ai_settings.</translation>
 <translation id="802147957407376460">Faire pivoter l'écran de 0 degré</translation>
 <translation id="8021777486638359878">Considérer l'utilisateur comme inactif pendant la lecture audio</translation>
 <translation id="8022597231371051452">Liste d'autorisation de rapports de télémétrie de site Web</translation>
@@ -11614,6 +11667,11 @@ Pour en savoir plus, veuillez consulter l'article du centre d'aide https://suppo
 <translation id="8202566089100454374">Google Maps (compatible depuis la version 135)</translation>
 <translation id="8202834945144737726">Activer le flux d'attestation <ph name="CHROME_ENTERPRISE_DEVICE_TRUST_CONNECTOR" /> pour une liste d'URL sur l'écran de connexion</translation>
 <translation id="8204634641358373241">Masquer les options de saisie sur l'étagère</translation>
+<translation id="8213451086496657736">Permet de dresser la liste des formats d'URL pour lesquels les sites ne sont pas autorisés à afficher du contenu mixte (contenu HTTP affiché sur des sites HTTPS) blocable (actif), et pour lesquels le contenu mixte blocable de manière facultative (passif) est mis à niveau.
+
+          Si cette règle n'est pas configurée, le contenu mixte blocable est bloqué, et le contenu mixte blocable de manière facultative est mis à niveau. Les utilisateurs sur ordinateur peuvent définir des exceptions autorisant l'affichage de ce contenu sur certains sites.
+
+          Pour en savoir plus sur les formats d'URL valides, veuillez consulter https://chromeenterprise.google/policies/url-patterns. Les caractères génériques (<ph name="WILDCARD_VALUE" />) sont autorisés.</translation>
 <translation id="8213770777756919897">Cette règle étant obsolète, elle sera supprimée dans la version 85 de <ph name="PRODUCT_OS_NAME" />. (Veuillez utiliser la règle <ph name="POWER_MANAGEMENT_IDLE_SETTINGS_POLICY_NAME" />.)
 
           Si cette règle est configurée, <ph name="PRODUCT_OS_NAME" /> met en œuvre l'action à effectuer en cas d'inactivité de l'utilisateur (laquelle peut être définie séparément) au terme du délai d'inactivité de l'utilisateur.
@@ -13062,6 +13120,13 @@ Définir une liste d'URL dans cette règle a le même effet qu'utiliser le flag 
 Cette règle a été abandonnée dans la version M69, au profit de la règle OverrideSecurityRestrictionsOnInsecureOrigin. Elle est remplacée par OverrideSecurityRestrictionsOnInsecureOrigin lorsque les deux règles coexistent.
 
 Pour en savoir plus sur les contextes sécurisés, consultez https://www.w3.org/TR/secure-contexts/</translation>
+<translation id="9140568385854791765">Cette règle est obsolète et n'a aucun effet à partir de M162, car les utilisateurs de profils gérés voient désormais l'avis de non-responsabilité concernant les signaux de l'appareil lors de la création ou de l'ouverture du profil, qui remplace la boîte de dialogue de recueil du consentement de navigation distincte.
+
+Si cette règle est activée (True), <ph name="PRODUCT_NAME" /> peut demander l'autorisation des utilisateurs gérés avant de partager les signaux des appareils non gérés afin d'obtenir l'accès.
+
+Si elle est désactivée (False) ou n'est pas configurée, <ph name="PRODUCT_NAME" /> ne peut pas collecter les signaux des appareils.
+
+Les informations sur l'OS, le registre et la présence de fichiers sont des exemples de signaux d'appareil.</translation>
 <translation id="9142561920976791097">Le nouveau comportement d'envoi des événements sur les commandes de formulaire désactivées sera utilisé.</translation>
 <translation id="91459503271584213">Lancer directement les hôtes de messagerie native exécutables sous Windows</translation>
 <translation id="9146808643918146928">Détermine si les utilisateurs peuvent activer le mode développeur sur chrome://extensions.

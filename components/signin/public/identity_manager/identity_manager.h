@@ -40,7 +40,9 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/containers/flat_map.h"
 #include "base/time/time.h"
+#include "components/signin/public/android/jni_headers/IdentityManagerImpl_shared_jni.h"
 #include "components/signin/public/android/jni_headers/IdentityManager_shared_jni.h"
+#include "components/signin/public/android/jni_headers/IdentityMutator_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif
 
@@ -559,34 +561,31 @@ class IdentityManager : public KeyedService,
 
 #if BUILDFLAG(IS_ANDROID)
   // Get the reference on the java IdentityManager.
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() const;
+  jni_zero::ScopedJavaLocalRef<JIdentityManager> GetJavaObject() const;
 
   // Get the reference on the java IdentityManager.
   static IdentityManager* FromJavaObject(
       JNIEnv* env,
-      jni_zero::JavaRef<jobject> j_identity_manager);
+      jni_zero::JavaRef<JIdentityManager> j_identity_manager);
 
   // Provide the reference on the java IdentityMutator.
-  jni_zero::ScopedJavaLocalRef<jobject> GetIdentityMutatorJavaObject();
+  jni_zero::ScopedJavaLocalRef<JIdentityMutator> GetIdentityMutatorJavaObject();
 
   // Overloads for calls from java:
-  bool HasPrimaryAccount(JNIEnv* env) const;
-
-  jni_zero::ScopedJavaLocalRef<jobject> GetPrimaryAccountInfo(
+  jni_zero::ScopedJavaLocalRef<JAccountInfo> GetPrimaryAccountInfo(
       JNIEnv* env) const;
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetPrimaryAccountId(JNIEnv* env) const;
-
-  jni_zero::ScopedJavaLocalRef<jobject> FindExtendedAccountInfoByAccountId(
+  jni_zero::ScopedJavaLocalRef<JAccountInfo> FindExtendedAccountInfoByAccountId(
       JNIEnv* env,
-      jni_zero::JavaRef<jobject> j_account_id) const;
+      jni_zero::JavaRef<JCoreAccountId> j_account_id) const;
 
-  jni_zero::ScopedJavaLocalRef<jobject> FindExtendedAccountInfoByEmailAddress(
+  jni_zero::ScopedJavaLocalRef<JAccountInfo>
+  FindExtendedAccountInfoByEmailAddress(
       JNIEnv* env,
       jni_zero::JavaRef<jstring> j_email) const;
 
   // Returns true if the browser allows the primary account to be cleared.
-  bool IsClearPrimaryAccountAllowed(JNIEnv* env) const;
+  bool IsClearPrimaryAccountAllowed() const;
 #endif
 
   // Returns a weak pointer of this.
@@ -831,8 +830,8 @@ class IdentityManager : public KeyedService,
       diagnostics_observation_list_;
 
 #if BUILDFLAG(IS_ANDROID)
-  // Java-side IdentityManager object.
-  jni_zero::ScopedJavaGlobalRef<jobject> java_identity_manager_;
+  // Java-side IdentityManagerImpl object.
+  jni_zero::ScopedJavaGlobalRef<JIdentityManagerImpl> java_identity_manager_;
 #endif
   base::WeakPtrFactory<IdentityManager> weak_pointer_factory_;
 };

@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
@@ -33,6 +35,7 @@
 #include "components/component_updater/component_updater_paths.h"
 #include "components/component_updater/component_updater_service.h"
 #include "components/component_updater/mock_component_updater_service.h"
+#include "components/optimization_guide/core/model_execution/manifest_broker/manifest.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager_delegate.h"
 #include "components/optimization_guide/core/model_execution/manifest_provider.h"
 #include "components/update_client/crx_update_item.h"
@@ -77,7 +80,7 @@ class MockAssetManager : public AssetManager {
               (override));
   MOCK_METHOD(void,
               OnAssetUninstalled,
-              (const std::string& public_key),
+              (const std::string& public_key, bool files_remaining),
               (override));
   MOCK_METHOD(void,
               InstallerRegistered,
@@ -699,7 +702,8 @@ TEST_F(OptimizationGuideOnDeviceModelInstallerTest,
   ASSERT_TRUE(registered.Wait());
 
   base::test::TestFuture<void> uninstalled;
-  EXPECT_CALL(asset_manager, OnAssetUninstalled(kValidPublicKeyHex))
+  EXPECT_CALL(asset_manager,
+              OnAssetUninstalled(kValidPublicKeyHex, /*files_remaining=*/false))
       .WillOnce([&] { uninstalled.SetValue(); });
   delegate->Uninstall(kValidPublicKeyHex);
   ASSERT_TRUE(uninstalled.Wait());
@@ -758,7 +762,8 @@ TEST_F(OptimizationGuideOnDeviceModelInstallerTest,
 
   ASSERT_TRUE(base::DeletePathRecursively(v2_dir));
   base::test::TestFuture<void> uninstalled;
-  EXPECT_CALL(asset_manager, OnAssetUninstalled(kValidPublicKeyHex))
+  EXPECT_CALL(asset_manager,
+              OnAssetUninstalled(kValidPublicKeyHex, /*files_remaining=*/true))
       .WillOnce([&] { uninstalled.SetValue(); });
   delegate->Uninstall(kValidPublicKeyHex);
   ASSERT_TRUE(uninstalled.Wait());
@@ -773,7 +778,199 @@ TEST_F(OptimizationGuideOnDeviceModelInstallerTest,
       -base::File::FILE_ERROR_ACCESS_DENIED, 1);
 }
 #endif  // BUILDFLAG(IS_POSIX)
+
+void WriteManifestComponent(const base::FilePath& dir,
+                            std::string_view version,
+                            std::string_view manifest) {
+  ASSERT_TRUE(base::CreateDirectory(dir));
+  ASSERT_TRUE(
+      base::WriteFile(dir.AppendASCII("manifest.json"),
+                      base::StrCat({R"({"version":")", version, R"("})"})));
+  ASSERT_TRUE(base::WriteFile(dir.Append(optimization_guide::kManifestFileName),
+                              manifest));
+}
+
+update_client::CrxInstaller::Result InstallManifest(
+    const ComponentRegistration& registration,
+    std::string_view version,
+    std::string_view manifest) {
+  base::ScopedTempDir unpack_dir;
+  EXPECT_TRUE(unpack_dir.CreateUniqueTempDir());
+  WriteManifestComponent(unpack_dir.GetPath(), version, manifest);
+  base::test::TestFuture<const update_client::CrxInstaller::Result&> result;
+  registration.installer->Install(unpack_dir.Take(), /*public_key=*/"",
+                                  /*install_params=*/nullptr, base::DoNothing(),
+                                  result.GetCallback());
+  return result.Get();
+}
+
+class ManifestInstallerTest
+    : public OptimizationGuideOnDeviceModelInstallerTest {
+ protected:
+  void SetUp() override {
+    auto cus =
+        std::make_unique<testing::NiceMock<MockComponentUpdateService>>();
+    ON_CALL(*cus, GetOnDemandUpdater())
+        .WillByDefault(ReturnRef(on_demand_updater_));
+    EXPECT_CALL(*cus, RegisterComponent(_))
+        .WillOnce([this](const ComponentRegistration& component) {
+          registration_ = component;
+          return true;
+        });
+    EXPECT_CALL(on_demand_updater_,
+                OnDemandUpdate(_, OnDemandUpdater::Priority::FOREGROUND, _))
+        .WillOnce([this](const std::string&, OnDemandUpdater::Priority,
+                         Callback callback) {
+          on_demand_callback_.SetValue(std::move(callback));
+        });
+    TestingBrowserProcess::GetGlobal()->SetComponentUpdater(std::move(cus));
+  }
+
+  base::FilePath ManifestBaseDir() const {
+    return base::PathService::CheckedGet(DIR_COMPONENT_USER)
+        .AppendASCII("OptimizationGuideModelsManifest");
+  }
+
+  base::ScopedPathOverride user_override_{DIR_COMPONENT_USER};
+  base::ScopedPathOverride preinstalled_override_{DIR_COMPONENT_PREINSTALLED};
+  MockOnDemandUpdater on_demand_updater_;
+  std::optional<ComponentRegistration> registration_;
+  base::test::TestFuture<Callback> on_demand_callback_;
+};
+
+class ManifestAssetManagerDelegateManifestReadyTest
+    : public ManifestInstallerTest,
+      public testing::WithParamInterface<bool> {};
+
+// Verifies initial foreground install failure notifies `std::nullopt` only
+// when no manifest is already installed, replays that result to late
+// subscribers, and recovers if a manifest is installed later.
+TEST_P(ManifestAssetManagerDelegateManifestReadyTest,
+       NotifiesAfterInitialInstallFailure) {
+  const bool has_preinstalled_manifest = GetParam();
+  std::optional<base::FilePath> expected_dir;
+  if (has_preinstalled_manifest) {
+    expected_dir = ManifestBaseDir().AppendASCII("1.2.3.4");
+    ASSERT_NO_FATAL_FAILURE(
+        WriteManifestComponent(*expected_dir, "1.2.3.4", ""));
+  }
+
+  std::unique_ptr<optimization_guide::ManifestAssetManagerDelegate> delegate =
+      CreateManifestAssetManagerDelegate();
+  base::test::TestFuture<std::optional<base::FilePath>> ready;
+  base::CallbackListSubscription ready_sub =
+      delegate->ListenForManifestReady(ready.GetRepeatingCallback());
+
+  // Fail the initial foreground install and verify notification and replay.
+  Callback initial_install_done = on_demand_callback_.Take();
+  EXPECT_EQ(ready.IsReady(), has_preinstalled_manifest);
+  std::move(initial_install_done).Run(update_client::Error::UPDATE_DISABLED);
+  EXPECT_EQ(ready.Take(), expected_dir);
+
+  base::test::TestFuture<std::optional<base::FilePath>> late_ready;
+  base::CallbackListSubscription late_sub =
+      delegate->ListenForManifestReady(late_ready.GetRepeatingCallback());
+  EXPECT_EQ(late_ready.Take(), expected_dir);
+
+  if (!has_preinstalled_manifest) {
+    // A later manifest install recovers existing, late, and new subscribers.
+    ASSERT_TRUE(registration_);
+    EXPECT_EQ(InstallManifest(*registration_, "2.0.0.0", "").result.category,
+              update_client::ErrorCategory::kNone);
+    const base::FilePath recovered_dir =
+        ManifestBaseDir().AppendASCII("2.0.0.0");
+    EXPECT_EQ(ready.Take(), recovered_dir);
+    EXPECT_EQ(late_ready.Take(), recovered_dir);
+
+    late_sub =
+        delegate->ListenForManifestReady(late_ready.GetRepeatingCallback());
+    EXPECT_EQ(late_ready.Take(), recovered_dir);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(,
+                         ManifestAssetManagerDelegateManifestReadyTest,
+                         testing::Bool());
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+TEST_F(OptimizationGuideOnDeviceModelInstallerTest,
+       UninstallReportsNoFilesRemainingAfterCleanRemoval) {
+  base::ScopedPathOverride path_override(DIR_COMPONENT_USER);
+  base::FilePath install_dir;
+  ASSERT_TRUE(base::PathService::Get(DIR_COMPONENT_USER, &install_dir));
+
+  base::FilePath component_dir =
+      install_dir.Append(FILE_PATH_LITERAL("OptGuideManifestModel"))
+          .AppendASCII(kValidPublicKeyHex);
+  base::FilePath version_dir = component_dir.AppendASCII("1.0.0.0");
+  ASSERT_TRUE(base::CreateDirectory(version_dir));
+  ASSERT_TRUE(base::WriteFile(version_dir.AppendASCII("weights.bin"), "data"));
+  // Non-versioned metadata files left in the component base directory should
+  // not be reported as remaining model files.
+  ASSERT_TRUE(base::WriteFile(component_dir.AppendASCII(".DS_Store"), "meta"));
+
+  testing::StrictMock<MockAssetManager> asset_manager;
+  auto delegate = CreateManifestAssetManagerDelegate();
+  delegate->SetAssetManager(asset_manager.GetWeakPtr());
+
+  base::test::TestFuture<bool> uninstalled;
+  EXPECT_CALL(asset_manager, OnAssetUninstalled(kValidPublicKeyHex, _))
+      .WillOnce([&](const std::string&, bool files_remaining) {
+        uninstalled.SetValue(files_remaining);
+      });
+  delegate->Uninstall(kValidPublicKeyHex);
+
+  EXPECT_FALSE(uninstalled.Get());
+  EXPECT_FALSE(base::DirectoryExists(version_dir));
+}
+
+#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_WIN)
+TEST_F(OptimizationGuideOnDeviceModelInstallerTest,
+       UninstallReportsFilesRemainingWhenVersionDirCannotBeDeleted) {
+#if BUILDFLAG(IS_POSIX)
+  if (geteuid() == 0) {
+    GTEST_SKIP();
+  }
+#endif
+
+  base::ScopedPathOverride path_override(DIR_COMPONENT_USER);
+  base::FilePath install_dir;
+  ASSERT_TRUE(base::PathService::Get(DIR_COMPONENT_USER, &install_dir));
+
+  base::FilePath version_dir =
+      install_dir.Append(FILE_PATH_LITERAL("OptGuideManifestModel"))
+          .AppendASCII(kValidPublicKeyHex)
+          .AppendASCII("1.0.0.0");
+  ASSERT_TRUE(base::CreateDirectory(version_dir));
+  base::FilePath weights_path = version_dir.AppendASCII("weights.bin");
+  ASSERT_TRUE(base::WriteFile(weights_path, "data"));
+
+#if BUILDFLAG(IS_POSIX)
+  ASSERT_TRUE(base::SetPosixFilePermissions(version_dir, 0555));
+  base::ScopedClosureRunner restore_permissions(base::BindOnce(
+      [](base::FilePath dir) { base::SetPosixFilePermissions(dir, 0755); },
+      version_dir));
+#elif BUILDFLAG(IS_WIN)
+  base::File locked_file(weights_path,
+                         base::File::FLAG_OPEN | base::File::FLAG_READ);
+  ASSERT_TRUE(locked_file.IsValid());
+#endif
+
+  testing::StrictMock<MockAssetManager> asset_manager;
+  auto delegate = CreateManifestAssetManagerDelegate();
+  delegate->SetAssetManager(asset_manager.GetWeakPtr());
+
+  base::test::TestFuture<bool> uninstalled;
+  EXPECT_CALL(asset_manager, OnAssetUninstalled(kValidPublicKeyHex, _))
+      .WillOnce([&](const std::string&, bool files_remaining) {
+        uninstalled.SetValue(files_remaining);
+      });
+  delegate->Uninstall(kValidPublicKeyHex);
+
+  EXPECT_TRUE(uninstalled.Get());
+  EXPECT_TRUE(base::DirectoryExists(version_dir));
+}
+#endif  // BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_WIN)
 
 class ManifestProviderInstallationTest : public testing::TestWithParam<bool> {};
 
@@ -815,7 +1012,7 @@ TEST_P(ManifestProviderInstallationTest, VerifiesRequiredConfigFile) {
     TestingBrowserProcess::GetGlobal()->SetComponentUpdater(nullptr);
   }));
   auto provider = CreateManifestProvider(required_file, allow_metered);
-  base::test::TestFuture<base::FilePath> ready;
+  base::test::TestFuture<std::optional<base::FilePath>> ready;
   base::CallbackListSubscription subscription =
       provider->ListenForManifestReady(ready.GetRepeatingCallback());
 
@@ -826,7 +1023,7 @@ TEST_P(ManifestProviderInstallationTest, VerifiesRequiredConfigFile) {
     EXPECT_EQ(ready.Get(), install_dir);
   } else {
     EXPECT_EQ(*registered_version, base::Version("0.0.0.0"));
-    EXPECT_FALSE(ready.IsReady());
+    EXPECT_EQ(ready.Get(), std::nullopt);
   }
 }
 

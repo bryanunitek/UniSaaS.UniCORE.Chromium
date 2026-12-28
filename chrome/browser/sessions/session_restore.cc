@@ -71,6 +71,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
@@ -84,7 +85,6 @@
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/webui/whats_new/whats_new_util.h"
 #include "chrome/browser/ui/webui_browser/webui_browser.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
@@ -488,10 +488,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
 
     BrowserWindowInterface* browser =
         use_new_window
-            ? waap::CreateBrowserWindowAndRecordCreationSource(
+            ? initial_webui::CreateBrowserWindowAndRecordCreationSource(
                   BrowserWindowCreateParams(profile_,
                                             /* from_user_gesture = */ true),
-                  waap::NewWindowCreationSource::kSessionRestore)
+                  initial_webui::NewWindowCreationSource::kSessionRestore)
             : browser_.get();
     if (!browser) {
       return nullptr;
@@ -558,8 +558,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     }
 
     for (auto& observer : *SessionRestore::observers()) {
-      observer.OnProfileSessionRestored(profile_, counts_.normal_windows,
-                                        counts_.app_windows);
+      observer.OnProfileSessionRestored(profile_, counts_);
     }
   }
 
@@ -582,8 +581,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  private:
   BrowserWindowInterface* CreateWindowForRestore(
       BrowserWindowCreateParams params,
-      waap::NewWindowCreationSource source) {
-    auto* browser = waap::CreateBrowserWindowAndRecordCreationSource(
+      initial_webui::NewWindowCreationSource source) {
+    auto* browser = initial_webui::CreateBrowserWindowAndRecordCreationSource(
         std::move(params), source);
     if (!browser) {
       restore_canceled_ = true;
@@ -607,7 +606,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
         always_create_tabbed_browser_) {
       browser = CreateWindowForRestore(
           BrowserWindowCreateParams(profile_, false),
-          waap::NewWindowCreationSource::kSessionRestoreFallback);
+          initial_webui::NewWindowCreationSource::kSessionRestoreFallback);
     }
     if (browser) {
       if (startup_tabs_.empty() ||
@@ -787,8 +786,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     // No remaining windows need the saved session data, even if the session
     // was empty and there was no browser to return.
     profile_->GetDefaultStoragePartition()->DeleteStaleSessionData();
-    counts_.normal_windows += counts.normal_windows;
-    counts_.app_windows += counts.app_windows;
+    counts_ = counts;
     if (log_event_) {
       LogSessionServiceRestoreEvent(profile_, window_count, tab_count,
                                     read_error_);
@@ -1472,7 +1470,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     }
 
     BrowserWindowInterface* browser_window = CreateWindowForRestore(
-        std::move(params), waap::NewWindowCreationSource::kSessionRestore);
+        std::move(params),
+        initial_webui::NewWindowCreationSource::kSessionRestore);
     if (browser_window) {
       g_is_any_session_restored = true;
     }
@@ -1545,7 +1544,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
           BrowserWindowCreateParams::CreationSource::kLastAndUrlsStartupPref;
       if (auto* new_browser = CreateWindowForRestore(
               std::move(params),
-              waap::NewWindowCreationSource::kSessionRestore)) {
+              initial_webui::NewWindowCreationSource::kSessionRestore)) {
         AppendURLsToBrowser(new_browser, startup_tabs_from_last_and_urls_pref);
         new_browser->GetWindow()->Show();
         browser_to_activate = new_browser;
@@ -1623,9 +1622,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
   // SessionRestoreObservers.
   const bool is_foreign_session_restore_;
 
-  // Normal and app window counts restored for this profile, reported to
-  // SessionRestoreObservers when the restore finishes. Tab counts are not
-  // accumulated.
+  // Normal and app window and tab counts restored for this profile, reported to
+  // SessionRestoreObservers when the restore finishes.
   SessionRestore::StateCounts counts_;
 
   // App restores depend on web_app::WebAppProvider on_registry_ready(). This

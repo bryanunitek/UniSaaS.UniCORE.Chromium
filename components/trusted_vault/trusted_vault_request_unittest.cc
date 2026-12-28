@@ -5,23 +5,28 @@
 #include "components/trusted_vault/trusted_vault_request.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "components/signin/public/identity_manager/access_token_info.h"
 #include "components/trusted_vault/test/fake_trusted_vault_access_token_fetcher.h"
 #include "components/trusted_vault/trusted_vault_access_token_fetcher.h"
 #include "google_apis/gaia/core_account_id.h"
+#include "net/base/net_errors.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
@@ -75,7 +80,8 @@ class TrustedVaultRequestTest : public testing::Test {
       TrustedVaultRequest::HttpMethod http_method,
       const std::optional<std::string>& request_body,
       base::TimeDelta max_retry_duration,
-      TrustedVaultRequest::CompletionCallback completion_callback) {
+      TrustedVaultRequest::CompletionCallback completion_callback,
+      bool retry_on_network_change = true) {
     const CoreAccountId account_id =
         CoreAccountId::FromGaiaId(GaiaId("user_id"));
     FakeTrustedVaultAccessTokenFetcher access_token_fetcher(
@@ -86,7 +92,8 @@ class TrustedVaultRequestTest : public testing::Test {
         max_retry_duration, shared_url_loader_factory_,
         std::make_unique<FakeTrustedVaultAccessTokenFetcher>(
             MakeAccessTokenInfo(access_token)),
-        /*record_fetch_status_callback=*/base::DoNothing());
+        /*record_fetch_status_callback=*/base::DoNothing(),
+        retry_on_network_change);
     request->FetchAccessTokenAndSendRequest(std::move(completion_callback));
     return request;
   }
@@ -114,7 +121,8 @@ class TrustedVaultRequestTest : public testing::Test {
         /*max_retry_duration=*/base::Seconds(0), shared_url_loader_factory_,
         std::make_unique<FakeTrustedVaultAccessTokenFetcher>(
             base::unexpected{error}),
-        /*record_fetch_status_callback=*/base::DoNothing());
+        /*record_fetch_status_callback=*/base::DoNothing(),
+        /*retry_on_network_change=*/true);
     request->FetchAccessTokenAndSendRequest(std::move(completion_callback));
     return request;
   }
@@ -132,12 +140,17 @@ class TrustedVaultRequestTest : public testing::Test {
     return test_url_loader_factory_.SimulateResponseForPendingRequest(
         GURL(kRequestUrlWithAlternateOutputProto),
         network::URLLoaderCompletionStatus(error), std::move(response_head),
-        response_body);
+        response_body,
+        network::TestURLLoaderFactory::ResponseMatchFlags::kWaitForRequest);
   }
 
   network::TestURLLoaderFactory::PendingRequest* GetPendingRequest() {
+    test_url_loader_factory_.WaitForRequest(
+        GURL(kRequestUrlWithAlternateOutputProto));
     return test_url_loader_factory_.GetPendingRequest(/*index=*/0);
   }
+
+  int NumPendingRequests() { return test_url_loader_factory_.NumPending(); }
 
   base::test::SingleThreadTaskEnvironment& task_environment() {
     return task_environment_;
@@ -161,13 +174,12 @@ TEST_F(TrustedVaultRequestTest, ShouldSendGetRequestAndHandleSuccess) {
       kAccessToken, TrustedVaultRequest::HttpMethod::kGet,
       /*request_body=*/std::nullopt, completion_callback.Get());
 
+  network::TestURLLoaderFactory::PendingRequest* pending_request =
+      GetPendingRequest();
   histogram_tester.ExpectUniqueSample(
       /*name=*/"TrustedVault.AccessTokenFetchSuccess",
       /*sample=*/true,
       /*expected_bucket_count=*/1);
-
-  network::TestURLLoaderFactory::PendingRequest* pending_request =
-      GetPendingRequest();
   EXPECT_THAT(pending_request, Pointee(HasValidAccessToken()));
 
   const network::ResourceRequest& resource_request = pending_request->request;
@@ -176,7 +188,7 @@ TEST_F(TrustedVaultRequestTest, ShouldSendGetRequestAndHandleSuccess) {
               Eq(GURL(kRequestUrlWithAlternateOutputProto)));
   EXPECT_THAT(network::GetUploadData(resource_request), IsEmpty());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(
       completion_callback,
       Run(TrustedVaultRequest::HttpStatus::kSuccess, Eq(kResponseBody)));
@@ -201,7 +213,7 @@ TEST_F(TrustedVaultRequestTest,
               Eq(GURL(kRequestUrlWithAlternateOutputProto)));
   EXPECT_THAT(network::GetUploadData(resource_request), IsEmpty());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(
       completion_callback,
       Run(TrustedVaultRequest::HttpStatus::kSuccess, Eq(kResponseBody)));
@@ -226,7 +238,7 @@ TEST_F(TrustedVaultRequestTest,
               Eq(GURL(kRequestUrlWithAlternateOutputProto)));
   EXPECT_THAT(network::GetUploadData(resource_request), IsEmpty());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(
       completion_callback,
       Run(TrustedVaultRequest::HttpStatus::kSuccess, Eq(kResponseBody)));
@@ -252,7 +264,7 @@ TEST_F(TrustedVaultRequestTest,
               Eq(GURL(kRequestUrlWithAlternateOutputProto)));
   EXPECT_THAT(network::GetUploadData(resource_request), Eq(kRequestBody));
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(
       completion_callback,
       Run(TrustedVaultRequest::HttpStatus::kSuccess, Eq(kResponseBody)));
@@ -266,7 +278,7 @@ TEST_F(TrustedVaultRequestTest, ShouldHandleNetworkFailures) {
       kAccessToken, TrustedVaultRequest::HttpMethod::kGet,
       /*request_body=*/std::nullopt, completion_callback.Get());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(completion_callback,
               Run(TrustedVaultRequest::HttpStatus::kNetworkError, _));
   EXPECT_TRUE(RespondToHttpRequest(net::ERR_FAILED, std::nullopt,
@@ -280,7 +292,7 @@ TEST_F(TrustedVaultRequestTest, ShouldHandleHttpErrors) {
       kAccessToken, TrustedVaultRequest::HttpMethod::kGet,
       /*request_body=*/std::nullopt, completion_callback.Get());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(completion_callback,
               Run(TrustedVaultRequest::HttpStatus::kOtherError, _));
   EXPECT_TRUE(RespondToHttpRequest(net::OK, net::HTTP_INTERNAL_SERVER_ERROR,
@@ -294,7 +306,7 @@ TEST_F(TrustedVaultRequestTest, ShouldHandleBadRequestStatus) {
       kAccessToken, TrustedVaultRequest::HttpMethod::kGet,
       /*request_body=*/std::nullopt, completion_callback.Get());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(completion_callback,
               Run(TrustedVaultRequest::HttpStatus::kBadRequest, _));
   EXPECT_TRUE(RespondToHttpRequest(net::OK, net::HTTP_BAD_REQUEST,
@@ -309,7 +321,7 @@ TEST_F(TrustedVaultRequestTest,
       kAccessToken, TrustedVaultRequest::HttpMethod::kGet,
       /*request_body=*/std::nullopt, completion_callback.Get());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(completion_callback,
               Run(TrustedVaultRequest::HttpStatus::kConflict, kResponseBody));
   EXPECT_TRUE(RespondToHttpRequest(net::OK, net::HTTP_CONFLICT, kResponseBody));
@@ -322,7 +334,7 @@ TEST_F(TrustedVaultRequestTest, ShouldHandleNotFoundStatus) {
       kAccessToken, TrustedVaultRequest::HttpMethod::kGet,
       /*request_body=*/std::nullopt, completion_callback.Get());
 
-  // |completion_callback| should be called after receiving response.
+  // `completion_callback` should be called after receiving response.
   EXPECT_CALL(completion_callback,
               Run(TrustedVaultRequest::HttpStatus::kNotFound, _));
   EXPECT_TRUE(RespondToHttpRequest(net::OK, net::HTTP_NOT_FOUND,
@@ -350,6 +362,23 @@ TEST_F(TrustedVaultRequestTest, ShouldRetryUponNetworkChange) {
   EXPECT_CALL(completion_callback,
               Run(TrustedVaultRequest::HttpStatus::kSuccess, kResponseBody));
   EXPECT_TRUE(RespondToHttpRequest(net::OK, net::HTTP_OK, kResponseBody));
+}
+
+TEST_F(TrustedVaultRequestTest, ShouldNotRetryUponNetworkChangeWhenDisabled) {
+  base::MockCallback<TrustedVaultRequest::CompletionCallback>
+      completion_callback;
+  std::unique_ptr<TrustedVaultRequest> request =
+      StartNewRequestWithAccessTokenAndRetriesDuration(
+          kAccessToken, TrustedVaultRequest::HttpMethod::kPost,
+          /*request_body=*/std::string("payload"),
+          /*max_retry_duration=*/base::Seconds(0), completion_callback.Get(),
+          /*retry_on_network_change=*/false);
+
+  EXPECT_CALL(completion_callback,
+              Run(TrustedVaultRequest::HttpStatus::kNetworkError, _));
+  EXPECT_TRUE(RespondToHttpRequest(net::ERR_NETWORK_CHANGED, std::nullopt,
+                                   /*response_body=*/""));
+  EXPECT_EQ(NumPendingRequests(), 0);
 }
 
 TEST_F(TrustedVaultRequestTest, ShouldRetryUponTransientErrorAndHandleSuccess) {
@@ -413,19 +442,42 @@ TEST_F(TrustedVaultRequestTest, ShouldHandleAccessTokenFetchingFailures) {
        fetching_error_to_http_status) {
     base::HistogramTester histogram_tester;
 
-    base::MockCallback<TrustedVaultRequest::CompletionCallback>
-        completion_callback;
-    // Access token fetching failure propagated immediately in this test, so
-    // |completion_callback| should be called immediately as well.
-    EXPECT_CALL(completion_callback, Run(expected_http_status, _));
+    base::test::TestFuture<TrustedVaultRequest::HttpStatus, const std::string&>
+        future;
+    // Access token fetching failure must be reported asynchronously, never
+    // synchronously inside `FetchAccessTokenAndSendRequest()`.
     std::unique_ptr<TrustedVaultRequest> request =
         StartNewRequestWithAccessTokenError(fetching_error,
-                                            completion_callback.Get());
+                                            future.GetCallback());
+    EXPECT_FALSE(future.IsReady());
+
+    EXPECT_EQ(future.Get<0>(), expected_http_status);
     histogram_tester.ExpectUniqueSample(
         /*name=*/"TrustedVault.AccessTokenFetchSuccess",
         /*sample=*/false,
         /*expected_bucket_count=*/1);
   }
+}
+
+// Verifies that destroying a `TrustedVaultRequest` before its asynchronous
+// access-token fetch callback runs suppresses the completion callback.
+TEST_F(TrustedVaultRequestTest,
+       ShouldNotRunCallbackWhenDestroyedBeforeAccessTokenFetched) {
+  base::MockCallback<TrustedVaultRequest::CompletionCallback>
+      completion_callback;
+  EXPECT_CALL(completion_callback, Run).Times(0);
+
+  std::unique_ptr<TrustedVaultRequest> request =
+      StartNewRequestWithAccessTokenError(
+          TrustedVaultAccessTokenFetcher::FetchingError::kPersistentAuthError,
+          completion_callback.Get());
+  request.reset();
+
+  // Flush the queued access-token callback task on the current sequence.
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
 }
 
 }  // namespace trusted_vault

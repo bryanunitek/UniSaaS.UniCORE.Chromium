@@ -90,6 +90,7 @@
 #include "ui/views/win/hwnd_util.h"
 #include "ui/views/win/pen_event_handler_util.h"
 #include "ui/views/win/scoped_fullscreen_visibility.h"
+#include "ui/views/win/touch_move_loop_promoter.h"
 
 namespace views {
 
@@ -384,7 +385,68 @@ bool IsAtTopOfZOrderBand(HWND hwnd) {
   return true;
 }
 
+// Returns true if DefWindowProc() handles `sc_command` by entering a blocking
+// native modal loop (move/resize drag, system menu, non-client scrollbar, or
+// context help).
+constexpr bool SysCommandEntersModalLoop(UINT sc_command,
+                                         const gfx::Point& point) {
+  switch (sc_command) {
+    case SC_MOVE:
+    case SC_SIZE:
+    case SC_MOUSEMENU:
+    case SC_VSCROLL:
+    case SC_HSCROLL:
+    case SC_CONTEXTHELP:
+      return true;
+    case SC_KEYMENU:
+      // For SC_KEYMENU, Win32 stores the pressed character code in
+      // LOWORD(lParam) (unpacked into `point.x()`), not a screen coordinate.
+      // `point.x() == 0` means bare Alt (handled synchronously below as an
+      // accelerator); non-zero values (such as ' ' for Alt+Space) fall through
+      // to DefWindowProc()'s modal menu loop.
+      return point.x() != 0;
+    default:
+      return false;
+  }
+}
+
+// Returns true when a `WM_POINTERUPDATE` or `WM_NCPOINTERUPDATE` still
+// represents an active, uncanceled primary contact.
+bool IsActivePrimaryPointerUpdate(bool in_contact,
+                                  bool is_primary,
+                                  bool is_canceled) {
+  return in_contact && is_primary && !is_canceled;
+}
+
 }  // namespace
+
+// static
+POINTER_INPUT_TYPE HWNDMessageHandler::PreparePointerEventDispatch(
+    UINT message,
+    POINTER_INPUT_TYPE pointer_type) {
+  // Stylus drags can enter `RunMoveLoop()` with `MoveLoopSource::kTouch`, and
+  // `PenEventProcessor::GenerateEvent()` emits touch events without checking
+  // `POINTER_FLAG_PRIMARY`. Clear any tracked touch contact unconditionally on
+  // pen down before the non-client reroute below to avoid attempting
+  // touch-to-mouse promotion for a stylus drag.
+  if (pointer_type == PT_PEN &&
+      (message == WM_POINTERDOWN || message == WM_NCPOINTERDOWN)) {
+    TouchMoveLoopPromoter::GetForCurrentThread().OnPrimaryPointerDown();
+  }
+
+  // |HandlePointerEventTypePenClient| assumes all pen events happen on the
+  // client area, so WM_NCPOINTER messages sent to it would eventually be
+  // dropped and the native frame wouldn't be able to respond to pens.
+  // |HandlePointerEventTypeTouchOrNonClient| handles non-client area messages
+  // properly. Since we don't need to distinguish between pens and fingers in
+  // non-client area, route the messages to that method.
+  if (pointer_type == PT_PEN &&
+      (message == WM_NCPOINTERDOWN || message == WM_NCPOINTERUP ||
+       message == WM_NCPOINTERUPDATE)) {
+    return PT_TOUCH;
+  }
+  return pointer_type;
+}
 
 HWNDMessageHandler::ScopedMessageHandlingDepth::ScopedMessageHandlingDepth(
     base::WeakPtr<HWNDMessageHandler> handler)
@@ -536,6 +598,8 @@ HWNDMessageHandler::HWNDMessageHandler(HWNDMessageHandlerDelegate* delegate,
 
 HWNDMessageHandler::~HWNDMessageHandler() {
   CHECK_EQ(menu_depth_, 0);
+  TouchMoveLoopPromoter::GetForCurrentThread().OnWindowClosedOrDestroyed(
+      hwnd());
 
   // Unhook MoveLoopMouseWatcher, to prevent call backs to this after deletion.
   MoveLoopMouseWatcher::UnhookForHost(this);
@@ -583,6 +647,9 @@ void HWNDMessageHandler::Close() {
     return;  // No need to do anything.
   }
 
+  TouchMoveLoopPromoter::GetForCurrentThread().OnWindowClosedOrDestroyed(
+      hwnd());
+
   // Let's hide ourselves right away.
   Hide();
 
@@ -606,6 +673,9 @@ void HWNDMessageHandler::Close() {
 }
 
 void HWNDMessageHandler::CloseNow() {
+  TouchMoveLoopPromoter::GetForCurrentThread().OnWindowClosedOrDestroyed(
+      hwnd());
+
   // We may already have been destroyed if the selection resulted in a tab
   // switch which will have reactivated the browser window and closed us, so
   // we need to check to see if we're still a window before trying to destroy
@@ -633,6 +703,8 @@ void HWNDMessageHandler::CloseNow() {
 }
 
 void HWNDMessageHandler::DestroyHandler() {
+  TouchMoveLoopPromoter::GetForCurrentThread().OnWindowClosedOrDestroyed(
+      hwnd());
   user_resize_move_detector_.Reset();
   // Clear global menu-loop state if the window is destroyed before
   // `WM_EXITMENULOOP` arrives.
@@ -1061,21 +1133,130 @@ bool HWNDMessageHandler::IsHeadless() const {
   return false;
 }
 
-bool HWNDMessageHandler::RunMoveLoop(const gfx::Vector2d& drag_offset,
-                                     bool hide_on_escape) {
+HWNDMessageHandler::MoveLoopResult HWNDMessageHandler::RunMoveLoop(
+    const gfx::Vector2d& drag_offset,
+    bool hide_on_escape,
+    bool is_touch_move) {
+  if (!IsAliveForMoveLoop()) {
+    // Return `kRejected` rather than `kCanceled` because `::ReleaseCapture()`
+    // has not run, preserving Win32 capture and Aura mouse grab state while
+    // emitting no UMA (matching the post-`ReleaseCapture()` check below).
+    return MoveLoopResult::kRejected;
+  }
+
+  TouchMoveLoopPromoter& promoter =
+      TouchMoveLoopPromoter::GetForCurrentThread();
+  const bool reject_for_promotion = promoter.IsPromoting();
+  // Keep `base::FeatureList::IsEnabled()` last so the field trial is not
+  // activated on ineligible calls.
+  const bool reject_for_ineligible_touch_move =
+      !reject_for_promotion && is_touch_move &&
+      (!CanEnterMoveLoop() || IsInNativeMoveResizeLoop() ||
+       IsInNativeMenuLoop() || delegate_->IsDragDropInProgress()) &&
+      base::FeatureList::IsEnabled(features::kWaitForTouchMousePromotion);
+  if (reject_for_promotion || reject_for_ineligible_touch_move) {
+    if (is_touch_move) {
+      base::UmaHistogramEnumeration(
+          "Views.Win.TouchMoveLoop.PromotionOutcome",
+          TouchMousePromotionOutcome::kAbortedCanceled);
+      base::UmaHistogramBoolean("Views.Win.TouchMoveLoop.Result", false);
+    }
+    return MoveLoopResult::kRejected;
+  }
+
+  auto weak_this = msg_handler_weak_factory_.GetWeakPtr();
+  const uint64_t initial_cancel_mode_generation = cancel_mode_generation_;
   ::ReleaseCapture();
+  if (!weak_this || !IsAliveForMoveLoop()) {
+    return MoveLoopResult::kCanceled;
+  }
+  if (is_touch_move &&
+      cancel_mode_generation_ != initial_cancel_mode_generation &&
+      base::FeatureList::IsEnabled(features::kWaitForTouchMousePromotion)) {
+    base::UmaHistogramEnumeration("Views.Win.TouchMoveLoop.PromotionOutcome",
+                                  TouchMousePromotionOutcome::kAbortedCanceled);
+    base::UmaHistogramBoolean("Views.Win.TouchMoveLoop.Result", false);
+    return MoveLoopResult::kCanceled;
+  }
+
+  std::optional<uint32_t> active_touch_pointer_id;
+  std::optional<gfx::Point> promoted_pos;
+
+  // On Windows, `SC_MOVE` exits immediately if `VK_LBUTTON` is not pressed in
+  // the thread's key state. During a touch-initiated drag, `RunMoveLoop()` can
+  // be entered before Windows delivers the promoted left-button press. Flush
+  // any in-flight pointer update and peek for the queued promoted press before
+  // starting the move loop.
+  if (is_touch_move) {
+    TouchMoveLoopPromoter::PromotionResult promotion;
+    const std::optional<TouchMoveLoopPromoter::ActiveContact> active_contact =
+        promoter.GetActivePrimaryContact();
+    if (active_contact) {
+      active_touch_pointer_id = active_contact->pointer_id;
+    }
+
+    // Check the feature flag only when promotion would actually run so the
+    // field trial isn't activated on ineligible drags.
+    if (!CanEnterMoveLoop() &&
+        base::FeatureList::IsEnabled(features::kWaitForTouchMousePromotion)) {
+      promotion.outcome = TouchMousePromotionOutcome::kAbortedCanceled;
+    } else if ((::GetKeyState(VK_LBUTTON) & 0x8000) != 0) {
+      promotion.outcome = TouchMousePromotionOutcome::kAlreadyPromoted;
+    } else if (!active_contact || !::IsWindow(active_contact->source_hwnd) ||
+               !::IsWindow(active_contact->pointer_hwnd)) {
+      if (active_contact) {
+        promoter.OnPointerEnded(active_contact->pointer_id);
+        active_touch_pointer_id.reset();
+      }
+      promotion.outcome = TouchMousePromotionOutcome::kNoActiveTouchPointer;
+    } else if (!base::FeatureList::IsEnabled(
+                   features::kWaitForTouchMousePromotion)) {
+      promotion.outcome = TouchMousePromotionOutcome::kSkippedFeatureDisabled;
+    } else {
+      promotion = promoter.Promote(hwnd(), *active_contact, [weak_this]() {
+        return weak_this && weak_this->IsAliveForMoveLoop();
+      });
+      if (weak_this && IsAliveForMoveLoop() &&
+          promotion.outcome ==
+              TouchMousePromotionOutcome::kPromotedAfterFlush &&
+          (cancel_mode_generation_ != initial_cancel_mode_generation ||
+           !CanEnterMoveLoop())) {
+        promotion.outcome = TouchMousePromotionOutcome::kAbortedCanceled;
+        promotion.promoted_pos.reset();
+      }
+    }
+
+    base::UmaHistogramEnumeration("Views.Win.TouchMoveLoop.PromotionOutcome",
+                                  promotion.outcome);
+    if (!TouchMoveLoopPromoter::ShouldProceedToMoveLoop(promotion.outcome) ||
+        !weak_this || !IsAliveForMoveLoop()) {
+      base::UmaHistogramBoolean("Views.Win.TouchMoveLoop.Result", false);
+      return MoveLoopResult::kCanceled;
+    }
+    promoted_pos = promotion.promoted_pos;
+  }
+
   MoveLoopMouseWatcher watcher(msg_handler_weak_factory_.GetWeakPtr(),
                                hide_on_escape);
   // In Aura, we handle touch events asynchronously. So we need to allow nested
   // tasks while in windows move loop.
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
 
-  ::SendMessage(hwnd(), WM_SYSCOMMAND, SC_MOVE | 0x0002,
-                static_cast<LPARAM>(::GetMessagePos()));
+  const LPARAM move_pos = promoted_pos
+                              ? MAKELPARAM(promoted_pos->x(), promoted_pos->y())
+                              : static_cast<LPARAM>(::GetMessagePos());
+  ::SendMessage(hwnd(), WM_SYSCOMMAND, SC_MOVE | 0x0002, move_pos);
   // Windows doesn't appear to offer a way to determine whether the user
   // canceled the move or not. We assume if the user released the mouse it was
   // successful.
-  return watcher.got_mouse_up();
+  const bool got_mouse_up = watcher.got_mouse_up();
+  if (is_touch_move) {
+    base::UmaHistogramBoolean("Views.Win.TouchMoveLoop.Result", got_mouse_up);
+    if (got_mouse_up && active_touch_pointer_id) {
+      promoter.OnPointerEnded(*active_touch_pointer_id);
+    }
+  }
+  return got_mouse_up ? MoveLoopResult::kSuccessful : MoveLoopResult::kCanceled;
 }
 
 void HWNDMessageHandler::EndMoveLoop() {
@@ -1484,7 +1665,8 @@ LRESULT HWNDMessageHandler::HandleMouseMessage(unsigned int message,
 
 bool HWNDMessageHandler::ShouldPreventMouseActivate(
     unsigned int mouse_msg) const {
-  return false;
+  return TouchMoveLoopPromoter::GetForCurrentThread()
+      .ShouldPreventMouseActivate(mouse_msg);
 }
 
 LRESULT HWNDMessageHandler::HandleKeyboardMessage(unsigned int message,
@@ -2149,6 +2331,8 @@ BOOL HWNDMessageHandler::OnAppCommand(HWND window,
 }
 
 void HWNDMessageHandler::OnCancelMode() {
+  ++cancel_mode_generation_;
+  TouchMoveLoopPromoter::GetForCurrentThread().OnCancelMode(hwnd());
   delegate_->HandleCancelMode();
   // Need default handling, otherwise capture and other things aren't canceled.
   SetMsgHandled(FALSE);
@@ -2257,6 +2441,9 @@ LRESULT HWNDMessageHandler::OnCreate(CREATESTRUCT* create_struct) {
 }
 
 void HWNDMessageHandler::OnDestroy() {
+  TouchMoveLoopPromoter::GetForCurrentThread().OnWindowClosedOrDestroyed(
+      hwnd());
+
   // The window will no longer service WM_GETOBJECT messages from this point
   // onward; see
   // https://learn.microsoft.com/windows/win32/winauto/wm-getobject#remarks.
@@ -2362,6 +2549,7 @@ void HWNDMessageHandler::OnEnterMenuLoop(BOOL from_track_popup_menu) {
   // Chrome doesn't have any recursive menus.
   CHECK(!g_is_in_native_menu_loop);
   g_is_in_native_menu_loop = true;
+  TouchMoveLoopPromoter::GetForCurrentThread().OnCompetingModalLoopEntered();
   if (menu_depth_++ == 0) {
     delegate_->HandleMenuLoop(true);
   }
@@ -2369,6 +2557,7 @@ void HWNDMessageHandler::OnEnterMenuLoop(BOOL from_track_popup_menu) {
 
 void HWNDMessageHandler::OnEnterSizeMove() {
   user_resize_move_detector_.OnEnterSizeMove();
+  TouchMoveLoopPromoter::GetForCurrentThread().OnCompetingModalLoopEntered();
   delegate_->HandleBeginWMSizeMove();
   SetMsgHandled(FALSE);
 }
@@ -2567,6 +2756,12 @@ LRESULT HWNDMessageHandler::OnMouseActivate(UINT message,
     return MA_NOACTIVATE;
   }
 
+  // Prevent a promoted touch press from activating another window (or being
+  // eaten by `MA_NOACTIVATEANDEAT`) while touch-to-mouse promotion is active.
+  if (ShouldPreventMouseActivate(HIWORD(l_param))) {
+    return MA_NOACTIVATE;
+  }
+
   // On Windows, if we select the menu item by touch and if the window at the
   // location is another window on the same thread, that window gets a
   // WM_MOUSEACTIVATE message and ends up activating itself, which is not
@@ -2623,28 +2818,40 @@ LRESULT HWNDMessageHandler::OnPointerActivate(UINT message,
 LRESULT HWNDMessageHandler::OnPointerEvent(UINT message,
                                            WPARAM w_param,
                                            LPARAM l_param) {
+  const uint32_t pointer_id = GET_POINTERID_WPARAM(w_param);
+  // Clear active touch tracking and abort any active promotion up front so
+  // early returns below (such as `GetPointerType()` failing after a pointer
+  // ends) cannot leave a stale contact.
+  TouchMoveLoopPromoter& promoter =
+      TouchMoveLoopPromoter::GetForCurrentThread();
+  if (message == WM_POINTERCAPTURECHANGED || message == WM_POINTERUP ||
+      message == WM_NCPOINTERUP) {
+    promoter.OnPointerEnded(pointer_id);
+  } else if (message == WM_POINTERUPDATE &&
+             !IsActivePrimaryPointerUpdate(
+                 IS_POINTER_INCONTACT_WPARAM(w_param),
+                 IS_POINTER_PRIMARY_WPARAM(w_param),
+                 IS_POINTER_CANCELED_WPARAM(w_param))) {
+    promoter.OnPointerEnded(pointer_id);
+  } else if (message == WM_POINTERLEAVE &&
+             (!IS_POINTER_INCONTACT_WPARAM(w_param) ||
+              IS_POINTER_CANCELED_WPARAM(w_param))) {
+    promoter.OnPointerEnded(pointer_id);
+  }
+
   POINTER_INPUT_TYPE pointer_type;
   // If the WM_POINTER messages are not sent from a stylus device, then we do
   // not handle them to make sure we do not change the current behavior of
   // touch and mouse inputs.
-  if (!::GetPointerType(GET_POINTERID_WPARAM(w_param), &pointer_type)) {
+  if (!::GetPointerType(pointer_id, &pointer_type)) {
+    if (message == WM_NCPOINTERUPDATE) {
+      promoter.OnPointerEnded(pointer_id);
+    }
     SetMsgHandled(FALSE);
     return -1;
   }
 
-  // |HandlePointerEventTypePenClient| assumes all pen events happen on the
-  // client area, so WM_NCPOINTER messages sent to it would eventually be
-  // dropped and the native frame wouldn't be able to respond to pens.
-  // |HandlePointerEventTypeTouchOrNonClient| handles non-client area messages
-  // properly. Since we don't need to distinguish between pens and fingers in
-  // non-client area, route the messages to that method.
-  if (pointer_type == PT_PEN &&
-      (message == WM_NCPOINTERDOWN || message == WM_NCPOINTERUP ||
-       message == WM_NCPOINTERUPDATE)) {
-    pointer_type = PT_TOUCH;
-  }
-
-  switch (pointer_type) {
+  switch (PreparePointerEventDispatch(message, pointer_type)) {
     case PT_PEN:
       // TODO(crbug.com/585663523): Handle WM_POINTERCAPTURECHANGED and
       // POINTER_FLAG_CANCELED in PenEventProcessor so touch-mode stylus
@@ -3268,17 +3475,42 @@ void HWNDMessageHandler::OnSysCommand(UINT notification_code,
   // Windows uses the 4 lower order bits of |notification_code| for type-
   // specific information so we must exclude this when comparing.
   static const int sc_mask = 0xFFF0;
+  const UINT sc_command = notification_code & sc_mask;
   // Ignore size/move/maximize in fullscreen mode.
-  if (IsFullscreen() && (((notification_code & sc_mask) == SC_SIZE) ||
-                         ((notification_code & sc_mask) == SC_MOVE) ||
-                         ((notification_code & sc_mask) == SC_MAXIMIZE))) {
+  if (IsFullscreen() && ((sc_command == SC_SIZE) || (sc_command == SC_MOVE) ||
+                         (sc_command == SC_MAXIMIZE))) {
     return;
   }
 
-  const bool window_control_action =
-      (notification_code & sc_mask) == SC_MINIMIZE ||
-      (notification_code & sc_mask) == SC_MAXIMIZE ||
-      (notification_code & sc_mask) == SC_RESTORE;
+  // Entering a modal DefWindowProc() loop requires pumping application tasks
+  // (e.g. for redraws), which is unsafe while a non-nestable Chromium task is
+  // active on the stack (for example, when a cross-process SendMessage is
+  // dispatched while blocked inside ShowWindow() or a COM call). Defer modal
+  // commands via a posted task that re-posts WM_SYSCOMMAND once the active
+  // task unwinds, so DefWindowProc() only enters its modal loop with an empty
+  // C++ stack.
+  const bool enters_modal_loop = SysCommandEntersModalLoop(sc_command, point);
+  const bool in_non_nestable_task =
+      base::CurrentThread::IsSet() &&
+      !base::CurrentThread::Get()->ApplicationTasksAllowedInNativeNestedLoop();
+  if (enters_modal_loop && in_non_nestable_task) {
+    // Intentionally coalesce (last-wins) to the latest modal command rather
+    // than queueing, so bursty or repeated modal commands cannot stack
+    // back-to-back modal loops once the active task unwinds.
+    const bool had_pending = deferred_sys_command_.has_value();
+    deferred_sys_command_ =
+        DeferredSysCommand{notification_code, MAKELPARAM(point.x(), point.y())};
+    if (!had_pending) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&HWNDMessageHandler::PostDeferredSysCommand,
+                                    msg_handler_weak_factory_.GetWeakPtr()));
+    }
+    return;
+  }
+
+  const bool window_control_action = sc_command == SC_MINIMIZE ||
+                                     sc_command == SC_MAXIMIZE ||
+                                     sc_command == SC_RESTORE;
   const bool custom_controls_frame_mode =
       delegate_->GetFrameMode() == FrameMode::SYSTEM_DRAWN_NO_CONTROLS ||
       delegate_->GetFrameMode() == FrameMode::CUSTOM_DRAWN;
@@ -3288,8 +3520,7 @@ void HWNDMessageHandler::OnSysCommand(UINT notification_code,
 
   if (delegate_->GetFrameMode() == FrameMode::CUSTOM_DRAWN) {
     const bool window_bounds_change =
-        (notification_code & sc_mask) == SC_MOVE ||
-        (notification_code & sc_mask) == SC_SIZE;
+        sc_command == SC_MOVE || sc_command == SC_SIZE;
     if (window_bounds_change || window_control_action) {
       DestroyAXSystemCaret();
     }
@@ -3301,9 +3532,11 @@ void HWNDMessageHandler::OnSysCommand(UINT notification_code,
     }
   }
 
-  // Handle SC_KEYMENU, which means that the user has pressed the ALT
-  // key and released it, so we should focus the menu bar.
-  if ((notification_code & sc_mask) == SC_KEYMENU && point.x() == 0) {
+  // Handle SC_KEYMENU with `point.x() == 0`: for SC_KEYMENU, Win32 packs the
+  // character code into LOWORD(lParam) (unpacked into `point.x()`), so 0 means
+  // the user pressed and released bare Alt (no character key, unlike Alt+Space
+  // where `point.x() == ' '`), and we should focus the menu bar.
+  if (sc_command == SC_KEYMENU && point.x() == 0) {
     // When pointer lock is active, suppress Alt key menu activation to prevent
     // the window from losing focus and releasing the pointer lock.
     if (mouse_locked_) {
@@ -3328,7 +3561,7 @@ void HWNDMessageHandler::OnSysCommand(UINT notification_code,
     return;
   }
 
-  bool is_mouse_menu = (notification_code & sc_mask) == SC_MOUSEMENU;
+  bool is_mouse_menu = sc_command == SC_MOUSEMENU;
   if (is_mouse_menu) {
     // `handling_mouse_menu_` set/reset here and below isn't reentrancy safe but
     // we assume the nested native loop running as part of DefWindowProc() will
@@ -3336,16 +3569,34 @@ void HWNDMessageHandler::OnSysCommand(UINT notification_code,
     handling_mouse_menu_ = true;
   }
 
-  // Since redraws occur in drag-induced nested message loops which occur here,
-  // application tasks need to run. This is safe because HWNDMessageHandler
-  // should be in the only C++ frame on the stack and is reentrancy safe in this
-  // situation.
-  base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
+  // Modal DefWindowProc() loops need to pump application tasks for redraws, so
+  // arm the message pump for a native nested loop. Any modal command arriving
+  // inside a non-nestable task was already deferred above, so reaching here
+  // with `enters_modal_loop` means we are at top-level dispatch or inside an
+  // explicit outer opt-in scope (such as RunMoveLoop()).
+  std::optional<
+      base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop>
+      allow_nested_tasks;
+  if (enters_modal_loop && base::CurrentThread::IsSet()) {
+    allow_nested_tasks.emplace();
+  }
   // If the delegate can't handle it, the system implementation will be called.
   ::DefWindowProc(hwnd(), WM_SYSCOMMAND, notification_code,
                   MAKELPARAM(point.x(), point.y()));
   if (is_mouse_menu && !IsDestroyed()) {
     handling_mouse_menu_ = false;
+  }
+}
+
+void HWNDMessageHandler::PostDeferredSysCommand() {
+  if (!deferred_sys_command_) {
+    return;
+  }
+  const DeferredSysCommand command = *deferred_sys_command_;
+  deferred_sys_command_.reset();
+  if (CanDispatchEvent() && ::IsWindow(hwnd())) {
+    ::PostMessage(hwnd(), WM_SYSCOMMAND, command.notification_code,
+                  command.l_param);
   }
 }
 
@@ -3846,18 +4097,22 @@ LRESULT HWNDMessageHandler::HandlePointerEventTypeTouchOrNonClient(
           base::win::GetUser32FunctionPointer("GetPointerTouchInfo"));
   if (!get_pointer_touch_info ||
       !get_pointer_touch_info(pointer_id, &pointer_touch_info)) {
+    if (message == WM_NCPOINTERUPDATE) {
+      TouchMoveLoopPromoter::GetForCurrentThread().OnPointerEnded(pointer_id);
+    }
     SetMsgHandled(FALSE);
     return -1;
   }
-  return HandlePointerEventTypeTouch(message, pointer_id, l_param,
+  return HandlePointerEventTypeTouch(message, w_param, l_param,
                                      pointer_touch_info);
 }
 
 LRESULT HWNDMessageHandler::HandlePointerEventTypeTouch(
     UINT message,
-    UINT32 pointer_id,
+    WPARAM w_param,
     LPARAM l_param,
     const POINTER_TOUCH_INFO& pointer_touch_info) {
+  const uint32_t pointer_id = GET_POINTERID_WPARAM(w_param);
   TRACE_EVENT1(
       "ui", "HWNDMessageHandler::HandlePointerEventTypeTouch",
       "POINTER_TOUCH_INFO",
@@ -3899,13 +4154,18 @@ LRESULT HWNDMessageHandler::HandlePointerEventTypeTouch(
 
   POINTER_INFO pointer_info = pointer_touch_info.pointerInfo;
   POINTER_FLAGS pointer_flags = pointer_info.pointerFlags;
+  const HWND pointer_hwnd =
+      pointer_info.hwndTarget ? pointer_info.hwndTarget : hwnd();
 
   // When there are touch move events but no finger is pressing on the screen,
   // which most likely happens for smart board, we should ignore these events
   // for now. POINTER_FLAG_INCONTACT indicates this pointer is in contact with
   // the digitizer surface, which means pressing the screen.
+  TouchMoveLoopPromoter& promoter =
+      TouchMoveLoopPromoter::GetForCurrentThread();
   if ((message == WM_POINTERUPDATE) &&
       !(pointer_flags & (POINTER_FLAG_INCONTACT | POINTER_FLAG_CANCELED))) {
+    promoter.OnPointerEnded(pointer_id);
     SetMsgHandled(TRUE);
     return 0;
   }
@@ -3917,6 +4177,23 @@ LRESULT HWNDMessageHandler::HandlePointerEventTypeTouch(
   const bool capture_changed = message == WM_POINTERCAPTURECHANGED;
   ui::EventType event_type = capture_changed ? ui::EventType::kTouchCancelled
                                              : GetTouchEventType(pointer_flags);
+  // Update thread-local touch tracking before early returns below so an
+  // active promotion on another window aborts promptly.
+  if (event_type == ui::EventType::kTouchReleased ||
+      event_type == ui::EventType::kTouchCancelled) {
+    promoter.OnPointerEnded(pointer_id);
+  } else if (event_type == ui::EventType::kTouchMoved &&
+             (message == WM_POINTERUPDATE || message == WM_NCPOINTERUPDATE)) {
+    if (!IsActivePrimaryPointerUpdate(
+            (pointer_flags & POINTER_FLAG_INCONTACT) != 0,
+            (pointer_flags & POINTER_FLAG_PRIMARY) != 0,
+            (pointer_flags & POINTER_FLAG_CANCELED) != 0)) {
+      promoter.OnPointerEnded(pointer_id);
+    }
+  } else if (event_type == ui::EventType::kTouchPressed &&
+             (pointer_flags & POINTER_FLAG_PRIMARY)) {
+    promoter.OnPrimaryPointerDown();
+  }
   if (event_type != ui::EventType::kTouchPressed &&
       !id_generator_.HasGeneratedIDFor(pointer_id)) {
     SetMsgHandled(FALSE);
@@ -3963,6 +4240,29 @@ LRESULT HWNDMessageHandler::HandlePointerEventTypeTouch(
     id_generator_.ReleaseNumber(pointer_id);
   }
 
+  // Track in-flight primary touch dispatch so `RunMoveLoop()` can flush an
+  // active pointer update immediately and primary press unwind can record the
+  // contact only after `DefWindowProc()` is guaranteed to see `WM_POINTERDOWN`.
+  std::optional<TouchMoveLoopPromoter::ScopedDispatch> active_touch_dispatch;
+  const bool is_primary_press = event_type == ui::EventType::kTouchPressed &&
+                                (pointer_flags & POINTER_FLAG_PRIMARY);
+  const bool is_tracked_primary_update =
+      event_type == ui::EventType::kTouchMoved &&
+      (message == WM_POINTERUPDATE || message == WM_NCPOINTERUPDATE) &&
+      (pointer_flags & POINTER_FLAG_PRIMARY) &&
+      promoter.IsActivePrimaryPointer(pointer_id);
+  if (is_primary_press || is_tracked_primary_update) {
+    TouchMoveLoopPromoter::DispatchFrame frame;
+    frame.source_hwnd = hwnd();
+    frame.dispatch_hwnd = pointer_hwnd;
+    frame.message = message;
+    frame.w_param = w_param;
+    frame.l_param = l_param;
+    frame.pointer_id = pointer_id;
+    frame.is_update = is_tracked_primary_update;
+    active_touch_dispatch.emplace(promoter, frame);
+  }
+
   // There are cases where the code handling the message destroys the
   // window, so use the weak ptr to check if destruction occurred or not.
   delegate_->HandleTouchEvent(&event);
@@ -3972,6 +4272,13 @@ LRESULT HWNDMessageHandler::HandlePointerEventTypeTouch(
       // WM_POINTERCAPTURECHANGED is a notification; leave it unhandled so
       // DefWindowProc still sees it as before.
       SetMsgHandled(FALSE);
+      return 0;
+    }
+    if (active_touch_dispatch && active_touch_dispatch->forwarded()) {
+      // `RunMoveLoop()` already forwarded this update to `DefWindowProc()`;
+      // mark it handled so `OnWndProc()` does not replay it after the move loop
+      // exits.
+      SetMsgHandled(TRUE);
       return 0;
     }
     // Mark touch released and canceled events handled. Releases will usually
@@ -3998,6 +4305,10 @@ LRESULT HWNDMessageHandler::HandlePointerEventTypeTouch(
       }
     }
     SetMsgHandled(event.handled());
+    if (is_primary_press && !event.handled() && active_touch_dispatch &&
+        !active_touch_dispatch->ended() && ::IsWindow(pointer_hwnd)) {
+      promoter.SetPrimaryContact({pointer_id, hwnd(), pointer_hwnd});
+    }
   }
   return 0;
 }
@@ -4358,6 +4669,14 @@ bool HWNDMessageHandler::IsTopLevelWindow(HWND window) {
 
 bool HWNDMessageHandler::IsDestroyed() const {
   return delete_pending_;
+}
+
+bool HWNDMessageHandler::IsAliveForMoveLoop() const {
+  return !IsDestroyed() && !waiting_for_close_now_ && ::IsWindow(hwnd());
+}
+
+bool HWNDMessageHandler::CanEnterMoveLoop() const {
+  return !IsFullscreen() && ::IsWindowEnabled(hwnd()) && !IsMinimized();
 }
 
 // static

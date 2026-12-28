@@ -16,10 +16,6 @@
 #import "base/task/sequenced_task_runner.h"
 #import "base/time/time.h"
 #import "components/actor/core/task_source_info.h"
-#import "components/autofill/core/browser/foundations/autofill_manager.h"
-#import "components/autofill/core/common/unique_ids.h"
-#import "components/autofill/ios/browser/autofill_driver_ios.h"
-#import "components/autofill/ios/browser/autofill_java_script_feature.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_browser_agent.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service.h"
@@ -55,8 +51,6 @@ namespace {
 
 constexpr base::TimeDelta kApcFetchingTimeout = base::Seconds(10);
 
-constexpr autofill::FormRendererId kSimulatedFormRendererId(12345);
-
 // Returns the list of task IDs created by this app interface.
 std::vector<actor::ActorTaskId>& GetCreatedTaskIds() {
   static base::NoDestructor<std::vector<actor::ActorTaskId>> task_ids;
@@ -81,23 +75,43 @@ std::unique_ptr<actor::TabObservationController>& GetObservationController() {
   return *controller;
 }
 
+// Returns an `ActorTabObservationFailed` error with `description`.
+NSError* TabObservationError(NSString* description) {
+  return [NSError errorWithDomain:kActorAppInterfaceErrorDomain
+                             code:ActorTabObservationFailed
+                         userInfo:@{NSLocalizedDescriptionKey : description}];
+}
+
 // Ends the observation started by `observeCurrentTabScreenshotWithCompletion:`
-// and calls `completion` with the decoded screenshot, or nil on failure.
+// and calls `completion` with the decoded screenshot, or with an error that
+// carries the `PageContextWrapperError` so failures are diagnosable.
 void OnTabObservationComplete(
     TabScreenshotCompletion completion,
     std::unique_ptr<actor::TabObservationResponse> response) {
   NSData* screenshot = nil;
-  if (response && response->page_context_response.has_value() &&
-      response->page_context_response.value()) {
+  NSError* error = nil;
+  if (!response) {
+    error = TabObservationError(@"No tab observation response.");
+  } else if (!response->page_context_response.has_value()) {
+    error = TabObservationError([NSString
+        stringWithFormat:@"Page context extraction failed with "
+                         @"PageContextWrapperError %d.",
+                         static_cast<int>(
+                             response->page_context_response.error())]);
+  } else if (!response->page_context_response.value()) {
+    error = TabObservationError(@"Page context extraction returned no data.");
+  } else {
     std::optional<std::vector<uint8_t>> decoded = base::Base64Decode(
         response->page_context_response.value()->tab_screenshot());
     if (decoded) {
       screenshot = [NSData dataWithBytes:decoded->data()
                                   length:decoded->size()];
+    } else {
+      error = TabObservationError(@"Failed to decode the tab screenshot.");
     }
   }
   GetObservationController().reset();
-  completion(screenshot);
+  completion(screenshot, error);
 }
 
 // Returns storage for the opt-out policy checker used by EG test tasks. Reset
@@ -131,27 +145,6 @@ id<ActorTaskInterventionDelegate> GetTestInterventionDelegate() {
     return d;
   }();
   return delegate;
-}
-
-// Returns the active WebState's main frame AutofillDriverIOS, or nullptr if
-// unavailable.
-autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
-  web::WebState* web_state = chrome_test_util::GetCurrentWebState();
-  if (!web_state) {
-    return nullptr;
-  }
-  web::WebFramesManager* frames_manager =
-      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
-          web_state);
-  if (!frames_manager) {
-    return nullptr;
-  }
-  web::WebFrame* main_frame = frames_manager->GetMainWebFrame();
-  if (!main_frame) {
-    return nullptr;
-  }
-  return autofill::AutofillDriverIOS::FromWebStateAndWebFrame(web_state,
-                                                              main_frame);
 }
 
 }  // namespace
@@ -324,6 +317,7 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
           .SetIncludeSameSiteOnly(
               !IsActorTabObservationIncludeCrossSiteFramesEnabled())
           .SetExtractAutofill(true)
+          .SetAllowPdfApc(true)
           .SetSnapshotCachePolicy(
               PageContextWrapperConfig::SnapshotCachePolicy::kBypassCache)
           .Build();
@@ -364,7 +358,7 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
   actor::ActorService* service =
       profile ? actor::ActorServiceFactory::GetForProfile(profile) : nullptr;
   if (!webState || !service) {
-    completion(nil);
+    completion(nil, TabObservationError(@"No WebState or ActorService."));
     return;
   }
 
@@ -443,30 +437,6 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
   if (ActorTabHelper* tabHelper = ActorTabHelper::FromWebState(webState)) {
     tabHelper->SetControlState(controlState);
   }
-}
-
-+ (void)simulateInFlightAutofillPredictions {
-  autofill::AutofillDriverIOS* driver = GetMainFrameAutofillDriver();
-  if (!driver) {
-    return;
-  }
-  const autofill::FormGlobalId forms[] = {autofill::FormGlobalId(
-      driver->GetFrameToken(), kSimulatedFormRendererId)};
-  driver->GetAutofillManager().NotifyObservers(
-      &autofill::AutofillManager::Observer::OnBeforeLoadedServerPredictions,
-      forms);
-}
-
-+ (void)resolveInFlightAutofillPredictions {
-  autofill::AutofillDriverIOS* driver = GetMainFrameAutofillDriver();
-  if (!driver) {
-    return;
-  }
-  const autofill::FormGlobalId forms[] = {autofill::FormGlobalId(
-      driver->GetFrameToken(), kSimulatedFormRendererId)};
-  driver->GetAutofillManager().NotifyObservers(
-      &autofill::AutofillManager::Observer::OnAfterLoadedServerPredictions,
-      forms);
 }
 
 + (void)stopAllTasks {

@@ -452,6 +452,11 @@
       permissions_policy_name: "midi",
     },
     {
+      name: "Monetization",
+      permissions_policy_name: "monetization",
+      depends_on: ["Monetization"],
+    },
+    {
       name: "MulticastInDirectSockets",
       permissions_policy_name: "direct-sockets-multicast",
       visibility: "IsolatedContext",
@@ -599,9 +604,9 @@
       depends_on: ["WebAppInstallation", "InstallElement"],
     },
     {
-      name: "Tools",
-      permissions_policy_name: "tools",
-      depends_on: ["WebMCP"],
+      name: "ToolComposition",
+      permissions_policy_name: "tool-composition",
+      depends_on: ["WebMCPShared"],
       feature_default: "EnableForSelf",
     },
     {

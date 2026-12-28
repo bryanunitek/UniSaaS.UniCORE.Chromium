@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">גלישה פרטית</translation>
 <translation id="1053651653201045802">החשבון לא מחובר. כדי להשתמש בסימניות, בסיסמאות ובפרטים נוספים בחשבון שלך, עליך להיכנס שוב לחשבון.</translation>
 <translation id="1054745118061919935">לחיצה על המשך מבטאת הסכמה ל<ph name="BEGIN_LINK" />תנאים ולהגבלות<ph name="END_LINK" />.</translation>
+<translation id="1058710515475358002">הסרה של החשבון <ph name="USER_EMAIL" /> מהמכשיר</translation>
 <translation id="10614374240317010">פריטים שאף פעם לא יישמרו</translation>
 <translation id="1062138828266376352">קוד האימות לא השתנה. מומלץ לבדוק את החיבור לאינטרנט ולנסות שוב</translation>
 <translation id="1063070031224282617">צריך לבחור מיקום לשמירת הקובץ "<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">כדי לחפש באינטרנט משהו שמופיע במסך, צריך לשרטט, להדגיש או ללחוץ עליו</translation>
 <translation id="1678855624321223424">לפי מדיניות הארגון שלך, יכול להיות שהקובץ הזה מכיל מידע רגיש</translation>
 <translation id="1689333818294560261">כינוי</translation>
+<translation id="1689639016934054624">החזרת השליטה</translation>
 <translation id="169048873465870056">להסיר את הכרטיסייה ולמחוק את הקבוצה?</translation>
 <translation id="1692115862433274081">חשבון אחר</translation>
 <translation id="1692775886887472370">התוכנית לפעולות אוטומטיות בדפדפן</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{הכתובת הזו תימחק מהמכשיר.}one{הכתובות האלו יימחקו מהמכשיר.}two{הכתובות האלו יימחקו מהמכשיר.}other{הכתובות האלו יימחקו מהמכשיר.}}</translation>
 <translation id="2297989278479054870">‏אחרי היציאה מהחשבון, הסימניות, הסיסמאות ופרטים נוספים בחשבון Google שלך יוסרו מהמכשיר הזה.</translation>
 <translation id="2299218006564889602">‏הסיסמאות שלך מוצפנות במכשיר לפני שהן נשמרות במנהל הסיסמאות של Google.</translation>
+<translation id="2306203494839222173">החזרת המשימה</translation>
 <translation id="2306265833370324042">הצגת הפרטים של <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="2309265394777270359">סגירת הכרטיסייה</translation>
 <translation id="2310789833878085574">שמירה ומילוי אוטומטי</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">‏מה אפשר לעשות עם Gemini ב-Chrome?</translation>
 <translation id="2473876017985765807">כבר שמרת סיסמה לאתר <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">אפשר להגדיר תזכורת כדי לחזור לדף הזה מאוחר יותר</translation>
-<translation id="2476554421818031422">בעזרתך המילוי האוטומטי המשופר נעשה טוב עוד יותר</translation>
 <translation id="2479148705183875116">למעבר אל ההגדרות</translation>
 <translation id="2482878487686419369">התראות</translation>
 <translation id="2484459871750294497">איך אפשר להפעיל את התכונה הזו?</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">‏השיחות שלך יישמרו בהיסטוריית הפעילות ב-Gemini. ההיסטוריה כוללת את אודיו, סרטונים ומסכים ששיתפת עם Gemini Live ודברים ששיתפת עם Gemini (כמו פרומפטים, <ph name="BEGIN_LINK" />קבצים מצורפים<ph name="END_LINK" /> ו<ph name="BEGIN_LINK" />צילומי מסך<ph name="END_LINK" />), התשובות של Gemini, משימות ש-Gemini עושה וקריאות API שהוא שולח לכלים, משוב, מידע מאתרים שביקרת בהם עם Gemini, נתוני שימוש במוצרים, המיקום הכללי של המכשיר, כתובת ה-IP, והכתובת בבית או בעבודה שרשומה בחשבון Google. ההיסטוריה כוללת גם נתונים מאפליקציות שקישרת ל-Gemini.</translation>
 <translation id="2962516096219646456">הצגת כל נתוני המילוי האוטומטי</translation>
 <translation id="2965594942405840553">לא תהיה לך אפשרות לבטל את המחיקה</translation>
+<translation id="2966390291095181124">{count,plural, =1{‏קבוצת כרטיסיות, {title}, כרטיסייה אחת. ‫Gemini פועל בקבוצה הזו.}one{‏קבוצת כרטיסיות, {title}, ‏{count} כרטיסיות. ‫Gemini פועל בקבוצה הזו.}two{‏קבוצת כרטיסיות, {title}, ‏{count} כרטיסיות. ‫Gemini פועל בקבוצה הזו.}other{‏קבוצת כרטיסיות, {title}, ‏{count} כרטיסיות. ‫Gemini פועל בקבוצה הזו.}}</translation>
 <translation id="2969979262385602596">לא ניתן היה להיכנס לחשבון. יש לנסות שוב מאוחר יותר.</translation>
 <translation id="2975761176769946178">‏נדרשת כתובת URL</translation>
 <translation id="2976021065742004496">הדרך הפשוטה לקנות, לתכנן ולשאול שאלות על כל מה שקורה בדף</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">‏‫Gemini יכול להשתמש במנהל הסיסמאות של Google כדי להיכנס בשבילך לחשבון</translation>
 <translation id="3409785640040772790">מפות</translation>
 <translation id="3416023309465857378">25 באוקטובר 2023</translation>
-<translation id="3419787211763835342">אפשר להפוך את המילוי האוטומטי המשופר לטוב יותר</translation>
 <translation id="3422958112451181446">כדי להצמיד לכאן את הכלי הרצוי, צריך ללחוץ לחיצה ארוכה</translation>
 <translation id="3430407169377889553">‏צריך להשתמש ב-Gemini בזהירות ולהתערב אם צריך. הפעולות ש-Gemini עושה במסגרת המשימות הן באחריותך.</translation>
 <translation id="3432601291244612633">סגירת הדף</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">‏אפשר לצלם תמונות ולשתף אותן עם Gemini כדי ליצור ולערוך תמונות.</translation>
 <translation id="3622175633937495219">חיפוש בהיסטוריה (התקבלו <ph name="COUNT" /> תוצאות)</translation>
 <translation id="3622367523017909177">‏‫Gemini צריך עזרה ממך בשלב הזה</translation>
+<translation id="3623571857570510177">הוספה</translation>
 <translation id="3625008969091706597">אפשר להחליק את הקצה כדי לעבור אחורה.</translation>
 <translation id="362709345066740529">כאן אפשר להתאים אישית את הכרטיסים, הפיד ועוד</translation>
 <translation id="3630104167004786843">לא רוצה לקבל עדכונים</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">סיום</translation>
 <translation id="3955822496205734389">יש לך סיסמאות חלשות.</translation>
 <translation id="3957737662589242353">‏‫<ph name="NAME" />, ‏<ph name="EMAIL" />, עם מינוי לשירות של Google.</translation>
-<translation id="3958312024468322930">‏גוררים את הסמל אל ה-Dock שבחלק התחתון של מסך הבית</translation>
 <translation id="3962326069546168954">שמירה</translation>
 <translation id="3967327056943561740">סימניות</translation>
 <translation id="3967822245660637423">ההורדה הושלמה</translation>
@@ -1495,6 +1497,7 @@
 <translation id="565364728543769472">צילום סרטון</translation>
 <translation id="5656431592348714536">יומן משודרג</translation>
 <translation id="5659593005791499971">אימייל</translation>
+<translation id="5662313186118174711">השליטה עוברת לידיים שלך</translation>
 <translation id="5666313630530585305">נכנסים לחשבון באתר כלשהו.</translation>
 <translation id="5669335982068190158">‏יצאת מהחשבון במהלך האיפוס של iPhone. כדי להיכנס שוב לחשבון, יש ללחוץ על 'המשך' למטה.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@
 <translation id="6406506848690869874">סנכרון</translation>
 <translation id="6410390304316730527">גלישה בטוחה מגינה עליך מפני תוקפים שעשויים להטעות אותך כדי לגרום לך לבצע פעולה מסוכנת. למשל, התקנה של תוכנה זדונית או חשיפת מידע אישי, כמו סיסמאות, מספרי טלפון או כרטיסי אשראי. אם תשביתו את הגלישה הבטוחה, יש לנקוט זהירות בעת הגלישה באתרים לא מוכרים או בעלי מוניטין בעייתי.</translation>
 <translation id="6410883413783534063">ניתן לפתוח כרטיסיות כדי להיכנס אל דפים שונים בו-זמנית</translation>
+<translation id="6411025555607159333">המשך במשימה</translation>
 <translation id="6412195388778525440">הסרת הכרטיסייה</translation>
 <translation id="6417468503703810114">התנהגות ברירת מחדל</translation>
 <translation id="6418346271604475326">‏PDF בהכנה</translation>
@@ -2517,6 +2521,7 @@
 <translation id="8739546376441802490">האתר המוצמד כבר קיים</translation>
 <translation id="8741627442233023406">{count,plural, =1{בדיקת הכרטיסייה…}one{בדיקת כל הכרטיסיות…}two{בדיקת כל הכרטיסיות…}other{בדיקת כל הכרטיסיות…}}</translation>
 <translation id="8741995161408053644">‏ייתכן שיהיה אפשר לגשת לסוגים אחרים של היסטוריית גלישה בחשבון Google בכתובת <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">תשובה</translation>
 <translation id="8748678031495824833">‏פתיחת כלי ה-AI בדף</translation>
 <translation id="8750037785291841318">הכרטיסיות זמינות כאן</translation>
 <translation id="8751126814549746156">ההיסטוריה שלך נמחקת באופן אוטומטי אחרי 18 חודשים. בהגדרות אפשר לשנות את פרק הזמן הזה. השיחות שנבדקות על ידי ספקי השירות מופרדות מהחשבון שלך ונשמרות למשך עד 3 שנים. תמיד אפשר <ph name="BEGIN_LINK" />להשבית<ph name="END_LINK" /> את הגדרת ההיסטוריה.</translation>

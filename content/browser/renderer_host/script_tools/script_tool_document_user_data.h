@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "base/gtest_prod_util.h"
 #include "base/memory/weak_ptr.h"
 #include "content/common/content_export.h"
 #include "content/public/browser/document_user_data.h"
@@ -35,8 +36,6 @@ class CONTENT_EXPORT ScriptToolDocumentUserData
     : public blink::mojom::ModelContextHost,
       public DocumentUserData<ScriptToolDocumentUserData> {
  public:
-  static bool IsWebMCPEnabled(RenderFrameHost& rfh);
-
   explicit ScriptToolDocumentUserData(RenderFrameHost* rfh);
   ~ScriptToolDocumentUserData() override;
 
@@ -48,9 +47,11 @@ class CONTENT_EXPORT ScriptToolDocumentUserData
   void BindModelContext(
       mojo::PendingAssociatedRemote<blink::mojom::ModelContext> model_context)
       override;
-  void RegisterScriptTool(blink::mojom::ScriptToolPtr tool,
-                          const std::vector<url::Origin>& exposed_origins,
-                          RegisterScriptToolCallback callback) override;
+  void RegisterScriptTool(
+      blink::mojom::ScriptToolPtr tool,
+      const std::vector<url::Origin>& exposed_origins,
+      blink::mojom::CompositionUnderAncestorsPtr composition_under_ancestors,
+      RegisterScriptToolCallback callback) override;
   void UnregisterScriptTool(const blink::ScriptToolToken& tool_id) override;
   void GetScriptTools(const std::vector<url::Origin>& from_origins,
                       GetScriptToolsCallback callback) override;
@@ -59,7 +60,7 @@ class CONTENT_EXPORT ScriptToolDocumentUserData
       const blink::ScriptToolToken& tool_id,
       const blink::FrameToken& tool_owner_frame_token,
       const url::Origin& expected_target_origin,
-      const std::string& input_arguments,
+      blink::mojom::ScriptToolDataPtr input,
       ExecuteRemoteScriptToolCallback callback) override;
   void CancelRemoteScriptTool(
       const blink::ToolInvocationToken& invocation_id) override;
@@ -77,16 +78,30 @@ class CONTENT_EXPORT ScriptToolDocumentUserData
   // document's) that it's exposed to.
   struct RegisteredScriptTool {
     RegisteredScriptTool(blink::mojom::ScriptToolPtr tool,
-                         std::vector<url::Origin> exposed_origins);
+                         std::vector<url::Origin> exposed_origins,
+                         bool allows_composition_with_ancestors);
     RegisteredScriptTool(RegisteredScriptTool&&);
     RegisteredScriptTool& operator=(RegisteredScriptTool&&);
     ~RegisteredScriptTool();
 
     blink::mojom::ScriptToolPtr tool;
     std::vector<url::Origin> exposed_origins;
+    // Whether every ancestor of this document is allowed by the tool's
+    // `composedUnderAncestorOrigins`, so that the tool can be composed with the
+    // tools and content of other frames. The ancestors of a document don't
+    // change: a parent's navigation *must* destroy all child Documents. So this
+    // state is computed at registration.
+    bool allows_composition_with_ancestors;
   };
 
-  std::vector<RegisteredScriptTool>& script_tools() { return script_tools_; }
+  // See `RenderFrameHost::GetScriptToolsForHostedAgents()`.
+  std::vector<blink::mojom::ScriptToolPtr> GetScriptToolsForHostedAgents();
+
+  // Returns the tools registered by `tool_owner_document` that are accessible
+  // to `observer_document`.
+  static std::vector<blink::mojom::ExposedScriptToolPtr> GetToolsAccessibleTo(
+      RenderFrameHost& tool_owner_document,
+      RenderFrameHost& observer_document);
 
   bool script_tools_waiting() const { return script_tools_waiting_; }
 
@@ -94,6 +109,8 @@ class CONTENT_EXPORT ScriptToolDocumentUserData
   friend class DocumentUserData<ScriptToolDocumentUserData>;
   friend class ScriptToolPageUserData;
   friend class ScriptToolContinuationManager;
+  FRIEND_TEST_ALL_PREFIXES(ScriptToolUserDataBackForwardCacheBrowserTest,
+                           GetScriptToolsInBackForwardCache);
 
   DOCUMENT_USER_DATA_KEY_DECL();
 

@@ -49,6 +49,7 @@
 #include "components/safe_browsing/core/common/features.h"
 #include "device/vr/buildflags/buildflags.h"
 #include "extensions/buildflags/buildflags.h"
+#include "services/on_device_model/public/cpp/buildflags.h"
 #include "third_party/widevine/cdm/buildflags.h"
 #include "ui/accessibility/accessibility_features.h"
 
@@ -81,7 +82,6 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "base/system/sys_info.h"
 #include "chrome/browser/apps/app_service/chrome_app_deprecation/chrome_app_deprecation.h"
-#include "chrome/browser/component_updater/smart_dim_component_installer.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
@@ -129,7 +129,15 @@ void DeleteOldComponents(const base::FilePath& user_data_dir) {
            FILE_PATH_LITERAL("FirstPartySetsPreloaded"),  // Remove in M165+
 #if BUILDFLAG(IS_CHROMEOS)
            FILE_PATH_LITERAL("AppProvisioning"),
+           FILE_PATH_LITERAL("SmartDim"),  // Remove in M168+
 #endif  // BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_WIN) && !BUILDFLAG(USE_ON_DEVICE_MODEL_SERVICE)
+           // On-device models are unsupported on 32-bit Windows.
+           // TODO(crbug.com/598676535): Remove deletion paths after M168.
+           FILE_PATH_LITERAL("OptGuideOnDeviceModel"),
+           FILE_PATH_LITERAL("OptGuideManifestModel"),
+           FILE_PATH_LITERAL("OptimizationGuideModelsManifest"),
+#endif  // BUILDFLAG(IS_WIN) && !BUILDFLAG(USE_ON_DEVICE_MODEL_SERVICE)
        }) {
     base::DeletePathRecursively(user_data_dir.Append(dir));
   }
@@ -175,7 +183,6 @@ void RegisterComponentsForUpdate() {
   RegisterCrowdDenyComponent(cus);
 
 #if BUILDFLAG(IS_CHROMEOS)
-  RegisterSmartDimComponent(cus);
   apps::chrome_app_deprecation::RegisterAllowlistComponentUpdater(cus);
 #endif  // BUILDFLAG(IS_CHROMEOS)
 

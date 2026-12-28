@@ -21,7 +21,16 @@
 #detailHeader {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.detail-title-group {
+  align-items: center;
+  display: flex;
+  flex: 1 1 200px;
   gap: 8px;
+  min-width: 0;
 }
 
 #backButton {
@@ -40,6 +49,10 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+#openTabButton {
+  margin-inline-start: auto;
 }
 
 .detail-section {
@@ -70,7 +83,6 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin: 0;
 }
 
 .overview-row {
@@ -81,13 +93,11 @@
   grid-template-columns: 140px minmax(0, 1fr);
 }
 
-.overview-row dt {
+.overview-label {
   color: var(--text-secondary);
-  font-weight: 400;
 }
 
-.overview-row dd {
-  margin: 0;
+.overview-value {
   min-width: 0;
 }
 

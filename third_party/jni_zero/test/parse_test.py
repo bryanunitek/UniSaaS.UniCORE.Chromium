@@ -11,6 +11,7 @@ import pprint
 sys.path.insert(
     0, os.path.normpath(os.path.join(os.path.dirname(__file__), os.pardir)))
 
+from codegen import called_by_native_header
 from codegen import convert_type
 from codegen import proxy_impl_java
 from codegen import proxy_impl_kotlin
@@ -342,6 +343,26 @@ public class Debug.MemoryInfo {
     parsed_file = java_parse.parse_javap_data('Debug$MemoryInfo.class',
                                               contents)
     self._assert_golden(expected, parsed_file)
+
+  def testJavapStringConstants(self):
+    cases = (
+        ('EMPTY', r'""'),
+        ('ENDS_D', r'"food"'),
+        ('ESCAPED', r'"a\"b\\c\nd\u0000e\u00e9"'),
+        ('SEMICOLON', r'"a;b\";c"'),
+    )
+    fields = '\n'.join(f'  public static final java.lang.String {n} = {v};'
+                       for n, v in cases)
+    contents = f'public class org.jni_zero.StrConsts {{\n{fields}\n}}\n'
+    parsed_file = java_parse.parse_javap_data('StrConsts.class', contents)
+    jni_obj = jni_generator.JniObject(parsed_file, from_javap=True)
+    sb = common.StringBuilder()
+    called_by_native_header.called_by_natives_specialization(
+        sb, jni_obj.jni_classes[0], is_static=True)
+    rendered = sb.to_string()
+    for name, literal in cases:
+      self.assertIn(f'static inline constexpr char {name}[] = {literal};',
+                    rendered)
 
   def testParseWithPackagePrefix(self):
     contents = """
@@ -834,6 +855,68 @@ public class VectorTest {
         r'Found non-templatized @JniType\("std::vector"\)'):
       _parse_java_file('VectorTest.java', contents, enable_safe_pointers=True)
 
+  def testParseVectorShorthand(self):
+    contents = """
+package org.jni_zero;
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+public class VectorTest<T extends Foo> {
+  @CalledByNative
+  public static void arrays(
+      @JniType("std::vector") int[] ints,
+      @JniType("std::vector") String[] strs,
+      @JniType("std::vector") Foo[] foos,
+      @JniType("std::vector") Foo[][] foos2d,
+      @JniType("std::vector") byte[][] bytes2d,
+      @JniType("std::vector") List<String>[] listArray,
+      @JniType("std::vector") Class<?>[] classes,
+      @JniType("std::vector") Throwable[] throwables) {}
+
+  @CalledByNative
+  public void collections(
+      @JniType("std::vector") List<Foo> listFoo,
+      @JniType("std::vector") List<?> listWildcard,
+      @JniType("std::vector") List<? extends Foo> listExtends,
+      @JniType("std::vector") List<? super Foo> listSuper,
+      @JniType("std::vector") List rawList,
+      @JniType("std::vector") Set<String> setStr,
+      @JniType("std::vector") Collection<Foo> collFoo,
+      @JniType("std::vector") List<T> listTypeParam) {}
+}
+"""
+    parsed = _parse_java_file('VectorTest.java', contents)
+    by_name = {
+        p.name: p.java_type.converted_type
+        for m in parsed.outer_class.called_by_natives
+        for p in m.signature.param_list
+    }
+
+    def ref(t):
+      return f'std::vector<jni_zero::ScopedJavaLocalRef<{t}>>'
+
+    self.assertEqual(
+        by_name,
+        {
+            'ints': 'std::vector<int32_t>',
+            'strs': ref('jstring'),
+            'foos': ref('::JNI::org::jni_zero::JFoo'),
+            'foos2d': ref('JArray<::JNI::org::jni_zero::JFoo>'),
+            'bytes2d': ref('JArray<int8_t>'),
+            'listArray': ref('::JNI::java::util::JList<jstring>'),
+            'classes': ref('jclass'),
+            'throwables': ref('jthrowable'),
+            'listFoo': ref('::JNI::org::jni_zero::JFoo'),
+            'listWildcard': ref('jobject'),
+            'listExtends': ref('::JNI::org::jni_zero::JFoo'),
+            'listSuper': ref('jobject'),
+            'rawList': ref('jobject'),
+            'setStr': ref('jstring'),
+            'collFoo': ref('::JNI::org::jni_zero::JFoo'),
+            'listTypeParam': ref('::JNI::org::jni_zero::JFoo'),
+        },
+    )
+
   def testParseKotlinComments(self):
     # Uses ''' since the Kotlin code contains """.
     contents = '''
@@ -987,7 +1070,7 @@ native void customCppClass(long nativePtr);
 native void init(long nativeSampleAnnotations);
 native void omittedReturn();
 native void passCppString(@JniType("std::string") String str);
-native @JniType("std::vector<int32_t>") int[] passVectors(@JniType("std::vector<int32_t>") int[] ints, @JniType("std::vector<jni_zero::ScopedJavaLocalRef<jobject>>") String[] strs, @JniType("std::vector<jni_zero::ScopedJavaLocalRef<jobject>>") java.util.List<String> list);
+native @JniType("std::vector<int32_t>") int[] passVectors(@JniType("std::vector<int32_t>") int[] ints, @JniType("std::vector<jni_zero::ScopedJavaLocalRef<jstring>>") String[] strs, @JniType("std::vector<jni_zero::ScopedJavaLocalRef<jstring>>") java.util.List<String> list);
 native @JniType("std::string") String returnCppString();
 """
     parsed_file = _parse_kotlin_file('SampleAnnotations.kt', contents)
@@ -1408,7 +1491,8 @@ public class MyClass<E extends Enum<E>> {
     self.assertTrue(ret_type.java_class.is_generic_type())
     self.assertTrue(ret_type.java_class.upper_bound_type.generics[0].java_class.
                     is_generic_type())
-    self.assertEqual(ret_type.to_jni_cpp_type(), '::java::lang::JEnum<jobject>')
+    self.assertEqual(ret_type.to_jni_cpp_type(),
+                     '::JNI::java::lang::JEnum<jobject>')
     lazy_java = {
         t.java_class.full_name_with_slashes
         for t in jni_generator.JniObject(
@@ -1427,7 +1511,8 @@ class MyClass<E : Enum<E>> {
     kt_ret = parsed_kt.classes_with_jni[0].called_by_natives[
         0].signature.return_type
     self.assertTrue(kt_ret.java_class.is_generic_type())
-    self.assertEqual(kt_ret.to_jni_cpp_type(), '::java::lang::JEnum<jobject>')
+    self.assertEqual(kt_ret.to_jni_cpp_type(),
+                     '::JNI::java::lang::JEnum<jobject>')
     lazy_kt = {
         t.java_class.full_name_with_slashes
         for t in jni_generator.JniObject(
@@ -1446,10 +1531,11 @@ public class Chained<B extends A, A extends Foo> {
     parsed_chained = _parse_java_file('Chained.java', chained_contents)
     cbn = parsed_chained.classes_with_jni[0].called_by_natives[0]
     self.assertEqual(cbn.signature.return_type.to_descriptor(), 'Lpkg/Foo;')
-    self.assertEqual(cbn.signature.return_type.to_jni_cpp_type(), '::pkg::JFoo')
+    self.assertEqual(cbn.signature.return_type.to_jni_cpp_type(),
+                     '::JNI::pkg::JFoo')
     self.assertEqual(cbn.signature.param_types[0].to_descriptor(), '[Lpkg/Foo;')
     self.assertEqual(cbn.signature.param_types[0].to_jni_cpp_type(),
-                     'JArray<::pkg::JFoo>')
+                     'JArray<::JNI::pkg::JFoo>')
     chained_obj = jni_generator.JniObject(parsed_chained, from_javap=False)
     self.assertEqual(
         {
@@ -1546,7 +1632,7 @@ public class ArrayReturns {
                                    'jarrayClazz')
     self.assertEqual(
         sb.to_string(),
-        'jni_zero::ToJniType<JArray<JArray<::pkg::JFoo>>>(v, jarrayClazz)')
+        'jni_zero::ToJniType<JArray<JArray<::JNI::pkg::JFoo>>>(v, jarrayClazz)')
 
     sb = common.StringBuilder()
     convert_type.from_jni_expression(sb, 'v', by_name['get2dFooArray'])
@@ -1554,7 +1640,83 @@ public class ArrayReturns {
         sb.to_string(),
         'jni_zero::FromJniType<std::vector<std::vector<CppFoo>>>(\n'
         '    jni_zero::CreateLeaky(env, '
-        'static_cast<JArray<JArray<::pkg::JFoo>>>(v)))')
+        'static_cast<JArray<JArray<::JNI::pkg::JFoo>>>(v)))')
+
+  def testJavaTypeOrderingWithRawAndParameterizedGenerics(self):
+    raw = java_types.LIST_CLASS.as_type()
+    param = java_types.JavaType(java_class=java_types.LIST_CLASS,
+                                generics=(java_types.STRING, ))
+    self.assertEqual(raw.generics, ())
+    self.assertLess(raw, param)
+    self.assertFalse(param < raw)
+
+    # from-source still rejects mixed raw and parameterized uses with the
+    # explicit arity error instead of crashing with TypeError while sorting.
+    contents = """
+package org.jni_zero;
+import java.util.List;
+public class MixedRaw {
+  @CalledByNative
+  static List<String> read(int a) { return null; }
+  @CalledByNative
+  static List read() { return null; }
+}
+"""
+    parsed = _parse_java_file('MixedRaw.java', contents)
+    jni_obj = jni_generator.JniObject(parsed, from_javap=False)
+    with self.assertRaisesRegex(Exception, 'different number of generics'):
+      jni_obj.CollectTypesToBeLazilyDefined()
+
+  def testParseJavapNormalizesMixedRawAndParameterizedTypes(self):
+    contents = """
+public final class android.os.FakeParcel<T extends java.lang.Comparable> {
+  public java.util.List rawField;
+  public static android.os.FakeParcel createRaw();
+  public T getItem();
+  public <U extends java.lang.Comparable> U echo(U);
+  public <W extends java.util.Set<java.lang.String>> void onlyInBound(java.lang.Class<W>);
+  public void takeRawSet(java.util.Set);
+  public java.lang.String getBridge(java.util.List<?>);
+  public java.lang.Object getBridge(java.util.List);
+  public java.util.ArrayList readArrayList(java.lang.ClassLoader);
+  public <E> java.util.ArrayList<E> readArrayList(java.lang.ClassLoader, java.lang.Class<? extends E>);
+  public void readMap(java.util.Map, java.lang.ClassLoader);
+  public <K, V> void readMap(java.util.Map<? super K, ? super V>, java.lang.ClassLoader, java.lang.Class<K>, java.lang.Class<V>);
+  public void takeNested(java.util.List<java.util.Map>);
+  public void takeComparable(java.lang.Comparable<java.lang.String>);
+}
+"""
+    expected = """\
+public class FakeParcel<T extends Comparable<Object>> {
+  public <U extends Comparable<Object>> @Nullable U echo(@Nullable U p0);
+  public @Nullable String getBridge(@Nullable java.util.List<Object> p0);
+  public @Nullable T getItem();
+  public <W extends java.util.Set<String>> void onlyInBound(@Nullable Class p0);
+  public <E> @Nullable java.util.ArrayList<E> readArrayList(@Nullable ClassLoader p0, @Nullable Class p1);
+  public @Nullable java.util.ArrayList<Object> readArrayList(@Nullable ClassLoader p0);
+  public void readMap(@Nullable java.util.Map<Object, Object> p0, @Nullable ClassLoader p1);
+  public <K, V> void readMap(@Nullable java.util.Map<Object, Object> p0, @Nullable ClassLoader p1, @Nullable Class p2, @Nullable Class p3);
+  public void takeComparable(@Nullable Comparable<String> p0);
+  public void takeNested(@Nullable java.util.List<java.util.Map<Object, Object>> p0);
+  public void takeRawSet(@Nullable java.util.Set<Object> p0);
+  public static @Nullable FakeParcel<Object> createRaw();
+  public @Nullable java.util.List<Object> rawField;
+}
+"""
+    parsed = java_parse.parse_javap_data('android/os/FakeParcel.class',
+                                         contents)
+    self._assert_golden(expected, parsed)
+    jni_obj = jni_generator.JniObject(parsed, from_javap=True)
+    arities = {
+        t.java_class.full_name_with_slashes: t.num_generics
+        for t in jni_obj.CollectTypesToBeLazilyDefined()
+    }
+    self.assertEqual(arities['android/os/FakeParcel'], 1)
+    self.assertEqual(arities['java/lang/Comparable'], 1)
+    self.assertEqual(arities['java/util/ArrayList'], 1)
+    self.assertEqual(arities['java/util/List'], 1)
+    self.assertEqual(arities['java/util/Map'], 2)
+    self.assertEqual(arities['java/util/Set'], 1)
 
 
 if __name__ == '__main__':

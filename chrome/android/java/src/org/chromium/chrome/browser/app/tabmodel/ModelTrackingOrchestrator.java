@@ -272,7 +272,12 @@ public class ModelTrackingOrchestrator {
      */
     public void onDataLoaded(StorageLoadedData data, boolean incognito) {
         if (mIsAuthoritative) {
-            TabGroupVisualDataStore.cacheGroups(data.getGroupsData());
+            // Always use the regular model's profile: TabGroupVisualDataStore stores OTR tab
+            // groups under the original profile, and the incognito model may not have a profile
+            // yet when data finishes loading.
+            Profile profile =
+                    assumeNonNull(mTabModelSelector.getModel(/* incognito= */ false).getProfile());
+            TabGroupVisualDataStore.cacheGroups(profile, data.getGroupsData());
         }
 
         if (incognito) {
@@ -875,17 +880,21 @@ public class ModelTrackingOrchestrator {
             if (clearUnpersistedTabs) {
                 getUnpersistedTabs(mIncognito).clear();
             }
-            if (mIncognito) {
-                if (mIncognitoSynchronizer != null) {
-                    mIncognitoSynchronizer.destroy();
-                    mIncognitoSynchronizer = null;
+            StorageCollectionSynchronizer synchronizer =
+                    mIncognito ? mIncognitoSynchronizer : mRegularSynchronizer;
+            if (synchronizer != null) {
+                if (mIsAuthoritative && mState == SynchronizerState.RESTORING) {
+                    synchronizer.cancelRestore();
                 }
-                mLoadIncognitoTabsOnStart = false;
-            } else {
-                if (mRegularSynchronizer != null) {
-                    mRegularSynchronizer.destroy();
+                synchronizer.destroy();
+                if (mIncognito) {
+                    mIncognitoSynchronizer = null;
+                } else {
                     mRegularSynchronizer = null;
                 }
+            }
+            if (mIncognito) {
+                mLoadIncognitoTabsOnStart = false;
             }
             getTabModel(mIncognito)
                     .removeTabGroupObserver(

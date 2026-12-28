@@ -90,11 +90,17 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/glic/selection/selection_overlay_controller.h"
 #include "chrome/browser/glic/selection/selection_toolbar_controller.h"
+#include "chrome/browser/lens/region_search/lens_region_search_controller.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
+#include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
+#include "chrome/browser/ui/lens/lens_search_controller.h"
+#include "components/lens/lens_overlay_dismissal_source.h"
 #include "components/session_manager/core/session_manager.h"
+#include "ui/views/widget/widget.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -1536,13 +1542,32 @@ void BrowserCommandController::UpdateCommandsForLockedFullscreenMode() {
             glic::SelectionToolbarController::From(browser_)) {
       toolbar_controller->UpdateState();
     }
-    // The selection overlay isn't a glic instance, so close it here.
+    if (auto* const entry_point_controller =
+            lens::LensOverlayEntryPointController::From(browser_)) {
+      entry_point_controller->UpdateEntryPointsState(
+          /*hide_toolbar_entrypoint=*/true);
+    }
+    // The selection overlay isn't a glic instance, so close it here. Close any
+    // open Lens sessions across all tabs as well.
     for (tabs::TabInterface* tab : *browser_->GetTabStripModel()) {
       if (auto* overlay = glic::SelectionOverlayController::FromTabWebContents(
               tab->GetContents());
           overlay && overlay->IsOverlayShowing()) {
         overlay->Close();
       }
+      if (auto* lens_search_controller = LensSearchController::From(tab)) {
+        lens_search_controller->CloseLensSync(
+            lens::LensOverlayDismissalSource::kFullscreened);
+      }
+    }
+    if (auto* contextual_tasks_controller =
+            contextual_tasks::ContextualTasksPanelController::From(browser_)) {
+      contextual_tasks_controller->CloseAllForLockedFullscreen();
+    }
+    if (auto* region_search_controller =
+            lens::LensRegionSearchController::From(browser_)) {
+      region_search_controller->CloseWithReason(
+          views::Widget::ClosedReason::kLostFocus);
     }
     if (auto* service =
             glic::GlicKeyedServiceFactory::GetGlicKeyedService(profile())) {
@@ -1571,6 +1596,11 @@ void BrowserCommandController::UpdateCommandsForLockedFullscreenMode() {
     // Do an init call to re-initialize command state after the
     // DisableAllCommands.
     InitCommandState();
+    if (auto* const entry_point_controller =
+            lens::LensOverlayEntryPointController::From(browser_)) {
+      entry_point_controller->UpdateEntryPointsState(
+          /*hide_toolbar_entrypoint=*/true);
+    }
     if (auto* const toolbar_controller =
             glic::SelectionToolbarController::From(browser_)) {
       toolbar_controller->UpdateState();

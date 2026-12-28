@@ -37,8 +37,8 @@ source_set("render_process") {
     "aw_render_process_lifecycle.cc",
     "aw_render_process_lifecycle.h",
   ]
+  public_deps = [ "//android_webview:browser_jni_headers" ]
   deps = [
-    "//android_webview:browser_jni_headers",
     "//android_webview/common",
     "//android_webview/common:mojom",
     "//base",
@@ -110,6 +110,10 @@ source_set("browser") {
     "aw_http_cache_manager.h",
     "aw_javascript_dialog_manager.cc",
     "aw_javascript_dialog_manager.h",
+    "aw_media_capture_controller.cc",
+    "aw_media_capture_controller.h",
+    "aw_media_observer.cc",
+    "aw_media_observer.h",
     "aw_metrics_service_client_delegate.cc",
     "aw_metrics_service_client_delegate.h",
     "aw_navigation_client.cc",
@@ -294,7 +298,11 @@ source_set("browser") {
     "tracing/aw_tracing_delegate.h",
   ]
 
-  public_deps = [ "//android_webview:browser_jni_headers" ]
+  public_deps = [
+    "//android_webview:browser_jni_headers",
+    "//components/embedder_support/android:web_contents_delegate",
+    "//content/public/android:content_public_browser_jni",
+  ]
 
   deps = [
     ":render_process",
@@ -324,7 +332,6 @@ source_set("browser") {
     "//components/embedder_support:user_agent",
     "//components/embedder_support/android:context_menu",
     "//components/embedder_support/android:util",
-    "//components/embedder_support/android:web_contents_delegate",
     "//components/embedder_support/origin_trials",
     "//components/favicon_base",
     "//components/google/core/common",

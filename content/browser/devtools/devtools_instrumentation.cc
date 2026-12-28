@@ -2642,9 +2642,10 @@ protocol::Audits::GenericIssueErrorType GenericIssueErrorTypeToProtocol(
     case blink::mojom::GenericIssueErrorType::kBackUINavigationWouldSkipAd:
       return protocol::Audits::GenericIssueErrorTypeEnum::
           BackUINavigationWouldSkipAd;
-    case blink::mojom::GenericIssueErrorType::kAdScriptMainFrameNavigation:
+    case blink::mojom::GenericIssueErrorType::
+        kAdScriptMainFrameNavigationWithoutUserGesture:
       return protocol::Audits::GenericIssueErrorTypeEnum::
-          AdScriptMainFrameNavigation;
+          AdScriptMainFrameNavigationWithoutUserGesture;
     case blink::mojom::GenericIssueErrorType::
         kAutofillAndManualTextPolicyControlledFeaturesInfo:
       return protocol::Audits::GenericIssueErrorTypeEnum::
@@ -2980,6 +2981,15 @@ void OnServiceWorkerMainScriptResponseReceived(
   }
   protocol::NetworkHandler::RecordWorkerMainScriptResponse(
       agent_host->devtools_worker_token(), url, response_head);
+}
+
+void OnServiceWorkerUpdatedScriptResponseReceived(
+    ChildProcessId process_id,
+    const std::string& devtools_request_id,
+    const GURL& url,
+    const network::mojom::URLResponseHead& response_head) {
+  protocol::NetworkHandler::RecordResponseHead(process_id, devtools_request_id,
+                                               url, response_head);
 }
 
 void OnWorkerMainScriptLoadingFailed(

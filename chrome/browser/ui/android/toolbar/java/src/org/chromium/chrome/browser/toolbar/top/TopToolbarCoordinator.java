@@ -47,6 +47,7 @@ import org.chromium.chrome.browser.download.DownloadFeatures;
 import org.chromium.chrome.browser.download.DownloadToolbarButtonState;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.layouts.LayoutManager;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
@@ -90,6 +91,7 @@ import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
 import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncher;
+import org.chromium.components.browser_ui.util.CustomTabLauncher;
 import org.chromium.components.browser_ui.widget.ClipDrawableProgressBar.DrawingInfo;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.prefs.PrefChangeRegistrar;
@@ -258,6 +260,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
      *     whether the click came from a touchscreen.
      * @param suppressTabStripAtStart if {@code true}, suppress tab strip when Chrome starts.
      * @param omniboxResourceProvider The {@link OmniboxResourceProvider} for Omnibox resources.
+     * @param customTabLauncher The {@link CustomTabLauncher} for opening URLs in a Custom Tab.
      */
     public TopToolbarCoordinator(
             ToolbarControlContainer controlContainer,
@@ -310,7 +313,8 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
             NonNullObservableSupplier<DownloadToolbarButtonState> downloadButtonStateSupplier,
             Callback<Boolean> onDownloadButtonClicked,
             boolean suppressTabStripAtStart,
-            OmniboxResourceProvider omniboxResourceProvider) {
+            OmniboxResourceProvider omniboxResourceProvider,
+            CustomTabLauncher customTabLauncher) {
         mSuppressTabStripAtStart = suppressTabStripAtStart;
         mToolbarLayout = toolbarLayout;
         mMenuButtonCoordinator = browsingModeMenuButtonCoordinator;
@@ -342,6 +346,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
                             bottomSheetController,
                             modalDialogManager,
                             snackbarManager,
+                            customTabLauncher,
                             normalThemeColorProvider,
                             incognitoStateProvider);
         }
@@ -482,7 +487,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
         mTopControlsStacker.addControl(this);
         mTopControlsStacker.requestLayerUpdatePost(false);
 
-        if (ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarSnapshotRefactor.isEnabled()) {
             // Remove the top margin directly from the toolbar.
             mControlContainer.mutateToolbarLayoutParams().topMargin = 0;
         }
@@ -1117,6 +1122,11 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
     }
 
     @Override
+    public void runWhileReparentingLocationBar(Runnable action) {
+        getLocationBar().runWhileReparenting(action);
+    }
+
+    @Override
     public void onCaptureSizeUpdated() {
         if (mToolbarPositionSupplier.get() != ControlsPosition.TOP || mOverlayCoordinator == null) {
             return;
@@ -1200,7 +1210,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
         // Skip the layout params in non-resting position to avoid trigger layout during browser
         // controls reposition.
         if (reachRestingPosition) {
-            if (ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled()) {
+            if (ChromeFeatures.ToolbarSnapshotRefactor.isEnabled()) {
                 mControlContainer.mutateToolbarLayoutParams().topMargin = 0;
             } else {
                 mControlContainer.mutateToolbarLayoutParams().topMargin = getTabStripHeight();
@@ -1243,7 +1253,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
 
         int tabStripHeight = getTabStripHeight();
         if (ChromeFeatureList.sAndroidTabstripStartupCaptureBugFix.isEnabled()
-                && !ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled()
+                && !ChromeFeatures.ToolbarSnapshotRefactor.isEnabled()
                 && captureHeight == 0
                 && DeviceFormFactor.isNonMultiDisplayContextOnTablet(mToolbarLayout.getContext())) {
             // TODO(peilinwang): This is a temporary fix for https://crbug.com/504438014. The

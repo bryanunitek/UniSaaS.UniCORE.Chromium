@@ -23,6 +23,7 @@
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom-blink.h"
 #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom-forward.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
@@ -56,6 +57,7 @@
 #include "third_party/blink/renderer/core/html/custom/element_internals.h"
 #include "third_party/blink/renderer/core/html/custom_password_heuristics.h"
 #include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_form_control_element_with_state.h"
 #include "third_party/blink/renderer/core/html/forms/html_form_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_label_element.h"
@@ -110,8 +112,6 @@
 #include "third_party/blink/renderer/core/page/page_animator.h"
 #include "third_party/blink/renderer/core/paint/clip_path_clipper.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
-#include "third_party/blink/renderer/core/script_tools/model_context.h"
-#include "third_party/blink/renderer/core/script_tools/model_context_supplement.h"
 #include "third_party/blink/renderer/core/style/computed_style.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
 #include "third_party/blink/renderer/core/svg/svg_element.h"
@@ -1260,17 +1260,32 @@ bool ShouldRedactSubtree(
         kRedacted_CustomPassword_CSS:
     case mojom::blink::AIPageContentRedactionDecision::
         kRedacted_CustomPassword_JS:
+    case mojom::blink::AIPageContentRedactionDecision::
+        kRedacted_SensitiveValueFilled:
       return true;
   }
 }
 
 mojom::blink::AIPageContentRedactionDecision GetRedactionDecision(
     const LayoutObject& object) {
-  if (RuntimeEnabledFeatures::AIPageContentElementCSSRedactionEnabled()) {
-    if (const auto* element = GetElementFor(object);
-        element && element->HasBeenHeuristicCustomPasswordCSS()) {
+  const auto* element = GetElementFor(object);
+  if (!element) {
+    return mojom::blink::AIPageContentRedactionDecision::kNoRedactionNecessary;
+  }
+  if (RuntimeEnabledFeatures::AIPageContentElementCSSRedactionEnabled() &&
+      element->HasBeenHeuristicCustomPasswordCSS()) {
+    return mojom::blink::AIPageContentRedactionDecision::
+        kRedacted_CustomPassword_CSS;
+  }
+  if (const auto* form_control =
+          DynamicTo<HTMLFormControlElementWithState>(element);
+      form_control && form_control->SensitiveValueFilled()) {
+    const auto* text_control = DynamicTo<TextControlElement>(form_control);
+    const auto* input_element = DynamicTo<HTMLInputElement>(form_control);
+    if (!text_control || (input_element && input_element->IsCheckable()) ||
+        !text_control->Value().empty()) {
       return mojom::blink::AIPageContentRedactionDecision::
-          kRedacted_CustomPassword_CSS;
+          kRedacted_SensitiveValueFilled;
     }
   }
   return mojom::blink::AIPageContentRedactionDecision::kNoRedactionNecessary;
@@ -2482,10 +2497,14 @@ void ProcessFormControlNode(const HTMLFormControlElement& form_control_element,
         text_control_element->HasBeenHeuristicCustomPasswordCSS();
     const bool is_custom_password_js =
         text_control_element->HasBeenHeuristicCustomPasswordJS();
-    bool should_redact_value = false;
 
     if (is_native_password || is_custom_password_css || is_custom_password_js) {
-      if (text_control_element->Value().empty()) {
+      // Treat non-empty `SuggestedValue()` as non-empty so page-load autofilled
+      // passwords gated until a user gesture are redacted (preventing child
+      // text extraction from the UA shadow `#placeholder` and enabling
+      // screenshot redaction geometry).
+      if (text_control_element->Value().empty() &&
+          text_control_element->SuggestedValue().empty()) {
         attributes.redaction_decision =
             is_native_password ? mojom::blink::AIPageContentRedactionDecision::
                                      kUnredacted_EmptyPassword
@@ -2502,7 +2521,6 @@ void ProcessFormControlNode(const HTMLFormControlElement& form_control_element,
           attributes.redaction_decision = mojom::blink::
               AIPageContentRedactionDecision::kRedacted_CustomPassword_JS;
         }
-        should_redact_value = true;
       }
     }
     // In Blink, `HTMLInputElement` subclasses `TextControlElement` for all
@@ -2511,7 +2529,8 @@ void ProcessFormControlNode(const HTMLFormControlElement& form_control_element,
     // when unchecked) rather than user-entered text or checked state.
     const bool is_checkable_input =
         input_element && input_element->IsCheckable();
-    if (!is_checkable_input && !should_redact_value) {
+    if (!is_checkable_input &&
+        !ShouldRedactSubtree(attributes.redaction_decision)) {
       String field_value = text_control_element->Value();
       // Surface human-readable `aria-valuetext` in `field_value` for native
       // range/number inputs while `range_data->current_value` holds the numeric
@@ -2534,7 +2553,11 @@ void ProcessFormControlNode(const HTMLFormControlElement& form_control_element,
     if (input_element) {
       PopulateNativeInputRangeData(*input_element, attributes);
     }
-    String placeholder_value = text_control_element->GetPlaceholderValue();
+    // Use `StrippedPlaceholder()` rather than `GetPlaceholderValue()` because
+    // `GetPlaceholderValue()` returns `SuggestedValue()` when non-empty (e.g.
+    // for page-load autofilled passwords gated until a user gesture or
+    // autofill previews).
+    String placeholder_value = text_control_element->StrippedPlaceholder();
     if (placeholder_value.empty()) {
       const AtomicString& aria_placeholder = AXObject::AriaAttribute(
           form_control_element, html_names::kAriaPlaceholderAttr);
@@ -2558,7 +2581,9 @@ void ProcessFormControlNode(const HTMLFormControlElement& form_control_element,
   }
   if (const auto* html_input_element =
           DynamicTo<HTMLInputElement>(form_control_element)) {
-    form_control_data->is_checked = html_input_element->Checked();
+    if (!ShouldRedactSubtree(attributes.redaction_decision)) {
+      form_control_data->is_checked = html_input_element->Checked();
+    }
     form_control_data->has_datalist = html_input_element->DataList() != nullptr;
   }
   if (const auto* select_element =
@@ -2724,7 +2749,7 @@ void OffsetNodeGeometry(mojom::blink::AIPageContentNode& node,
     OffsetNodeGeometry(*child, offset);
   }
 }
-// LINT.ThenChange(//ios/chrome/browser/intelligence/proto_wrappers/resources/annotated_page_content_extraction.ts:ExtractAnnotatedPageContent)
+// LINT.ThenChange(//components/content_extraction/core/resources/annotated_page_content_extraction.ts:ExtractAnnotatedPageContent)
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
@@ -2740,7 +2765,8 @@ enum class GetImageBytesStatus {
   kImageError = 6,
   kNoResourceBuffer = 7,
   kBigBufferCopyFailed = 8,
-  kMaxValue = kBigBufferCopyFailed,
+  kDocumentMismatch = 9,
+  kMaxValue = kDocumentMismatch,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/optimization/enums.xml:AIPageContentGetImageBytesStatus)
 
@@ -2871,6 +2897,7 @@ void AIPageContentAgent::GetAIPageContent(
 }
 
 void AIPageContentAgent::GetImageBytes(int32_t dom_node_id,
+                                       const DocumentToken& document_token,
                                        GetImageBytesCallback callback) {
   const Node* node = DOMNodeIds::NodeForId(dom_node_id);
   if (!node) {
@@ -2899,6 +2926,15 @@ void AIPageContentAgent::GetImageBytes(int32_t dom_node_id,
   CHECK(agent_frame->IsLocalRoot());
   if (&target_frame->LocalFrameRoot() != agent_frame) {
     RecordGetImageBytesStatus(GetImageBytesStatus::kCrossTreeQuery);
+    std::move(callback).Run(/*result=*/nullptr);
+    return;
+  }
+
+  // Ensure the node belongs to the exact document resolved on the browser side,
+  // not another frame sharing the same `LocalFrameRoot` or a newly navigated
+  // document.
+  if (node->GetDocument().Token() != document_token) {
+    RecordGetImageBytesStatus(GetImageBytesStatus::kDocumentMismatch);
     std::move(callback).Run(/*result=*/nullptr);
     return;
   }
@@ -3988,7 +4024,13 @@ void AIPageContentAgent::ContentBuilder::CollectGeometryForRedactedNodes(
     mojom::blink::AIPageContentRedactionDecision redaction_decision,
     VisualRectFlags visual_rect_flags,
     std::optional<gfx::Rect> visible_bounding_box) {
-  if (!options_->include_passwords_for_redaction) {
+  const bool should_collect =
+      options_->include_passwords_for_redaction ||
+      (redaction_decision == mojom::blink::AIPageContentRedactionDecision::
+                                 kRedacted_SensitiveValueFilled &&
+       (options_->include_sensitive_payments_for_redaction ||
+        options_->include_otps_for_redaction));
+  if (!should_collect) {
     return;
   }
 
@@ -4182,22 +4224,6 @@ void AIPageContentAgent::ContentBuilder::AddFrameData(
   }
 
   ComputeHitTestableNodesInViewport(frame, is_pre_paint_clean);
-
-  if (auto* model_context =
-          ModelContextSupplement::GetIfExists(*frame.GetDocument())) {
-    model_context->ForEachNaturalLanguageTool([&](const ToolData& tool) {
-      // Tools annotated with `debugging: true` are intended for developer
-      // tooling only, and must not be exposed to AI consumers such as the
-      // actor. Developer tooling introspects them via the WebMCP CDP domain.
-      const mojom::blink::ScriptTool& script_tool = tool.ScriptTool();
-      const auto& annotations =
-          script_tool.natural_language_properties->annotations;
-      if (annotations && annotations->debugging) {
-        return;
-      }
-      frame_data.script_tools.push_back(script_tool.Clone());
-    });
-  }
 
   MaybeAddPopupData(frame, frame_data);
 }
@@ -4574,6 +4600,6 @@ AIPageContentAgent::ContentBuilder::RecursionData::RecursionData(
     const ComputedStyle& document_style,
     VisualRectFlags visual_rect_flags)
     : document_style(document_style), visual_rect_flags(visual_rect_flags) {}
-// LINT.ThenChange(//ios/chrome/browser/intelligence/proto_wrappers/resources/annotated_page_content_extraction.ts:ExtractAnnotatedPageContent)
+// LINT.ThenChange(//components/content_extraction/core/resources/annotated_page_content_extraction.ts:ExtractAnnotatedPageContent)
 
 }  // namespace blink

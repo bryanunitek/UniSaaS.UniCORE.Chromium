@@ -245,6 +245,10 @@ public class ActorForegroundServiceManagerTest {
         verify(mServiceController).stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
         verify(mNotificationService).repostNotification(1, /* isWarning= */ false);
         verify(mServiceController).unbindService();
+        // The service was in the foreground, so it needs no placeholder before it stops.
+        verify(mServiceController, never())
+                .startOrUpdateForegroundService(
+                        eq(ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID), any());
     }
 
     @Test
@@ -288,6 +292,27 @@ public class ActorForegroundServiceManagerTest {
 
         ProfileManager.onProfileDestroyed(mProfile);
         verify(mKeyedService, atLeastOnce()).removeObserver(mManager);
+    }
+
+    @Test
+    public void testOnProfileDestroyed_StopsServiceOnlyForTrackedProfile() {
+        Profile otherProfile = mock(Profile.class);
+        ProfileManager.onProfileAdded(mProfile);
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+
+        ProfileManager.onProfileDestroyed(otherProfile);
+
+        assertTrue(mManager.hasActiveTasks());
+        assertTrue(mManager.isServiceBoundForTesting());
+        verify(mServiceController, never()).unbindService();
+
+        ProfileManager.onProfileDestroyed(mProfile);
+
+        assertFalse(mManager.hasActiveTasks());
+        assertFalse(mManager.isServiceBoundForTesting());
+        verify(mServiceController).stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        verify(mServiceController).unbindService();
     }
 
     @Test
@@ -1353,6 +1378,19 @@ public class ActorForegroundServiceManagerTest {
     }
 
     @Test
+    public void testShutDown_WithActiveTask_StopsService() {
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+        assertTrue(mManager.isServiceBoundForTesting());
+
+        mManager.shutDown();
+
+        assertFalse(mManager.isServiceBoundForTesting());
+        verify(mServiceController).stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        verify(mServiceController).unbindService();
+    }
+
+    @Test
     public void testShutDown_WithActiveOptInNotification_CancelsOptInNotification() {
         when(mKeyedService.getActiveTasksCount()).thenReturn(0);
         mMockNotificationManager.notify(
@@ -1815,6 +1853,199 @@ public class ActorForegroundServiceManagerTest {
         NotificationPermissionChangeNotifier.notifyAppNotificationPermissionChanged(true);
 
         verify(mServiceController, never()).startOrUpdateForegroundService(anyInt(), any());
+    }
+
+    // Regression test for crbug.com/599838252: the timeout of a task in the first profile's
+    // service must not fire once the manager observes another profile's service.
+    @Test
+    public void testSetKeyedService_OtherService_CancelsPendingTimeout() {
+        mManager.setKeyedServiceForTesting(mKeyedService);
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+
+        mManager.setKeyedServiceForTesting(mock(ActorKeyedService.class));
+        ShadowLooper.idleMainLooper(
+                ActorTaskTimeoutParameters.getRunningTimeoutMs(), TimeUnit.MILLISECONDS);
+
+        verify(mTask, never()).pause();
+    }
+
+    // The pinned notification belongs to a task of the previous service. Its ID must not be passed
+    // to the notification service of the new one, because task IDs start at 1 in every profile.
+    @Test
+    public void testSetKeyedService_OtherService_ForgetsPinnedNotification() {
+        mManager.setKeyedServiceForTesting(mKeyedService);
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+        verify(mServiceController).startOrUpdateForegroundService(1, mNotification);
+
+        mManager.setKeyedServiceForTesting(mock(ActorKeyedService.class));
+        ActorNotificationService otherNotificationService = mock(ActorNotificationService.class);
+        mManager.setNotificationServiceForTesting(otherNotificationService);
+        // Runs the delayed stop of the service, which has no task left.
+        ShadowLooper.idleMainLooper();
+
+        assertFalse(mManager.isServiceBoundForTesting());
+        verify(mServiceController).stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        verify(otherNotificationService, never()).onNotificationUnpinned(anyInt());
+        verify(otherNotificationService, never()).repostNotification(anyInt(), anyBoolean());
+    }
+
+    // Regression test for crbug.com/599838252: Android crashes the app when a service that was
+    // started with startForegroundService() stops before it has called startForeground().
+    @Test
+    public void testStopAndUnbindService_ForegroundNeverStarted_StartsForegroundFirst() {
+        mManager.setKeyedServiceForTesting(mKeyedService);
+        // No notification can be built for the task, so the service never enters the foreground.
+        when(mNotificationService.getForegroundNotification(any(), anyBoolean(), anyBoolean()))
+                .thenReturn(null);
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+        assertTrue(mManager.isServiceBoundForTesting());
+        verify(mServiceController, never()).startOrUpdateForegroundService(anyInt(), any());
+
+        mManager.onTaskStateChanged(1, ActorTaskState.FINISHED);
+
+        assertFalse(mManager.isServiceBoundForTesting());
+        InOrder inOrder = inOrder(mServiceController);
+        inOrder.verify(mServiceController)
+                .startOrUpdateForegroundService(
+                        eq(ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID),
+                        any(Notification.class));
+        inOrder.verify(mServiceController)
+                .stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        inOrder.verify(mServiceController).unbindService();
+    }
+
+    // A task can end before the service has connected. The service then stops as soon as it
+    // connects, without ever having had a notification to pin.
+    @Test
+    public void testStopAndUnbindService_TaskEndedBeforeServiceConnected_StartsForegroundFirst() {
+        mManager.setKeyedServiceForTesting(mKeyedService);
+        doAnswer(invocation -> null).when(mServiceController).startAndBindService(any());
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ArgumentCaptor<Runnable> onConnected = ArgumentCaptor.forClass(Runnable.class);
+        verify(mServiceController).startAndBindService(onConnected.capture());
+
+        mManager.onTaskStateChanged(1, ActorTaskState.FINISHED);
+        assertTrue(mManager.isServiceBoundForTesting());
+        verify(mServiceController, never()).stopActorForegroundService(anyInt());
+
+        when(mServiceController.isConnected()).thenReturn(true);
+        onConnected.getValue().run();
+        ShadowLooper.idleMainLooper();
+
+        assertFalse(mManager.isServiceBoundForTesting());
+        InOrder inOrder = inOrder(mServiceController);
+        inOrder.verify(mServiceController)
+                .startOrUpdateForegroundService(
+                        eq(ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID),
+                        any(Notification.class));
+        inOrder.verify(mServiceController)
+                .stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        inOrder.verify(mServiceController).unbindService();
+    }
+
+    @Test
+    public void testStopAndUnbindService_StartForegroundThrows_StillStopsService() {
+        mManager.setKeyedServiceForTesting(mKeyedService);
+        when(mNotificationService.getForegroundNotification(any(), anyBoolean(), anyBoolean()))
+                .thenReturn(null);
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+        doThrow(new IllegalStateException())
+                .when(mServiceController)
+                .startOrUpdateForegroundService(anyInt(), any());
+
+        mManager.onTaskStateChanged(1, ActorTaskState.FINISHED);
+
+        assertFalse(mManager.isServiceBoundForTesting());
+        verify(mServiceController)
+                .startOrUpdateForegroundService(
+                        eq(ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID),
+                        any(Notification.class));
+        verify(mServiceController).stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        verify(mServiceController).unbindService();
+    }
+
+    @Test
+    public void testUnpinOptInNotification_BeforeServiceConnected_StopsServiceOnceConnected() {
+        doAnswer(invocation -> null).when(mServiceController).startAndBindService(any());
+        mManager.pinOptInNotification(mCancelCallback);
+
+        mManager.unpinOptInNotification();
+        assertTrue(mManager.isServiceBoundForTesting());
+        verify(mServiceController, never()).unbindService();
+
+        simulateServiceConnected();
+
+        verifyServiceStartedForegroundThenStopped();
+        verify(mCancelCallback, never()).run();
+    }
+
+    @Test
+    public void testSetKeyedService_ClearedBeforeServiceConnected_StopsServiceOnceConnected() {
+        doAnswer(invocation -> null).when(mServiceController).startAndBindService(any());
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+
+        mManager.setKeyedServiceForTesting(null);
+        assertTrue(mManager.isServiceBoundForTesting());
+        verify(mServiceController, never()).unbindService();
+
+        simulateServiceConnected();
+
+        verifyServiceStartedForegroundThenStopped();
+    }
+
+    @Test
+    public void testUnpinOptInNotification_TaskStartsBeforeServiceConnected_KeepsService() {
+        doAnswer(invocation -> null).when(mServiceController).startAndBindService(any());
+        mManager.pinOptInNotification(mCancelCallback);
+        mManager.unpinOptInNotification();
+
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        simulateServiceConnected();
+
+        assertTrue(mManager.isServiceBoundForTesting());
+        verify(mServiceController).startAndBindService(any());
+        verify(mServiceController).startOrUpdateForegroundService(1, mNotification);
+        verify(mServiceController, never()).stopActorForegroundService(anyInt());
+        verify(mServiceController, never()).unbindService();
+    }
+
+    @Test
+    public void testUnpinOptInNotification_ServiceDisconnectedAfterForeground_UnbindsService() {
+        mManager.pinOptInNotification(mCancelCallback);
+        ShadowLooper.idleMainLooper();
+        verify(mServiceController)
+                .startOrUpdateForegroundService(
+                        eq(OPT_IN_NOTIFICATION_ID), any(Notification.class));
+        when(mServiceController.isConnected()).thenReturn(false);
+
+        mManager.unpinOptInNotification();
+
+        assertFalse(mManager.isServiceBoundForTesting());
+        verify(mServiceController).unbindService();
+    }
+
+    private void simulateServiceConnected() {
+        ArgumentCaptor<Runnable> onConnected = ArgumentCaptor.forClass(Runnable.class);
+        verify(mServiceController).startAndBindService(onConnected.capture());
+        when(mServiceController.isConnected()).thenReturn(true);
+        onConnected.getValue().run();
+        ShadowLooper.idleMainLooper();
+    }
+
+    private void verifyServiceStartedForegroundThenStopped() {
+        assertFalse(mManager.isServiceBoundForTesting());
+        InOrder inOrder = inOrder(mServiceController);
+        inOrder.verify(mServiceController)
+                .startOrUpdateForegroundService(
+                        eq(ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID),
+                        any(Notification.class));
+        inOrder.verify(mServiceController)
+                .stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        inOrder.verify(mServiceController).unbindService();
     }
 
     private static void broadcastChannelBlockState(String channelId, boolean blocked) {

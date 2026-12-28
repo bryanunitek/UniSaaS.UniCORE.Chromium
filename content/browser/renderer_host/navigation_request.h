@@ -30,7 +30,6 @@
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "content/browser/embedder_isolation_info.h"
-#include "content/browser/fenced_frame/fenced_frame_url_mapping.h"
 #include "content/browser/loader/keep_alive_url_loader_service.h"
 #include "content/browser/loader/navigation_url_loader_delegate.h"
 #include "content/browser/loader/subresource_proxying_url_loader_service.h"
@@ -79,6 +78,7 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/network/public/cpp/connection_allowlist.h"
 #include "services/network/public/cpp/constants.h"
+#include "services/network/public/cpp/content_security_policy/content_security_policy.h"
 #include "services/network/public/cpp/content_security_policy/csp_context.h"
 #include "services/network/public/mojom/blocked_by_response_reason.mojom-shared.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
@@ -142,6 +142,7 @@ class StoragePartitionImpl;
 class SubframeHistoryNavigationThrottle;
 
 enum class ErrorPageProcess;
+enum class PreloadActivationReportType;
 
 // The primary implementation of NavigationHandle.
 //
@@ -150,7 +151,6 @@ class CONTENT_EXPORT NavigationRequest
     : public NavigationHandle,
       public NavigationURLLoaderDelegate,
       public CommitDeferringConditionRunner::Delegate,
-      public FencedFrameURLMapping::MappingResultObserver,
       public mojom::NavigationRendererCancellationListener,
       public mojom::NavigationRendererIgnoreDuplicateNavigationListener,
       private RenderProcessHostObserver,
@@ -311,8 +311,7 @@ class CONTENT_EXPORT NavigationRequest
       NavigationEntryImpl* entry,
       bool is_form_submission,
       std::unique_ptr<NavigationUIData> navigation_ui_data,
-      EmbedderIsolationInfo::Mode embedder_isolation_mode,
-      bool is_embedder_initiated_fenced_frame_navigation = false);
+      EmbedderIsolationInfo::Mode embedder_isolation_mode);
 
   // Creates a request for either a browser-initiated navigation or a
   // renderer-initiated navigation. Normally, renderer-initiated navigations
@@ -345,7 +344,6 @@ class CONTENT_EXPORT NavigationRequest
       bool started_with_transient_activation,
       bool started_by_ad,
       EmbedderIsolationInfo::Mode embedder_isolation_mode,
-      bool is_embedder_initiated_fenced_frame_navigation = false,
       bool is_container_initiated = false,
       bool has_rel_opener = false);
 
@@ -554,7 +552,8 @@ class CONTENT_EXPORT NavigationRequest
   std::string GetPrerenderHistogramSuffix() override;
   bool IsPrerenderHostReused() override;
 #if BUILDFLAG(IS_ANDROID)
-  const jni_zero::JavaRef<jobject>& GetJavaNavigationHandle() override;
+  const jni_zero::JavaRef<JNavigationHandle>& GetJavaNavigationHandle()
+      override;
 #endif
   base::SafeRef<NavigationHandle> GetSafeRef() override;
   bool ExistingDocumentWasDiscarded() const override;
@@ -709,6 +708,14 @@ class CONTENT_EXPORT NavigationRequest
   const net::cookie_util::ParsedRequestCookies& request_cookies() const {
     return request_cookies_;
   }
+
+  const GURL& activation_beacon_url() const { return activation_beacon_url_; }
+
+  void SetActivationBeacon(
+      const GURL& url,
+      PreloadActivationReportType report_type,
+      net::cookie_util::ParsedRequestCookies request_cookies,
+      const GURL& cookie_url = GURL());
 
   const mojo::DataPipeConsumerHandle& response_body() {
     CHECK_EQ(state_, WILL_PROCESS_RESPONSE);
@@ -1015,6 +1022,16 @@ class CONTENT_EXPORT NavigationRequest
 
   void SetRequiredCSP(network::mojom::ContentSecurityPolicyPtr csp);
   network::mojom::ContentSecurityPolicyPtr TakeRequiredCSP();
+  network::CSPTrustedTypesSubsumption required_csp_trusted_types_checks()
+      const {
+    return required_csp_trusted_types_checks_;
+  }
+
+  // Validates enrollment using only the final response headers and committing
+  // origin. Returns false for error pages, non-HTTP(S) URLs, or when the trial
+  // is disabled; otherwise must be called at or after `READY_TO_COMMIT` and
+  // before `TakePolicyContainerHost()`.
+  bool HasCSPTrustedTypesOriginTrial();
 
   // Moves out the required Connection-Allowlist computed for this navigation
   // (Connection-Allowlist embedded enforcement). Stored on the
@@ -1309,24 +1326,6 @@ class CONTENT_EXPORT NavigationRequest
         << "Must be called after StartNavigation()";
     return *activating_prerender_host_id_;
   }
-
-  const std::optional<FencedFrameProperties>& GetFencedFrameProperties() const {
-    return fenced_frame_properties_;
-  }
-
-  // Compute and return the `FencedFrameProperties` that this
-  // `NavigationRequest` acts under, i.e. the properties attached to this
-  // `NavigationRequest` if present.
-  // Otherwise, returns the fenced frame properties associated with the given
-  // source. See `FrameTreeNode::GetFencedFrameProperties()` on how fenced
-  // frame properties are obtained for different sources.
-  // TODO(crbug.com/40060657): Once navigation support for urn::uuid in iframes
-  // is deprecated, remove the parameter `node_source`.
-  const std::optional<FencedFrameProperties>& ComputeFencedFrameProperties(
-      FencedFramePropertiesNodeSource node_source =
-          FencedFramePropertiesNodeSource::kClosestAncestor) const;
-
-  const std::optional<base::UnguessableToken> ComputeFencedFrameNonce() const;
 
   void RenderFallbackContentForObjectTag();
 
@@ -2112,7 +2111,6 @@ class CONTENT_EXPORT NavigationRequest
       bool should_ignore_initiator_policies_for_inheritance,
       bool was_opener_suppressed,
       EmbedderIsolationInfo::Mode embedder_isolation_mode,
-      bool is_embedder_initiated_fenced_frame_navigation = false,
       mojo::PendingReceiver<mojom::NavigationRendererCancellationListener>
           renderer_cancellation_listener = mojo::NullReceiver(),
       mojo::PendingReceiver<
@@ -2136,20 +2134,7 @@ class CONTENT_EXPORT NavigationRequest
       CommitDeferringCondition::NavigationType navigation_type,
       std::optional<PrerenderHostId> candidate_prerender_host_id);
 
-  // Get the `FencedFrameURLMapping` associated with the current page.
-  FencedFrameURLMapping& GetFencedFrameURLMap();
-
-  // True if this is a fenced frame navigation to an urn:uuid.
-  bool NeedFencedFrameURLMapping();
-
-  // FencedFrameURLMapping::MappingResultObserver implementation.
-  // Called from `FencedFrameURLMapping` when the mapping decision is made, and
-  // resume the deferred navigation.
-  void OnFencedFrameURLMappingComplete(
-      const std::optional<FencedFrameProperties>& properties) override;
-
-  // Called from BeginNavigation(), OnPrerenderingActivationChecksComplete(),
-  // or OnFencedFrameURLMappingComplete().
+  // Called from BeginNavigation() or OnPrerenderingActivationChecksComplete().
   void BeginNavigationImpl();
 
   // Calculates the ad decision one time and keeps it in
@@ -2669,17 +2654,6 @@ class CONTENT_EXPORT NavigationRequest
   // of its documents. COOP:kSameOriginPlusCoep is incompatible with COEP:kNone.
   // If they aren't, this emits a crash report.
   void CoopCoepSanityCheck();
-
-  // Checks that, given an origin to be committed, all of the permissions
-  // policies that a fenced frame requires to be enabled are enabled. If not, it
-  // logs a console message and returns false.
-  bool CheckPermissionsPoliciesForFencedFrames(const url::Origin&);
-
-  // Helper function that determines if a given required permissions policy
-  // feature is properly enabled for a given origin to be committed.
-  bool IsFencedFrameRequiredPolicyFeatureAllowed(
-      const url::Origin&,
-      const network::mojom::PermissionsPolicyFeature feature);
 
   // Returns the user-agent override, or an empty string if one isn't set.
   std::string GetUserAgentOverride();
@@ -3469,7 +3443,11 @@ class CONTENT_EXPORT NavigationRequest
 
   // Holds the required CSP for this navigation. This will be moved into
   // the RenderFrameHost at DidCommitNavigation time.
+  // TODO(crbug.com/600036589): Bundle the policy and its Trusted Types checks
+  // into one struct, and store it together on `DocumentAssociatedData` at
+  // commit.
   network::mojom::ContentSecurityPolicyPtr required_csp_;
+  network::CSPTrustedTypesSubsumption required_csp_trusted_types_checks_;
 
   // Connection-Allowlist embedded enforcement state. `required_connection_-
   // allowlist_` is the allowlist the embedder requires of this frame, computed
@@ -3633,36 +3611,6 @@ class CONTENT_EXPORT NavigationRequest
   // As an example, this is used to specify that the navigation is for a PDF
   // or another MimeHandler.
   const EmbedderIsolationInfo embedder_isolation_info_;
-
-  // Indicates that this navigation is an embedder-initiated navigation of a
-  // fenced frame root. That is to say, the navigation is caused by a `src`
-  // attribute mutation on the <fencedframe> element, which cannot be performed
-  // from inside the fenced frame tree.
-  // TODO(crbug.com/40202462): Make this `const` again once ShadowDOM is gone.
-  bool is_embedder_initiated_fenced_frame_navigation_ = false;
-
-  // On every embedder-initiated navigation of a fenced frame, i.e.
-  // `is_embedder_initiated_fenced_frame_navigation_`, we reinitialize
-  // the fenced frame properties with the default `FencedFrameProperties(url)`
-  // constructor, which gives the fenced frame a fresh partition nonce.
-  //
-  // If the embedder-initiated navigation is to a urn:uuid, we overwrite
-  // the default properties stored in this `NavigationRequest` with the
-  // `FencedFrameProperties` bound to that urn:uuid, in
-  // `NavigationRequest::OnFencedFrameURLMappingComplete`.
-  //
-  // For certain actions related to the pending `NavigationRequest` (rather
-  // than the existing fenced frame document), e.g. partitioned network
-  // requests for the pending navigation, we use the pending
-  // `FencedFrameProperties`.
-  //
-  // If the navigation commits, this new set of fenced frame properties will be
-  // stored in the fenced frame root FrameTreeNode in
-  // `NavigationRequest::DidCommitNavigation`.
-  //
-  // If the navigation doesn't commit (e.g. an HTTP 204 response), the fenced
-  // frame properties will not be stored in the fenced frame root.
-  std::optional<FencedFrameProperties> fenced_frame_properties_;
 
   // Prerender2:
   // The information about the reserved prerender host. This is used to pass
@@ -4072,8 +4020,11 @@ class CONTENT_EXPORT NavigationRequest
   // navigations are cancelled in `BeginNavigation()`.
   bool should_cancel_disallowed_initial_webui_navigation_ = false;
 
-  // The resolved and validated full URL for the activation beacon.
+  // The resolved and validated full URL, final preloaded response URL used for
+  // cookie-path matching, and preload report type for the activation beacon.
   GURL activation_beacon_url_;
+  GURL activation_beacon_cookie_url_;
+  std::optional<PreloadActivationReportType> activation_beacon_report_type_;
 
   // Browser-only snapshot of cookies sent on the final navigation request when
   // `TrustedParams::include_request_cookies_with_response` was enabled by a

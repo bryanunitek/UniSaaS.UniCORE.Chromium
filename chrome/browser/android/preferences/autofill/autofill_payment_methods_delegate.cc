@@ -36,7 +36,7 @@ using jni_zero::ScopedJavaGlobalRef;
 namespace autofill {
 namespace {
 void RunVirtualCardEnrollmentUpdateResponseCallback(
-    ScopedJavaGlobalRef<jobject> callback,
+    ScopedJavaGlobalRef<JCallback<JBoolean>> callback,
     payments::PaymentsAutofillClient::PaymentsRpcResult result) {
   base::android::RunBooleanCallbackAndroid(
       callback,
@@ -44,11 +44,12 @@ void RunVirtualCardEnrollmentUpdateResponseCallback(
 }
 
 void RunVirtualCardEnrollmentFieldsLoadedCallback(
-    JavaRef<jobject> j_callback,
+    JavaRef<JCallback<JVirtualCardEnrollmentFields>> j_callback,
     VirtualCardEnrollmentFields* virtual_card_enrollment_fields) {
   base::android::RunObjectCallbackAndroid(
-      j_callback, CreateVirtualCardEnrollmentFieldsJavaObject(
-                      virtual_card_enrollment_fields));
+      j_callback, jni_zero::ScopedJavaLocalRef<JVirtualCardEnrollmentFields>(
+                      CreateVirtualCardEnrollmentFieldsJavaObject(
+                          virtual_card_enrollment_fields)));
 }
 }  // namespace
 
@@ -73,43 +74,42 @@ AutofillPaymentMethodsDelegate::~AutofillPaymentMethodsDelegate() = default;
 // Initializes an instance of AutofillPaymentMethodsDelegate from the
 // Java side.
 static jni_zero::JniUniquePtr<AutofillPaymentMethodsDelegate>
-JNI_AutofillPaymentMethodsDelegate_Init(JNIEnv* env, Profile* profile) {
+JNI_AutofillPaymentMethodsDelegate_Init(Profile* profile) {
   return jni_zero::MakeUnique<AutofillPaymentMethodsDelegate>(profile);
 }
 
 void AutofillPaymentMethodsDelegate::InitVirtualCardEnrollment(
-    JNIEnv* env,
     int64_t instrument_id,
-    JavaRef<jobject> jcallback) {
+    JavaRef<JCallback<JVirtualCardEnrollmentFields>> jcallback) {
   const CreditCard* credit_card =
       payments_data_manager_->GetCreditCardByInstrumentId(instrument_id);
   virtual_card_enrollment_manager_->InitVirtualCardEnroll(
       *credit_card, VirtualCardEnrollmentSource::kSettingsPage,
-      base::BindOnce(&RunVirtualCardEnrollmentFieldsLoadedCallback,
-                     ScopedJavaGlobalRef<jobject>(jcallback)),
+      base::BindOnce(
+          &RunVirtualCardEnrollmentFieldsLoadedCallback,
+          ScopedJavaGlobalRef<JCallback<JVirtualCardEnrollmentFields>>(
+              jcallback)),
       std::nullopt, profile_->GetPrefs(),
       base::BindOnce(&risk_util::LoadRiskDataHelper));
 }
 
 void AutofillPaymentMethodsDelegate::EnrollOfferedVirtualCard(
-    JNIEnv* env,
-    JavaRef<jobject> jcallback) {
+    JavaRef<JCallback<JBoolean>> jcallback) {
   virtual_card_enrollment_manager_->Enroll(
       base::BindOnce(&RunVirtualCardEnrollmentUpdateResponseCallback,
-                     ScopedJavaGlobalRef<jobject>(jcallback)));
+                     ScopedJavaGlobalRef<JCallback<JBoolean>>(jcallback)));
 }
 
 void AutofillPaymentMethodsDelegate::UnenrollVirtualCard(
-    JNIEnv* env,
     int64_t instrument_id,
-    JavaRef<jobject> jcallback) {
+    JavaRef<JCallback<JBoolean>> jcallback) {
   virtual_card_enrollment_manager_->Unenroll(
       instrument_id,
       base::BindOnce(&RunVirtualCardEnrollmentUpdateResponseCallback,
-                     ScopedJavaGlobalRef<jobject>(jcallback)));
+                     ScopedJavaGlobalRef<JCallback<JBoolean>>(jcallback)));
 }
 
-void AutofillPaymentMethodsDelegate::DeleteSavedCvcs(JNIEnv* env) {
+void AutofillPaymentMethodsDelegate::DeleteSavedCvcs() {
   payments_data_manager_->ClearLocalCvcs();
   payments_data_manager_->ClearServerCvcs();
 }

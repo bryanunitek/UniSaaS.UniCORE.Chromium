@@ -39,6 +39,7 @@
 #include "content/browser/renderer_host/screen_state.h"
 #include "content/browser/renderer_host/text_input_manager.h"
 #include "content/common/content_export.h"
+#include "content/public/android/content_jni_headers/RenderWidgetHostViewImpl_shared_jni.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
@@ -67,10 +68,6 @@ namespace cc::slim {
 class SurfaceLayer;
 }
 
-namespace gpu {
-class ClientSharedImage;
-}
-
 namespace input {
 struct NativeWebKeyboardEvent;
 }  // namespace input
@@ -95,7 +92,7 @@ class SelectionPopupController;
 class SynchronousCompositorHost;
 class SynchronousCompositorClient;
 class TouchSelectionControllerClientManagerAndroid;
-class WebContentsAccessibilityBase;
+class WebContentsAccessibilityHelper;
 struct ContextMenuParams;
 
 BASE_FEATURE(kTooltips, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -201,8 +198,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   void CopySharedImageFromExactSurface(
       const gfx::Rect& src_rect,
       const gfx::Size& output_size,
-      base::OnceCallback<void(scoped_refptr<gpu::ClientSharedImage>,
-                              viz::ReleaseCallback release_callback)> callback);
+      ui::DelegatedFrameHostAndroid::CopySharedImageCallback callback);
 
   int GetMouseWheelMinimumGranularity() const override;
   void UpdateCursor(const ui::Cursor& cursor) override;
@@ -457,9 +453,9 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   bool IsClosing() const { return in_shutdown_; }
 
   void SetWebContentsAccessibility(
-      WebContentsAccessibilityBase* web_contents_accessibility);
+      WebContentsAccessibilityHelper* web_contents_accessibility);
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<JRenderWidgetHostViewImpl> GetJavaObject();
 
   // InputTransferHandlerAndroidClient implementation.
   gpu::SurfaceHandle GetRootSurfaceHandle() override;
@@ -469,29 +465,28 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   bool HasActiveUnboundedSurface() const override;
 
   // Methods called from Java
-  bool IsReady(JNIEnv* env);
+  bool IsReady();
 
-  void DismissTextHandles(JNIEnv* env);
-
-  void SetIsGestureNavigationMode(JNIEnv* env, bool is_gesture_navigation_mode);
+  void SetIsGestureNavigationMode(bool is_gesture_navigation_mode);
 
   // Returns an int equivalent to an Optional<SKColor>, with a value of 0
   // indicating SKTransparent for not set.
   int32_t GetBackgroundColor(JNIEnv* env);
 
-  void ShowContextMenuAtTouchHandle(JNIEnv* env, int32_t x, int32_t y);
+  void ShowContextMenuAtTouchHandle(int32_t x, int32_t y);
 
   // Notifies that the Visual Viewport's inset bottom has changed.
-  void OnViewportInsetBottomChanged(JNIEnv* env);
+  void OnViewportInsetBottomChanged();
 
-  void WriteContentBitmapToDiskAsync(JNIEnv* env,
-                                     int32_t width,
-                                     int32_t height,
-                                     jni_zero::JavaRef<jstring> jpath,
-                                     jni_zero::JavaRef<jobject> jcallback);
+  void WriteContentBitmapToDiskAsync(
+      JNIEnv* env,
+      int32_t width,
+      int32_t height,
+      jni_zero::JavaRef<jstring> jpath,
+      jni_zero::JavaRef<JCallback<jstring>> jcallback);
 
   // Notifies that the parent activity has moved into the foreground.
-  void OnResume(JNIEnv* env);
+  void OnResume();
 
   ui::DelegatedFrameHostAndroid* delegated_frame_host_for_testing() {
     return delegated_frame_host_.get();
@@ -663,7 +658,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   void OnDidUpdateVisualPropertiesComplete(
       const cc::RenderFrameMetadata& metadata);
 
-  void OnFinishGetContentBitmap(jni_zero::JavaRef<jobject> callback,
+  void OnFinishGetContentBitmap(jni_zero::JavaRef<JCallback<jstring>> callback,
                                 const std::string& path,
                                 const content::CopyFromSurfaceResult& result);
 
@@ -700,7 +695,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
                         float mousedown_x,
                         float mouse_down_y);
 
-  WebContentsAccessibilityBase* GetWebContentsAccessibilityBase() const;
+  WebContentsAccessibilityHelper* GetWebContentsAccessibilityHelper() const;
 
   void OnFocusInternal();
   void LostFocusInternal();
@@ -866,7 +861,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
 
   bool in_destroy_ = false;
 
-  raw_ptr<WebContentsAccessibilityBase> web_contents_accessibility_ = nullptr;
+  raw_ptr<WebContentsAccessibilityHelper> web_contents_accessibility_ = nullptr;
 
   // Represents a feature of the physical display whose offset and mask_length
   // are expressed in DIPs relative to the view. See display_feature.h for more
@@ -882,7 +877,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
 
   SurfaceIdChangedCallbackList surface_id_changed_callbacks_;
 
-  jni_zero::ScopedJavaGlobalRef<jobject> obj_;
+  jni_zero::ScopedJavaGlobalRef<JRenderWidgetHostViewImpl> obj_;
 
   void CleanupDraggingCallback();
 

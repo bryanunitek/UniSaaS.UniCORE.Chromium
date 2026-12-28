@@ -530,19 +530,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Cast.Sender.VideoEncodeAcceleratorInitializeSuccess"
-    enum="BooleanSuccess" expires_after="2027-02-01">
-  <owner>jophba@chromium.org</owner>
-  <owner>openscreen-eng@google.com</owner>
-  <summary>
-    Indicates whether initialization of a video encode accelerator for Cast
-    sender was successful.
-
-    Warning: this histogram was expired from 2021-10-17 to 2022-12-15; data may
-    be missing.
-  </summary>
-</histogram>
-
 <histogram name="CastStreaming.Sender.Audio.NegotiatedCodec" enum="AudioCodec"
     expires_after="2027-08-01">
   <owner>jophba@chromium.org</owner>
@@ -1476,7 +1463,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Capture.LowLatencyCallbackError"
-    enum="BooleanError" expires_after="2027-04-18">
+    enum="BooleanError" expires_after="2027-06-20">
   <owner>guidou@chromium.org</owner>
   <owner>olka@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -1636,51 +1623,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Media.Audio.Capture.SCK.ContentEnumerationTimedOut"
-    enum="Boolean" expires_after="2027-02-01">
-  <owner>mfoltz@chromium.org</owner>
-  <owner>olka@chromium.org</owner>
-  <owner>webrtc-audio-uma@google.com</owner>
-  <summary>
-    Indicates if SCShareableContent enumeration has timed out during a call to
-    SCKAudioInputStream::Open(). The timeout exists to prevent a deadlock if the
-    API is misbehaving. We do not expect any timeouts under normal conditions.
-
-    Warning: this histogram was expired from 2025-12-28 to 2026-02-02; data may
-    be missing.
-  </summary>
-</histogram>
-
-<histogram name="Media.Audio.Capture.SCK.ContentEnumerationTimeMs" units="ms"
-    expires_after="2027-02-01">
-  <owner>mfoltz@chromium.org</owner>
-  <owner>olka@chromium.org</owner>
-  <owner>webrtc-audio-uma@google.com</owner>
-  <summary>
-    Measures the time required for SCShareableContent enumeration (displays and
-    open applications/windows) when calling SCKAudioInputStream::Open(). The
-    duration can vary based on the amount of applications and windows open on
-    the system. This enumeration is a blocking operation, and as such should
-    complete as fast as possible. If metrics show long times, the operation
-    might have to be made asynchronous.
-
-    Warning: this histogram was expired from 2025-12-28 to 2026-02-02; data may
-    be missing.
-  </summary>
-</histogram>
-
-<histogram name="Media.Audio.Capture.SCK.StreamError" units="errorcode"
-    expires_after="2024-08-09">
-  <owner>mfoltz@chromium.org</owner>
-  <owner>olka@chromium.org</owner>
-  <owner>webrtc-audio-uma@google.com</owner>
-  <summary>
-    Error codes reported by ScreenCaptureKit in
-    SCKAudioInputStream::OnStreamError() during stream setup or while streaming
-    samples.
-  </summary>
-</histogram>
-
 <histogram name="Media.Audio.Capture.StreamCallbackError2"
     enum="AudioCaptureDeviceError" expires_after="never">
 <!-- expires-never: Audio pipeline health metric. -->
@@ -1782,7 +1724,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Capture.Win.AbsTimestampDiffMs" units="ms"
-    expires_after="2027-02-01">
+    expires_after="2027-12-20">
   <owner>henrika@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -1812,8 +1754,23 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Media.Audio.Capture.Win.EndpointLoopbackMixFormatResult"
+    enum="WasapiEndpointLoopbackMixFormatResult" expires_after="2027-12-20">
+  <owner>henrika@chromium.org</owner>
+  <owner>olka@chromium.org</owner>
+  <owner>webrtc-audio-uma@google.com</owner>
+  <summary>
+    Outcome of applying the render endpoint's shared-mode mix format when
+    opening a Windows endpoint loopback audio input stream (when
+    kWasapiEndpointLoopbackUseMixFormat is enabled). Logged once per endpoint
+    loopback Open() call in WASAPIAudioInputStream::DesiredFormatIsSupported(),
+    recording whether the mix format matched directly, required AudioConverter
+    for channels and/or sample rate, or was unsupported for conversion.
+  </summary>
+</histogram>
+
 <histogram name="Media.Audio.Capture.Win.FakeTimestamps" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2027-12-20">
   <owner>henrika@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -1901,7 +1858,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Capture.Win.Open" enum="AudioStreamOpenResult"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>gudiou@chromium.org</owner>
   <owner>olka@chromium.org</owner>
   <owner>fhernqvist@google.com</owner>
@@ -2740,7 +2697,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Render.OutputDeviceStatus"
-    enum="OutputDeviceStatus" expires_after="2027-04-18">
+    enum="OutputDeviceStatus" expires_after="2027-06-20">
   <owner>dalecurtis@chromium.org</owner>
   <owner>guidou@chromium.org</owner>
   <owner>olka@chromium.org</owner>
@@ -2781,7 +2738,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Render.SystemDelay" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>fhernqvist@google.com</owner>
   <owner>olka@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3057,7 +3014,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.{Type}.SystemGlitchDuration" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>fhernqvist@google.com</owner>
   <owner>olka@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3464,7 +3421,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioRendererImpl.SinkStatus" enum="OutputDeviceStatus"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>olka@chromium.org</owner>
   <owner>fhernqvist@google.com</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -4432,31 +4389,6 @@ chromium-metrics-reviews@google.com.
     <variant name="Clear"/>
     <variant name="Encrypted"/>
   </token>
-</histogram>
-
-<histogram name="Media.ElementCapture.ProduceTarget.Function.Result"
-    enum="ProduceTargetFunctionResult" expires_after="2024-08-29">
-  <owner>eladalon@chromium.org</owner>
-  <owner>jophba@chromium.org</owner>
-  <owner>mfoltz@chromium.org</owner>
-  <summary>
-    Tracks the result of calls to RestrictionTarget.fromElement(). Specifically,
-    this histogram tracks whether a new Promise was produced, and if not, why
-    not. Another histogram tracks the result of new Promises, i.e. whether they
-    were resolved or rejected.
-  </summary>
-</histogram>
-
-<histogram name="Media.ElementCapture.ProduceTarget.Promise.Result"
-    enum="ProduceTargetPromiseResult" expires_after="2024-08-29">
-  <owner>eladalon@chromium.org</owner>
-  <owner>jophba@chromium.org</owner>
-  <owner>mfoltz@chromium.org</owner>
-  <summary>
-    When RestrictionTarget.fromElement() is called for the first time on a given
-    Element, a new Promise is produced. This histogram tracks the result of this
-    Promise - whether it was resolved or rejected.
-  </summary>
 </histogram>
 
 <histogram name="Media.ElementCapture.RestrictTo.Latency" units="ms"
@@ -6051,7 +5983,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.LowLatencyAudioCaptureStartupSuccess"
-    enum="AudioCaptureStartupResult" expires_after="2027-04-18">
+    enum="AudioCaptureStartupResult" expires_after="2027-06-20">
   <owner>armax@chromium.org</owner>
   <owner>guidou@chromium.org</owner>
   <owner>olka@chromium.org</owner>
@@ -6226,7 +6158,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.MediaDevices.GetDisplayMedia.Result3"
-    enum="UserMediaRequestResult" expires_after="2027-04-18">
+    enum="UserMediaRequestResult" expires_after="2027-06-20">
   <owner>toprice@chromium.org</owner>
   <owner>agpalak@chromium.org</owner>
   <owner>rtc-meet-in-chrome@google.com</owner>
@@ -6254,7 +6186,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.MediaDevices.GetUserMedia.EchoCancellationMode"
-    enum="EchoCancellationMode" expires_after="2027-01-03">
+    enum="EchoCancellationMode" expires_after="2027-12-20">
   <owner>henrika@chromium.org</owner>
   <owner>guidou@chromium.org</owner>
   <owner>rtc-meet-in-chrome@google.com</owner>
@@ -7040,7 +6972,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.MojoAudioDecoder.Initialized" enum="DecoderStatus"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -7049,7 +6981,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.MojoAudioDecoder.LastDecodeStatus" enum="DecoderStatus"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -7737,7 +7669,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Remoting.TrackConfiguration"
-    enum="RemotingTrackConfiguration" expires_after="2027-02-01">
+    enum="RemotingTrackConfiguration" expires_after="2027-12-21">
   <owner>jophba@chromium.org</owner>
   <owner>openscreen-eng@google.com</owner>
   <summary>
@@ -8382,7 +8314,8 @@ chromium-metrics-reviews@google.com.
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
     Records mid-stream packet read outcomes for {Container} in SymphoniaDemuxer.
-    Recorded on terminal playback outcomes (clean EOS, or clean stop after
+    Recorded on terminal playback outcomes (clean EOS, the stream ending early
+    because queued packets reached the demuxer memory limit, or clean stop after
     reading packets) and whenever a mid-stream parse error, read error, or
     in-flight read abort occurs.
   </summary>
@@ -8506,7 +8439,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Media.Ui.GetDisplayMedia.AudioCapturePermissionChecker.Interactions"
-    enum="AudioCapturePermissionCheckerInteractions" expires_after="2027-01-10">
+    enum="AudioCapturePermissionCheckerInteractions" expires_after="2027-06-22">
   <owner>kron@chromium.org</owner>
   <owner>rtc-meet-in-chrome@google.com</owner>
   <summary>
@@ -8860,6 +8793,39 @@ chromium-metrics-reviews@google.com.
     configurations. Recorded when video device enumeration results are received
     (e.g. during enumerateDevices calls). Covers
     {VideoCaptureDeviceEnumerationMode}.
+  </summary>
+</histogram>
+
+<histogram name="Media.Video.PlayingSecondsByConcurrentCount" units="videos"
+    expires_after="2027-04-18">
+  <owner>ritownsend@google.com</owner>
+  <owner>clank-performance-team@google.com</owner>
+  <owner>woa-performance@google.com</owner>
+  <summary>
+    Monotonic live elapsed playback time in seconds spent with N concurrently
+    playing video streams across all Visibility::VISIBLE WebContents plus active
+    Video Picture-in-Picture players (buckets 1 through 9, with 10+ clamped into
+    bucket 10; bucket 0 is unused). Recorded whenever the aggregate playing
+    video count changes, carrying sub-second remainders across transitions.
+    Inspect bucket counts and percentages rather than mean or sum.
+
+    Approximations and exclusions: uses base::LiveTicks to exclude system
+    suspend on POSIX/macOS and sleep/hibernation on Windows (Windows Modern
+    Standby may still advance). Filters out MediaContentType::kOneShot
+    (WebMediaPlayerMS / MediaStream proxy) and kAmbient (AudioContext), while
+    including kTransient short clips (up to 5 s). Counts players in
+    Visibility::VISIBLE WebContents regardless of viewport visibility (including
+    offscreen, display:none, and fullscreen-covered elements), plus Video PiP
+    players even when their owning WebContents is hidden or OCCLUDED. Excludes
+    WebCodecs, never-composited WebContents (such as Android offline-page
+    loaders and extension offscreen documents), non-PiP players in OCCLUDED or
+    hidden tabs, and reused-player Document PiP whose owning WebContents is
+    hidden. Uses browser-side playing/has_video state, so playbackRate == 0,
+    buffering stalls, Media Remoting, audio elements with a video track, and
+    rare active-frame DelegateState::GONE transitions (e.g. mid-playback errors,
+    Android RemotePlayback flinging, kSecureSurfaceLost) may overcount. Because
+    recording is transition-only with no periodic flush, in-flight intervals are
+    lost on browser crash or foreground Android LMK.
   </summary>
 </histogram>
 
@@ -9252,7 +9218,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.VideoCapture.Win.Device.CaptureBeginTime.Interval"
-    units="ms" expires_after="2027-04-19">
+    units="ms" expires_after="2027-06-20">
   <owner>ilnik@google.com</owner>
   <owner>video-cmi-mpp@google.com</owner>
   <summary>
@@ -9710,7 +9676,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.VideoResourceUpdater.FrameFormat"
-    enum="VideoPixelFormatUnion" expires_after="2027-04-18">
+    enum="VideoPixelFormatUnion" expires_after="2027-06-20">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev@chromium.org</owner>
   <summary>
@@ -9956,7 +9922,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.WebMediaPlayerCompositor.10xHarmonicFrameRate"
-    units="Hz" expires_after="2027-04-18">
+    units="Hz" expires_after="2027-06-20">
   <owner>handellm@google.com</owner>
   <owner>webrtc-video@google.com</owner>
   <summary>
@@ -9981,20 +9947,21 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.WebMediaPlayerCompositor.ReasonToClearRenderBuffer"
-    enum="ReasonToClearRenderBuffer" expires_after="2026-10-15">
+    enum="ReasonToClearRenderBuffer" expires_after="2027-06-22">
   <owner>kron@chromium.org</owner>
   <owner>webrtc-video@google.com</owner>
   <summary>
     Returns the reason why the render buffer was cleared in
     WebMediaPlayerMsCompositor. Recorded in the call to EnqueueFrame() if the
     render buffer is cleared. If multiple conditions apply, only the first
-    matching enum is reported.
+    matching enum is reported. Warning: this histogram was expired from
+    2026-10-15 to 2026-12-22; data may be missing.
   </summary>
 </histogram>
 
 <histogram
     name="Media.WebMediaPlayerCompositor.ReproductionJitter.{ContentType}.{Origin}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>handellm@google.com</owner>
   <owner>webrtc-video@google.com</owner>
   <summary>
@@ -10395,6 +10362,17 @@ chromium-metrics-reviews@google.com.
     <variant name="CameraAndMic"/>
     <variant name="Mic"/>
   </token>
+</histogram>
+
+<histogram name="MediaRouter.AndroidCaf.SessionStartError"
+    enum="MediaRouterAndroidCafCastStatusCode" expires_after="2027-08-01">
+  <owner>jophba@chromium.org</owner>
+  <owner>openscreen-eng@google.com</owner>
+  <summary>
+    Records the GMSCore Cast SDK status code (CastStatusCodes /
+    CommonStatusCodes) when a Cast session fails to start on Android. Recorded
+    in CafBaseMediaRouteProvider.onSessionStartFailed.
+  </summary>
 </histogram>
 
 <histogram name="MediaRouter.Cast.App.Availability{MediaRouterSuccess}"

@@ -468,9 +468,12 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"modulesDriveSeeMore", IDS_NTP_MODULES_DRIVE_SEE_MORE},
       {"modulesDriveSeeMoreAcc", IDS_NTP_MODULES_DRIVE_SEE_MORE_ACCNAME},
       {"modulesDriveOpenDrive", IDS_NTP_MODULES_DRIVE_OPEN_DRIVE},
+      {"modulesDriveYesterday", IDS_NTP_MODULES_DRIVE_YESTERDAY},
+      {"modulesDriveEarlierThisWeek", IDS_NTP_MODULES_DRIVE_EARLIER_THIS_WEEK},
       {"modulesDriveLastWeek", IDS_NTP_MODULES_DRIVE_LAST_WEEK},
       {"modulesDriveEarlierThisMonth",
        IDS_NTP_MODULES_DRIVE_EARLIER_THIS_MONTH},
+      {"modulesDriveEarlier", IDS_NTP_MODULES_DRIVE_EARLIER},
       {"modulesFilesZeroStateTitle", IDS_NTP_MODULES_FILES_ZERO_STATE_TITLE},
       {"modulesFilesZeroStateText", IDS_NTP_MODULES_FILES_ZERO_STATE_TEXT},
       {"modulesMicrosoftFilesInfo", IDS_NTP_MODULES_MICROSOFT_FILES_INFO},
@@ -580,6 +583,12 @@ base::DictValue BuildLoadTimeData(Profile* profile,
        IDS_NTP_MODULES_TAB_RESUMPTION_ZERO_STATE_TITLE},
       {"modulesTabResumptionZeroStateText",
        IDS_NTP_MODULES_TAB_RESUMPTION_ZERO_STATE_TEXT},
+      {"modulesTabResumptionSeeAllTabs",
+       IDS_NTP_MODULES_TAB_RESUMPTION_SEE_ALL_TABS},
+      {"modulesTabResumptionEarlierToday",
+       IDS_NTP_MODULES_TAB_RESUMPTION_EARLIER_TODAY},
+      {"modulesTabResumptionWidgetMoreCount",
+       IDS_NTP_MODULES_TAB_RESUMPTION_WIDGET_MORE_COUNT},
       {"modulesMostRelevantTabResumptionDismissAll",
        IDS_NTP_MODULES_MOST_RELEVANT_TAB_RESUMPTION_DISMISS_BUTTON},
       {"modulesMostRelevantTabResumptionTitle",
@@ -640,7 +649,6 @@ base::DictValue BuildLoadTimeData(Profile* profile,
        IDS_NTP_MODULES_TAB_GROUPS_WIDGET_RENAME},
       {"modulesTabGroupsWidgetDeleteGroup",
        IDS_TAB_GROUP_HEADER_CXMENU_DELETE_GROUP},
-      {"modulesTabGroupsWidgetLeaveGroup", IDS_DATA_SHARING_LEAVE_GROUP},
       {"modulesTabGroupsWidgetRenameDialogTitle",
        IDS_NTP_MODULES_TAB_GROUPS_WIDGET_RENAME_DIALOG_TITLE},
       {"modulesTabGroupsWidgetRenameInputLabel",
@@ -858,7 +866,8 @@ base::DictValue BuildLoadTimeData(Profile* profile,
   dict.Set(
       "tabFaviconChipsToCoinsEnabled",
       base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox) &&
-          base::FeatureList::IsEnabled(omnibox::kTabFaviconChipsToCoins));
+          base::FeatureList::IsEnabled(omnibox::kTabFaviconChipsToCoins) &&
+          !omnibox::IsTabChipsInComposeboxEnabled());
   dict.Set("searchboxShowComposebox",
            ntp_composebox::IsNtpComposeboxEnabled(profile));
   dict.Set("composeboxContextMenuTooltipsEnabled",
@@ -925,6 +934,21 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       items_list.Append(std::move(item_dict));
     }
     lhs_rail_config_dict.Set("items", std::move(items_list));
+    // Number of placeholder menu item rows (icon + label) that the expanded LHS
+    // ghost loader renders when `LhsRailConfig.ghost_loader_menu_item_count` is
+    // unset or non-positive. Matches the two items (New thread, Search threads)
+    // the expanded LHS always shows.
+    static constexpr int kDefaultGhostLoaderMenuItemCount = 2;
+    // Defensive upper bound on `ghost_loader_menu_item_count`, so that an
+    // unexpected server value cannot fill the ghost loader with menu rows.
+    static constexpr int kMaxGhostLoaderMenuItemCount = 8;
+    const int ghost_loader_menu_item_count =
+        lhs_rail_config->ghost_loader_menu_item_count();
+    lhs_rail_config_dict.Set("ghostLoaderMenuItemCount",
+                             ghost_loader_menu_item_count > 0
+                                 ? std::min(ghost_loader_menu_item_count,
+                                            kMaxGhostLoaderMenuItemCount)
+                                 : kDefaultGhostLoaderMenuItemCount);
     dict.Set("lhsRailConfig", std::move(lhs_rail_config_dict));
   }
 

@@ -112,8 +112,6 @@ class CORE_EXPORT WebViewImpl final : public WebView,
       WebViewClient*,
       mojom::blink::PageVisibilityState visibility,
       blink::mojom::PrerenderParamPtr prerender_param,
-      std::optional<blink::FencedFrame::DeprecatedFencedFrameMode>
-          fenced_frame_mode,
       bool compositing_enabled,
       bool widgets_never_composited,
       WebViewImpl* opener,
@@ -124,7 +122,8 @@ class CORE_EXPORT WebViewImpl final : public WebView,
       const base::UnguessableToken& browsing_context_group_token,
       const ColorProviderColorMaps* color_provider_colors,
       int32_t history_index,
-      int32_t history_length);
+      int32_t history_length,
+      bool is_persistent_widget);
 
   // All calls to Create() should be balanced with a call to Close(). This
   // synchronously destroys the WebViewImpl.
@@ -231,6 +230,7 @@ class CORE_EXPORT WebViewImpl final : public WebView,
   int32_t HistoryListLength() const { return history_list_length_; }
   const SessionStorageNamespaceId& GetSessionStorageNamespaceId() override;
   bool IsFencedFrameRoot() const override;
+  bool IsPersistentWidgetRoot() const override;
 
   // Functions to add and remove observers for this object.
   void AddObserver(WebViewObserver* observer);
@@ -721,8 +721,6 @@ class CORE_EXPORT WebViewImpl final : public WebView,
       WebViewClient*,
       mojom::blink::PageVisibilityState visibility,
       blink::mojom::PrerenderParamPtr prerender_param,
-      std::optional<blink::FencedFrame::DeprecatedFencedFrameMode>
-          fenced_frame_mode,
       bool does_composite,
       bool widgets_never_composite,
       WebViewImpl* opener,
@@ -733,7 +731,8 @@ class CORE_EXPORT WebViewImpl final : public WebView,
       const base::UnguessableToken& browsing_context_group_token,
       const ColorProviderColorMaps* color_provider_colors,
       int32_t history_index,
-      int32_t history_length);
+      int32_t history_length,
+      bool is_persistent_widget);
   ~WebViewImpl() override;
 
   void ConfigureAutoResizeMode();
@@ -817,8 +816,7 @@ class CORE_EXPORT WebViewImpl final : public WebView,
   const bool widgets_never_composited_;
 
   // Can be null (e.g. unittests, shared workers, etc).
-  raw_ptr<WebViewClient, UnprotectedInRelease | DanglingUntriaged>
-      web_view_client_;
+  raw_ptr<WebViewClient, DanglingUntriaged> web_view_client_;
   Persistent<ChromeClient> chrome_client_;
   Persistent<Page> page_;
 
@@ -1018,8 +1016,7 @@ class CORE_EXPORT WebViewImpl final : public WebView,
   ui::mojom::blink::VirtualKeyboardMode virtual_keyboard_mode_ =
       ui::mojom::blink::VirtualKeyboardMode::kUnset;
 
-  const raw_ref<scheduler::WebAgentGroupScheduler,
-                UnprotectedInRelease | DanglingUntriaged>
+  const raw_ref<scheduler::WebAgentGroupScheduler, DanglingUntriaged>
       web_agent_group_scheduler_;
 
   // Indicates whether the page supports draggable regions via the app-region

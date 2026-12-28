@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <cstdint>
 #include <memory>
 
 #include "base/android/callback_android.h"
@@ -21,23 +22,25 @@ namespace feed {
 namespace {
 using jni_zero::JavaRef;
 
-std::string JavaByteArrayToString(JNIEnv* env, JavaRef<jbyteArray> byte_array) {
+std::string JavaByteArrayToString(JNIEnv* env,
+                                  JavaRef<JArray<int8_t>> byte_array) {
   std::string result;
   base::android::JavaByteArrayToString(env, byte_array, &result);
   return result;
 }
 
-void OnLookupFinished(JNIEnv* env,
-                      jni_zero::ScopedJavaGlobalRef<jobject> callback,
-                      PersistentKeyValueStore::Result result) {
-  jni_zero::ScopedJavaLocalRef<jbyteArray> j_result;
+void OnLookupFinished(
+    JNIEnv* env,
+    jni_zero::ScopedJavaGlobalRef<JCallback<JArray<int8_t>>> callback,
+    PersistentKeyValueStore::Result result) {
+  jni_zero::ScopedJavaLocalRef<JArray<int8_t>> j_result;
   if (result.get_result) {
     j_result = base::android::ToJavaByteArray(env, *result.get_result);
   }
   base::android::RunObjectCallbackAndroid(callback, j_result);
 }
 
-void CallRunnable(jni_zero::ScopedJavaGlobalRef<jobject> runnable,
+void CallRunnable(jni_zero::ScopedJavaGlobalRef<JRunnable> runnable,
                   PersistentKeyValueStore::Result result) {
   if (runnable) {
     jni_zero::RunRunnable(runnable);
@@ -63,9 +66,10 @@ PersistentKeyValueStore* GetStore() {
 
 static void JNI_FeedPersistentKeyValueCache_Lookup(
     JNIEnv* env,
-    JavaRef<jbyteArray> j_key,
-    JavaRef<jobject> j_response_callback) {
-  jni_zero::ScopedJavaGlobalRef<jobject> callback(j_response_callback);
+    JavaRef<JArray<int8_t>> j_key,
+    JavaRef<JCallback<JArray<int8_t>>> j_response_callback) {
+  jni_zero::ScopedJavaGlobalRef<JCallback<JArray<int8_t>>> callback(
+      j_response_callback);
 
   PersistentKeyValueStore* store = GetStore();
   if (!store) {
@@ -78,11 +82,9 @@ static void JNI_FeedPersistentKeyValueCache_Lookup(
 }
 
 static void JNI_FeedPersistentKeyValueCache_Put(JNIEnv* env,
-                                                JavaRef<jbyteArray> j_key,
-                                                JavaRef<jbyteArray> j_value,
-                                                JavaRef<jobject> j_runnable) {
-  jni_zero::ScopedJavaGlobalRef<jobject> callback(j_runnable);
-
+                                                JavaRef<JArray<int8_t>> j_key,
+                                                JavaRef<JArray<int8_t>> j_value,
+                                                JavaRef<JRunnable> j_runnable) {
   PersistentKeyValueStore* store = GetStore();
   if (!store) {
     if (j_runnable) {
@@ -93,14 +95,13 @@ static void JNI_FeedPersistentKeyValueCache_Put(JNIEnv* env,
   return store->Put(
       JavaByteArrayToString(env, j_key), JavaByteArrayToString(env, j_value),
       base::BindOnce(&CallRunnable,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(j_runnable)));
+                     jni_zero::ScopedJavaGlobalRef<JRunnable>(j_runnable)));
 }
 
-static void JNI_FeedPersistentKeyValueCache_Evict(JNIEnv* env,
-                                                  JavaRef<jbyteArray> j_key,
-                                                  JavaRef<jobject> j_runnable) {
-  jni_zero::ScopedJavaGlobalRef<jobject> callback(j_runnable);
-
+static void JNI_FeedPersistentKeyValueCache_Evict(
+    JNIEnv* env,
+    JavaRef<JArray<int8_t>> j_key,
+    JavaRef<JRunnable> j_runnable) {
   PersistentKeyValueStore* store = GetStore();
   if (!store) {
     if (j_runnable) {
@@ -111,7 +112,7 @@ static void JNI_FeedPersistentKeyValueCache_Evict(JNIEnv* env,
   return store->Delete(
       JavaByteArrayToString(env, j_key),
       base::BindOnce(&CallRunnable,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(j_runnable)));
+                     jni_zero::ScopedJavaGlobalRef<JRunnable>(j_runnable)));
 }
 
 }  // namespace feed

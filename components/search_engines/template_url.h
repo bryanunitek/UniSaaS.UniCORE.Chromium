@@ -892,6 +892,11 @@ class TemplateURL {
     return static_cast<template_url_starter_pack_data::StarterPackId>(
         data().starter_pack_id);
   }
+  // Returns true if this TemplateURL is associated with an agent extension.
+  bool is_agent_extension() const {
+    return extension_info_ && extension_info_->is_agent_extension;
+  }
+
   // Some templates (including certain starter packs) are considered
   // 'ask' types.
   // This can be used to condition UI text or a11y strings.
@@ -902,7 +907,7 @@ class TemplateURL {
                template_url_starter_pack_data::StarterPackId::kAiMode ||
            policy_origin() ==
                TemplateURLData::PolicyOrigin::kSearchAggregator ||
-           (extension_info_ && extension_info_->is_agent_extension);
+           is_agent_extension();
   }
 
   const std::vector<TemplateURLRef>& url_refs() const { return url_refs_; }
@@ -927,8 +932,9 @@ class TemplateURL {
 
   // Returns true if this engine is eligible for keyword matching in the
   // omnibox. Prepopulated engines and Omnibox API extensions are eligible by
-  // default; custom engines must have is_active() == ActiveStatus::kTrue.
-  bool CanBeUsedForKeywordMatching() const;
+  // default; custom engines must have is_active() == ActiveStatus::kTrue. The
+  // built-in `@history` starter pack is disabled in off-the-record profiles.
+  bool CanBeUsedForKeywordMatching(bool is_off_the_record) const;
 
   const AssociatedExtensionInfo* GetExtensionInfo() const {
     return extension_info_.get();

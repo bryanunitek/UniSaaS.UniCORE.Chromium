@@ -264,7 +264,6 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
       bool started_by_ad,
       base::TimeTicks actual_navigation_start_time,
       base::TimeTicks navigation_start_time,
-      bool is_embedder_initiated_fenced_frame_navigation = false,
       bool is_container_initiated = false,
       bool has_rel_opener = false,
       network::mojom::CSPDisposition should_check_main_world_csp =
@@ -279,6 +278,11 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
   // NavigationEntry without a FrameNavigationEntry for |initiator_rfh|'s
   // FrameTreeNode, or if the FrameNavigationEntry doesn't match origin or site
   // instance.
+  //
+  // If the current (or pending) entry already has |key| for |initiator_rfh|'s
+  // FrameTreeNode, returns early without traversing: the key is attached to
+  // that frame's pending history `NavigationRequest` for the entry if there is
+  // one, otherwise the renderer is sent `TraverseCancelled()`.
   //
   // If no matching entry is found, the navigation is dropped. The renderer
   // should only send the navigation to the browser if it believes the entry is
@@ -806,7 +810,6 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
       base::TimeTicks actual_navigation_start_time,
       base::TimeTicks navigation_start_time,
       bool from_frame_proxy,
-      bool is_embedder_initiated_fenced_frame_navigation = false,
       bool is_container_initiated = false,
       network::mojom::CSPDisposition should_check_main_world_csp =
           network::mojom::CSPDisposition::CHECK);

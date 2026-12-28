@@ -4,12 +4,12 @@
 
 #include "components/update_client/update_engine.h"
 
-#include <stddef.h>
 #include <stdint.h>
 
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +22,8 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/sequence_checker.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -172,7 +174,7 @@ base::RepeatingClosure UpdateEngine::InvokeOperation(
           is_update_check_only);
   CHECK(!update_context->session_id.empty());
 
-  const auto [unused, inserted] = update_contexts_.insert(
+  const auto [_, inserted] = update_contexts_.insert(
       std::make_pair(update_context->session_id, update_context));
   CHECK(inserted);
 
@@ -194,7 +196,7 @@ base::RepeatingClosure UpdateEngine::InvokeOperation(
 
 void UpdateEngine::Cancel(const std::string& id, CancelMode mode) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  for (const auto& [session_id, context] : update_contexts_) {
+  for (const auto& [_, context] : update_contexts_) {
     for (const auto& [component_id, component] : context->components) {
       if (base::EqualsCaseInsensitiveASCII(component_id, id)) {
         component->Cancel(mode);
@@ -212,12 +214,10 @@ void UpdateEngine::StartOperation(
     return;
   }
 
-  for (size_t i = 0; i != update_context->ids.size(); ++i) {
-    const auto& id = update_context->ids[i];
-
+  for (auto [id, crx_component] :
+       std::views::zip(update_context->ids, crx_components)) {
     CHECK_EQ(update_context->components[id]->state(), ComponentState::kNew);
 
-    const auto crx_component = crx_components[i];
     if (crx_component && (id == GetCrxComponentID(*crx_component))) {
       // This component can be checked for updates.
       auto& component = update_context->components[id];
@@ -479,7 +479,7 @@ void UpdateEngine::UpdateComplete(scoped_refptr<UpdateContext> update_context,
 bool UpdateEngine::GetUpdateState(const std::string& id,
                                   CrxUpdateItem* update_item) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  for (const auto& [session_id, context] : update_contexts_) {
+  for (const auto& [_, context] : update_contexts_) {
     for (const auto& [component_id, component] : context->components) {
       if (base::EqualsCaseInsensitiveASCII(component_id, id)) {
         *update_item = component->GetCrxUpdateItem();

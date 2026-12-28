@@ -9,6 +9,7 @@
 
 #include "android_webview/browser/network_service/aw_web_resource_request.h"
 #include "android_webview/browser/safe_browsing/aw_url_checker_delegate_impl.h"
+#include "android_webview/browser_jni_headers/AwContentsClientBridge_shared_jni.h"
 #include "base/containers/id_map.h"
 #include "base/functional/callback.h"
 #include "components/security_interstitials/core/unsafe_resource.h"
@@ -72,7 +73,8 @@ class AwContentsClientBridge {
   static AwContentsClientBridge* FromWebContents(
       content::WebContents* web_contents);
 
-  AwContentsClientBridge(JNIEnv* env, jni_zero::JavaRef<jobject> obj);
+  AwContentsClientBridge(JNIEnv* env,
+                         jni_zero::JavaRef<JAwContentsClientBridge> obj);
   ~AwContentsClientBridge();
 
   // AwContentsClientBridge implementation
@@ -143,10 +145,9 @@ class AwContentsClientBridge {
   // Methods called from Java.
   void ProceedSslError(bool proceed, int32_t id);
   void ProvideClientCertificateResponse(
-      JNIEnv* env,
       int32_t request_id,
       const std::optional<std::vector<std::string>>& encoded_chain_strings,
-      jni_zero::JavaRef<jobject> private_key_ref);
+      jni_zero::JavaRef<JPrivateKey> private_key_ref);
   void ConfirmJsResult(int id, std::optional<std::u16string> prompt);
   void CancelJsResult(int id);
   void CancelPendingJsDialogs();

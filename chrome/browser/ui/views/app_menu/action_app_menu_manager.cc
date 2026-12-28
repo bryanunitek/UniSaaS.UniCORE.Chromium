@@ -63,7 +63,6 @@
 #include "chrome/browser/ui/webui/whats_new/whats_new_util.h"
 #endif
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
-#include "chrome/browser/send_tab_to_self/send_tab_to_self_util.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
 #include "chrome/browser/ui/profiles/profile_view_utils.h"
@@ -103,10 +102,10 @@
 #include "components/lens/lens_features.h"
 #include "components/prefs/pref_service.h"
 #include "components/search/ntp_features.h"
-#include "components/send_tab_to_self/entry_point_display_reason.h"
 #include "components/send_tab_to_self/features.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/skills/features.h"
+#include "components/sync/base/features.h"
 #include "components/user_education/common/tutorial/tutorial_description.h"
 #include "components/user_education/common/tutorial/tutorial_registry.h"
 #include "components/user_education/common/tutorial/tutorial_service.h"
@@ -155,8 +154,9 @@ bool ArePromotionsEnabled() {
 
 #if !BUILDFLAG(IS_CHROMEOS)
 std::u16string GetProfileName(Profile* profile) {
-  if (profile->IsIncognitoProfile() ||
-      profile->IsEnterpriseIsolatedModeProfile()) {
+  if (profile->IsEnterpriseIsolatedModeProfile()) {
+    return l10n_util::GetStringUTF16(IDS_ISOLATED_MODE_PROFILE_MENU_TITLE);
+  } else if (profile->IsIncognitoProfile()) {
     return l10n_util::GetStringUTF16(IDS_INCOGNITO_PROFILE_MENU_TITLE);
   } else if (profile->IsGuestSession()) {
     return l10n_util::GetStringUTF16(IDS_GUEST_PROFILE_NAME);
@@ -514,6 +514,15 @@ void ActionAppMenuManager::CreateMenuHierarchy() {
   }
 }
 
+void ActionAppMenuManager::OnWillShowSubMenu(actions::BaseAction* base_action) {
+  if (!base_action) {
+    return;
+  }
+  if (base_action->GetActionItem()->GetActionId() == kActionSendTabToSelf) {
+    send_tab_to_self_menu_->OnSubmenuWillShow();
+  }
+}
+
 void ActionAppMenuManager::OnMenuClosed() {
   promo_handle_.Release();
   highlighted_menu_identifier_ = ui::ElementIdentifier();
@@ -523,6 +532,7 @@ void ActionAppMenuManager::OnMenuClosed() {
     is_showing_safety_hub_notification_ = false;
   }
   bookmarks_menu_->OnMenuClosed();
+  send_tab_to_self_menu_->OnMenuClosed();
   GetAppMenuRoot()->ResetActionList();
 }
 
@@ -832,7 +842,8 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
                     &RecentTabsDynamicMenu::BuildOtherDeviceTabsActions,
                     recent_tabs_menu_->GetWeakPtr()),
                 /*build_submenu=*/std::nullopt,
-                {.element_id = AppMenuModel::kOtherDeviceTabsMenuItem,
+                {.new_badge_feature = &syncer::kCrossDeviceTabsInAppMenu,
+                 .element_id = AppMenuModel::kOtherDeviceTabsMenuItem,
                  .is_submenu = true});
           }
         }

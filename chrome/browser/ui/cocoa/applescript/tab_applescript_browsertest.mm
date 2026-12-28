@@ -23,7 +23,6 @@
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
@@ -73,24 +72,6 @@ class TabAppleScriptTest : public InProcessBrowserTest {
   DevToolsDisabler disabler_;
 };
 
-// Calls the method that handles the "View Source" command and returns the
-// script error number.
-int ExecuteViewSourceCommand(TabAppleScript* tab_applescript) {
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-  [tab_applescript handlesViewSourceScriptCommand:nil];
-  return fake_script_command.scriptErrorNumber;
-}
-
-// Calls the method that handles the "Execute Javascript" command and returns
-// the script error number.
-int ExecuteJavascriptCommand(TabAppleScript* tab_applescript) {
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-  [tab_applescript handlesExecuteJavascriptScriptCommand:nil];
-  return fake_script_command.scriptErrorNumber;
-}
-
 IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Creation) {
   TabAppleScript* tab_applescript =
       [[TabAppleScript alloc] initWithWebContents:nullptr];
@@ -110,7 +91,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, ViewSource) {
 
   disabler_.DisableDevTools();
   EXPECT_EQ(std::to_underlying(Error::kDevToolsUnsupported),
-            ExecuteViewSourceCommand(tab_applescript));
+            RunWithScriptCommand(
+                [&] { [tab_applescript handlesViewSourceScriptCommand:nil]; }));
 }
 
 IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, ExecuteJavascript) {
@@ -120,17 +102,22 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, ExecuteJavascript) {
   TabAppleScript* tab_applescript =
       [[TabAppleScript alloc] initWithWebContents:web_contents];
 
+  auto execute_javascript = [&] {
+    return RunWithScriptCommand(
+        [&] { [tab_applescript handlesExecuteJavascriptScriptCommand:nil]; });
+  };
+
   PrefService* prefs = profile->GetPrefs();
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, false);
   EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
-            ExecuteJavascriptCommand(tab_applescript));
+            execute_javascript());
 
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, true);
-  EXPECT_EQ(0, ExecuteJavascriptCommand(tab_applescript));
+  EXPECT_EQ(0, execute_javascript());
 
   disabler_.DisableDevTools();
   EXPECT_EQ(std::to_underlying(Error::kDevToolsUnsupported),
-            ExecuteJavascriptCommand(tab_applescript));
+            execute_javascript());
 }
 
 IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Reload) {
@@ -234,32 +221,16 @@ class AudioStateWaiter : public content::WebContentsObserver {
 NSAppleEventDescriptor* ExecuteGetPropertyEvent(TabAppleScript* tab,
                                                 NSString* key,
                                                 int* error_number = nullptr) {
-  NSScriptObjectSpecifier* tab_spec = tab.objectSpecifier;
-  NSPropertySpecifier* prop_spec = [[NSPropertySpecifier alloc]
-      initWithContainerClassDescription:tab_spec.keyClassDescription
-                     containerSpecifier:tab_spec
-                                    key:key];
-  NSAppleEventDescriptor* event =
-      [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                               eventID:kAEGetData
-                                      targetDescriptor:nil
-                                              returnID:kAutoGenerateReturnID
-                                         transactionID:kAnyTransactionID];
+  NSPropertySpecifier* prop_spec =
+      MakePropertySpecifier(tab.objectSpecifier, key);
+  NSAppleEventDescriptor* event = MakeCoreSuiteEvent(kAEGetData);
   [event setParamDescriptor:prop_spec.descriptor forKeyword:keyDirectObject];
 
-  NSAppleEventDescriptor* reply = DispatchAppleEvent(event);
-  if (!reply) {
-    if (error_number) {
-      *error_number = -1;
-    }
-    return nil;
-  }
+  AppleEventResult result = DispatchAppleEventWithResult(event);
   if (error_number) {
-    NSAppleEventDescriptor* err_desc =
-        [reply paramDescriptorForKeyword:keyErrorNumber];
-    *error_number = err_desc ? err_desc.int32Value : 0;
+    *error_number = result.error_number;
   }
-  return [reply paramDescriptorForKeyword:keyDirectObject];
+  return result.descriptor;
 }
 
 // Dispatches an AppleScript `set` Apple event for property `key` on `tab` with
@@ -267,27 +238,12 @@ NSAppleEventDescriptor* ExecuteGetPropertyEvent(TabAppleScript* tab,
 int ExecuteSetPropertyEvent(TabAppleScript* tab,
                             NSString* key,
                             NSAppleEventDescriptor* value) {
-  NSScriptObjectSpecifier* tab_spec = tab.objectSpecifier;
-  NSPropertySpecifier* prop_spec = [[NSPropertySpecifier alloc]
-      initWithContainerClassDescription:tab_spec.keyClassDescription
-                     containerSpecifier:tab_spec
-                                    key:key];
-  NSAppleEventDescriptor* event =
-      [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                               eventID:kAESetData
-                                      targetDescriptor:nil
-                                              returnID:kAutoGenerateReturnID
-                                         transactionID:kAnyTransactionID];
+  NSPropertySpecifier* prop_spec =
+      MakePropertySpecifier(tab.objectSpecifier, key);
+  NSAppleEventDescriptor* event = MakeCoreSuiteEvent(kAESetData);
   [event setParamDescriptor:prop_spec.descriptor forKeyword:keyDirectObject];
   [event setParamDescriptor:value forKeyword:keyAEData];
-
-  NSAppleEventDescriptor* reply = DispatchAppleEvent(event);
-  if (!reply) {
-    return -1;
-  }
-  NSAppleEventDescriptor* err_desc =
-      [reply paramDescriptorForKeyword:keyErrorNumber];
-  return err_desc ? err_desc.int32Value : 0;
+  return DispatchAppleEventWithResult(event).error_number;
 }
 
 // Dispatches an AppleScript `set` Apple event for boolean property `key` on
@@ -304,11 +260,8 @@ int ExecuteSetBooleanPropertyEvent(TabAppleScript* tab,
 TabAppleScript* ExecuteCreateTabCommand(NSPositionalSpecifier* location,
                                         NSDictionary<NSString*, id>* properties,
                                         int* error_number = nullptr) {
-  NSScriptSuiteRegistry* registry =
-      NSScriptSuiteRegistry.sharedScriptSuiteRegistry;
   NSScriptCommandDescription* command_desc =
-      [registry commandDescriptionWithAppleEventClass:kAECoreSuite
-                                    andAppleEventCode:kAECreateElement];
+      GetCoreSuiteCommandDescription(kAECreateElement);
   NSScriptCommand* command = [command_desc createCommandInstance];
   command.arguments = @{
     kLocationArgument : location,
@@ -327,13 +280,7 @@ TabAppleScript* ExecuteCreateTabCommand(NSPositionalSpecifier* location,
   if (command.scriptErrorNumber != 0) {
     return nil;
   }
-  NSScriptObjectSpecifier* new_tab_spec =
-      base::apple::ObjCCast<NSScriptObjectSpecifier>(create_result);
-  if (!new_tab_spec) {
-    return nil;
-  }
-  return base::apple::ObjCCast<TabAppleScript>(
-      new_tab_spec.objectsByEvaluatingSpecifier);
+  return ResolveTabFromObjectSpecifier(create_result);
 }
 
 // Dispatches a raw AppleScript `make new tab at end of <window> with
@@ -342,62 +289,25 @@ TabAppleScript* ExecuteCreateTabCommand(NSPositionalSpecifier* location,
 int ExecuteCreateTabWithPropertyEvent(WindowAppleScript* window,
                                       FourCharCode property_code,
                                       NSAppleEventDescriptor* value) {
-  NSAppleEventDescriptor* location_record =
-      [NSAppleEventDescriptor recordDescriptor];
-  [location_record setDescriptor:window.objectSpecifier.descriptor
-                      forKeyword:keyAEObject];
-  [location_record
-      setDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:kAEEnd]
-         forKeyword:keyAEPosition];
-  NSAppleEventDescriptor* location_desc =
-      [location_record coerceToDescriptorType:typeInsertionLoc];
-
-  NSAppleEventDescriptor* properties_record =
-      [NSAppleEventDescriptor recordDescriptor];
-  [properties_record setDescriptor:value forKeyword:property_code];
-
-  NSAppleEventDescriptor* event =
-      [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                               eventID:kAECreateElement
-                                      targetDescriptor:nil
-                                              returnID:kAutoGenerateReturnID
-                                         transactionID:kAnyTransactionID];
+  NSAppleEventDescriptor* event = MakeCoreSuiteEvent(kAECreateElement);
   [event setParamDescriptor:[NSAppleEventDescriptor
                                 descriptorWithTypeCode:kTabClassCode]
                  forKeyword:keyAEObjectClass];
-  [event setParamDescriptor:location_desc forKeyword:keyAEInsertHere];
-  [event setParamDescriptor:properties_record forKeyword:keyAEPropData];
-
-  NSAppleEventDescriptor* reply = DispatchAppleEvent(event);
-  if (!reply) {
-    return -1;
-  }
-  NSAppleEventDescriptor* err_desc =
-      [reply paramDescriptorForKeyword:keyErrorNumber];
-  return err_desc ? err_desc.int32Value : 0;
+  [event setParamDescriptor:MakeInsertionLocationDescriptor(
+                                window.objectSpecifier, kAEEnd)
+                 forKeyword:keyAEInsertHere];
+  [event setParamDescriptor:MakeRecordDescriptor({{property_code, value}})
+                 forKeyword:keyAEPropData];
+  return DispatchAppleEventWithResult(event).error_number;
 }
 
 // Evaluates `every tab of <window> whose <key> is <value>`.
 NSArray<TabAppleScript*>* EvaluateTabsWhosePropertyEquals(
     WindowAppleScript* window,
-    NSScriptClassDescription* tab_class_desc,
     NSString* key,
     id value) {
-  NSScriptObjectSpecifier* window_spec = window.objectSpecifier;
-  NSPropertySpecifier* prop_spec = [[NSPropertySpecifier alloc]
-      initWithContainerClassDescription:tab_class_desc
-                     containerSpecifier:nil
-                                    key:key];
-  prop_spec.containerIsObjectBeingTested = YES;
-  NSSpecifierTest* test =
-      [[NSSpecifierTest alloc] initWithObjectSpecifier:prop_spec
-                                    comparisonOperator:NSEqualToComparison
-                                            testObject:value];
-  NSWhoseSpecifier* whose_spec = [[NSWhoseSpecifier alloc]
-      initWithContainerClassDescription:window_spec.keyClassDescription
-                     containerSpecifier:window_spec
-                                    key:AppleScript::kTabsProperty
-                                   test:test];
+  NSWhoseSpecifier* whose_spec =
+      MakeTabsWhosePropertyEqualsSpecifier(window.objectSpecifier, key, value);
   return base::apple::ObjCCast<NSArray>(
       whose_spec.objectsByEvaluatingSpecifier);
 }
@@ -490,9 +400,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Loading) {
                                                       "/slow");
   ASSERT_TRUE(embedded_test_server()->Start());
 
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   ExpectReadOnlyBooleanPropertyMetadata(tab_class_desc, @"loading", 'ldng');
 
@@ -512,10 +420,9 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Loading) {
 
   EXPECT_FALSE(tab.loading);
   ExpectGetBooleanPropertyEvent(tab, @"loading", false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"loading", @YES));
-  EXPECT_NSEQ(@[ tab ], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                        @"loading", @NO));
+  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, @"loading", @YES));
+  EXPECT_NSEQ(@[ tab ],
+              EvaluateTabsWhosePropertyEquals(window, @"loading", @NO));
 
   // Start a navigation whose response is held open so `loading` reports true.
   const GURL slow_url = embedded_test_server()->GetURL("/slow");
@@ -525,10 +432,9 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Loading) {
 
   EXPECT_TRUE(tab.loading);
   ExpectGetBooleanPropertyEvent(tab, @"loading", true);
-  EXPECT_NSEQ(@[ tab ], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                        @"loading", @YES));
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"loading", @NO));
+  EXPECT_NSEQ(@[ tab ],
+              EvaluateTabsWhosePropertyEquals(window, @"loading", @YES));
+  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, @"loading", @NO));
   EXPECT_EQ(errAENotModifiable,
             ExecuteSetBooleanPropertyEvent(tab, @"loading", false));
 
@@ -539,8 +445,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Loading) {
 
   EXPECT_FALSE(tab.loading);
   ExpectGetBooleanPropertyEvent(tab, @"loading", false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"loading", @YES));
+  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, @"loading", @YES));
 
   EXPECT_EQ(errAENotModifiable,
             ExecuteSetBooleanPropertyEvent(tab, @"loading", true));
@@ -553,9 +458,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PlayingAudio) {
   ASSERT_TRUE(embedded_test_server()->Start());
 
   // Verify the SDEF metadata for `playing audio`.
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   ExpectReadOnlyBooleanPropertyMetadata(tab_class_desc, @"playingAudio",
                                         'CrAu');
@@ -565,10 +468,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PlayingAudio) {
   EXPECT_FALSE(unattached_tab.playingAudio);
 
   // Add a second tab that will play audio, leaving the first tab silent.
-  content::WebContents* audio_contents = chrome::AddSelectedTabWithURL(
-      browser(), embedded_test_server()->GetURL("/webaudio_oscillator.html"),
-      ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(audio_contents));
+  content::WebContents* audio_contents = AddTabAndWait(
+      browser(), embedded_test_server()->GetURL("/webaudio_oscillator.html"));
 
   NSArray<WindowAppleScript*>* windows = [NSApp appleScriptWindows];
   ASSERT_EQ(1u, windows.count);
@@ -582,8 +483,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PlayingAudio) {
   EXPECT_FALSE(audio_tab.playingAudio);
 
   ExpectGetBooleanPropertyEvent(audio_tab, @"playingAudio", false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"playingAudio", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"playingAudio", @YES));
 
   // Start audio playback and verify `playing audio` becomes true.
   AudioStateWaiter waiter(audio_contents);
@@ -597,8 +498,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PlayingAudio) {
   // `every tab of window 1 whose playing audio is true` returns only the
   // playing tab.
   NSArray<TabAppleScript*>* playing_audio_tabs =
-      EvaluateTabsWhosePropertyEquals(window, tab_class_desc, @"playingAudio",
-                                      @YES);
+      EvaluateTabsWhosePropertyEquals(window, @"playingAudio", @YES);
   ASSERT_EQ(1u, playing_audio_tabs.count);
   EXPECT_NSEQ(audio_tab, playing_audio_tabs[0]);
 
@@ -620,8 +520,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PlayingAudio) {
   waiter.WaitForAudibleState(false);
 
   EXPECT_FALSE(audio_tab.playingAudio);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"playingAudio", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"playingAudio", @YES));
 
   // Closing the tab invalidates its WebContents weak pointer.
   [audio_tab handlesCloseScriptCommand:nil];
@@ -633,9 +533,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Muted) {
   ASSERT_TRUE(embedded_test_server()->Start());
 
   // Verify the SDEF metadata for `muted`.
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   EXPECT_EQ(FourCharCode{'CrMu'},
             [tab_class_desc appleEventCodeForKey:kMutedProperty]);
@@ -651,9 +549,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Muted) {
   // tabs.
   const GURL url = embedded_test_server()->GetURL("/title1.html");
   const GURL url2 = embedded_test_server()->GetURL("/title2.html");
-  content::WebContents* second_contents =
-      chrome::AddSelectedTabWithURL(browser(), url, ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(second_contents));
+  content::WebContents* second_contents = AddTabAndWait(browser(), url);
 
   NSArray<WindowAppleScript*>* windows = [NSApp appleScriptWindows];
   ASSERT_EQ(1u, windows.count);
@@ -667,8 +563,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Muted) {
   EXPECT_FALSE(second_tab.muted);
 
   ExpectGetBooleanPropertyEvent(second_tab, kMutedProperty, false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   kMutedProperty, @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, kMutedProperty, @YES));
 
   // Muting via AppleScript `set` updates WebContents with
   // `TabMutedReason::kAppleScript` and is reflected by `get` and `whose`.
@@ -681,8 +577,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Muted) {
   EXPECT_TRUE(second_tab.muted);
   ExpectGetBooleanPropertyEvent(second_tab, kMutedProperty, true);
 
-  NSArray<TabAppleScript*>* muted_tabs = EvaluateTabsWhosePropertyEquals(
-      window, tab_class_desc, kMutedProperty, @YES);
+  NSArray<TabAppleScript*>* muted_tabs =
+      EvaluateTabsWhosePropertyEquals(window, kMutedProperty, @YES);
   ASSERT_EQ(1u, muted_tabs.count);
   EXPECT_NSEQ(second_tab, muted_tabs[0]);
 
@@ -714,8 +610,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Muted) {
   EXPECT_EQ(TabMutedReason::kAppleScript,
             GetTabAudioMutedReason(second_contents));
   EXPECT_FALSE(second_tab.muted);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   kMutedProperty, @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, kMutedProperty, @YES));
 
   // Site-level muting (via Chrome's "Mute site" command) is also reflected by
   // `muted`.
@@ -776,9 +672,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Pinned) {
   ASSERT_TRUE(embedded_test_server()->Start());
 
   // Verify the SDEF metadata for `pinned`.
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   EXPECT_EQ(FourCharCode{'CrPn'},
             [tab_class_desc appleEventCodeForKey:kPinnedProperty]);
@@ -803,12 +697,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Pinned) {
   const GURL url1 = embedded_test_server()->GetURL("/title1.html");
   const GURL url2 = embedded_test_server()->GetURL("/title2.html");
   const GURL url3 = embedded_test_server()->GetURL("/title3.html");
-  content::WebContents* second_contents =
-      chrome::AddSelectedTabWithURL(browser(), url1, ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(second_contents));
-  content::WebContents* third_contents =
-      chrome::AddSelectedTabWithURL(browser(), url2, ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(third_contents));
+  content::WebContents* second_contents = AddTabAndWait(browser(), url1);
+  content::WebContents* third_contents = AddTabAndWait(browser(), url2);
 
   TabStripModel* tab_strip = browser()->GetTabStripModel();
   ASSERT_EQ(3, tab_strip->count());
@@ -827,8 +717,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Pinned) {
   EXPECT_FALSE(third_tab.pinned);
 
   ExpectGetBooleanPropertyEvent(third_tab, kPinnedProperty, false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   kPinnedProperty, @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, kPinnedProperty, @YES));
 
   // Pinning the third tab via AppleScript `set` pins it and moves it to the
   // front of the tab strip.
@@ -844,12 +734,12 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Pinned) {
 
   ExpectGetBooleanPropertyEvent(third_tab, kPinnedProperty, true);
 
-  NSArray<TabAppleScript*>* pinned_tabs = EvaluateTabsWhosePropertyEquals(
-      window, tab_class_desc, kPinnedProperty, @YES);
+  NSArray<TabAppleScript*>* pinned_tabs =
+      EvaluateTabsWhosePropertyEquals(window, kPinnedProperty, @YES);
   ASSERT_EQ(1u, pinned_tabs.count);
   EXPECT_NSEQ(third_tab, pinned_tabs[0]);
-  NSArray<TabAppleScript*>* unpinned_tabs = EvaluateTabsWhosePropertyEquals(
-      window, tab_class_desc, kPinnedProperty, @NO);
+  NSArray<TabAppleScript*>* unpinned_tabs =
+      EvaluateTabsWhosePropertyEquals(window, kPinnedProperty, @NO);
   ASSERT_EQ(2u, unpinned_tabs.count);
   EXPECT_NSEQ(first_tab, unpinned_tabs[0]);
   EXPECT_NSEQ(second_tab, unpinned_tabs[1]);
@@ -862,8 +752,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Pinned) {
   EXPECT_TRUE(tab_strip->IsTabPinned(0));
   EXPECT_TRUE(tab_strip->IsTabPinned(1));
   EXPECT_FALSE(tab_strip->IsTabPinned(2));
-  pinned_tabs = EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                kPinnedProperty, @YES);
+  pinned_tabs = EvaluateTabsWhosePropertyEquals(window, kPinnedProperty, @YES);
   ASSERT_EQ(2u, pinned_tabs.count);
   EXPECT_NSEQ(third_tab, pinned_tabs[0]);
   EXPECT_NSEQ(second_tab, pinned_tabs[1]);
@@ -956,9 +845,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PinnedMakeNewTab) {
   const GURL url3 = embedded_test_server()->GetURL("/title3.html");
 
   // Start with one pinned tab and one unpinned tab: [P0, U0].
-  content::WebContents* unpinned_contents =
-      chrome::AddSelectedTabWithURL(browser(), url1, ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(unpinned_contents));
+  AddTabAndWait(browser(), url1);
   TabStripModel* tab_strip = browser()->GetTabStripModel();
   tab_strip->SetTabPinned(0, true);
   ASSERT_EQ(2, tab_strip->count());
@@ -1001,14 +888,9 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PinnedMakeNewTab) {
   // `make new tab at beginning of tabs with properties {URL:..., pinned:true}`
   // inserts at index 0 before existing pinned tabs: [P_first, P0, P_new, U0].
   {
-    NSScriptObjectSpecifier* tabs_spec = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:window.objectSpecifier
-                                              .keyClassDescription
-                       containerSpecifier:window.objectSpecifier
-                                      key:AppleScript::kTabsProperty];
-    NSPositionalSpecifier* start_of_tabs =
-        [[NSPositionalSpecifier alloc] initWithPosition:NSPositionBeginning
-                                        objectSpecifier:tabs_spec];
+    NSPositionalSpecifier* start_of_tabs = [[NSPositionalSpecifier alloc]
+        initWithPosition:NSPositionBeginning
+         objectSpecifier:MakeTabsPropertySpecifier(window)];
     content::TestNavigationObserver nav_observer(url3);
     nav_observer.StartWatchingNewWebContents();
 
@@ -1120,9 +1002,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, PinnedIgnoredWhenDisallowed) {
 IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
   ASSERT_TRUE(EnsureAppleScriptSuiteLoaded());
 
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   ExpectReadOnlyBooleanPropertyMetadata(tab_class_desc, @"sharingAudio",
                                         'CrSA');
@@ -1135,9 +1015,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
   EXPECT_FALSE(unattached_tab.sharingVideo);
 
   // Add a second tab so `whose` queries distinguish sharing vs. idle tabs.
-  content::WebContents* second_contents = chrome::AddSelectedTabWithURL(
-      browser(), GURL("about:blank"), ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(second_contents));
+  content::WebContents* second_contents = AddTabAndWait(browser());
 
   NSArray<WindowAppleScript*>* windows = [NSApp appleScriptWindows];
   ASSERT_EQ(1u, windows.count);
@@ -1153,10 +1031,10 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
   EXPECT_FALSE(second_tab.sharingVideo);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingAudio", false);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingVideo", false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingAudio", @YES));
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingVideo", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingAudio", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingVideo", @YES));
 
   // Read-only: attempting to set either property fails with
   // `errAENotModifiable`.
@@ -1179,10 +1057,9 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
   EXPECT_FALSE(second_tab.sharingScreen);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingAudio", true);
   EXPECT_NSEQ(@[ second_tab ],
-              EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                              @"sharingAudio", @YES));
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingVideo", @YES));
+              EvaluateTabsWhosePropertyEquals(window, @"sharingAudio", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingVideo", @YES));
   EXPECT_EQ(errAENotModifiable,
             ExecuteSetBooleanPropertyEvent(second_tab, @"sharingAudio", false));
   EXPECT_TRUE(second_tab.sharingAudio);
@@ -1201,8 +1078,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
   EXPECT_FALSE(second_tab.sharingScreen);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingVideo", true);
   EXPECT_NSEQ(@[ second_tab ],
-              EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                              @"sharingVideo", @YES));
+              EvaluateTabsWhosePropertyEquals(window, @"sharingVideo", @YES));
   EXPECT_EQ(errAENotModifiable,
             ExecuteSetBooleanPropertyEvent(second_tab, @"sharingVideo", false));
   EXPECT_TRUE(second_tab.sharingVideo);
@@ -1211,17 +1087,16 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
   audio_ui.reset();
   EXPECT_FALSE(second_tab.sharingAudio);
   EXPECT_TRUE(second_tab.sharingVideo);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingAudio", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingAudio", @YES));
   EXPECT_NSEQ(@[ second_tab ],
-              EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                              @"sharingVideo", @YES));
+              EvaluateTabsWhosePropertyEquals(window, @"sharingVideo", @YES));
 
   // Stopping camera capture clears `sharing video`.
   video_ui.reset();
   EXPECT_FALSE(second_tab.sharingVideo);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingVideo", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingVideo", @YES));
 
   // Closing the tab invalidates its WebContents weak pointer.
   [second_tab handlesCloseScriptCommand:nil];
@@ -1232,9 +1107,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingAudioAndVideo) {
 IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingScreen) {
   ASSERT_TRUE(EnsureAppleScriptSuiteLoaded());
 
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   ExpectReadOnlyBooleanPropertyMetadata(tab_class_desc, @"sharingScreen",
                                         'CrSS');
@@ -1245,9 +1118,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingScreen) {
 
   content::WebContents* first_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  content::WebContents* second_contents = chrome::AddSelectedTabWithURL(
-      browser(), GURL("about:blank"), ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(second_contents));
+  content::WebContents* second_contents = AddTabAndWait(browser());
 
   NSArray<WindowAppleScript*>* windows = [NSApp appleScriptWindows];
   ASSERT_EQ(1u, windows.count);
@@ -1260,8 +1131,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingScreen) {
   EXPECT_FALSE(first_tab.sharingScreen);
   EXPECT_FALSE(second_tab.sharingScreen);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingScreen", false);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingScreen", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingScreen", @YES));
   EXPECT_EQ(errAENotModifiable,
             ExecuteSetBooleanPropertyEvent(second_tab, @"sharingScreen", true));
 
@@ -1283,8 +1154,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingScreen) {
   EXPECT_FALSE(second_tab.sharingVideo);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingScreen", true);
   EXPECT_NSEQ(@[ second_tab ],
-              EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                              @"sharingScreen", @YES));
+              EvaluateTabsWhosePropertyEquals(window, @"sharingScreen", @YES));
   EXPECT_EQ(errAENotModifiable, ExecuteSetBooleanPropertyEvent(
                                     second_tab, @"sharingScreen", false));
   EXPECT_TRUE(second_tab.sharingScreen);
@@ -1302,8 +1172,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingScreen) {
   EXPECT_TRUE(second_tab.sharingScreen);
   window_ui.reset();
   EXPECT_FALSE(second_tab.sharingScreen);
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                                   @"sharingScreen", @YES));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window, @"sharingScreen", @YES));
 
   // Capturing a browser tab sets `sharing screen` on the capturing tab, while
   // passive mirroring (`IsBeingMirrored`) of the captured tab does not set
@@ -1326,8 +1196,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SharingScreen) {
   EXPECT_TRUE(second_tab.sharingScreen);
   ExpectGetBooleanPropertyEvent(second_tab, @"sharingScreen", true);
   EXPECT_NSEQ(@[ second_tab ],
-              EvaluateTabsWhosePropertyEquals(window, tab_class_desc,
-                                              @"sharingScreen", @YES));
+              EvaluateTabsWhosePropertyEquals(window, @"sharingScreen", @YES));
 
   // Compound `whose sharing audio is true or sharing video is true or
   // sharing screen is true` matches only the actively sharing tab.
@@ -1369,9 +1238,7 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Index) {
   ASSERT_TRUE(EnsureAppleScriptSuiteLoaded());
 
   // Verify the SDEF metadata for `index`.
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   EXPECT_EQ(FourCharCode{pIndex},
             [tab_class_desc appleEventCodeForKey:@"index"]);
@@ -1386,12 +1253,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Index) {
   // Add two more tabs so there are three tabs in the window.
   content::WebContents* first_contents =
       browser()->GetTabStripModel()->GetActiveWebContents();
-  content::WebContents* second_contents = chrome::AddSelectedTabWithURL(
-      browser(), GURL("about:blank"), ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(second_contents));
-  content::WebContents* third_contents = chrome::AddSelectedTabWithURL(
-      browser(), GURL("about:blank"), ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(third_contents));
+  AddTabAndWait(browser());
+  AddTabAndWait(browser());
 
   // A tab constructed directly from WebContents (without `setContainer:`)
   // still resolves its 1-based index.
@@ -1424,8 +1287,8 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Index) {
   EXPECT_NSEQ(@2, second_tab.index);
 
   // `whose` queries on `index` (equality and ordering comparisons).
-  EXPECT_NSEQ(@[ second_tab ], EvaluateTabsWhosePropertyEquals(
-                                   window, tab_class_desc, @"index", @2));
+  EXPECT_NSEQ(@[ second_tab ],
+              EvaluateTabsWhosePropertyEquals(window, @"index", @2));
   {
     NSPropertySpecifier* index_spec = [[NSPropertySpecifier alloc]
         initWithContainerClassDescription:tab_class_desc
@@ -1474,20 +1337,13 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Window) {
   ASSERT_TRUE(embedded_test_server()->Start());
 
   // Verify the SDEF metadata for `window`.
-  NSScriptClassDescription* tab_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClassCode];
+  NSScriptClassDescription* tab_class_desc = GetClassDescription(kTabClassCode);
   ASSERT_TRUE(tab_class_desc);
   EXPECT_EQ(FourCharCode{cWindow},
             [tab_class_desc appleEventCodeForKey:@"window"]);
   EXPECT_NSEQ(@"window", [tab_class_desc typeForKey:@"window"]);
   EXPECT_TRUE([tab_class_desc hasReadablePropertyForKey:@"window"]);
   EXPECT_FALSE([tab_class_desc hasWritablePropertyForKey:@"window"]);
-
-  NSScriptClassDescription* window_class_desc =
-      [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:cWindow];
-  ASSERT_TRUE(window_class_desc);
 
   // An unattached tab has no WebContents and returns nil.
   TabAppleScript* unattached_tab = [[TabAppleScript alloc] init];
@@ -1499,16 +1355,12 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Window) {
   content::WebContents* win1_first_contents =
       browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(content::NavigateToURL(win1_first_contents, url1));
-  content::WebContents* win1_second_contents = chrome::AddSelectedTabWithURL(
-      browser(), GURL("about:blank"), ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(win1_second_contents));
+  content::WebContents* win1_second_contents = AddTabAndWait(browser());
 
   BrowserWindowInterface* second_browser =
       CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(second_browser);
-  content::WebContents* win2_second_contents = chrome::AddSelectedTabWithURL(
-      second_browser, url2, ui::PAGE_TRANSITION_TYPED);
-  ASSERT_TRUE(content::WaitForLoadStop(win2_second_contents));
+  AddTabAndWait(second_browser, url2);
 
   WindowAppleScript* window1 =
       [[WindowAppleScript alloc] initWithBrowser:browser()];
@@ -1543,84 +1395,45 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, Window) {
   // `set active tab of (window of tab) to tab`.
   {
     NSScriptObjectSpecifier* tab_spec = win1_tab1.objectSpecifier;
-    NSPropertySpecifier* tab_window_spec = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:tab_spec.keyClassDescription
-                       containerSpecifier:tab_spec
-                                      key:@"window"];
+    NSPropertySpecifier* tab_window_spec =
+        MakePropertySpecifier(tab_spec, @"window");
 
     // `get id of (window of win1_tab1)`.
-    NSPropertySpecifier* window_id_spec = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:window_class_desc
-                       containerSpecifier:tab_window_spec
-                                      key:@"uniqueID"];
-    NSAppleEventDescriptor* get_event =
-        [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                                 eventID:kAEGetData
-                                        targetDescriptor:nil
-                                                returnID:kAutoGenerateReturnID
-                                           transactionID:kAnyTransactionID];
+    NSPropertySpecifier* window_id_spec =
+        MakePropertySpecifier(tab_window_spec, @"uniqueID");
+    NSAppleEventDescriptor* get_event = MakeCoreSuiteEvent(kAEGetData);
     [get_event setParamDescriptor:window_id_spec.descriptor
                        forKeyword:keyDirectObject];
-    NSAppleEventDescriptor* get_reply = DispatchAppleEvent(get_event);
-    ASSERT_TRUE(get_reply);
-    EXPECT_FALSE([get_reply paramDescriptorForKeyword:keyErrorNumber]);
-    NSAppleEventDescriptor* id_result =
-        [get_reply paramDescriptorForKeyword:keyDirectObject];
-    ASSERT_TRUE(id_result);
-    EXPECT_NSEQ(window1.uniqueID, id_result.stringValue);
+    AppleEventResult get_result = DispatchAppleEventWithResult(get_event);
+    ASSERT_EQ(0, get_result.error_number);
+    ASSERT_TRUE(get_result.descriptor);
+    EXPECT_NSEQ(window1.uniqueID, get_result.descriptor.stringValue);
 
     // `set active tab of (window of win1_tab1) to win1_tab1`.
     ASSERT_EQ(win1_second_contents,
               browser()->GetTabStripModel()->GetActiveWebContents());
-    NSPropertySpecifier* active_tab_spec = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:window_class_desc
-                       containerSpecifier:tab_window_spec
-                                      key:kActiveTabProperty];
-    NSAppleEventDescriptor* set_event =
-        [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
-                                                 eventID:kAESetData
-                                        targetDescriptor:nil
-                                                returnID:kAutoGenerateReturnID
-                                           transactionID:kAnyTransactionID];
+    NSPropertySpecifier* active_tab_spec =
+        MakePropertySpecifier(tab_window_spec, kActiveTabProperty);
+    NSAppleEventDescriptor* set_event = MakeCoreSuiteEvent(kAESetData);
     [set_event setParamDescriptor:active_tab_spec.descriptor
                        forKeyword:keyDirectObject];
     [set_event setParamDescriptor:tab_spec.descriptor forKeyword:keyAEData];
-    NSAppleEventDescriptor* set_reply = DispatchAppleEvent(set_event);
-    ASSERT_TRUE(set_reply);
-    EXPECT_FALSE([set_reply paramDescriptorForKeyword:keyErrorNumber]);
+    AppleEventResult set_result = DispatchAppleEventWithResult(set_event);
+    EXPECT_EQ(0, set_result.error_number);
     EXPECT_EQ(win1_first_contents,
               browser()->GetTabStripModel()->GetActiveWebContents());
   }
 
   // `whose` queries on `window` and cross-window `whose` query resolving back
   // to each tab's `window` and `index`.
-  EXPECT_NSEQ(window1.tabs, EvaluateTabsWhosePropertyEquals(
-                                window1, tab_class_desc, @"window", window1));
-  EXPECT_NSEQ(@[], EvaluateTabsWhosePropertyEquals(window1, tab_class_desc,
-                                                   @"window", window2));
+  EXPECT_NSEQ(window1.tabs,
+              EvaluateTabsWhosePropertyEquals(window1, @"window", window1));
+  EXPECT_NSEQ(@[],
+              EvaluateTabsWhosePropertyEquals(window1, @"window", window2));
   {
-    NSScriptClassDescription* app_class_desc =
-        [NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-            classDescriptionWithAppleEventCode:cApplication];
-    ASSERT_TRUE(app_class_desc);
-    NSPropertySpecifier* all_windows_spec = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:app_class_desc
-                       containerSpecifier:nil
-                                      key:AppleScript::kWindowsProperty];
-    NSPropertySpecifier* url_spec = [[NSPropertySpecifier alloc]
-        initWithContainerClassDescription:tab_class_desc
-                       containerSpecifier:nil
-                                      key:kURLProperty];
-    url_spec.containerIsObjectBeingTested = YES;
-    NSSpecifierTest* url_matches = [[NSSpecifierTest alloc]
-        initWithObjectSpecifier:url_spec
-             comparisonOperator:NSEqualToComparison
-                     testObject:base::SysUTF8ToNSString(url2.spec())];
-    NSWhoseSpecifier* cross_window_whose = [[NSWhoseSpecifier alloc]
-        initWithContainerClassDescription:window_class_desc
-                       containerSpecifier:all_windows_spec
-                                      key:AppleScript::kTabsProperty
-                                     test:url_matches];
+    NSWhoseSpecifier* cross_window_whose = MakeTabsWhosePropertyEqualsSpecifier(
+        MakeAllWindowsSpecifier(), kURLProperty,
+        base::SysUTF8ToNSString(url2.spec()));
     NSArray* per_window_results = base::apple::ObjCCast<NSArray>(
         cross_window_whose.objectsByEvaluatingSpecifier);
     ASSERT_TRUE(per_window_results);
@@ -1707,30 +1520,15 @@ IN_PROC_BROWSER_TEST_F(TabAppleScriptTest, SetURLValidation) {
       [[TabAppleScript alloc] initWithWebContents:web_contents];
   PrefService* prefs = profile->GetPrefs();
 
-  {
-    NSScriptCommand* command = [[NSScriptCommand alloc] init];
-    ScopedCurrentScriptCommand scoped_command(command);
-    tab.URL = @"invalid-url.org";
-    EXPECT_EQ(std::to_underlying(Error::kInvalidURL),
-              command.scriptErrorNumber);
-  }
+  EXPECT_EQ(std::to_underlying(Error::kInvalidURL),
+            RunWithScriptCommand([&] { tab.URL = @"invalid-url.org"; }));
 
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, false);
-  {
-    NSScriptCommand* command = [[NSScriptCommand alloc] init];
-    ScopedCurrentScriptCommand scoped_command(command);
-    tab.URL = @"javascript:void(0)";
-    EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
-              command.scriptErrorNumber);
-  }
+  EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
+            RunWithScriptCommand([&] { tab.URL = @"javascript:void(0)"; }));
 
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, true);
-  {
-    NSScriptCommand* command = [[NSScriptCommand alloc] init];
-    ScopedCurrentScriptCommand scoped_command(command);
-    tab.URL = @"javascript:void(0)";
-    EXPECT_EQ(0, command.scriptErrorNumber);
-  }
+  EXPECT_EQ(0, RunWithScriptCommand([&] { tab.URL = @"javascript:void(0)"; }));
 }
 
 }  // namespace

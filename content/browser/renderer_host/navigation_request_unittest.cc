@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "content/browser/embedder_isolation_info.h"
+#include "content/browser/preloading/preload_activation_report_manager.h"
 #include "content/browser/renderer_host/frame_navigation_entry.h"
 #include "content/browser/renderer_host/navigation_entry_impl.h"
 #include "content/browser/renderer_host/navigation_throttle_runner.h"
@@ -61,9 +63,11 @@
 #include "net/ssl/ssl_connection_status_flags.h"
 #include "services/network/public/cpp/content_security_policy/content_security_policy.h"
 #include "services/network/public/cpp/features.h"
+#include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/public/mojom/device_bound_sessions.mojom.h"
 #include "services/network/public/mojom/service_worker_router_info.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
+#include "services/network/test/test_url_loader_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/navigation/navigation_params.h"
@@ -72,9 +76,11 @@
 #include "third_party/blink/public/common/page_state/page_state.h"
 #include "third_party/blink/public/common/runtime_feature_state/runtime_feature_state_context.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/mojom/commit_result/commit_result.mojom-shared.h"
 #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom.h"
 #include "third_party/blink/public/mojom/lcp_critical_path_predictor/lcp_critical_path_predictor.mojom.h"
 #include "third_party/blink/public/mojom/loader/transferrable_url_loader.mojom.h"
+#include "third_party/blink/public/mojom/navigation/initiator_navigation_state.mojom.h"
 #include "third_party/blink/public/mojom/navigation/prefetched_signed_exchange_info.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/url_constants.h"
@@ -2063,15 +2069,18 @@ TEST_F(NavigationRequestTest, CrossDocumentRestartResetsCommitClient) {
   common_params->is_history_navigation_in_new_child_frame = true;
   auto begin_params = blink::mojom::BeginNavigationParams::New();
   begin_params->initiator_frame_token = rfh->GetFrameToken();
-  begin_params->initiator_state_token = rfh->current_initiator_state_token();
-  begin_params->initiator_document_token = rfh->GetDocumentToken();
   begin_params->request_context_type =
       blink::mojom::RequestContextType::HYPERLINK;
   mojo::PendingAssociatedRemote<mojom::NavigationClient> client;
   auto client_receiver = client.InitWithNewEndpointAndPassReceiver();
+  mojo::PendingRemote<blink::mojom::NavigationStateKeepAliveHandle> keep_alive;
+  std::ignore = keep_alive.InitWithNewPipeAndPassReceiver();
   rfh->frame_host_receiver_for_testing().impl()->BeginNavigation(
-      std::move(common_params), std::move(begin_params), mojo::NullRemote(),
-      std::move(client), mojo::NullRemote(), mojo::NullReceiver(),
+      std::move(common_params), std::move(begin_params),
+      blink::mojom::InitiatorNavigationStateParams::New(
+          rfh->current_initiator_state_token(), rfh->GetDocumentToken(),
+          std::move(keep_alive)),
+      mojo::NullRemote(), std::move(client), mojo::NullReceiver(),
       mojo::NullReceiver(), mojo::NullReceiver());
 
   ASSERT_TRUE(request);
@@ -3171,6 +3180,66 @@ TEST_F(NavigationRequestTest,
   ASSERT_TRUE(error_token.has_value());
   EXPECT_EQ(*error_token, main_rfh()->GetDocumentToken());
   EXPECT_NE(*error_token, *committed_token);
+}
+
+TEST_F(NavigationRequestTest, ErrorPageCommitDoesNotSendActivationBeacon) {
+  base::test::ScopedFeatureList feature_list(
+      features::kPrefetchActivationBeacon);
+  network::TestURLLoaderFactory test_url_loader_factory;
+  auto* manager = PreloadActivationReportManager::GetOrCreateForBrowserContext(
+      browser_context());
+  manager->SetURLLoaderFactoryForTesting(
+      test_url_loader_factory.GetSafeWeakWrapper());
+
+  const GURL kUrl("https://a.com/prefetched");
+  const GURL kBeaconUrl("https://a.com/beacon");
+  const net::cookie_util::ParsedRequestCookies kCookies = {{"c1", "v1"}};
+
+  auto navigation =
+      NavigationSimulatorImpl::CreateRendererInitiated(kUrl, main_rfh());
+  navigation->SetResponseHeaders(
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("on-prefetch-activation", "/beacon")
+          .Build());
+  navigation->set_response_postprocess_hook(base::BindLambdaForTesting(
+      [&kCookies](network::mojom::URLResponseHead& response) {
+        response.was_in_prefetch_cache = true;
+        response.request_cookies = kCookies;
+      }));
+
+  navigation->Start();
+  NavigationRequest* request =
+      NavigationRequest::From(navigation->GetNavigationHandle());
+  ASSERT_NE(request, nullptr);
+
+  bool saw_populated_beacon_on_response = false;
+  auto throttle = std::make_unique<TestNavigationThrottle>(
+      *request->GetNavigationThrottleRegistryForTesting());
+  throttle->SetCallback(TestNavigationThrottle::WILL_PROCESS_RESPONSE,
+                        base::BindLambdaForTesting([&]() {
+                          saw_populated_beacon_on_response =
+                              request->activation_beacon_url() == kBeaconUrl &&
+                              request->request_cookies() == kCookies;
+                        }));
+  throttle->SetResponse(TestNavigationThrottle::WILL_PROCESS_RESPONSE,
+                        TestNavigationThrottle::SYNCHRONOUS,
+                        NavigationThrottle::BLOCK_RESPONSE);
+  request->RegisterThrottleForTesting(std::move(throttle));
+
+  navigation->ReadyToCommit();
+  EXPECT_TRUE(saw_populated_beacon_on_response);
+  EXPECT_TRUE(request->activation_beacon_url().is_empty());
+  EXPECT_TRUE(request->request_cookies().empty());
+
+  // Also verify `DidCommitNavigation()`'s `state_ == DID_COMMIT` guard
+  // suppresses beacon dispatch even if beacon state is present when committing
+  // an error page.
+  request->SetActivationBeacon(
+      kBeaconUrl, PreloadActivationReportType::kPrefetch, kCookies);
+  navigation->CommitErrorPage();
+  EXPECT_TRUE(navigation->GetFinalRenderFrameHost()->IsErrorDocument());
+  EXPECT_EQ(test_url_loader_factory.NumPending(), 0);
+  EXPECT_EQ(manager->GetLoaderCountForTesting(), 0u);
 }
 
 }  // namespace content

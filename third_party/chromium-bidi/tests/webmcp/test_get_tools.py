@@ -17,7 +17,6 @@ async (name) => {
       name,
       description: `Description of ${name}`,
       inputSchema: {type: 'object', properties: {text: {type: 'string'}}},
-      annotations: {readOnlyHint: true},
       execute: async (input) => ({echo: input.text}),
     },
     {signal: window.toolControllers[name].signal},
@@ -79,11 +78,9 @@ async def test_get_tools_returns_registered_tool(websocket, context_id, html):
                 "type": "object",
                 "properties": {"text": {"type": "string"}},
             },
-            "annotations": ANY_DICT,
             "stackTrace": ANY_DICT,
         }
     ]
-    assert tools[0]["annotations"]["readOnly"] is True
 
 
 @pytest.mark.asyncio
@@ -111,13 +108,11 @@ async def test_get_tools_requires_context(websocket):
 
 @pytest.mark.asyncio
 async def test_get_tools_includes_cross_origin_iframe(websocket, context_id, html):
-    # Cross-origin iframes can use WebMCP only if the `tools` permissions policy
-    # allows it.
     iframe_url = html(REGISTER_ON_LOAD.format(name="oopif_tool"), False)
     await goto_url(
         websocket,
         context_id,
-        html(f'<iframe allow="tools" src="{iframe_url}"></iframe>'),
+        html(f'<iframe src="{iframe_url}"></iframe>'),
     )
     tree = await get_tree(websocket, context_id)
     iframe_id = tree["contexts"][0]["children"][0]["context"]

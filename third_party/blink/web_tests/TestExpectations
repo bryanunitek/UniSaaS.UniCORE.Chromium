@@ -157,7 +157,15 @@ crbug.com/1357443 external/wpt/dom/nodes/NodeList-static-length-getter-tampered-
 
 # Slow tests that timeout often. The same tests run on the V8 CQ, so we can skip
 # them here without losing coverage.
+crbug.com/415946389 external/wpt/wasm/core/f32.wast.js.html [ Failure Skip Timeout ]
+crbug.com/452729239 external/wpt/wasm/core/f32_cmp.wast.js.html [ Failure Skip Timeout ]
+crbug.com/446272167 external/wpt/wasm/core/f64.wast.js.html [ Failure Skip Timeout ]
+crbug.com/452628516 external/wpt/wasm/core/f64_cmp.wast.js.html [ Failure Skip Timeout ]
+crbug.com/490381610 external/wpt/wasm/core/simd/simd_f32x4_arith.wast.js.html [ Failure Skip Timeout ]
+crbug.com/453103188 external/wpt/wasm/core/simd/simd_f32x4_cmp.wast.js.html [ Failure Skip Timeout ]
 crbug.com/516003955 external/wpt/wasm/core/simd/simd_f32x4_pmin_pmax.wast.js.html [ Failure Skip Timeout ]
+crbug.com/453144946 external/wpt/wasm/core/simd/simd_f64x2_arith.wast.js.html [ Failure Skip Timeout ]
+crbug.com/453144946 external/wpt/wasm/core/simd/simd_f64x2_cmp.wast.js.html [ Failure Skip Timeout ]
 crbug.com/516003955 external/wpt/wasm/core/simd/simd_f64x2_pmin_pmax.wast.js.html [ Failure Skip Timeout ]
 
 # ====== Synchronous, budgeted HTML parser tests to here ========================
@@ -274,10 +282,6 @@ crbug.com/1271092 paint/invalidation/scroll/fixed-img-src-change-after-scroll.ht
 ########## Genuinely flaky ##########
 crbug.com/624233 virtual/gpu-rasterization/images/color-profile-background-clip-text.html [ Failure Pass ]
 crbug.com/757605 virtual/gpu-rasterization/images/jpeg-yuv-progressive-image.html [ Failure Pass ]
-
-# This is a missing event and increasing the timeout or using run-after-layout-and-paint doesn't
-# seem to fix it.
-crbug.com/309675 compositing/gestures/gesture-tapHighlight-simple-longPress.html [ Failure ]
 
 crbug.com/845267 [ Mac ] http/tests/inspector-protocol/page/page-lifecycleEvents.js [ Failure Pass ]
 crbug.com/333842054 http/tests/inspector-protocol/page/page-events-associated-isolation.js [ Failure Pass ]
@@ -1628,8 +1632,6 @@ crbug.com/1012242 external/wpt/webvtt/rendering/cues-with-video/processing-model
 crbug.com/1012242 external/wpt/webvtt/rendering/cues-with-video/processing-model/regions/viewportanchor_y_50_percent.html [ Failure ]
 crbug.com/1012242 external/wpt/webvtt/rendering/cues-with-video/processing-model/regions/width_50_percent.html [ Failure ]
 crbug.com/1012242 external/wpt/webvtt/rendering/cues-with-video/processing-model/bidi/start_alignment.html [ Failure ]
-crbug.com/1012242 external/wpt/webvtt/rendering/cues-with-video/processing-model/bidi/vertical_rl.html [ Failure ]
-crbug.com/1012242 external/wpt/webvtt/rendering/cues-with-video/processing-model/bidi/vertical_lr.html [ Failure ]
 
 # Cross-product delta: these pass on content_shell but fail on headless shell
 # (cue rendering differs). TODO(crbug.com/1012242): file dedicated headless bug.
@@ -2265,6 +2267,7 @@ crbug.com/477638183 [ iOS26-simulator ] external/wpt/visual-viewport/resize-even
 [ Android ] external/wpt/visual-viewport/viewport-scrollbars-cause-resize.html [ Failure Pass ]
 [ Android ] external/wpt/visual-viewport/viewport-unscaled-size.html [ Failure Pass ]
 crbug.com/429202003 [ Android ] external/wpt/visual-viewport/viewport-unscaled-scale.html [ Failure Pass ]
+crbug.com/600131127 [ Android ] external/wpt/visual-viewport/viewport-no-resize-event-on-overflow-recalc.html [ Failure Pass ]
 [ Webview ] external/wpt/largest-contentful-paint/idlharness.html [ Pass Timeout ]
 [ Webview ] external/wpt/storage/idlharness.https.any.worker.html [ Failure Pass ]
 [ Webview ] external/wpt/streams/idlharness.any.worker.html [ Failure Pass Timeout ]
@@ -2294,7 +2297,7 @@ crbug.com/589928697 [ Android ] external/wpt/visual-viewport/viewport-no-scroll-
 
 # ====== Test expectations added to unblock wpt-importer ======
 crbug.com/590522646 external/wpt/fetch/fetch-later/iframe.https.window.html [ Failure Pass ]
-crbug.com/559305227 [ Mac ] external/wpt/css/css-contain/content-visibility#content-visibility-with-popover-top-layer-005.html [ Failure Pass ]
+crbug.com/559305227 [ Mac ] external/wpt/css/css-contain/content-visibility/content-visibility-with-popover-top-layer-005.html [ Failure Pass ]
 crbug.com/590433373 [ Debug Mac26 ] external/wpt/media-source/mediasource-mpeg-audio-metadata.html [ Failure ]
 crbug.com/437034328 external/wpt/html/semantics/embedded-content/the-img-element/animated-webp-update.tentative.html [ Failure ]
 crbug.com/431542979 virtual/speech-with-unified-autoplay/external/wpt/speech-api/idlharness.window.html [ Failure ]
@@ -2492,7 +2495,7 @@ crbug.com/515750299 external/wpt/css/css-inline/alignment-baseline/alignment-bas
 
 crbug.com/515750300 external/wpt/fullscreen/api/keyboard-lock-cross-origin-iframe.sub.html [ Skip Timeout ]
 crbug.com/515728343 external/wpt/html/browsers/browsing-the-web/navigating-across-documents/abort-document-window-stop.sub.window.html [ Timeout ]
-crbug.com/515776378 external/wpt/wasm/serialization/memory/window-nested-dedicated-worker-failure.tentative.https.html [ Timeout ]
+crbug.com/40695450 external/wpt/wasm/serialization/memory/window-nested-dedicated-worker-failure.tentative.https.html [ Timeout ]
 crbug.com/515776379 virtual/threaded/external/wpt/css/css-view-transitions/input-pointer-capture-while-render-blocked.html [ Timeout ]
 crbug.com/515776379 virtual/view-transition-mpa-serialization/external/wpt/css/css-view-transitions/input-pointer-capture-while-render-blocked.html [ Timeout ]
 crbug.com/515776379 virtual/view-transition-wide-gamut/external/wpt/css/css-view-transitions/input-pointer-capture-while-render-blocked.html [ Timeout ]
@@ -2541,6 +2544,35 @@ crbug.com/579037499 [ Mac14 ] external/wpt/html/document-isolation-policy/naviga
 crbug.com/579037499 [ Mac15 ] external/wpt/html/document-isolation-policy/navigate-across-policies.tentative.https.html [ Pass Timeout ]
 
 # ====== New tests from wpt-importer added here ======
+crbug.com/600930146 external/wpt/css/css-text/hanging-punctuation/hanging-punctuation-first-bidi-001.html [ Failure ]
+crbug.com/600930146 external/wpt/css/css-text/hanging-punctuation/hanging-punctuation-first-ruby-001.html [ Failure ]
+crbug.com/600724654 external/wpt/webdriver/tests/bidi/browsing_context/get_tree/frame_ids.py [ Failure ]
+crbug.com/600724654 external/wpt/webdriver/tests/bidi/browsing_context/navigate/hash.py [ Failure ]
+crbug.com/600638391 [ Android ] external/wpt/webdriver/tests/bidi/browsing_context/capture_screenshot/frame_tentative.py [ Failure ]
+crbug.com/600173253 external/wpt/html/semantics/interactive-elements/the-dialog-element/showmodal-iframe-removed-in-beforetoggle.tentative.html [ Crash Failure ]
+crbug.com/600192813 [ Android ] external/wpt/webdriver/tests/bidi/script/get_realms/get_realms.py [ Failure ]
+crbug.com/600173253 virtual/dialog-close-when-open-removed-disabled/external/wpt/html/semantics/interactive-elements/the-dialog-element/showmodal-iframe-removed-in-beforetoggle.tentative.html [ Crash Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/bidi/browsing_context/locate_nodes/closed_shadow_root.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/bidi/script/call_function/await_promise.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/bidi/script/call_function/invalid.py [ Failure ]
+crbug.com/600118643 [ Android ] external/wpt/webdriver/tests/bidi/script/call_function/modified_builtins.py [ Failure Timeout ]
+crbug.com/600118643 [ Linux ] external/wpt/webdriver/tests/bidi/script/call_function/modified_builtins.py [ Failure ]
+crbug.com/600118643 [ Mac ] external/wpt/webdriver/tests/bidi/script/call_function/modified_builtins.py [ Failure ]
+crbug.com/600118643 [ Win ] external/wpt/webdriver/tests/bidi/script/call_function/modified_builtins.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/bidi/script/call_function/modified_builtins_tentative.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/bidi/script/evaluate/await_promise.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/classic/execute_async_script/modified_builtins.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/classic/execute_script/collections_tentative.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/classic/execute_script/global_object_tentative.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/classic/execute_script/modified_builtins.py [ Failure ]
+crbug.com/600118643 external/wpt/webdriver/tests/classic/find_element/modified_builtins.py [ Failure ]
+crbug.com/599628989 external/wpt/css/css-inline/alignment-baseline/alignment-baseline-button-003.html [ Failure ]
+crbug.com/599295600 external/wpt/fetch/fetch-later/policies/csp-redirect-to-blocked-should-report-document-url.https.window.html [ Timeout ]
+crbug.com/599297442 [ Android ] external/wpt/webdriver/tests/bidi/network/set_cache_behavior/contexts.py [ Failure ]
+crbug.com/599297442 [ Android ] external/wpt/webdriver/tests/bidi/network/set_cache_behavior/set_cache_behavior.py [ Failure ]
+crbug.com/599295600 virtual/produce-compile-hints/external/wpt/fetch/fetch-later/policies/csp-redirect-to-blocked-should-report-document-url.https.window.html [ Timeout ]
+crbug.com/599147460 external/wpt/svg/styling/css-linked-parameters/link-parameters-filter-function-dynamic.html [ Failure ]
+crbug.com/599147460 external/wpt/svg/styling/css-linked-parameters/link-parameters-filter-function.html [ Failure ]
 crbug.com/598868795 external/wpt/html/rendering/replaced-elements/the-select-element/select-centering-002.html [ Failure ]
 crbug.com/598856739 external/wpt/svg/styling/css-linked-parameters/link-parameters-content-after-dynamic.html [ Failure ]
 crbug.com/598856739 external/wpt/svg/styling/css-linked-parameters/link-parameters-content-after.html [ Failure ]
@@ -2579,7 +2611,6 @@ crbug.com/598335019 external/wpt/css/css-overflow/line-clamp/webkit-line-clamp-0
 crbug.com/598328466 external/wpt/html/rendering/widgets/button-layout/align-content.tentative.html [ Failure ]
 crbug.com/598335019 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/webkit-line-clamp-054.html [ Failure ]
 crbug.com/598294952 external/wpt/css/css-overflow/line-clamp/block-ellipsis-047.html [ Failure ]
-crbug.com/598255962 external/wpt/css/filter-effects/fespecularlighting-specularconstant-zero.html [ Failure ]
 crbug.com/598251903 external/wpt/fetch/api/response/response-consume.html [ Failure ]
 crbug.com/598265282 external/wpt/scroll-animations/animation-trigger/timeline-trigger-source-named-dynamic.tentative.html [ Crash ]
 crbug.com/598265282 virtual/compositor-timeline-trigger/external/wpt/scroll-animations/animation-trigger/timeline-trigger-source-named-dynamic.tentative.html [ Crash ]
@@ -2590,16 +2621,11 @@ crbug.com/598294952 virtual/disable-css-line-clamp/external/wpt/css/css-overflow
 crbug.com/598294952 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-046.html [ Failure ]
 crbug.com/598294952 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-047.html [ Failure ]
 crbug.com/598294952 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-048.html [ Failure ]
-crbug.com/598255962 virtual/scalefactor200/external/wpt/css/filter-effects/fespecularlighting-specularconstant-zero.html [ Failure ]
 crbug.com/597906350 external/wpt/css/css-overflow/line-clamp/block-ellipsis-047.tentative.html [ Failure ]
 crbug.com/597906350 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/block-ellipsis-047.tentative.html [ Failure ]
 crbug.com/597906350 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-046.tentative.html [ Failure ]
 crbug.com/597906350 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-047.tentative.html [ Failure ]
 crbug.com/597906350 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-048.tentative.html [ Failure ]
-crbug.com/597685101 external/wpt/css/css-borders/border-shape/border-shape-background-extents.html [ Failure ]
-crbug.com/597685101 external/wpt/css/css-borders/border-shape/border-shape-background-origin.html [ Failure ]
-crbug.com/597685101 external/wpt/css/css-borders/border-shape/border-shape-background-repeat.html [ Failure ]
-crbug.com/597685101 external/wpt/css/css-borders/border-shape/border-shape-collapsed-shape-clips-background.html [ Failure ]
 crbug.com/597685101 external/wpt/css/css-borders/border-shape/border-shape-outline-double-path.html [ Failure ]
 crbug.com/597685101 external/wpt/css/css-content/pseudo-element-replaced-before-after.tentative.html [ Failure ]
 crbug.com/597685101 external/wpt/css/css-content/pseudo-element-replaced-checkmark.html [ Failure ]
@@ -2837,9 +2863,6 @@ crbug.com/593636758 external/wpt/css/filter-effects/filter-url-cross-origin-ifra
 crbug.com/593636758 virtual/scalefactor200/external/wpt/css/filter-effects/filter-url-cross-origin-iframe-012.tentative.sub.html [ Failure ]
 crbug.com/593589816 external/wpt/webdriver/tests/bidi/network/before_request_sent/before_request_sent.py [ Failure ]
 crbug.com/593253442 external/wpt/webdriver/tests/bidi/log/entry_added/text_tentative.py [ Failure ]
-crbug.com/593138629 external/wpt/html/semantics/scripting-1/the-template-element/template-for/template-for-navigateerror-dynamic-markup-insertion.html [ Crash ]
-crbug.com/593138629 virtual/produce-compile-hints/external/wpt/html/semantics/scripting-1/the-template-element/template-for/template-for-navigateerror-dynamic-markup-insertion.html [ Crash ]
-crbug.com/593138629 virtual/threaded-preload-scanner/external/wpt/html/semantics/scripting-1/the-template-element/template-for/template-for-navigateerror-dynamic-markup-insertion.html [ Crash ]
 crbug.com/592980372 external/wpt/compat/webkit-text-stroke-colr-foreground-color-001.html [ Failure ]
 crbug.com/592980372 external/wpt/compat/webkit-text-stroke-colr-foreground-color-002.html [ Failure ]
 crbug.com/592980372 external/wpt/compat/webkit-text-stroke-colr-foreground-color-006.html [ Failure ]
@@ -2986,10 +3009,10 @@ crbug.com/588507005 external/wpt/css/selectors/focus-within-shadow-008.html [ Fa
 crbug.com/588507943 external/wpt/custom-elements/registries/adoption-inherited-scoped-registry.window.html [ Crash ]
 crbug.com/588508350 [ Linux ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=br [ Timeout ]
 crbug.com/588508350 [ Win ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=br [ Pass Timeout ]
-crbug.com/588508350 [ Mac ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=br [ Timeout ]
+crbug.com/588508350 [ Mac ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=br [ Failure Pass Timeout ]
 crbug.com/588508350 [ Linux ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=linefeed [ Timeout ]
 crbug.com/588508350 [ Win ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=linefeed [ Pass Timeout ]
-crbug.com/588508350 [ Mac ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=linefeed [ Timeout ]
+crbug.com/588508350 [ Mac ] external/wpt/editing/other/trailing-linebreak-of-inline-editing-host.tentative.html?linebreak=linefeed [ Failure Pass Timeout ]
 crbug.com/588508351 external/wpt/html/cross-origin-embedder-policy/cache-storage-reporting-dedicated-worker.https.html [ Skip Timeout ]
 crbug.com/588508351 external/wpt/html/cross-origin-embedder-policy/cache-storage-reporting-service-worker.https.html [ Timeout ]
 crbug.com/588508351 external/wpt/html/cross-origin-embedder-policy/cache-storage-reporting-shared-worker.https.html [ Skip Timeout ]
@@ -2998,7 +3021,6 @@ crbug.com/588508351 external/wpt/html/cross-origin-embedder-policy/reporting-to-
 crbug.com/588508351 external/wpt/html/cross-origin-embedder-policy/reporting-to-worker-owner.https.html [ Timeout ]
 crbug.com/588511564 external/wpt/html/dom/documents/resource-metadata-management/document-promises-with-document-open-inside-domcontentloaded-of-parsed-document.tentative.html [ Timeout ]
 crbug.com/588511564 external/wpt/html/dom/documents/resource-metadata-management/document-promises-with-document-open-inside-domcontentloaded.tentative.html [ Crash ]
-crbug.com/588507946 external/wpt/html/rendering/non-replaced-elements/tables/table-attribute-rules-dynamic.html [ Failure ]
 crbug.com/588507946 external/wpt/html/rendering/non-replaced-elements/tables/table-rules-rows-vertical.html [ Failure ]
 crbug.com/588507946 external/wpt/html/rendering/non-replaced-elements/tables/table-rules-separate.html [ Failure ]
 crbug.com/588511564 external/wpt/html/rendering/widgets/input-checkbox-switch-indeterminate.html [ Failure ]
@@ -3023,11 +3045,6 @@ crbug.com/588504737 external/wpt/webdriver/tests/bidi/script/evaluate/window_pro
 crbug.com/588507009 external/wpt/webmessaging/broadcastchannel/messageerror-listener-gc.html [ Timeout ]
 crbug.com/588508352 [ Mac ] external/wpt/webrtc-stats/getStats-RTCAudioSourceStats.https.html [ Skip Timeout ]
 crbug.com/588508355 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-wrap_not_allowed.html [ Failure ]
-crbug.com/588508355 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_pre_wrapped.html [ Failure ]
-crbug.com/588508355 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_pre_wrapped.html [ Failure ]
-crbug.com/588508355 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_pre_wrapped.html [ Failure ]
-crbug.com/588508355 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_pre_wrapped.html [ Failure ]
-crbug.com/588508355 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_pre_wrapped.html [ Failure ]
 crbug.com/588511568 virtual/threaded/external/wpt/css/css-view-transitions/paint-holding-in-iframe-ancestor-opacity.html [ Failure ]
 crbug.com/588511568 virtual/view-transition-mpa-serialization/external/wpt/css/css-view-transitions/paint-holding-in-iframe-ancestor-opacity.html [ Failure ]
 crbug.com/588511568 virtual/view-transition-wide-gamut/external/wpt/css/css-view-transitions/paint-holding-in-iframe-ancestor-opacity.html [ Failure ]
@@ -3053,22 +3070,6 @@ crbug.com/582898056 external/wpt/webrtc/protocol/unknown-media-types-negotiation
 crbug.com/582899760 external/wpt/workers/modules/dedicated-worker-blob-url-sandboxed-iframe.html [ Crash Failure Timeout ]
 crbug.com/582907849 external/wpt/content-security-policy/style-src/style-src-attr-blocked-domparser-adopt.html [ Timeout ]
 crbug.com/582906992 external/wpt/css/css-backgrounds/background-clip/clip-border-area-complex-color.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-opposite-scale-elliptical.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-opposite-scale-mixed.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-opposite-scale-notch.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-opposite-scale-scoop.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-opposite-scale-superellipse.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-outline-negative-offset-bevel.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-outline-negative-offset-notch003.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-scoop.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/corner-shape-superellipse-scoop.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-collapse001.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-collapse002.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-collapse003.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-intersection001.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-intersection002.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-intersection003.html [ Failure ]
-crbug.com/582906987 external/wpt/css/css-borders/corner-shape/inner-corner-intersection004.html [ Failure ]
 crbug.com/582906987 external/wpt/css/css-color-adjust/rendering/dark-color-scheme/prefers-color-scheme-meta-dark.html [ Failure ]
 crbug.com/582906987 external/wpt/css/css-color-adjust/rendering/dark-color-scheme/prefers-color-scheme-meta-dynamic.html [ Timeout ]
 crbug.com/582906987 external/wpt/css/css-color-adjust/rendering/dark-color-scheme/prefers-color-scheme-meta-only-dark-print.tentative.html [ Failure ]
@@ -3212,7 +3213,6 @@ crbug.com/579016294 external/wpt/svg/animations/seek-repeat-event-condition.html
 crbug.com/579025370 external/wpt/webidl/ecmascript-binding/es-exceptions/DOMException-audioworklet.https.html [ Timeout ]
 crbug.com/579016296 [ Mac ] external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_normal_wrapped.html [ Failure ]
 crbug.com/579016296 [ Mac ] external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_pre-line_wrapped.html [ Failure ]
-crbug.com/579037501 virtual/not-site-per-process/external/wpt/wasm/serialization/module/window-same-site-success.sub.html [ Timeout ]
 crbug.com/579038779 virtual/threaded/external/wpt/css/css-view-transitions/navigation/pageswap-history-change-during-traverse.html [ Crash ]
 crbug.com/579026175 [ Mac ] external/wpt/html/semantics/interactive-elements/commands/option/option-accesskey.html [ Timeout ]
 crbug.com/579026175 [ Mac ] external/wpt/html/semantics/interactive-elements/commands/option/option-accesskey-dirtiness.html [ Timeout ]
@@ -3220,7 +3220,7 @@ crbug.com/579025370 external/wpt/long-animation-frame/loaf-script-block.html [ F
 crbug.com/579025370 [ Linux ] external/wpt/long-animation-frame/loaf-script-window-attribution.html [ Failure ]
 crbug.com/579025370 [ Mac ] external/wpt/long-animation-frame/loaf-script-window-attribution.html [ Failure Timeout ]
 crbug.com/579025370 [ Win ] external/wpt/long-animation-frame/loaf-script-window-attribution.html [ Failure ]
-crbug.com/579025372 external/wpt/html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance-timing.tentative.html [ Failure ]
+crbug.com/579025372 external/wpt/html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance-timing.tentative.html [ Failure Pass ]
 crbug.com/579025370 [ Linux ] external/wpt/web-bundle/subresource-loading/reuse-web-bundle-resource.https.tentative.html [ Failure Pass ]
 crbug.com/579025087 external/wpt/webtransport/stream-stats.https.any.html [ Failure ]
 crbug.com/579025087 external/wpt/webtransport/stream-stats.https.any.worker.html [ Failure ]
@@ -3228,7 +3228,13 @@ crbug.com/579025087 external/wpt/webtransport/stream-stats.https.any.servicework
 crbug.com/579025087 external/wpt/webtransport/stream-stats.https.any.sharedworker.html [ Failure ]
 crbug.com/579037501 external/wpt/wasm/core/memory64/memory_grow64.wast.js [ Failure ]
 crbug.com/579037501 external/wpt/wasm/core/memory64/table_grow64.wast.js [ Failure ]
-crbug.com/579037499 external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
+crbug.com/579037499 [ Android ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
+crbug.com/579037499 [ Fuchsia ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
+crbug.com/579037499 [ Linux ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
+crbug.com/579037499 [ Mac ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
+crbug.com/579037499 [ Webview ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
+crbug.com/582724702 [ Win ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Crash Failure Timeout ]
+crbug.com/579037499 [ iOS26-simulator ] external/wpt/html/document-isolation-policy/blob-document-inherits-policy.tentative.https.html [ Failure ]
 crbug.com/579030528 external/wpt/webnn/conformance_tests/cast-storage.https.any.html?cpu [ Failure ]
 crbug.com/579030528 external/wpt/webnn/conformance_tests/cast-storage.https.any.html?gpu [ Failure ]
 crbug.com/579030528 external/wpt/webnn/conformance_tests/cast-storage.https.any.html?npu [ Failure ]
@@ -3294,7 +3300,6 @@ crbug.com/553525690 external/wpt/html-aam/accname-computation-by-element/phrasin
 crbug.com/553525690 external/wpt/html-aam/accname-computation-by-element/section-and-grouping-elements.html [ Pass Timeout ]
 crbug.com/552761891 external/wpt/css/css-borders/corner-shape/corner-shape-box-shadow-spread-bevel.html [ Failure ]
 crbug.com/552761891 external/wpt/css/css-borders/corner-shape/corner-shape-box-shadow-spread-elliptical.html [ Failure ]
-crbug.com/552761891 external/wpt/css/css-borders/corner-shape/corner-shape-outline-offset-bevel.html [ Failure ]
 crbug.com/552539605 external/wpt/svg/linking/reftests/svgview-and-xywh.html [ Failure ]
 crbug.com/550484948 external/wpt/WebCryptoAPI/derive_bits_keys/derived_bits_length.https.any.html [ Timeout ]
 crbug.com/550484948 external/wpt/WebCryptoAPI/derive_bits_keys/derived_bits_length.https.any.worker.html [ Timeout ]
@@ -3353,6 +3358,7 @@ crbug.com/501216032 external/wpt/css/css-overflow/overflow-clip-margin-018.html 
 crbug.com/501216032 external/wpt/css/css-overflow/overflow-clip-margin-019.html [ Failure ]
 crbug.com/501216032 external/wpt/css/css-overflow/overflow-clip-margin-020.html [ Failure ]
 crbug.com/501223525 [ Win ] external/wpt/shadow-dom/build-deep-detached-shadow-then-append-text.html [ Crash ]
+crbug.com/501223525 [ Debug Mac26-arm64 ] external/wpt/shadow-dom/build-deep-detached-shadow-then-append-text.html [ Crash ]
 crbug.com/501209160 [ Mac ] external/wpt/webrtc/RTCDataChannel-GC.html [ Skip Timeout ]
 crbug.com/501209160 [ Mac ] external/wpt/webrtc/RTCRtpSender-replaceTrack.https.html [ Skip Timeout ]
 crbug.com/499074022 external/wpt/html/rendering/the-details-element/details-content-pseudo-attr.html [ Failure ]
@@ -3488,11 +3494,9 @@ crbug.com/475249997 [ Win ] external/wpt/orientation-sensor/RelativeOrientationS
 crbug.com/473580163 [ Mac ] external/wpt/css/css-scroll-anchoring/contenteditable-insert-line-at-top.tentative.html [ Timeout ]
 crbug.com/473579852 [ Linux ] external/wpt/css/css-text/letter-spacing/letter-spacing-cursive-002.html [ Failure ]
 [ Mac ] external/wpt/html/browsers/history/the-location-interface/location-ancestor-origins.sub.html [ Pass Timeout ]
-crbug.com/469481151 external/wpt/css/css-anchor-position/scroll-to-anchored-fixed-000.html [ Failure ]
 crbug.com/469481567 external/wpt/css/css-text-decor/text-decoration-thickness-length-rounding-002.html [ Failure ]
 crbug.com/469467862 [ Win ] external/wpt/css/motion/animation/offset-path-interpolation-002.html [ Pass Timeout ]
 crbug.com/469467863 [ Win ] external/wpt/resource-timing/idlharness.any.html [ Pass Timeout ]
-crbug.com/467435140 [ Win ] external/wpt/html/browsers/origin/api/origin-from-messageevent.window.html [ Crash Pass ]
 crbug.com/467095511 [ Win ] external/wpt/css/css-text/hyphens/lang-tag-case-insensitive.html [ Failure ]
 crbug.com/466401982 [ Linux ] external/wpt/css/css-fonts/matching/font-weight-search-direction.html [ Failure ]
 crbug.com/466401982 [ Win ] external/wpt/css/css-fonts/matching/font-weight-search-direction.html [ Failure ]
@@ -3504,7 +3508,8 @@ crbug.com/460803526 external/wpt/css/css-grid/subgrid/independent-formatting-con
 crbug.com/453781784 external/wpt/css/css-text/text-transform/text-transform-fullwidth-001.xht [ Failure ]
 crbug.com/453763245 external/wpt/css/css-writing-modes/full-width-003.html [ Failure ]
 external/wpt/html/browsers/history/the-location-interface/location_replace_session_history.html [ Timeout ]
-crbug.com/452414676 external/wpt/navigation-api/navigate-event/replaceState-inside-back-handler-infinite.optional.html [ Timeout ]
+crbug.com/452414676 [ Debug ] external/wpt/navigation-api/navigate-event/replaceState-inside-back-handler-infinite.optional.html [ Crash Timeout ]
+crbug.com/452414676 [ Release ] external/wpt/navigation-api/navigate-event/replaceState-inside-back-handler-infinite.optional.html [ Timeout ]
 crbug.com/450776558 external/wpt/css/css-text/line-breaking/segment-break-transformation-punctuation-003.html [ Failure ]
 crbug.com/450513406 external/wpt/css/css-writing-modes/text-shadow-sideways-001.html [ Failure ]
 crbug.com/450555241 [ Win ] external/wpt/speculation-rules/prefetch/tentative/cookie-indices.https.html?include=changedWithRedirect [ Pass Timeout ]
@@ -3940,21 +3945,12 @@ crbug.com/41482163 [ Linux ] external/wpt/fedcm/fedcm-authz/fedcm-continue-on-wi
 crbug.com/41482163 [ Mac14 ] external/wpt/fedcm/fedcm-authz/fedcm-continue-on-with-account.https.html [ Timeout ]
 [ Linux ] virtual/fenced-frame-mparch-internal/wpt_internal/fenced_frame/revoke-manual-report-event-beacons.https.html [ Crash ]
 [ Win ] virtual/fenced-frame-mparch-internal/wpt_internal/fenced_frame/revoke-manual-report-event-beacons.https.html [ Crash ]
-crbug.com/388319476 [ Mac15 ] virtual/threaded/external/wpt/css/css-view-transitions/navigation/pagereveal-ready-promise.html [ Crash ]
-crbug.com/388319476 [ Win ] virtual/threaded/external/wpt/css/css-view-transitions/navigation/pagereveal-ready-promise.html [ Crash ]
-crbug.com/388319476 [ Win ] virtual/threaded/external/wpt/css/css-view-transitions/navigation/with-types/navigation-supersedes-types-same-rule.html [ Crash ]
-crbug.com/388319476 [ Mac14 ] virtual/threaded/external/wpt/css/css-view-transitions/nested/compute-explicit-name-nested-vt-names.tentative.html [ Crash ]
-crbug.com/388319476 [ Win ] virtual/threaded/external/wpt/css/css-view-transitions/nested/compute-explicit-name-nested-vt-names.tentative.html [ Crash ]
-crbug.com/388319476 [ Mac13 ] virtual/threaded/external/wpt/css/css-view-transitions/new-content-captures-clip-path.html [ Crash ]
-crbug.com/388319476 [ Win ] virtual/threaded/external/wpt/css/css-view-transitions/new-content-captures-clip-path.html [ Crash ]
 crbug.com/390459301 [ Mac15 ] virtual/threaded/wpt_internal/view-transition/browser-controls-root-offset-old.html [ Crash Failure ]
 crbug.com/390459301 [ Mac14 ] virtual/view-transition-wide-gamut/wpt_internal/view-transition/browser-controls-root-offset-old.html [ Crash Failure Skip ]
 crbug.com/390459301 [ Win ] virtual/threaded/wpt_internal/view-transition/browser-controls-root-offset-old.html [ Crash Failure ]
 [ Mac15 ] virtual/view-transition-mpa-serialization/wpt_internal/view-transition/browser-controls-root-offset-new.html [ Crash ]
 [ Win ] virtual/view-transition-mpa-serialization/wpt_internal/view-transition/browser-controls-root-offset-new.html [ Crash ]
-crbug.com/388319476 [ Win ] virtual/view-transition-wide-gamut/external/wpt/css/css-view-transitions/parsing/pseudo-elements-invalid.html [ Crash ]
 crbug.com/388319476 [ Mac13 ] virtual/view-transition-wide-gamut/external/wpt/css/css-view-transitions/pseudo-rendering-invalidation.html [ Crash ]
-crbug.com/388319476 [ Win ] virtual/view-transition-wide-gamut/external/wpt/css/css-view-transitions/pseudo-rendering-invalidation.html [ Crash ]
 crbug.com/388063576 [ Mac14 ] external/wpt/webrtc-encoded-transform/idlharness.https.window.html [ Skip Timeout ]
 crbug.com/387777047 external/wpt/css/css-align/blocks/align-content-block-012.html [ Failure ]
 crbug.com/387378128 external/wpt/css/css-text/line-breaking/segment-break-transformation-punctuation-001.html [ Failure ]
@@ -4264,8 +4260,6 @@ crbug.com/356955226 virtual/fedcm-accounts-push/external/wpt/fedcm/fedcm-account
 crbug.com/356955226 virtual/fedcm-accounts-push/external/wpt/fedcm/fedcm-accounts-push/fedcm-identity-discovery.tentative.sub.https.html [ Timeout ]
 crbug.com/353228155 [ Mac ] external/wpt/svg/text/reftests/textpath-letter-spacing-01.svg [ Failure ]
 crbug.com/352390127 [ Win11-arm64 ] external/wpt/webcodecs/video-encoder-config.https.any.worker.html [ Failure Timeout ]
-crbug.com/352088182 [ Win11-arm64 ] virtual/no-auto-wpt-origin-isolation/external/wpt/html/browsers/origin/origin-keyed-agent-clusters/going-back.sub.https.html [ Timeout ]
-crbug.com/350823140 [ Win11-arm64 ] virtual/no-auto-wpt-origin-isolation/external/wpt/html/browsers/origin/origin-keyed-agent-clusters/2-iframes/parent-yes-child1-yes-subdomain-child2-yes-subdomainport.sub.https.html [ Timeout ]
 crbug.com/350325616 [ Mac14 ] virtual/threaded/external/wpt/css/css-view-transitions/iframe-transition.sub.html [ Failure ]
 crbug.com/347779309 external/wpt/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-link-click-fragment.html [ Timeout ]
 crbug.com/347779309 external/wpt/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-reload-navigation-reload.html [ Crash Failure ]
@@ -4335,7 +4329,6 @@ crbug.com/626703 external/wpt/css/css-transforms/transform-box/svgbox-stroke-box
 crbug.com/626703 virtual/backface-visibility-interop/external/wpt/css/css-transforms/transform-box/svgbox-stroke-box-005.html [ Failure ]
 crbug.com/626703 external/wpt/css/css-text-decor/text-shadow/svg-stroke.html [ Failure ]
 crbug.com/626703 external/wpt/quirks/line-height-preserved-segment-break.html [ Failure ]
-crbug.com/626703 external/wpt/svg/render/order/z-index.svg [ Failure ]
 crbug.com/626703 [ Win11-arm64 ] external/wpt/html/semantics/embedded-content/bfcache/embedded-html.html [ Failure Timeout ]
 crbug.com/626703 [ Win11-arm64 ] external/wpt/html/semantics/embedded-content/bfcache/embedded-mp4.html [ Timeout ]
 
@@ -4659,7 +4652,8 @@ crbug.com/367760 external/wpt/svg/pservers/reftests/meshgradient-basic-001.svg [
 
 ## Temporarily disable for https://crrev.com/c/8257562
 crbug.com/535451658 http/tests/devtools/console-xhr-logging-async.js [ Failure Pass ]
-crbug.com/535451658 http/tests/devtools/console-xhr-logging.js [ Failure Pass ]
+## Temporarily allow Timeout while hiding fetch/XHR 4xx errors rolls in
+crbug.com/535451658 crbug.com/40788570 http/tests/devtools/console-xhr-logging.js [ Failure Pass Timeout ]
 
 crbug.com/367760 external/wpt/svg/pservers/reftests/meshgradient-complex-001.svg [ Failure ]
 crbug.com/367760 external/wpt/svg/pservers/reftests/meshgradient-bicubic-001.svg [ Failure ]
@@ -4758,38 +4752,6 @@ crbug.com/1405830 external/wpt/css/css-text/text-group-align/text-group-align-ri
 crbug.com/1405830 external/wpt/css/css-text/text-group-align/text-group-align-right.html [ Failure ]
 crbug.com/1405830 external/wpt/css/css-text/text-group-align/text-group-align-start-vlr.html [ Failure ]
 crbug.com/1405830 external/wpt/css/css-text/text-group-align/text-group-align-start.html [ Failure ]
-
-# Implement margin-trim
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-block-end-trimmed-only.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-block-start-trimmed-only.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-block-trimmed-only.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-block-multiline.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-grow.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-inline-multiline.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-orthogonal-item.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-shrink.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-style-change-triggers-layout-block-end.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-style-change-triggers-layout-block-start.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-column-style-change-triggers-layout-block.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-inline-end-trimmed-only.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-inline-start-trimmed-only.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-inline-trimmed-only.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-block-multiline.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-grow.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-inline-multiline.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-orthogonal-item.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-shrink.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-style-change-triggers-layout-inline-end.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-style-change-triggers-layout-inline-start.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-row-style-change-triggers-layout-inline.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/flex-trim-all-margins.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-block-end.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-block-start.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-block.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-inline-end.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-inline-start.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-inline.html [ Failure ]
-crbug.com/40886857 external/wpt/css/css-box/margin-trim/grid-trim-ignores-collapsed-tracks.html [ Failure ]
 
 # Block fragmentation and printing
 crbug.com/1367912 external/wpt/css/css-break/flexbox/multi-line-row-flex-fragmentation-058.html [ Failure ]
@@ -4890,8 +4852,6 @@ crbug.com/40267498 virtual/fragmented-oof-in-cb/external/wpt/css/css-break/tall-
 crbug.com/40267498 virtual/fragmented-oof-in-cb/external/wpt/css/css-break/transform-017.html [ Failure ]
 crbug.com/40267498 virtual/fragmented-oof-in-cb/external/wpt/css/css-break/transform-024-print.html [ Failure ]
 crbug.com/40267498 virtual/fragmented-oof-in-cb/external/wpt/css/css-multicol/crashtests/interleaved-bfc-crash.html [ Crash Pass ]
-
-crbug.com/325836823 external/wpt/css/printing/table-overflow-quirks-frameset-crash-print.html [ Crash Pass Timeout ]
 
 # iframe tests time out if the request is blocked as mixed content.
 crbug.com/1001374 external/wpt/upgrade-insecure-requests/gen/iframe-blank-inherit.meta/unset/iframe-tag.https.html [ Skip Timeout ]
@@ -5144,7 +5104,6 @@ crbug.com/818650 [ Linux ] wpt_internal/speech/scripted/speechrecognition-restar
 
 # Prefetching Signed Exchange DevTools tests are flaky.
 crbug.com/41393762 http/tests/devtools/sxg/sxg-prefetch-fail.js [ Failure Pass ]
-crbug.com/41393762 http/tests/devtools/sxg/sxg-prefetch.js [ Failure Pass ]
 
 # Prefetching inspector protocol test is flaky
 crbug.com/40854799 http/tests/inspector-protocol/prefetch/request-will-be-sent.https.js [ Failure Pass ]
@@ -5215,7 +5174,6 @@ crbug.com/359279545 [ Mac ] http/tests/html/translated-oopif-scrollbar-both.html
 crbug.com/359279545 [ Win ] http/tests/html/translated-oopif-scrollbar-both.html [ Failure Pass ]
 crbug.com/359279545 [ Mac ] http/tests/html/translated-oopif-scrollbar-vertical.html [ Failure ]
 crbug.com/359279545 [ Mac ] http/tests/html/translated-oopif-scrollbar-horizontal.html [ Failure ]
-crbug.com/359279545 compositing/video/video-subpixel.html [ Failure Pass ]
 
 # Failures need to be investigated.
 crbug.com/359279545 [ Linux ] http/tests/html/scaled-oopif-text-not-blurry.html [ Failure ]
@@ -5509,7 +5467,6 @@ crbug.com/1179461 external/wpt/webxr/depth-sensing/gpu/depth_sensing_gpu_staleVi
 # Temporarily disabled to land https://crrev.com/c/7913864
 crbug.com/485140575 http/tests/devtools/console/console-linkify-relative-links.js [ Failure Pass ]
 crbug.com/485140575 http/tests/devtools/sources/debugger-pause/debugger-eval-while-paused-throws.js [ Failure Pass ]
-crbug.com/485140575 http/tests/devtools/console/console-uncaught-exception-in-eval.js [ Failure Pass ]
 # Sheriff 2021-03-08
 crbug.com/1092462 [ Linux ] http/tests/media/media-source/mediasource-duration.html [ Failure Pass ]
 
@@ -5825,7 +5782,6 @@ crbug.com/1345752 [ Win ] media/controls/overflow-menu-focus.html [ Failure Pass
 # Flaky tests in mac12-arm64 or mac13-arm64
 crbug.com/40197500 virtual/gpu-rasterization/images/12-55.html [ Crash Failure Pass Timeout ]
 crbug.com/40197500 virtual/gpu-rasterization/images/color-profile-image-filter-all.html [ Crash Failure Pass Timeout ]
-crbug.com/361440948 [ Mac14-arm64 ] virtual/scalefactor200/external/wpt/largest-contentful-paint/multiple-redirects-TAO.html [ Failure Pass ]
 
 # crbug.com/1293591: Many virtual/gpu-rasterization/images/* tests are flaky
 crbug.com/1293591 images/color-profile-animate-rotate.html [ Failure Pass ]
@@ -5977,9 +5933,6 @@ crbug.com/1312164 webaudio/internals/audioworkletnode-gc.https.html [ Failure Sk
 # Sheriff 2022-03-23: More flaky tests.
 crbug.com/1309483 [ Win ] virtual/gpu-rasterization/images/directly-composited-image-orientation.html [ Failure Pass ]
 
-# Sheriff 2022-03-24
-crbug.com/523417957 [ Mac ] http/tests/images/force-reload.html [ Crash Failure Pass Timeout ]
-
 # Scroll Unification known issues (go/su-web-tests) for enabling in test:
 
 # These tests fail on SwiftShader FEMU due to a change in log/exp implementation.
@@ -6010,9 +5963,6 @@ crbug.com/341935362 virtual/dialog-close-when-open-removed-disabled/external/wpt
 
 # unicode-bidi invalidation bug
 crbug.com/391865300 fast/forms/select/menulist-appearance-rtl.html [ Failure ]
-
-# Flaky on headless_shell_wpt_tests
-crbug.com/40146374 external/wpt/html/semantics/forms/the-select-element/customizable-select/select-option-images.html [ Failure Pass ]
 
 crbug.com/402429384 virtual/select-parsing-filtering-disabled/external/wpt/html/semantics/forms/the-select-element/filterable-select/filterable-select-appearance.tentative.html [ Failure ]
 crbug.com/402429384 virtual/select-parsing-filtering-disabled/external/wpt/html/semantics/forms/the-select-element/filterable-select/filterable-select-filtered-pseudo.tentative.html [ Failure ]
@@ -6105,6 +6055,7 @@ crbug.com/1340716 [ Linux ] accessibility/notification-listeners.html [ Crash Fa
 crbug.com/1340716 [ Win ] accessibility/notification-listeners.html [ Failure ]
 crbug.com/1452191 [ Debug Mac13 ] accessibility/notification-listeners.html [ Failure ]
 crbug.com/1452191 [ Mac Release ] accessibility/notification-listeners.html [ Failure ]
+crbug.com/1452191 [ Debug Mac26-arm64 ] accessibility/notification-listeners.html [ Failure Pass ]
 
 # Sheriff 2022-06-30
 crbug.com/1340781 fullscreen/full-screen-table-section.html [ Crash Failure Pass Timeout ]
@@ -6612,9 +6563,6 @@ crbug.com/42204365 virtual/javascript-source-phase-imports/external/wpt/wasm/web
 crbug.com/42204365 virtual/javascript-source-phase-imports/external/wpt/wasm/webapi/esm-integration/wasm-import-wasm-export.tentative.html [ Pass ]
 crbug.com/42204365 virtual/javascript-source-phase-imports/wpt_internal/js/source-phase-imports/invalid-module-types-throw.html [ Pass ]
 
-# Wide arithmetic proposal staging: https://crbug.com/552767209
-crbug.com/552767209 external/wpt/wasm/proposals/wide-arithmetic/core/wide-arithmetic.wast.js.tentative.html [ Failure Pass ]
-
 # Sheriff 2022-10-19
 crbug.com/1376307 [ Fuchsia ] tables/mozilla_expected_failures/bugs/bug1055-2.html [ Failure ]
 
@@ -6734,11 +6682,9 @@ crbug.com/1446039 [ Debug Mac13 ] external/wpt/webtransport/streams-close.https.
 [ Debug Mac13 ] external/wpt/html/semantics/embedded-content/media-elements/ready-states/autoplay-hidden.optional.html [ Failure Skip Timeout ]
 [ Debug Mac13 ] animations/insert-composited-animation.html [ Skip Timeout ]
 [ Debug Mac13 ] storage/indexeddb/objectstore-cursor.html [ Skip Timeout ]
-[ Debug Mac13 ] http/tests/devtools/network/download.js [ Skip Timeout ]
 [ Debug Mac13 ] external/wpt/html/semantics/embedded-content/the-img-element/invisible-image.html [ Failure ]
 [ Debug Mac13 ] media/video-source.html [ Failure ]
 [ Debug Mac13 ] fast/forms/focus-rect/radio-focus-ring.html [ Failure ]
-[ Debug Mac13 ] http/tests/devtools/network/network-not-modified-images-mime-type.js [ Skip Timeout ]
 [ Debug Mac13 ] virtual/threaded-prefer-compositing/fast/scrolling/overflow-hidden-viewport-scrolling.html [ Skip Timeout ]
 [ Debug Mac13 ] external/wpt/webtransport/streams-close.https.any.serviceworker.html [ Failure ]
 [ Debug Mac13 ] virtual/threaded/transitions/retargeted-matching-rotation-transforms.html [ Skip Timeout ]
@@ -6786,7 +6732,6 @@ crbug.com/432218257 [ Debug Mac13 ] jquery/event.html [ Skip Timeout ]
 [ Debug Mac13 ] virtual/threaded-prefer-compositing/fast/scroll-behavior/no-erroneous-auto-scroll-pinch-zoom.html [ Skip Timeout ]
 [ Debug Mac13 ] accessibility/inline-text-word-boundary-causes-crash.html [ Skip Timeout ]
 [ Debug Mac13 ] virtual/controls-refresh-hc/fast/forms/color-scheme/time-picker/time-picker-appearance-after-closing-popup.html [ Skip Timeout ]
-[ Debug Mac13 ] http/tests/devtools/network/oopif-content.js [ Skip Timeout ]
 [ Debug Mac13 ] virtual/controls-refresh-hc/fast/forms/color-scheme/suggestion-picker/datetimelocal-suggestion-picker-appearance.html [ Skip Timeout ]
 [ Debug Mac13 ] external/wpt/fetch/metadata/generated/element-iframe.sub.html [ Skip Timeout ]
 [ Debug Mac13 ] animations/unanimated-style.html [ Skip Timeout ]
@@ -7029,16 +6974,8 @@ crbug.com/1367312 [ Win ] fast/dom/timer-throttling-hidden-page.html [ Failure P
 crbug.com/1521140 [ Mac ] inspector-protocol/timeline/render-blocking-style.js [ Failure Pass ]
 
 # Gardener: 2024-02-05
-crbug.com/323699772 [ Win ] external/wpt/fedcm/fedcm-error-basic.https.html [ Pass Timeout ]
 crbug.com/41496645 [ Linux ] external/wpt/css/css-contain/content-visibility/content-visibility-with-top-layer-008.html [ Failure Pass ]
 crbug.com/41490297 external/wpt/speculation-rules/prerender/prerender-while-prerender.https.html [ Failure Pass ]
-
-# TODO(crbug.com/328677885): Re-enable this test.
-crbug.com/328677885 external/wpt/html/semantics/embedded-content/the-img-element/srcset/avoid-reload-on-resize.html [ Failure Pass ]
-
-# Gardener: 2024-02-14
-crbug.com/325227176 [ Linux ] http/tests/misc/resource-timing-iframe-restored-from-history-cross-origin.html [ Failure Pass ]
-crbug.com/325255315 [ Linux ] http/tests/misc/resource-timing-iframe-restored-from-history.html [ Failure Pass ]
 
 # Flaky test
 crbug.com/40275364 [ Win ] virtual/media-foundation-for-clear-dcomp/media/controls/text-track-duplicate-label.html [ Failure Pass ]
@@ -7050,7 +6987,6 @@ crbug.com/325602826 [ Win11-arm64 ] external/wpt/webrtc-encoded-transform/tentat
 crbug.com/326065727 [ Win11-arm64 ] external/wpt/html/cross-origin-embedder-policy/cross-origin-isolated-permission-worker.https.window.html [ Failure Pass Timeout ] # Flaky
 crbug.com/326065972 [ Win11-arm64 ] external/wpt/webrtc-encoded-transform/tentative/RTCPeerConnection-insertable-streams-video.https.html [ Failure Pass Timeout ] # Flaky
 crbug.com/326067001 [ Win11-arm64 ] external/wpt/fedcm/fedcm-authz/fedcm-userinfo-after-resolve.https.html [ Failure Pass Timeout ] # Flaky
-crbug.com/40943541 [ Win11-arm64 ] external/wpt/webtransport/echo-large-bidirectional-streams.https.any.html [ Failure Pass Timeout ] # Flaky
 
 # Flaky tests: 2024-02-21
 crbug.com/40944477 fast/events/scroll-event-handler-count.html [ Failure Pass Timeout ] # Flaky
@@ -7621,7 +7557,7 @@ crbug.com/519462980 [ Mac26-arm64 ] external/wpt/content-security-policy/webrtc/
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/content-security-policy/webrtc/webrtc-allowed-nopolicy.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/content-security-policy/webrtc/webrtc-blocked-explicit.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/content-security-policy/webrtc/webrtc-blocked-unknown.html [ Timeout ]
-crbug.com/519462980 [ Mac26-arm64 ] external/wpt/html/semantics/embedded-content/media-elements/ready-states/autoplay-hidden.optional.html [ Timeout ]
+crbug.com/519462980 [ Mac26-arm64 ] external/wpt/html/semantics/embedded-content/media-elements/ready-states/autoplay-hidden.optional.html [ Failure Pass Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/video-rvfc/request-video-frame-callback-webrtc.https.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/webcodecs/videoFrame-metadata-rtpTimestamp.https.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/webrtc/RTCDataChannel-bufferedAmount.html [ Skip Timeout ]
@@ -7724,10 +7660,6 @@ crbug.com/519462980 [ Mac26-arm64 ] external/wpt/page-lifecycle/worker-dispay-no
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/service-workers/cache-storage/crashtests/cache-response-clone.https.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?26-26 [ Timeout ]
 
-crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?13-13 [ Pass Timeout ]
-crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?14-14 [ Pass Timeout ]
-crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?22-22 [ Pass Timeout ]
-crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?25-25 [ Pass Timeout ]
 crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?26-26 [ Pass Timeout ]
 
 # 2024-04-10 Flaky Suppressor on ci/mac-osxbeta-rel
@@ -7759,9 +7691,6 @@ crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-v
 
 # Gardener 2024-03-21 (PST)
 crbug.com/330668788 [ Linux ] external/wpt/html/semantics/embedded-content/media-elements/track/track-element/track-cues-enter-seeking.html [ Failure Pass ]
-
-crbug.com/331291856 [ Mac ] storage/indexeddb/key-cursor-request-cycle.html [ Failure Pass ]
-crbug.com/331291856 [ Mac ] storage/indexeddb/cursor-request-cycle.html [ Failure Pass ]
 
 crbug.com/332467110 external/wpt/websockets/Create-blocked-port.any.html?wpt_flags=h2 [ Failure ]
 crbug.com/332467110 external/wpt/websockets/Create-blocked-port.any.worker.html?wpt_flags=h2 [ Failure ]
@@ -8124,14 +8053,10 @@ crbug.com/904592 external/wpt/css/filter-effects/backdrop-filter-svg-blur.html [
 # Branch Gardener 2024-04-10
 crbug.com/333639341 [ Fuchsia ] fast/writing-mode/english-lr-text.html [ Failure Pass ]
 
-# Gardener 2024-04-24
-crbug.com/336691003 [ Linux ] external/wpt/long-animation-frame/loaf-source-location-inline-classic-script.html [ Failure ]
-
 # Gardener 2024-05-01
 crbug.com/333501264 virtual/fenced-frame-mparch/external/wpt/fenced-frame/setting-null-config-navigates-to-about-blank.https.html [ Failure Pass ]
 crbug.com/40181907 external/wpt/pointerevents/pointerevent_touch-action-pan-up-css_touch.html [ Failure Pass Timeout ]
 crbug.com/333739617 fast/peerconnection/RTCEncodedVideoFrameMetadata-timestamp.html [ Failure Pass Timeout ]
-crbug.com/329784394 external/wpt/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/scroll-restoration-fragment-scrolling-samedoc.html [ Failure Pass ]
 
 # Flaky on multiple builds.
 crbug.com/340651310 external/wpt/uievents/mouse/mouse_boundary_events_after_reappending_last_over_target.tentative.html [ Failure Pass ]
@@ -8172,9 +8097,6 @@ crbug.com/348101805 external/wpt/html/browsers/browsing-the-web/overlapping-navi
 # Subtest with middle mouse drag occasionally flakes.
 crbug.com/423841918 [ Linux ] virtual/threaded-prefer-compositing/fast/scrolling/scrollbars/scrollbar-mousedown-move-mouseup.html [ Failure Pass ]
 
-# Gardener 2024-06-28
-crbug.com/349938120 [ Linux ] wpt_internal/webmidi/requestmidiaccess-basic.https.html [ Failure Pass ]
-
 # Gardener 2024-07-11
 crbug.com/352455679 [ Linux ] external/wpt/css/css-scroll-snap/snap-after-relayout/multiple-aligned-targets/prefer-focused-nested-containers.html [ Failure Pass Timeout ]
 crbug.com/41490706 [ Linux ] external/wpt/touch-events/multi-touch-interfaces.html [ Failure Pass ]
@@ -8198,9 +8120,6 @@ crbug.com/342886014 external/wpt/css/css-fonts/variations/font-weight-matching-i
 
 crbug.com/342886014 external/wpt/css/css-fonts/generic-family-keywords-003.html [ Failure ]
 
-# Gardener 2024-08-08
-crbug.com/358343067 [ Linux ] external/wpt/html/semantics/embedded-content/media-elements/track/track-element/track-cues-cuechange.html [ Failure Pass ]
-
 crbug.com/522828603 [ Mac ] external/wpt/html/dom/usvstring-reflection.https.html [ Timeout ]
 # Gardener 2024-08-13
 crbug.com/358437652 [ Linux ] external/wpt/dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html [ Failure ]
@@ -8214,15 +8133,6 @@ crbug.com/360385661 virtual/threaded/wpt_internal/scheduler/integration_tests/hi
 
 # Flaky on Linux
 crbug.com/336354179 [ Linux ] http/tests/origin_trials/valid-token-window-open-meta-enabled.html [ Failure Pass ]
-
-# Gardener 2024-09-02
-crbug.com/363353213 [ Mac13-arm64 ] external/wpt/webrtc-encoded-transform/RTCRtpScriptTransform-encoded-transform.https.html [ Failure Pass ]
-crbug.com/363353213 [ Mac14-arm64 ] external/wpt/webrtc-encoded-transform/RTCRtpScriptTransform-encoded-transform.https.html [ Failure Pass ]
-crbug.com/363353213 [ Mac15 ] external/wpt/webrtc-encoded-transform/RTCRtpScriptTransform-encoded-transform.https.html [ Failure Pass ]
-crbug.com/363353213 [ Mac15-arm64 ] external/wpt/webrtc-encoded-transform/RTCRtpScriptTransform-encoded-transform.https.html [ Failure Pass ]
-
-# Gardener 2024-09-09
-crbug.com/363342597 [ Mac13 ] shadow-dom/focus-navigation/focus-scroller-activeElement-on-event.html [ Failure Pass Timeout ]
 
 # Gardener 2024-09-10
 crbug.com/364306254 [ Linux ] fast/events/middleClickAutoscroll-drag.html [ Failure Pass ]
@@ -8258,9 +8168,6 @@ crbug.com/365127791 [ Win11-arm64 ] virtual/text-antialias/unicode-fallback-font
 crbug.com/372053413 [ Linux ] external/wpt/css/css-fonts/font-size-adjust-010.html [ Failure ]
 crbug.com/388557912 fast/text/ebdt-mono-rendering.html [ Failure ]
 
-# Flaky when run with other fullscreen tests
-crbug.com/364948306 external/wpt/fullscreen/api/element-request-fullscreen-without-user-activation.tentative.https.html [ Failure Pass ]
-
 # Flaky on Windows and Linux.
 crbug.com/358889281 [ Linux ] external/wpt/event-timing/TapToStopFling.html [ Failure Pass Timeout ]
 crbug.com/358889281 [ Win ] external/wpt/event-timing/TapToStopFling.html [ Failure Pass Timeout ]
@@ -8284,27 +8191,15 @@ crbug.com/827209 [ Release Win ] fast/events/middleClickAutoscroll-latching.html
 crbug.com/827209 [ Linux ] fast/events/middleClickAutoscroll-latching.html [ Failure Pass Timeout ]
 crbug.com/827209 [ Mac ] fast/events/middleClickAutoscroll-latching.html [ Failure Pass Timeout ]
 
-# Gardener 2024-10-11
-crbug.com/372293920 [ Mac13 ] wpt_internal/webxr/ar/ar_hittestsource_lifetimes.https.html [ Crash Failure Pass Timeout ]
-crbug.com/372293920 [ Mac13-arm64 ] wpt_internal/webxr/ar/ar_hittestsource_lifetimes.https.html [ Crash Failure Pass Timeout ]
-crbug.com/372293920 [ Mac14 ] wpt_internal/webxr/ar/ar_hittestsource_lifetimes.https.html [ Crash Failure Pass Timeout ]
-crbug.com/372293920 [ Mac14-arm64 ] wpt_internal/webxr/ar/ar_hittestsource_lifetimes.https.html [ Crash Failure Pass Timeout ]
-crbug.com/372293920 [ Mac15 ] wpt_internal/webxr/ar/ar_hittestsource_lifetimes.https.html [ Crash Failure Pass Timeout ]
-crbug.com/372293920 [ Mac15-arm64 ] wpt_internal/webxr/ar/ar_hittestsource_lifetimes.https.html [ Crash Failure Pass Timeout ]
-
 # Timeout on headless shell, failing on Linux
 crbug.com/366261815 external/wpt/signed-exchange/subresource/sxg-subresource-header-integrity-mismatch.tentative.html [ Failure Pass Timeout ]
 
 # Fail or Crash after enable swiftshader on headless shell
-crbug.com/339041663 external/wpt/css/geometry/DOMMatrix2DInit-validate-fixup.html [ Failure Pass ]
 crbug.com/339041663 external/wpt/mediacapture-insertable-streams/legacy/MediaStreamTrackGenerator-video.https.html [ Crash Failure Timeout ]
 crbug.com/339041663 external/wpt/mediacapture-insertable-streams/tentative/VideoTrackGenerator.https.html [ Crash Failure Timeout ]
 
 # Gardener 2024-10-31
 crbug.com/376589790 [ Win11-arm64 ] fast/js/toString-stack-overflow.html [ Failure Pass ]
-
-# Flaky Test Disable
-crbug.com/402252192 [ Mac ] external/wpt/css/css-overflow/scroll-marker-focus-visible.html [ Failure Pass ]
 
 # These tests can complete but take too long and timeout.
 crbug.com/376931817 external/wpt/file-system-access/local_FileSystemDirectoryHandle-partitioned-manual.https.tentative.html [ Pass Timeout ]
@@ -8321,14 +8216,13 @@ crbug.com/379847900 [ Mac ] fast/spatial-navigation/snav-overlapping-elements.ht
 # Gardener 2024-11-12
 crbug.com/378566920 [ Debug Linux ] external/wpt/speculation-rules/prefetch/no-vary-search/prefetch-single-with-hint.https.html* [ Failure Pass ]
 crbug.com/378566920 [ Debug Mac14 ] external/wpt/speculation-rules/prefetch/no-vary-search/prefetch-single-with-hint.https.html* [ Failure Pass ]
+crbug.com/378566920 [ Debug Mac26-arm64 ] external/wpt/speculation-rules/prefetch/no-vary-search/prefetch-single-with-hint.https.html* [ Failure Pass ]
 
 # Gardener 2024-11-13
 crbug.com/378566925 [ Mac ] virtual/gpu-rasterization/external/wpt/css/css-images/object-view-box-fit-cover-img.html [ Failure Pass ]
 
 # Gardener 2024-11-18
 crbug.com/379516106 [ Debug Mac14 ] external/wpt/css/css-overflow/scrollbar-large-scale-in-iframe.html [ Pass Timeout ]
-crbug.com/377815400 [ Mac13 ] external/wpt/webcodecs/video-encoder-h264.https.any.html?high-6.2 [ Pass Timeout ]
-crbug.com/379335371 [ Mac13 ] external/wpt/webcodecs/video-encoder-h264.https.any.worker.html?baseline [ Pass Timeout ]
 
 # Gardener 2024-11-21
 crbug.com/380323589 [ Win11 ] external/wpt/pointerevents/pointerevent_sequence_at_implicit_release_on_drag.html [ Failure Pass Timeout ]
@@ -8337,18 +8231,9 @@ crbug.com/380323589 [ Win11 ] external/wpt/pointerevents/pointerevent_sequence_a
 # TODO(crbug.com/381407888): See if we can replace Pass/Failure with platform-specific -expected.txt files and remove this.
 crbug.com/381407888 [ Win11-arm64 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Failure Pass ]
 crbug.com/381407888 [ Mac13 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Timeout ]
-crbug.com/381407888 [ Mac13-arm64 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Failure Pass ]
-crbug.com/381407888 [ Mac14 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Failure Pass ]
-crbug.com/381407888 [ Mac14-arm64 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Failure Pass ]
-crbug.com/381407888 [ Mac15 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Failure Pass ]
-crbug.com/381407888 [ Mac15-arm64 ] external/wpt/webrtc/protocol/h264-unidirectional-codec-offer.https.html [ Failure Pass ]
 
 # Gardener 2024-11-27
 crbug.com/381142479 virtual/threaded/external/wpt/css/css-view-transitions/navigation/pagereveal-ctor.html [ Failure Pass ]
-crbug.com/378680890 [ Mac ] fast/peerconnection/RTCPeerConnection-many.html [ Pass Timeout ]
-
-# Gardener 2024-11-28
-crbug.com/380534434 [ Win ] external/wpt/css/css-scroll-snap/snap-fling-in-large-area.html [ Failure Pass Timeout ]
 
 # Gardener 2024-11-29
 crbug.com/381457334 external/wpt/event-timing/modal-dialog-interrupt-paint.html [ Crash Failure Pass Skip Timeout ]
@@ -8375,12 +8260,7 @@ crbug.com/366530634 external/wpt/storage-access-api/storage-access-permission.su
 # Gardener 2024-12-23
 crbug.com/385571958 virtual/gpu-rasterization/external/wpt/css/css-images/object-view-box-fit-none-video.html [ Failure Pass ]
 
-# Gardener 2025-01-10
-crbug.com/389012014 [ Mac13 ] fast/peerconnection/RTCRtpSender-getParameters.html [ Pass Timeout ]
-
 # Flaky performance API tests
-crbug.com/387096438 virtual/scalefactor200/external/wpt/largest-contentful-paint/animated/observe-video.tentative.html [ Failure Pass ]
-crbug.com/385337582 external/wpt/paint-timing/with-lcp/fcp-document-opacity-image.html [ Failure Pass ]
 crbug.com/383627707 [ Mac ] external/wpt/element-timing/image-carousel.html [ Failure Pass ]
 crbug.com/379474211 external/wpt/paint-timing/with-lcp/fcp-document-opacity-text.html [ Failure Pass ]
 
@@ -8407,21 +8287,10 @@ crbug.com/389946963 [ Mac13 ] external/wpt/mediacapture-fromelement/capture.html
 # Test failed on WebAudio that timeout occurs in the 'Singleton AudioWorkletProcessor' test.
 crbug.com/40116479 external/wpt/webaudio/the-audio-api/the-audioworklet-interface/processor-construction-port.https.html [ Timeout ]
 
-# Gardener 2025-02-10
-crbug.com/394919517 [ Mac ] external/wpt/css/css-pseudo/selection-background-painting-order.html [ Failure Pass ]
-
 # Skipping because of unimplemented behaviour
 crbug.com/383946052 [ Android ] external/wpt/screen-capture/tentative/getdisplaymedia-captured-surface-resolution.https.html [ Failure ]
 crbug.com/383946052 [ Fuchsia ] external/wpt/screen-capture/tentative/getdisplaymedia-captured-surface-resolution.https.html [ Failure ]
 crbug.com/383946052 [ Linux ] external/wpt/screen-capture/tentative/getdisplaymedia-captured-surface-resolution.https.html [ Failure ]
-
-#Gardener 2025-02-12
-crbug.com/392640451 [ Win11 ] editing/pasteboard/4947130.html [ Failure Pass ]
-
-crbug.com/392640451 [ Win11-arm64 ] editing/pasteboard/4947130.html [ Failure Pass ]
-
-#Gardener 2025-02-14
-crbug.com/396564890 [ Mac ] external/wpt/css/css-scroll-snap/input/snap-area-overflow-boundary-viewport-covering.tentative.html [ Failure Pass ]
 
 #Gardener 2025-12-14
 crbug.com/41378979 [ Mac ] external/wpt/client-hints/viewport-size/viewport-size-subresource.https.html [ Failure Pass ]
@@ -8434,37 +8303,21 @@ crbug.com/400811282 [ Mac ] external/wpt/media-source/URL-createObjectURL-revoke
 crbug.com/400811282 [ Win11 ] external/wpt/media-source/URL-createObjectURL-revoke.html [ Failure ]
 crbug.com/400811282 [ Win11 ] virtual/media-foundation-for-clear-dcomp/external/wpt/media-source/URL-createObjectURL-revoke.html [ Failure ]
 
-crbug.com/400739988 [ Win ] external/wpt/css/css-ruby/line-spacing.html [ Failure Pass ]
-
 crbug.com/387938119 external/wpt/html/semantics/embedded-content/the-object-element/object-attributes.html [ Failure Pass ]
 
 crbug.com/402564647 external/wpt/scroll-to-text-fragment/scroll-to-text-diretive-center.html [ Failure ]
 
-# Gardener 2025-03-06
-crbug.com/400726001 [ Win ] external/wpt/css/css-ruby/ruby-text-combine-upright-002b.html [ Failure Pass ]
-crbug.com/400726001 [ Mac14 ] external/wpt/css/css-ruby/ruby-text-combine-upright-002b.html [ Failure Pass ]
-
 # Gardener 2025-03-07
 crbug.com/397311089 [ Debug Linux ] external/wpt/fetch/fetch-later/new-window.https.window.html [ Pass Timeout ]
-crbug.com/396746625 [ Linux ] wpt_internal/mediacapture-extensions/MediaStreamTrack-configurationchange.https.window.html [ Failure Pass ]
 
 # Gardener 2025-03-12
 crbug.com/402546166 [ Linux ] external/wpt/css/css-overflow/keyboard-scroll.html [ Failure Pass ]
 crbug.com/402547571 [ Mac ] external/wpt/workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html [ Failure Pass ]
 crbug.com/402547571 [ Mac ] external/wpt/workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html [ Failure Pass ]
 crbug.com/402686728 [ Linux ] external/wpt/fetch/api/credentials/cookies.any.sharedworker.html [ Failure Pass ]
-crbug.com/402796552 [ Mac ] webaudio/Oscillator/osc-negative-freq.html [ Failure ]
-crbug.com/402796552 [ Mac ] webaudio/Oscillator/osc-sweep-snr-custom.html [ Failure ]
-crbug.com/402796552 [ Mac ] webaudio/Oscillator/osc-sweep-snr-sawtooth.html [ Failure ]
-crbug.com/402796552 [ Mac ] webaudio/Oscillator/osc-sweep-snr-sine.html [ Failure ]
-crbug.com/402796552 [ Mac ] webaudio/Oscillator/osc-sweep-snr-square.html [ Failure ]
-crbug.com/402796552 [ Mac ] webaudio/Oscillator/start-sampling.html [ Failure ]
 
 # Gardener 2025-03-13
 crbug.com/402796552 [ Win11-arm64 ] webaudio/Analyser/realtimeanalyser-fftsize-reset.html [ Failure ]
-crbug.com/402796552 [ Win11-arm64 ] webaudio/Oscillator/osc-sweep-snr-sawtooth.html [ Failure ]
-crbug.com/402796552 [ Win11-arm64 ] webaudio/Oscillator/osc-sweep-snr-sine.html [ Failure ]
-crbug.com/402796552 [ Win11-arm64 ] webaudio/Oscillator/osc-sweep-snr-square.html [ Failure ]
 crbug.com/391006701 [ Debug Mac ] images/yuv-decode-eligible/color-profile-image-profile-match.html [ Skip Timeout ]
 crbug.com/391006701 [ Debug Mac ] images/yuv-decode-eligible/webp-image-decoding.html [ Skip Timeout ]
 
@@ -8473,11 +8326,6 @@ crbug.com/404571518 [ Win11 ] external/wpt/mediacapture-record/MediaRecorder-can
 crbug.com/404571518 [ Win11 ] external/wpt/mediacapture-record/MediaRecorder-canvas-media-source.https.html?mimeType=video/mp4;codecs=avc3.64003E,mp4a.40.2 [ Failure ]
 crbug.com/404571518 [ Win11 ] external/wpt/mediacapture-record/MediaRecorder-canvas-media-source.https.html?mimeType=video/webm;codecs=vp9,opus [ Failure ]
 crbug.com/404571518 [ Win11 ] virtual/gpu/external/wpt/mediacapture-record/MediaRecorder-canvas-media-source.https.html?mimeType=video/mp4;codecs=avc3.64003E,mp4a.40.2 [ Failure ]
-
-# Gardener 2025-03-20
-crbug.com/404571518 [ Win11-arm64 ] external/wpt/mediacapture-record/MediaRecorder-canvas-media-source.https.html?mimeType=video/mp4;codecs=av01,mp4a.40.2 [ Failure ]
-crbug.com/404571518 [ Win11-arm64 ] external/wpt/mediacapture-record/MediaRecorder-canvas-media-source.https.html?mimeType=video/mp4;codecs=avc3.64003E,mp4a.40.2 [ Failure ]
-crbug.com/404571518 [ Win11-arm64 ] virtual/gpu/external/wpt/mediacapture-record/MediaRecorder-canvas-media-source.https.html?mimeType=video/mp4;codecs=avc3.64003E,mp4a.40.2 [ Failure ]
 
 # Gardener 2025-03-20
 crbug.com/405231143 [ Mac ] external/wpt/visual-viewport/viewport-scrollbars-cause-resize-in-iframe.html [ Failure ]
@@ -8495,9 +8343,6 @@ crbug.com/412321937 [ Mac ] media/controls/closed-captions-switch-track.html [ C
 
 # Gardener 2025-04-23
 crbug.com/412431600 [ Win10.20h2 ] virtual/webnn-service-on-cpu/external/wpt/webnn/conformance_tests/subgraph.https.any.html?cpu [ Failure Pass ]
-
-# Gardener 2025-05-14
-crbug.com/417479566 [ Mac ] external/wpt/css/css-transitions/transitioncancel-003.html [ Failure Pass ]
 
 # Gardener 2025-05-19
 crbug.com/418572857 external/wpt/background-fetch/fetch.https.window.html [ Failure Pass Timeout ]
@@ -8542,12 +8387,8 @@ crbug.com/1455262 virtual/threaded/external/wpt/soft-navigation-heuristics/navig
 crbug.com/1455262 virtual/view-transition-mpa-serialization/external/wpt/soft-navigation-heuristics/navigation-api-view-transition.tentative.html [ Crash Failure Pass Skip ]
 [ Debug Mac13 ] external/wpt/soft-navigation-heuristics/back.tentative.html [ Skip Timeout ]
 crbug.com/395503013 [ Mac ] external/wpt/soft-navigation-heuristics/first-interaction-not-softnav.tentative.html [ Failure Pass Timeout ]
-crbug.com/424918655 [ Mac ] external/wpt/soft-navigation-heuristics/lcp/tentative/contracted-image.html [ Failure Pass ]
 # Flaky soft-navigation-heuristics WPT test which was ported from LCP (under investigation)
 crbug.com/426391960 external/wpt/soft-navigation-heuristics/lcp/tentative/broken-image-icon.html [ Failure Pass ]
-
-# Gardener 2025-07-16
-crbug.com/431938385 [ Win11-arm64 ] external/wpt/bluetooth/bidi/characteristic/readValue/characteristic-is-removed.https.window.html [ Failure Pass ]
 
 # Gardener 2025-07-23
 crbug.com/40253082 [ Mac14 ] virtual/controls-refresh-hc/fast/forms/color-scheme/select/select-multiple-appearance-basic.html [ Failure ]
@@ -8557,9 +8398,6 @@ crbug.com/434955776 external/wpt/html/infrastructure/urls/resolving-urls/query-e
 
 # Gardener 2025-08-05
 crbug.com/436615917 inspector-protocol/timeline/long-animation-frame-trace-visual-update.js [ Failure Pass ]
-
-# Gardener 2025-08-07
-crbug.com/435121429 external/wpt/web-animations/timing-model/animations/setting-the-start-time-of-an-animation.html [ Failure Pass ]
 
 # Gardener 2025-08-15
 crbug.com/438933773 [ Win11-arm64 ] external/wpt/bluetooth/bidi/service/getCharacteristics/blocklisted-characteristics.https.window.js [ Failure Pass ]
@@ -8616,7 +8454,6 @@ crbug.com/444445518 [ Win11 ] virtual/webnn-service-with-gpu/external/wpt/webnn/
 
 # Gardener 2025-09-19
 crbug.com/446017690 [ Linux ] virtual/threaded-prefer-compositing/fast/scroll-behavior/smooth-scroll/track-scroll.html [ Pass Timeout ]
-crbug.com/446017690 [ Linux ] virtual/threaded-prefer-compositing/fast/scrolling/overflow-clip-with-page-scale.html [ Failure Pass ]
 
 # Gardener 2025-09-23
 crbug.com/446773671 [ Mac ] external/wpt/editing/other/delete-in-child-of-head.tentative.html?designMode=off&method=backspace [ Failure ]
@@ -8652,11 +8489,6 @@ crbug.com/450592015 [ Mac14-arm64 ] external/wpt/webxr/idlharness.https.window.h
 crbug.com/450592015 [ Mac15-arm64 ] external/wpt/webxr/idlharness.https.window.html [ Failure ]
 crbug.com/450592015 [ Win11-arm64 ] external/wpt/webxr/idlharness.https.window.html [ Failure ]
 crbug.com/594445612 [ Android ] external/wpt/webxr/idlharness.https.window.html [ Failure Pass ]
-
-# Disabled for landing behavior change
-crbug.com/439514253 external/wpt/webrtc-extensions/RTCRtpTransceiver-headerExtensionControl.html [ Failure Pass ]
-
-crbug.com/453203283 [ Mac ] virtual/threaded/external/wpt/css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html [ Pass Timeout ]
 
 # Gardener 2025-10-17
 crbug.com/301364727 http/tests/devtools/a11y-axe-core/elements/main-tool-test.js [ Failure Pass ]
@@ -8699,7 +8531,6 @@ crbug.com/464388023 [ Mac ] virtual/wasm-code-caching/http/tests/wasm/caching/co
 crbug.com/464400408 wpt_internal/code-cache/code-cache-after-304.window.html [ Failure Pass ]
 
 # Gardener 2025-12-03
-crbug.com/439641227 external/wpt/storage-access-api/requestStorageAccess-cross-origin-iframe-navigation.sub.https.window.html [ Pass Timeout ]
 crbug.com/465812582 external/wpt/storage-access-api/requestStorageAccess-same-site-iframe.sub.https.window.html [ Crash Failure Pass Timeout ]
 
 # Gardener 2025-12-05
@@ -8712,24 +8543,9 @@ crbug.com/467244850 [ Linux ] external/wpt/css/css-contain/content-visibility/co
 crbug.com/436798168 http/tests/devtools/oopif/oopif-elements-navigate-out.js [ Failure Pass ]
 crbug.com/436798168 http/tests/devtools/oopif/oopif-elements-nesting.js [ Failure Pass ]
 
-# Gardener 2025-12-17
-# Started to timeout on Linux, previously was flaky on all platforms (crbug.com/468856556)
-crbug.com/415946389 [ Linux ] external/wpt/wasm/core/f32.wast.js.html [ Crash Failure Pass Timeout ]
-crbug.com/452729239 [ Linux ] external/wpt/wasm/core/f32_cmp.wast.js.html [ Crash Failure Pass Timeout ]
-crbug.com/452729239 [ Win ] external/wpt/wasm/core/f32_cmp.wast.js.html [ Pass Timeout ]
-crbug.com/452729239 [ Mac ] external/wpt/wasm/core/f32_cmp.wast.js.html [ Pass Timeout ]
-crbug.com/446272167 [ Linux ] external/wpt/wasm/core/f64.wast.js.html [ Crash Failure Pass Timeout ]
-crbug.com/452628516 [ Linux ] external/wpt/wasm/core/f64_cmp.wast.js.html [ Crash Failure Pass Timeout ]
-crbug.com/453103188 [ Linux ] external/wpt/wasm/core/simd/simd_f32x4_cmp.wast.js.html [ Crash Failure Pass Timeout ]
-crbug.com/453103188 [ Win ] external/wpt/wasm/core/simd/simd_f32x4_cmp.wast.js.html [ Pass Timeout ]
-crbug.com/453103188 [ Mac ] external/wpt/wasm/core/simd/simd_f32x4_cmp.wast.js.html [ Pass Timeout ]
-
 crbug.com/41187256 http/tests/devtools/console/console-functions.js [ Failure Pass ]
 crbug.com/41187256 http/tests/devtools/console/console-dir.js [ Failure Pass ]
 crbug.com/41187256 http/tests/devtools/sources/debugger/properties-special.js [ Failure Pass ]
-
-# Started to fail on Linux, previously was flaky on all platforms (crbug.com/387374119)
-crbug.com/453144946 external/wpt/wasm/core/simd/simd_f64x2_cmp.wast.js.html [ Failure Pass Timeout ]
 
 # Gardener 2025-12-19
 crbug.com/470189922 external/wpt/bluetooth/bidi/characteristic/notifications/characteristic-is-removed.https.window.html [ Failure Pass Timeout ]
@@ -8764,8 +8580,6 @@ crbug.com/480074857 [ Win ] external/wpt/pointerlock/pointerlock-maintains-mouse
 crbug.com/478201211 external/wpt/webxr/layers/idlharness.https.window.html [ Failure Pass ]
 
 # Gardener 2026-01-27
-crbug.com/479025607 [ Linux ] external/wpt/webrtc-stats/outbound-rtp.https.html [ Crash Failure Pass Timeout ]
-crbug.com/479025607 [ Mac ] external/wpt/webrtc-stats/outbound-rtp.https.html [ Crash Failure Pass Timeout ]
 crbug.com/40281140 [ Win11-arm64 ] external/wpt/mediacapture-record/MediaRecorder-mimetype.html [ Crash Failure Pass Timeout ]
 
 # Temporarily disable to land ccrev.com/c/7526787
@@ -8801,25 +8615,12 @@ crbug.com/489297473 [ Mac ] virtual/webnn-service-with-gpu/external/wpt/webnn/co
 
 crbug.com/488337157 external/wpt/css/css-pseudo/input-element-pseudo-open-click.optional.html [ Pass Timeout ]
 # Flaky on Linux MSan.
-crbug.com/490381610 [ Linux ] external/wpt/wasm/core/simd/simd_f32x4_arith.wast.js.html [ Failure Pass ]
 crbug.com/446167772 [ Linux ] external/wpt/webcodecs/audio-encoder-codec-specific.https.any.html [ Failure Pass ]
 
 crbug.com/487985494 [ Linux ] webaudio/ScriptProcessor/scriptprocessor-offlineaudiocontext.html [ Pass Timeout ]
 
-# Gardener 2026-03-11
-crbug.com/492386032 [ Linux ] external/wpt/html/dom/partial-updates/tentative/template-for-mutation-records.html [ Failure Pass ]
-
-crbug.com/573862411 external/wpt/html/dom/partial-updates/tentative/fragment/buffer-mutation-observer.html [ Failure Pass ]
-
 # Flakey on all platforms
 crbug.com/482056706 virtual/threaded/external/wpt/css/css-view-transitions/navigation/pageswap-skip-transition.html [ Failure Pass ]
-
-# Gardener 2026-03-19
-crbug.com/436884031 [ Mac ] http/tests/devtools/console/console-xpath.js [ Pass Timeout ]
-
-# Gardener 2026-03-24
-crbug.com/495770240 [ Linux ] external/wpt/css/css-ruby/ruby-text-combine-upright-002b.html [ Failure Pass ]
-crbug.com/495770240 [ Linux ] external/wpt/css/css-writing-modes/text-combine-upright-decorations-001.html [ Failure Pass ]
 
 # Gardener 2026-03-31
 crbug.com/431038526 external/wpt/css/css-ruby/ruby-text-combine-upright-001a.html [ Failure Pass ]
@@ -8853,10 +8654,6 @@ crbug.com/501845333 [ Linux ] virtual/scalefactor200/external/wpt/css/filter-eff
 # Gardener 2026-04-20
 crbug.com/40318224 http/tests/perf/large-inlined-script.html [ Timeout ]
 
-# Gardener 2026-05-06
-crbug.com/485661974 [ Mac ] external/wpt/client-hints/critical-ch/request-count.multiple.https.window.html [ Failure ]
-crbug.com/485661974 external/wpt/client-hints/critical-ch/unsafe-method.https.window.html [ Failure Pass ]
-
 # timeline-trigger flakes.
 crbug.com/511362790 [ Mac ] virtual/compositor-timeline-trigger/external/wpt/scroll-animations/animation-trigger/animation-trigger-addAnimation.tentative.html [ Failure Pass ]
 crbug.com/529048175 external/wpt/scroll-animations/animation-trigger/animation-trigger-play-forwards-backwards.tentative.html [ Failure Pass ]
@@ -8880,25 +8677,15 @@ crbug.com/513985436 [ Release Win11-arm64 ] virtual/text-antialias/selection/khm
 
 # Gardener 2026-06-01
 crbug.com/517759858 [ Win11-arm64 ] external/wpt/webrtc-encoded-transform/tentative/RTCEncodedFrame-timestamps.html [ Failure ]
-crbug.com/453144946 [ Linux ] external/wpt/wasm/core/simd/simd_f64x2_arith.wast.js.html [ Crash Failure Pass ]
 # Gardener 2026-06-02
 crbug.com/466779984 [ Win10.20h2 ] http/tests/inspector-protocol/fetch/legacy/request-interception.js [ Failure Pass ]
 
 # Gardener 2026-06-08
 crbug.com/521335938 [ Mac ] external/wpt/mediacapture-streams/MediaStreamTrack-MediaElement-disabled-video-is-black.https.html [ Skip Timeout ]
 
-# Gardener 2026-06-15
-crbug.com/523408974 [ Mac15-arm64 ] inspector-protocol/layout-fonts/lang-fallback.js [ Failure Pass ]
-crbug.com/523258432 [ Win11 ] virtual/webnn-service-on-cpu/external/wpt/webnn/conformance_tests/add.https.any.html?cpu [ Failure Pass ]
-
 # Gardener 2026-06-16
 crbug.com/523408974 [ Mac26-arm64 ] inspector-protocol/layout-fonts/lang-fallback.js [ Failure Pass ]
-crbug.com/524577269 [ Mac26 ] fast/forms/datetimelocal/datetimelocal-appearance-l10n.html [ Failure Pass ]
-crbug.com/524577269 [ Mac26 ] fast/forms/placeholder-position.html [ Failure Pass ]
-crbug.com/524577269 [ Mac26 ] fast/ruby/ruby-position-modern-japanese-fonts.html [ Failure Pass ]
 crbug.com/524577269 [ Mac26 ] inspector-protocol/layout-fonts/lang-fallback.js [ Failure Pass ]
-crbug.com/524577269 [ Mac26 ] svg/text/text-selection-fonts-01-t.svg [ Failure Pass ]
-crbug.com/524577269 [ Mac26 ] svg/W3C-SVG-1.1/text-fonts-01-t.svg [ Failure Pass ]
 crbug.com/524577269 [ Mac26 ] virtual/text-antialias/international/lang-glyph-cache-separation.html [ Failure Pass ]
 crbug.com/524577269 [ Mac26 ] virtual/text-antialias/justify-ideograph-complex.html [ Failure Pass ]
 # Most of `virtual/text-antialias/` flakes on mac26-x64-blink-rel; a different
@@ -8926,11 +8713,7 @@ crbug.com/532703006 virtual/composite-clip-path-animation/external/wpt/css/css-m
 
 # Gardener 2026-07-14
 crbug.com/485657219 external/wpt/fetch/fetch-later/quota/max-payload.https.window.html [ Failure Pass ]
-crbug.com/507385957 [ Linux ] external/wpt/html/semantics/menu/tentative/menu-safe-triangle.optional.html [ Failure Pass ]
 crbug.com/534698830 external/wpt/worklets/audio-worklet-service-worker-interception.https.html [ Failure Pass ]
-
-# Gardener 2026-07-17
-crbug.com/535696870 [ Linux ] external/wpt/html/semantics/permission-element/bounded-sizes-reftest.tentative.html [ Failure Pass ]
 
 # Gardener 2026-07-28
 crbug.com/539889938 [ Linux ] external/wpt/html/semantics/permission-element/geolocation-element/parent-image-mask.tentative.html [ Failure Pass ]
@@ -8964,13 +8747,10 @@ crbug.com/550002440 http/tests/devtools/extensions/extensions-sidebar.js [ Failu
 crbug.com/549621645 [ Win11-arm64 ] fast/css3-text/css3-text-decoration/text-underline-position/text-underline-position-cjk.html [ Failure Pass ]
 
 # Gardener 2026-08-24
-crbug.com/536220563 [ Mac ] media/track/track-cue-rendering-horizontal.html [ Failure Pass ]
-crbug.com/536220563 [ Win ] media/track/track-cue-rendering-horizontal.html [ Failure Pass ]
 crbug.com/536217727 [ Mac ] media/track/track-cue-rendering-ruby.html [ Failure Pass ]
 crbug.com/536217727 [ Win ] media/track/track-cue-rendering-ruby.html [ Failure Pass ]
 crbug.com/551586168 [ Mac ] media/track/track-cue-rendering-vertical.html [ Failure Pass ]
 crbug.com/551586168 [ Win ] media/track/track-cue-rendering-vertical.html [ Failure Pass ]
-crbug.com/549230312 [ Mac26-arm64 ] virtual/text-antialias/selection/international-iteration-simple-text.html [ Failure Pass ]
 crbug.com/551134373 [ Linux ] external/wpt/html/semantics/scripting-1/the-template-element/template-for/template-for-mutation-records.html [ Failure Pass ]
 
 # Gardener 2026-08-25
@@ -9143,3 +8923,27 @@ crbug.com/593964991 [ Mac ] virtual/exotic-color-space/images/yuv-decode-eligibl
 crbug.com/595728706 [ Linux ] external/wpt/html/semantics/permission-element/install/parent-image-mask.tentative.html [ Failure Pass ]
 crbug.com/595728706 [ Win ] external/wpt/html/semantics/permission-element/install/parent-image-mask.tentative.html [ Failure Pass ]
 crbug.com/598644524 [ Win11-arm64 ] external/wpt/webnn/conformance_tests/subgraphs/decoder_layer.https.any.html?npu [ Failure Pass ]
+
+# Gardener 2026-12-20
+crbug.com/593964991 [ Mac ] virtual/exotic-color-space/images/yuv-decode-eligible/color-profile-filter.html [ Failure Pass ]
+
+# Gardener 2026-12-21
+# mac26-tests-dbg (Mac26-arm64 Debug) crashes due to larger arm64 Debug stack frames
+# (V8 kStackOverflowSlack DCHECK in Isolate::StackOverflow / deep HTML parser recursion).
+crbug.com/599310030 [ Debug Mac26-arm64 ] fast/parser/residual-style-hang.html [ Crash ]
+crbug.com/599310030 [ Debug Mac26-arm64 ] http/tests/xmlhttprequest/onloadstart-abort.html [ Crash ]
+
+# Gardener 2026-12-24
+crbug.com/593964991 [ Linux ] virtual/gpu-rasterization/images/yuv-decode-eligible/color-profile-filter.html [ Failure Pass ]
+crbug.com/593964991 [ Mac ] virtual/gpu-rasterization/images/yuv-decode-eligible/color-profile-filter.html [ Failure Pass ]
+crbug.com/593964991 [ Linux ] virtual/exotic-color-space/images/yuv-decode-eligible/webp-color-profile-lossy.html [ Failure Pass ]
+crbug.com/593964991 [ Mac ] virtual/exotic-color-space/images/yuv-decode-eligible/webp-color-profile-lossy.html [ Failure Pass ]
+crbug.com/593964991 [ Linux ] virtual/gpu-rasterization/images/yuv-decode-eligible/webp-color-profile-lossy.html [ Failure Pass ]
+crbug.com/593964991 [ Mac ] virtual/gpu-rasterization/images/yuv-decode-eligible/webp-color-profile-lossy.html [ Failure Pass ]
+
+# Gardener 2026-12-25
+crbug.com/593964991 [ Linux ] virtual/exotic-color-space/images/color-profile-image-filter-all.html [ Failure Pass ]
+crbug.com/593964991 [ Mac ] virtual/exotic-color-space/images/color-profile-image-filter-all.html [ Failure Pass ]
+
+# Gardener 2026-12-26
+crbug.com/600700962 [ Mac ] external/wpt/css/css-writing-modes/sizing-orthog-htb-in-vrl-001.xht [ Failure Pass ]

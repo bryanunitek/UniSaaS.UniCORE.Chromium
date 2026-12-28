@@ -553,7 +553,7 @@ Called by update_bad_message_reasons.py.-->
   <int value="367" label="PMM_UNSUBSCRIBE_IN_FENCED_FRAME"/>
   <int value="368" label="PMM_GET_SUBSCRIPTION_IN_FENCED_FRAME"/>
   <int value="369" label="BIBI_BIND_VIBRATION_MANAGER_FOR_FENCED_FRAME"/>
-  <int value="370" label="RFH_BEGIN_NAVIGATION_NO_INITIATOR_TOKENS"/>
+  <int value="370" label="OBSOLETE_RFH_BEGIN_NAVIGATION_NO_INITIATOR_TOKENS"/>
   <int value="371" label="RFHI_INVALID_CLIENT_SIDE_REDIRECT_URL"/>
   <int value="372" label="RFH_BLOB_URL_STORE_ASSOCIATED_PDF_PROCESS_BLOCKED"/>
   <int value="373" label="RFH_BLOB_URL_STORE_RECEIVER_PDF_PROCESS_BLOCKED"/>
@@ -616,6 +616,11 @@ Called by update_bad_message_reasons.py.-->
   <int value="421" label="RFH_DIGITAL_IDENTITY_REQUEST_PDF_PROCESS_BLOCKED"/>
   <int value="422" label="RFHI_WEBMCP_OBSERVE_WITHOUT_MODEL_CONTEXT"/>
   <int value="423" label="RFHI_WEBMCP_OBSERVED_FRAME_TOKEN_IN_OTHER_GROUP"/>
+  <int value="424" label="RFHI_WEBMCP_INVALID_TOOL_REJECTION"/>
+  <int value="425" label="PWM_USE_WITHOUT_FEATURE"/>
+  <int value="426" label="RFHI_WEBMCP_INVALID_TOOL_RESULT"/>
+  <int value="427" label="RFHI_WEBMCP_INVALID_TOOL_INPUT"/>
+  <int value="428" label="RFHI_WEBMCP_EMPTY_COMPOSITION_ORIGINS"/>
 </enum>
 
 <enum name="BadMessageReasonExtensions">
@@ -1309,7 +1314,6 @@ Called by update_debug_scenarios.py.-->
   <int value="737685379" label="file_util"/>
   <int value="862971321" label="data_decoder"/>
   <int value="882338710" label="metrics"/>
-  <int value="924882042" label="tts_mac.mojom.TtsService"/>
   <int value="1051118555" label="resource_coordinator"/>
   <int value="1340314881" label="media.mojom.CdmService"/>
   <int value="1395049324" label="patch_service"/>

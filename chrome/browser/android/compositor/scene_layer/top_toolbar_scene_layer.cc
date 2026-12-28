@@ -21,7 +21,8 @@ using jni_zero::JavaRef;
 
 namespace android {
 
-TopToolbarSceneLayer::TopToolbarSceneLayer(JNIEnv* env, JavaRef<jobject> jobj)
+TopToolbarSceneLayer::TopToolbarSceneLayer(JNIEnv* env,
+                                           JavaRef<JSceneLayer> jobj)
     : SceneLayer(env, jobj),
       should_show_background_(false),
       background_color_(SK_ColorWHITE),
@@ -34,7 +35,7 @@ TopToolbarSceneLayer::~TopToolbarSceneLayer() = default;
 
 void TopToolbarSceneLayer::UpdateToolbarLayer(
     JNIEnv* env,
-    JavaRef<jobject> jresource_manager,
+    JavaRef<JResourceManager> jresource_manager,
     int32_t toolbar_resource_id,
     int32_t toolbar_background_color,
     int32_t url_bar_resource_id,
@@ -54,7 +55,7 @@ void TopToolbarSceneLayer::UpdateToolbarLayer(
     int32_t location_bar_top,
     int32_t location_bar_right,
     int32_t location_bar_bottom,
-    JavaRef<jobject> joffset_tag) {
+    JavaRef<JOffsetTag> joffset_tag) {
   // If the toolbar layer has not been created yet, create it.
   if (!toolbar_layer_) {
     ui::ResourceManager* resource_manager =
@@ -145,9 +146,11 @@ bool TopToolbarSceneLayer::ShouldShowBackground() {
 
 static jni_zero::JniRawPtr<TopToolbarSceneLayer> JNI_TopToolbarSceneLayer_Init(
     JNIEnv* env,
-    JavaRef<jobject> jobj) {
+    JavaRef<JTopToolbarSceneLayer> jobj) {
   // This will automatically bind to the Java object and pass ownership there.
-  return jni_zero::MakeRaw(new TopToolbarSceneLayer(env, jobj));
+  // `TopToolbarSceneLayer` extends `SceneLayer`; JNI mirrors are flat.
+  return jni_zero::MakeRaw(
+      new TopToolbarSceneLayer(env, jobj.As<JSceneLayer>()));
 }
 
 }  // namespace android

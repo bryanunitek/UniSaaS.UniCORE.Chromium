@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "components/embedder_support/android/view_jni/ContentViewRenderView_shared_jni.h"
 #include "content/public/browser/android/compositor_client.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/gfx/native_ui_types.h"
@@ -20,8 +21,7 @@ namespace embedder_support {
 
 class ContentViewRenderView : public content::CompositorClient {
  public:
-  ContentViewRenderView(JNIEnv* env,
-                        jni_zero::JavaRef<jobject> obj,
+  ContentViewRenderView(jni_zero::JavaRef<JContentViewRenderView> obj,
                         gfx::NativeWindow root_window);
 
   ContentViewRenderView(const ContentViewRenderView&) = delete;
@@ -30,32 +30,29 @@ class ContentViewRenderView : public content::CompositorClient {
   ~ContentViewRenderView() override;
 
   // Methods called from Java via JNI -----------------------------------------
-  void SetCurrentWebContents(JNIEnv* env,
-                             jni_zero::JavaRef<jobject> jweb_contents);
-  void OnPhysicalBackingSizeChanged(JNIEnv* env,
-                                    jni_zero::JavaRef<jobject> jweb_contents,
-                                    int32_t width,
-                                    int32_t height);
-  void SurfaceCreated(JNIEnv* env);
-  void SurfaceDestroyed(JNIEnv* env);
+  void SetCurrentWebContents(jni_zero::JavaRef<JWebContents> jweb_contents);
+  void OnPhysicalBackingSizeChanged(
+      jni_zero::JavaRef<JWebContents> jweb_contents,
+      int32_t width,
+      int32_t height);
+  void SurfaceCreated();
+  void SurfaceDestroyed();
   std::optional<int> SurfaceChanged(
-      JNIEnv* env,
       int32_t format,
       int32_t width,
       int32_t height,
-      jni_zero::JavaRef<jobject> surface,
-      jni_zero::JavaRef<jobject> browser_input_token);
-  void SetOverlayVideoMode(JNIEnv* env,
-                           bool enabled);
+      jni_zero::JavaRef<JSurface> surface,
+      jni_zero::JavaRef<JInputTransferToken> browser_input_token);
+  void SetOverlayVideoMode(bool enabled);
 
   // CompositorClient implementation
   void UpdateLayerTreeHost() override;
-  void DidSwapFrame(int pending_frames) override;
+  void DidSwapFrame() override;
 
  private:
   void InitCompositor();
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaGlobalRef<JContentViewRenderView> java_obj_;
 
   std::unique_ptr<content::Compositor> compositor_;
 

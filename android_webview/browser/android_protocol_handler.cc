@@ -35,8 +35,8 @@ std::unique_ptr<InputStream> CreateInputStream(JNIEnv* env, const GURL& url) {
   DCHECK(env);
 
   // Open the input stream.
-  ScopedJavaLocalRef<jobject> stream =
-      android_webview::Java_AndroidProtocolHandler_open(env, url);
+  ScopedJavaLocalRef<JInputStream> stream =
+      AndroidProtocolHandlerJni::open(env, url);
 
   if (!stream) {
     DLOG(ERROR) << "Unable to open input stream for Android URL";
@@ -52,8 +52,7 @@ bool GetInputStreamMimeType(JNIEnv* env,
   // Query the mime type from the Java side. It is possible for the query to
   // fail, as the mime type cannot be determined for all supported schemes.
   std::string returned_type =
-      android_webview::Java_AndroidProtocolHandler_getMimeType(
-          env, stream->jobj(), url);
+      AndroidProtocolHandlerJni::getMimeType(env, stream->jobj(), url);
   if (returned_type.empty()) {
     return false;
   }

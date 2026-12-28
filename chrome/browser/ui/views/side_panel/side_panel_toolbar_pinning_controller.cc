@@ -18,7 +18,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_metrics.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
-#include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
+#include "chrome/browser/ui/views/agents/agent_buttons_container_interface.h"
 #include "chrome/browser/ui/views/extensions/extensions_container_views.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
@@ -195,7 +195,7 @@ void SidePanelToolbarPinningController::UpdateActiveState(
     const bool show_in_agent_container =
         show_active_in_toolbar && agent_container &&
         key.extension_id().has_value() &&
-        agent_container->HasButtonFor(*key.extension_id());
+        agent_container->HandlesAgent(*key.extension_id());
     if (agent_container) {
       if (show_in_agent_container) {
         agent_container->SetActiveSidePanelExtensionId(*key.extension_id());

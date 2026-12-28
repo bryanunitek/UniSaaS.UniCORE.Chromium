@@ -517,7 +517,7 @@ void SVGElement::ParseAttribute(const AttributeModificationParams& params) {
   }
 
   const AtomicString& event_name =
-      HTMLElement::EventNameForAttributeName(params.name);
+      HTMLElement::EventNameForAttributeName(params.name, *this);
   if (!event_name.IsNull()) {
     SetElementAttributeEventListenerFromScriptBody(
         event_name, params.name, params.new_value, params.reason);
@@ -572,7 +572,7 @@ void SVGElement::AddPropertyToPresentationAttributeStyleWithCache(
                                               *cached_value);
     } else {
       AddPropertyToPresentationAttributeStyle(style, property_id, value);
-      if (unsigned count = style.size()) {
+      if (wtf_size_t count = style.size()) {
         // Cache the value if it was added.
         const CSSPropertyValue& last_decl = style[--count];
         if (last_decl.PropertyID() == property_id) {

@@ -36,6 +36,7 @@
 #include "net/ssl/ssl_info.h"
 #include "services/network/public/cpp/cors/cors.h"
 #include "services/network/public/cpp/integrity_metadata.h"
+#include "services/network/public/mojom/cross_origin_embedder_policy.mojom-shared.h"
 #include "services/network/public/mojom/fetch_api.mojom-blink.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/timing/resource_timing.mojom-blink.h"
@@ -105,7 +106,8 @@ ResourceResponse::ResourceResponse()
       has_authorization_covered_by_wildcard_on_preflight_(false),
       is_validated_(false),
       request_include_credentials_(true),
-      should_use_source_hash_for_js_code_cache_(false) {}
+      should_use_source_hash_for_js_code_cache_(false),
+      would_be_blocked_by_orb_for_multipart_x_byteranges_(false) {}
 
 ResourceResponse::ResourceResponse(const KURL& current_request_url)
     : ResourceResponse() {

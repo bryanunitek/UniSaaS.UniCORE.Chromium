@@ -4,6 +4,7 @@
 
 #include "components/optimization_guide/content/browser/page_content_proto_util.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/bindings/clone_traits.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom.h"
@@ -390,12 +392,19 @@ void ConvertSize(const gfx::Size& mojom_size,
   proto_size->set_height(mojom_size.height());
 }
 
+// Returns true when all four coordinates are 0.
+bool IsZeroRect(const gfx::Rect& rect) {
+  return rect == gfx::Rect();
+}
+
 void ConvertRect(const gfx::Rect& mojom_rect,
                  optimization_guide::proto::BoundingRect* proto_rect) {
-  proto_rect->set_x(mojom_rect.x());
-  proto_rect->set_y(mojom_rect.y());
-  proto_rect->set_width(mojom_rect.width());
-  proto_rect->set_height(mojom_rect.height());
+  if (!IsZeroRect(mojom_rect)) {
+    proto_rect->set_x(mojom_rect.x());
+    proto_rect->set_y(mojom_rect.y());
+    proto_rect->set_width(mojom_rect.width());
+    proto_rect->set_height(mojom_rect.height());
+  }
 }
 
 optimization_guide::proto::CssPosition ConvertCssPosition(
@@ -417,15 +426,23 @@ optimization_guide::proto::CssPosition ConvertCssPosition(
 
 void ConvertGeometry(const blink::mojom::AIPageContentGeometry& mojom_geometry,
                      optimization_guide::proto::Geometry* proto_geometry) {
-  ConvertRect(mojom_geometry.outer_bounding_box,
-              proto_geometry->mutable_outer_bounding_box());
-  ConvertRect(mojom_geometry.visible_bounding_box,
-              proto_geometry->mutable_visible_bounding_box());
-  for (const gfx::Rect& rect : mojom_geometry.fragment_visible_bounding_boxes) {
-    ConvertRect(rect, proto_geometry->add_fragment_visible_bounding_boxes());
+  if (!IsZeroRect(mojom_geometry.outer_bounding_box)) {
+    ConvertRect(mojom_geometry.outer_bounding_box,
+                proto_geometry->mutable_outer_bounding_box());
   }
-  proto_geometry->set_css_position(
-      ConvertCssPosition(mojom_geometry.css_position));
+  if (!IsZeroRect(mojom_geometry.visible_bounding_box)) {
+    ConvertRect(mojom_geometry.visible_bounding_box,
+                proto_geometry->mutable_visible_bounding_box());
+  }
+  for (const gfx::Rect& rect : mojom_geometry.fragment_visible_bounding_boxes) {
+    if (!IsZeroRect(rect)) {
+      ConvertRect(rect, proto_geometry->add_fragment_visible_bounding_boxes());
+    }
+  }
+  if (const auto css_position = ConvertCssPosition(mojom_geometry.css_position);
+      css_position != optimization_guide::proto::CSS_POSITION_STATIC_DEFAULT) {
+    proto_geometry->set_css_position(css_position);
+  }
 }
 
 void ConvertScrollerInfo(
@@ -449,12 +466,15 @@ void ConvertNodeInteractionInfo(
     ConvertScrollerInfo(*mojom_node_interaction_info.scroller_info,
                         proto_interaction_info->mutable_scroller_info());
   }
-  proto_interaction_info->set_is_focusable(
-      mojom_node_interaction_info.is_focusable);
-  proto_interaction_info->set_is_tabbable(
-      mojom_node_interaction_info.is_tabbable);
-  proto_interaction_info->set_has_aria_activedescendant(
-      mojom_node_interaction_info.has_aria_activedescendant);
+  if (mojom_node_interaction_info.is_focusable) {
+    proto_interaction_info->set_is_focusable(true);
+  }
+  if (mojom_node_interaction_info.is_tabbable) {
+    proto_interaction_info->set_is_tabbable(true);
+  }
+  if (mojom_node_interaction_info.has_aria_activedescendant) {
+    proto_interaction_info->set_has_aria_activedescendant(true);
+  }
   for (int32_t dom_node_id :
        mojom_node_interaction_info.aria_action_target_node_ids) {
     proto_interaction_info->add_aria_action_target_node_ids(dom_node_id);
@@ -476,8 +496,9 @@ void ConvertNodeInteractionInfo(
         ConvertInteractionDisabledReason(reason));
   }
 
-  proto_interaction_info->set_is_disabled(
-      mojom_node_interaction_info.is_disabled);
+  if (mojom_node_interaction_info.is_disabled) {
+    proto_interaction_info->set_is_disabled(true);
+  }
 }
 
 void ConvertPoint(const gfx::Point& mojom_point,
@@ -556,9 +577,14 @@ void ConvertTextInfo(const blink::mojom::AIPageContentTextInfo& mojom_text_info,
   proto_text_info->set_text_content(mojom_text_info.text_content);
 
   auto* text_style = proto_text_info->mutable_text_style();
-  text_style->set_text_size(
-      ConvertTextSize(mojom_text_info.text_style->text_size));
-  text_style->set_has_emphasis(mojom_text_info.text_style->has_emphasis);
+  if (const auto text_size =
+          ConvertTextSize(mojom_text_info.text_style->text_size);
+      text_size != optimization_guide::proto::TextSize::TEXT_SIZE_M_DEFAULT) {
+    text_style->set_text_size(text_size);
+  }
+  if (mojom_text_info.text_style->has_emphasis) {
+    text_style->set_has_emphasis(true);
+  }
   text_style->set_color(mojom_text_info.text_style->color);
   if (mojom_text_info.text_style->preserves_whitespace) {
     text_style->set_preserves_whitespace(true);
@@ -742,12 +768,16 @@ optimization_guide::proto::RedactionDecision ConvertRedactionDecision(
           REDACTION_DECISION_UNREDACTED_EMPTY_PASSWORD;
     case blink::mojom::AIPageContentRedactionDecision::
         kRedacted_HasBeenPassword:
-      return optimization_guide::proto::
-          REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD;
     case blink::mojom::AIPageContentRedactionDecision::
         kRedacted_CustomPassword_CSS:
     case blink::mojom::AIPageContentRedactionDecision::
         kRedacted_CustomPassword_JS:
+    // TODO(crbug.com/597728139): Add a generic
+    // REDACTION_DECISION_REDACTED_SENSITIVE_VALUE_FILLED enum in google3
+    // common_data.proto and map kRedacted_SensitiveValueFilled to it instead
+    // of falling back to REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD.
+    case blink::mojom::AIPageContentRedactionDecision::
+        kRedacted_SensitiveValueFilled:
       return optimization_guide::proto::
           REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD;
   }
@@ -771,6 +801,7 @@ optimization_guide::proto::AriaAutocomplete ConvertAriaAutocomplete(
 
 void ConvertFormControlData(
     const blink::mojom::AIPageContentFormControlData& mojom_form_control_data,
+    blink::mojom::AIPageContentRedactionDecision mojom_redaction_decision,
     const std::optional<AutofillFieldMetadata>& autofill_metadata,
     optimization_guide::proto::ContentAttributes* proto_attributes) {
   optimization_guide::proto::FormControlData* proto_form_control_data =
@@ -817,13 +848,42 @@ void ConvertFormControlData(
     proto_form_control_data->add_coarse_autofill_field_type(
         autofill_metadata->coarse_field_type);
 
-    // If we do not currently have a redaction decision and Autofill provides
-    // one, use the Autofill decision when its feature gate is enabled.
-    //
-    // TODO(b/454611037): Handle <select> related data as well.
-    if (proto_attributes->redaction_decision() ==
-            proto::REDACTION_DECISION_NO_REDACTION_NECESSARY &&
-        IsAutofillRedactionReasonEnabled(autofill_metadata->redaction_reason)) {
+    // If the renderer already redacted a non-empty sensitive fill
+    // (`kRedacted_SensitiveValueFilled`), refine the proto decision with
+    // Autofill's payment/OTP classification when its feature gate is enabled so
+    // downstream consumers (e.g., MarkdownBuilder and screenshot redaction box
+    // collection) do not mislabel filled payment/OTP fields as passwords. When
+    // those Autofill feature gates are disabled, this intentionally leaves the
+    // decision at the `REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD` fallback
+    // so `ShouldRedactContent()` remains true until either those flags launch
+    // or a dedicated `REDACTION_DECISION_REDACTED_SENSITIVE_VALUE_FILLED` enum
+    // is added.
+    if (mojom_redaction_decision ==
+        blink::mojom::AIPageContentRedactionDecision::
+            kRedacted_SensitiveValueFilled) {
+      if (IsAutofillRedactionReasonEnabled(
+              autofill_metadata->redaction_reason)) {
+        switch (autofill_metadata->redaction_reason) {
+          case AutofillFieldRedactionReason::kNoRedactionNeeded:
+            break;
+          case AutofillFieldRedactionReason::kShouldRedactForPayments:
+            proto_attributes->set_redaction_decision(
+                proto::REDACTION_DECISION_REDACTED_IS_SENSITIVE_PAYMENT_FIELD);
+            break;
+          case AutofillFieldRedactionReason::kShouldRedactForOtp:
+            proto_attributes->set_redaction_decision(
+                proto::REDACTION_DECISION_REDACTED_IS_OTP);
+            break;
+        }
+      }
+    } else if (proto_attributes->redaction_decision() ==
+                   proto::REDACTION_DECISION_NO_REDACTION_NECESSARY &&
+               IsAutofillRedactionReasonEnabled(
+                   autofill_metadata->redaction_reason)) {
+      // If we do not currently have a redaction decision and Autofill provides
+      // one, use the Autofill decision when its feature gate is enabled.
+      //
+      // TODO(b/454611037): Handle <select> related data as well.
       proto::RedactionDecision autofill_redaction_decision =
           ConvertAutofillFieldRedactionReason(
               *proto_form_control_data, autofill_metadata->redaction_reason);
@@ -925,8 +985,16 @@ base::expected<void, AIPageContentError> ConvertAttributes(
 
   proto_attributes->set_attribute_type(
       ConvertAttributeType(mojom_attributes.attribute_type));
-  proto_attributes->set_redaction_decision(
-      ConvertRedactionDecision(mojom_attributes.redaction_decision));
+  // Keep `redaction_decision` explicit on form controls because downstream
+  // readers check `has_redaction_decision()` before falling back to password
+  // redaction.
+  if (mojom_attributes.redaction_decision !=
+          blink::mojom::AIPageContentRedactionDecision::kNoRedactionNecessary ||
+      mojom_attributes.attribute_type ==
+          blink::mojom::AIPageContentAttributeType::kFormControl) {
+    proto_attributes->set_redaction_decision(
+        ConvertRedactionDecision(mojom_attributes.redaction_decision));
+  }
 
   // When sensitive payment or OTP redaction is enabled, we populate
   // `mojom_attributes.geometry` for form controls that may contain those
@@ -1014,6 +1082,7 @@ base::expected<void, AIPageContentError> ConvertAttributes(
     }
     ConvertFormControlData(
         *mojom_attributes.form_control_data,
+        mojom_attributes.redaction_decision,
         GetAutofillFieldData(source_frame_token, session, *proto_attributes),
         proto_attributes);
   } else if (mojom_attributes.table_data) {
@@ -1044,7 +1113,7 @@ base::expected<void, AIPageContentError> ConvertAttributes(
     ConvertMathData(*mojom_attributes.math_data,
                     proto_attributes->mutable_math_data());
   }
-  if (mojom_attributes.label) {
+  if (mojom_attributes.label && !mojom_attributes.label->empty()) {
     proto_attributes->set_label(*mojom_attributes.label);
   }
 
@@ -1061,7 +1130,9 @@ base::expected<void, AIPageContentError> ConvertAttributes(
         *mojom_attributes.label_for_dom_node_id);
   }
 
-  proto_attributes->set_is_ad_related(mojom_attributes.is_ad_related);
+  if (mojom_attributes.is_ad_related) {
+    proto_attributes->set_is_ad_related(true);
+  }
 
   if (mojom_attributes.range_data) {
     ConvertRangeData(*mojom_attributes.range_data, proto_attributes);
@@ -1109,8 +1180,11 @@ void ConvertScriptTool(
   }
 
   if (natural_language_properties->annotations) {
+    // TODO(crbug.com/600177617): Propagate all the annotations instead of only
+    // converting the effect to `read_only`.
     proto_script_tool->mutable_annotations()->set_read_only(
-        natural_language_properties->annotations->read_only);
+        natural_language_properties->annotations->effect ==
+        blink::mojom::ToolEffect::kNone);
   }
 }
 
@@ -1176,29 +1250,21 @@ void ConvertFrameData(
       metadata.frame_metadata.back()->has_media_transcripts = true;
     }
   }
-  // Silently drop `script_tools` rather than killing the renderer if
-  // `!render_frame_info.script_tools_are_allowed` and
-  // `!mojom_frame_data.script_tools.empty()`. `GetAIPageContent` is requested
-  // over an unassociated `blink.mojom.AIPageContentAgent` pipe and
-  // `GetRenderFrameInfo()` is evaluated asynchronously on the `RenderFrameHost`
-  // only after all subframes have responded. If a frame legitimately sends
-  // `script_tools` from a document where `Permissions-Policy: tools` is
-  // enabled, and later commits a navigation that reuses the same
-  // `RenderFrameHost` to a document with `Permissions-Policy: tools=()` while
-  // the browser is still waiting on other subframes, `script_tools_are_allowed`
-  // will be false by the time conversion runs. `RenderFrameHost` reuse happens
-  // when RenderDocument is disabled, *and* also independently when navigating
-  // away from the initial empty document.
-  if (render_frame_info.script_tools_are_allowed) {
-    for (const auto& tool : mojom_frame_data.script_tools) {
-      ConvertScriptTool(*tool, proto_frame_data->add_script_tools());
-      // TODO(https://crbug.com/536063275): Drop the check once `tool_id` is
-      // required.
-      if (tool->tool_id) {
-        script_tool_ids[render_frame_info.serialized_server_token][tool->name] =
-            *tool->tool_id;
-      }
+  for (const auto& tool : render_frame_info.script_tools) {
+    // Guaranteed by `RenderFrameHost::GetScriptToolsForHostedAgents()`.
+    CHECK(tool->natural_language_properties);
+    CHECK(tool->tool_id);
+    // Tools annotated with `audienceHint: "developer"` are intended for
+    // developer tooling only, and must not be exposed to AI consumers such as
+    // the actor. Developer tooling introspects them via the WebMCP CDP domain.
+    const auto& annotations = tool->natural_language_properties->annotations;
+    if (annotations &&
+        annotations->audience == blink::mojom::ToolAudience::kDeveloper) {
+      continue;
     }
+    ConvertScriptTool(*tool, proto_frame_data->add_script_tools());
+    script_tool_ids[render_frame_info.serialized_server_token][tool->name] =
+        *tool->tool_id;
   }
 
   // Accessibility focus is tracked globally in the browser, so it should be set
@@ -1635,8 +1701,14 @@ class Converter {
         return;
       }
 
-      page_content_result_->visible_bounding_boxes_for_redaction.push_back(
-          mojom_attributes.geometry->visible_bounding_box);
+      const gfx::Rect& visible_box =
+          mojom_attributes.geometry->visible_bounding_box;
+      if (!std::ranges::contains(
+              page_content_result_->visible_bounding_boxes_for_redaction,
+              visible_box)) {
+        page_content_result_->visible_bounding_boxes_for_redaction.push_back(
+            visible_box);
+      }
     }
   }
 
@@ -1678,6 +1750,7 @@ class Converter {
           ConvertRedactionDecision(mojom_attributes.redaction_decision));
       ConvertFormControlData(
           *mojom_attributes.form_control_data,
+          mojom_attributes.redaction_decision,
           GetAutofillFieldData(frame_token, session_, proto_attributes),
           &proto_attributes);
       MaybeAddSensitivePaymentOrOtpData(mojom_attributes, proto_attributes);
@@ -2133,7 +2206,8 @@ content::RenderFrameHost* GetRenderFrameHostForToken(
 }
 
 RenderFrameInfo::RenderFrameInfo() = default;
-RenderFrameInfo::RenderFrameInfo(const RenderFrameInfo& other) = default;
+RenderFrameInfo::RenderFrameInfo(RenderFrameInfo&& other) = default;
+RenderFrameInfo& RenderFrameInfo::operator=(RenderFrameInfo&& other) = default;
 RenderFrameInfo::~RenderFrameInfo() = default;
 
 GURL GetURLForFrameMetadata(const GURL& committed_url,

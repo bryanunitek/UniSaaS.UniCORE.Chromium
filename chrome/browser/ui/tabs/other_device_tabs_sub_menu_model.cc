@@ -18,9 +18,13 @@
 #include "chrome/browser/sync/session_sync_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/tabs/recent_tabs_builder.h"
 #include "chrome/browser/ui/tabs/remote_tabs_menu_util.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
+#include "chrome/browser/user_education/user_education_service.h"
+#include "chrome/common/webui_url_constants.h"
+#include "components/sync/base/features.h"
 #include "components/sync_device_info/device_info_sync_service.h"
 #include "components/sync_device_info/device_info_tracker.h"
 #include "components/sync_sessions/session_sync_service.h"
@@ -67,7 +71,6 @@ void OtherDeviceTabsSubMenuModel::Build() {
     model.AddItem(command_id, tab.title());
     const size_t index = model.GetItemCount() - 1;
     model.SetMayHaveMnemonicsAt(index, false);
-    model.SetAccessibleNameAt(index, tab.title());
     model.SetExecuteCallbackAt(
         index, base::BindRepeating(&OtherDeviceTabsSubMenuModel::OpenTab,
                                    base::Unretained(this), tab.session_tag(),
@@ -85,23 +88,37 @@ void OtherDeviceTabsSubMenuModel::Build() {
         // Separator between consecutive devices.
         AddSeparator(ui::NORMAL_SEPARATOR);
         break;
-      case RecentTabItem::Type::kHeader: {
+      case RecentTabItem::Type::kHeader:
         // Non-interactive device name header.
         AddTitle(item.title());
-        const size_t index = GetItemCount() - 1;
-        SetMayHaveMnemonicsAt(index, false);
-        SetAccessibleNameAt(index, item.title());
+        SetMayHaveMnemonicsAt(GetItemCount() - 1, false);
         break;
-      }
       case RecentTabItem::Type::kCommand:
-        // History sync opt-in prompt.
-        CHECK(item.action_id() == kActionOtherDeviceTabsSyncHistory);
-        AddItemWithIcon(IDC_OTHER_DEVICE_TABS_SYNC_HISTORY, item.title(),
-                        item.icon());
-        SetExecuteCallbackAt(
-            GetItemCount() - 1,
-            base::BindRepeating(&OtherDeviceTabsSubMenuModel::SyncHistory,
-                                base::Unretained(this)));
+        if (item.action_id() == kActionOtherDeviceTabsSyncHistory) {
+          AddItemWithIcon(IDC_OTHER_DEVICE_TABS_SYNC_HISTORY, item.title(),
+                          item.icon());
+          SetExecuteCallbackAt(
+              GetItemCount() - 1,
+              base::BindRepeating(&OtherDeviceTabsSubMenuModel::SyncHistory,
+                                  base::Unretained(this)));
+        } else if (item.action_id() == kActionOtherDeviceTabsManageVisibility) {
+          AddItemWithIcon(IDC_OTHER_DEVICE_TABS_MANAGE_VISIBILITY, item.title(),
+                          item.icon());
+          SetExecuteCallbackAt(
+              GetItemCount() - 1,
+              base::BindRepeating(
+                  &OtherDeviceTabsSubMenuModel::ManageDeviceTabVisibility,
+                  base::Unretained(this)));
+        } else if (item.action_id() == kActionOtherDeviceTabsSignInOnPhone) {
+          AddItemWithIcon(IDC_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE, item.title(),
+                          item.icon());
+          SetExecuteCallbackAt(
+              GetItemCount() - 1,
+              base::BindRepeating(&OtherDeviceTabsSubMenuModel::SignInOnPhone,
+                                  base::Unretained(this)));
+        } else {
+          NOTREACHED();
+        }
         break;
       case RecentTabItem::Type::kTab:
         add_tab(*this, item);
@@ -144,10 +161,22 @@ void OtherDeviceTabsSubMenuModel::SyncHistory(int event_flags) {
       browser_->GetProfile());
 }
 
+void OtherDeviceTabsSubMenuModel::ManageDeviceTabVisibility(int event_flags) {
+  log_menu_metrics_callback_.Run(IDC_OTHER_DEVICE_TABS_MANAGE_VISIBILITY);
+  chrome::ShowSettingsSubPage(browser_, chrome::kDeviceTabVisibilitySubPage);
+}
+
+void OtherDeviceTabsSubMenuModel::SignInOnPhone(int event_flags) {
+  log_menu_metrics_callback_.Run(IDC_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE);
+  remote_tabs_menu_util::OpenSignInOnPhoneFromOtherDeviceTabsMenu(browser_);
+}
+
 void OtherDeviceTabsSubMenuModel::OpenTab(const std::string& session_tag,
                                           SessionID tab_id,
                                           int event_flags) {
   log_menu_metrics_callback_.Run(IDC_OPEN_OTHER_DEVICE_TAB);
+  UserEducationService::MaybeNotifyNewBadgeFeatureUsed(
+      browser_->GetProfile(), syncer::kCrossDeviceTabsInAppMenu);
 
   // Restore the selected foreign tab using the window disposition derived
   // from event flags (e.g. foreground vs. background tab on middle-click).

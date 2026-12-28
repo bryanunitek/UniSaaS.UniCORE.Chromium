@@ -9,9 +9,11 @@
 #include "components/viz/common/surfaces/tracked_element_rects.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/webdx_feature.mojom-blink.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_keyboard_event_init.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_selection_mode.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_wheel_event_init.h"
 #include "third_party/blink/renderer/core/css/css_property_names.h"
 #include "third_party/blink/renderer/core/css_value_keywords.h"
@@ -1661,6 +1663,195 @@ TEST_F(HTMLInputElementTest, SetValuePreservesSuggestedValueAlias) {
   input.SetValueFromRenderer(input.SuggestedValue());
   EXPECT_EQ("renderer_suggested", input.Value());
   EXPECT_TRUE(input.SuggestedValue().IsNull());
+}
+
+TEST_F(HTMLInputElementTest, SensitiveValueFilledLifecycle) {
+  SetBodyContent("<form id=f><input id=test type=text value='initial'></form>");
+  auto* form = To<HTMLFormElement>(GetElementById("f"));
+  HTMLInputElement& input = TestElement();
+
+  EXPECT_FALSE(input.SensitiveValueFilled());
+
+  // Sensitive autofill sets the flag.
+  input.SetAutofillValue("4111111111111111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.SensitiveValueFilled());
+
+  // Non-empty setRangeText, SetValue, and SetValueFromRenderer preserve it.
+  input.setRangeText("", 0, 0,
+                     V8SelectionMode(V8SelectionMode::Enum::kPreserve),
+                     ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  input.SetValue("4111 1111 1111 1111");
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  input.SetValueFromRenderer("4111-1111-1111-1111");
+  EXPECT_TRUE(input.SensitiveValueFilled());
+
+  // Cloning propagates SensitiveValueFilled().
+  auto& clone = To<HTMLInputElement>(input.CloneWithoutChildren());
+  EXPECT_TRUE(clone.SensitiveValueFilled());
+
+  // Clearing to empty via SetValue or SetValueFromRenderer clears the flag.
+  input.SetValue("");
+  EXPECT_FALSE(input.SensitiveValueFilled());
+
+  input.SetAutofillValue("4111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  input.SetValueFromRenderer("");
+  EXPECT_FALSE(input.SensitiveValueFilled());
+
+  // Form reset clears the flag even when default value is non-empty.
+  input.SetAutofillValue("4111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  form->reset();
+  EXPECT_EQ(input.Value(), "initial");
+  EXPECT_FALSE(input.SensitiveValueFilled());
+
+  // Non-sensitive autofill clears a previously sensitive value.
+  input.SetAutofillValue("4111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  input.SetAutofillValue("normal", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(false));
+  EXPECT_FALSE(input.SensitiveValueFilled());
+}
+
+TEST_F(HTMLInputElementTest, SensitiveValueFilledTypeChange) {
+  SetBodyContent("<input id=test type=text>");
+  HTMLInputElement& input = TestElement();
+
+  input.SetAutofillValue("4111-1111-1111-1111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.SensitiveValueFilled());
+
+  // Type change to submit/hidden preserves both value attribute and flag.
+  input.setType(input_type_names::kSubmit);
+  EXPECT_EQ(input.FastGetAttribute(html_names::kValueAttr),
+            "4111-1111-1111-1111");
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  input.setType(input_type_names::kHidden);
+  EXPECT_EQ(input.Value(), "4111-1111-1111-1111");
+  EXPECT_TRUE(input.SensitiveValueFilled());
+
+  // Changing back to text and then to file empties value and clears flag.
+  input.setType(input_type_names::kText);
+  EXPECT_TRUE(input.SensitiveValueFilled());
+  input.setType(input_type_names::kFile);
+  EXPECT_FALSE(input.SensitiveValueFilled());
+}
+
+TEST_F(HTMLInputElementTest, SensitiveValueFilledSurvivesReformattingHandler) {
+  SetBodyContent("<input id=test type=text>");
+  HTMLInputElement& input = TestElement();
+
+  class ReformattingListener final : public NativeEventListener {
+   public:
+    explicit ReformattingListener(HTMLInputElement* input) : input_(input) {}
+    void Invoke(ExecutionContext*, Event*) override {
+      if (reformatting_) {
+        return;
+      }
+      reformatting_ = true;
+      // Temporarily clear and rewrite a formatted value.
+      input_->SetValue("");
+      input_->SetValue("4111 1111");
+      reformatting_ = false;
+    }
+    void Trace(Visitor* visitor) const override {
+      visitor->Trace(input_);
+      NativeEventListener::Trace(visitor);
+    }
+
+   private:
+    Member<HTMLInputElement> input_;
+    bool reformatting_ = false;
+  };
+
+  input.addEventListener(event_type_names::kInput,
+                         MakeGarbageCollected<ReformattingListener>(&input));
+  input.SetAutofillValue("41111111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_EQ(input.Value(), "4111 1111");
+  EXPECT_TRUE(input.SensitiveValueFilled());
+}
+
+TEST_F(HTMLInputElementTest, SensitiveValueFilledClearedByEmptyingHandler) {
+  SetBodyContent("<input id=test type=text>");
+  HTMLInputElement& input = TestElement();
+
+  class ClearingListener final : public NativeEventListener {
+   public:
+    explicit ClearingListener(HTMLInputElement* input) : input_(input) {}
+    void Invoke(ExecutionContext*, Event*) override { input_->SetValue(""); }
+    void Trace(Visitor* visitor) const override {
+      visitor->Trace(input_);
+      NativeEventListener::Trace(visitor);
+    }
+
+   private:
+    Member<HTMLInputElement> input_;
+  };
+
+  input.addEventListener(event_type_names::kInput,
+                         MakeGarbageCollected<ClearingListener>(&input));
+  input.SetAutofillValue("41111111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_EQ(input.Value(), "");
+  EXPECT_FALSE(input.SensitiveValueFilled());
+}
+
+TEST_F(HTMLInputElementTest, SensitiveValueFilledKillSwitch) {
+  ScopedSensitiveValueFilledTrackingForTest scoped_feature(false);
+  SetBodyContent("<input id=test type=text>");
+  HTMLInputElement& input = TestElement();
+
+  input.SetAutofillValue("41111111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_FALSE(input.SensitiveValueFilled());
+}
+
+TEST_F(HTMLInputElementTest, TrackSensitiveValueFilledElementRect) {
+  ScopedAIPageContentTrackedElementsPasswordForTest scoped_feature(true);
+  viz::TrackedElementFeature tracking_feature =
+      viz::TrackedElementFeature::kPasswordTracking;
+
+  SetBodyContent("<form id=f><input id=test type=text></form>");
+  auto* form = To<HTMLFormElement>(GetElementById("f"));
+  HTMLInputElement& input = TestElement();
+
+  EXPECT_FALSE(input.ShouldRedactSensitiveContent());
+  EXPECT_FALSE(input.GetTrackedElementSubRect(tracking_feature));
+
+  // Sensitive autofill registers compositor tracking.
+  input.SetAutofillValue("4111111111111111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.ShouldRedactSensitiveContent());
+  EXPECT_TRUE(input.GetTrackedElementSubRect(tracking_feature));
+
+  // Tracking propagates across cloning.
+  auto& clone = To<HTMLInputElement>(input.CloneWithoutChildren());
+  EXPECT_TRUE(clone.ShouldRedactSensitiveContent());
+  EXPECT_TRUE(clone.GetTrackedElementSubRect(tracking_feature));
+
+  // Tracking survives flipping to type=submit.
+  input.setType(input_type_names::kSubmit);
+  EXPECT_TRUE(input.ShouldRedactSensitiveContent());
+  EXPECT_TRUE(input.GetTrackedElementSubRect(tracking_feature));
+
+  // Clearing to empty stops tracking (including via SetValueFromRenderer).
+  input.setType(input_type_names::kText);
+  input.SetValueFromRenderer("");
+  EXPECT_FALSE(input.ShouldRedactSensitiveContent());
+  EXPECT_FALSE(input.GetTrackedElementSubRect(tracking_feature));
+
+  // Form reset stops tracking.
+  input.SetAutofillValue("4111", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+  EXPECT_TRUE(input.GetTrackedElementSubRect(tracking_feature));
+  form->reset();
+  EXPECT_FALSE(input.GetTrackedElementSubRect(tracking_feature));
 }
 
 }  // namespace blink

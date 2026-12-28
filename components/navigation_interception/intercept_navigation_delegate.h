@@ -10,6 +10,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/supports_user_data.h"
 #include "components/navigation_interception/intercept_navigation_throttle.h"
+#include "components/navigation_interception/jni_headers/InterceptNavigationDelegate_shared_jni.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -57,9 +58,10 @@ class InterceptNavigationDelegate : public base::SupportsUserData::Data {
   // Pass true for |escape_external_handler_value| to have
   // base::EscapeExternalHandlerValue() invoked on URLs passed to
   // ShouldIgnoreNavigation() before the navigation is processed.
-  InterceptNavigationDelegate(JNIEnv* env,
-                              jni_zero::JavaRef<jobject> jdelegate,
-                              bool escape_external_handler_value = false);
+  InterceptNavigationDelegate(
+      JNIEnv* env,
+      jni_zero::JavaRef<JInterceptNavigationDelegate> jdelegate,
+      bool escape_external_handler_value = false);
 
   InterceptNavigationDelegate(const InterceptNavigationDelegate&) = delete;
   InterceptNavigationDelegate& operator=(const InterceptNavigationDelegate&) =
@@ -111,15 +113,15 @@ class InterceptNavigationDelegate : public base::SupportsUserData::Data {
   // xrh, fetch, etc.)
   void OnResourceRequestWithGesture();
 
-  void OnSubframeAsyncActionTaken(JNIEnv* env,
-                                  jni_zero::JavaRef<jobject> j_gurl);
+  void OnSubframeAsyncActionTaken(JNIEnv* env, jni_zero::JavaRef<JGURL> j_gurl);
 
  protected:
   // For testing.
   InterceptNavigationDelegate();
 
  private:
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaDelegate(JNIEnv* env);
+  jni_zero::ScopedJavaLocalRef<JInterceptNavigationDelegate> GetJavaDelegate(
+      JNIEnv* env);
 
   void LoaderCallback(
       const network::ResourceRequest& resource_request,

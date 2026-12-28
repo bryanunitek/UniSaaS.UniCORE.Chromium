@@ -8,7 +8,7 @@ import {groupOpeningPunctuationWithNextSentence, groupSuperscriptsWithPreviousSe
 import type {JoinedText, Word} from '../shared/text_segmenter.js';
 import {getReadingModeTextNodes} from '../shared/tree_traversal.js';
 
-import {hasMultipleSplitPoints} from './chunk_selector.js';
+import {hasMultipleSplitPoints, selectChunkStarts} from './chunk_selector.js';
 
 // Smart spacing splits paragraphs with more words than this. Logged metrics
 // will be used to tune it (crbug.com/594475287). If this changes, also update
@@ -22,6 +22,13 @@ export const MAX_CHUNK_WORDS = 60;
 const MIN_CHUNK_SENTENCES = 2;
 // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/histograms.xml:SmartSpacingLongParagraphOutcome,
 // //tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingSmartSpacingParagraphOutcome)
+
+// Minimum boundary score needed to split a long paragraph there. Lower scores
+// mean the sentences on either side share too many topic words. Logged metrics
+// will be used to tune it (crbug.com/594475287).
+// LINT.IfChange(MinBreakScore)
+const MIN_BREAK_SCORE = 0.6;
+// LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/histograms.xml:SmartSpacingBreakScore)
 
 // Each boundary score compares up to this many sentences on either side of the
 // boundary.
@@ -48,8 +55,7 @@ export interface SmartSpacingStats {
   // Other BLOCK_SELECTOR elements over MAX_CHUNK_WORDS, counting only the text
   // that isn't inside a nested block such as a <p>.
   longNonParagraphBlocks: number;
-  // What happened to each long paragraph that couldn't be split between
-  // sentences.
+  // What happened to each long paragraph.
   longParagraphOutcomes: ReadAnythingSmartSpacingParagraphOutcome[];
   // Long paragraphs with enough sentences to score the boundaries between them.
   scoredParagraphs: number;
@@ -58,6 +64,19 @@ export interface SmartSpacingStats {
   // words repeat, but it also counts the rare paragraph where every score is 0
   // because each side of every boundary has the same mix of topic words.
   noSignalParagraphs: number;
+  // The score of each break chosen, from 0 to 1.
+  breakScores: number[];
+  // The chunks of every long paragraph after splitting. A long paragraph that
+  // isn't split is one chunk.
+  chunks: ChunkSizes;
+  // Chunks still over MAX_CHUNK_WORDS after splitting.
+  oversizedChunks: number;
+}
+
+// The number of words and sentences in each chunk, in the same order.
+export interface ChunkSizes {
+  wordCounts: number[];
+  sentenceCounts: number[];
 }
 
 // A paragraph's text and its lowercase words.
@@ -75,6 +94,9 @@ export function getSmartSpacingStats(root: Element): SmartSpacingStats {
     longParagraphOutcomes: [],
     scoredParagraphs: 0,
     noSignalParagraphs: 0,
+    breakScores: [],
+    chunks: {wordCounts: [], sentenceCounts: []},
+    oversizedChunks: 0,
   };
   const segmenter = TextSegmenter.getInstance();
   const paragraphs: ParagraphWords[] = [];
@@ -96,14 +118,17 @@ export function getSmartSpacingStats(root: Element): SmartSpacingStats {
     stats.longParagraphs++;
     const sentenceWords =
         groupWordsBySentence(words, getSentenceStarts(blockText));
+    const sentenceSizes = sentenceWords.map(sentence => sentence.length);
     if (sentenceWords.length === 1) {
       stats.longParagraphOutcomes.push(
           ReadAnythingSmartSpacingParagraphOutcome.SINGLE_SENTENCE);
+      addChunks(stats.chunks, sentenceSizes, /*chunkStarts=*/[]);
       continue;
     }
     if (!hasMultipleSplitPoints(sentenceWords.length, MIN_CHUNK_SENTENCES)) {
       stats.longParagraphOutcomes.push(
           ReadAnythingSmartSpacingParagraphOutcome.TOO_FEW_SENTENCES);
+      addChunks(stats.chunks, sentenceSizes, /*chunkStarts=*/[]);
       continue;
     }
 
@@ -114,10 +139,42 @@ export function getSmartSpacingStats(root: Element): SmartSpacingStats {
     if (scores.every(score => Math.abs(score - firstScore) < SCORE_TOLERANCE)) {
       stats.noSignalParagraphs++;
     }
-    // TODO(crbug.com/594475287): Choose breaks from the scores and log whether
-    // each paragraph is split.
+
+    const chunkStarts = selectChunkStarts({
+      boundaryScores: scores,
+      itemSizes: sentenceSizes,
+      maxChunkSize: MAX_CHUNK_WORDS,
+      minItemsPerChunk: MIN_CHUNK_SENTENCES,
+      minBoundaryScore: MIN_BREAK_SCORE,
+    });
+    // A chunk starting at sentence i follows boundary i - 1.
+    for (const chunkStart of chunkStarts) {
+      stats.breakScores.push(scores[chunkStart - 1]!);
+    }
+    stats.longParagraphOutcomes.push(
+        chunkStarts.length > 0 ?
+            ReadAnythingSmartSpacingParagraphOutcome.SPLIT :
+            ReadAnythingSmartSpacingParagraphOutcome.NO_STRONG_BREAK);
+    addChunks(stats.chunks, sentenceSizes, chunkStarts);
   }
+  stats.oversizedChunks =
+      stats.chunks.wordCounts.filter(count => count > MAX_CHUNK_WORDS).length;
   return stats;
+}
+
+// Adds the word and sentence count of each chunk of a paragraph to `chunks`,
+// given each sentence's word count and the sentences that start new chunks.
+function addChunks(
+    chunks: ChunkSizes, sentenceSizes: number[], chunkStarts: number[]) {
+  const chunkEnds = [...chunkStarts, sentenceSizes.length];
+  let chunkStart = 0;
+  for (const chunkEnd of chunkEnds) {
+    const wordCount = sentenceSizes.slice(chunkStart, chunkEnd)
+                          .reduce((total, size) => total + size, 0);
+    chunks.wordCounts.push(wordCount);
+    chunks.sentenceCounts.push(chunkEnd - chunkStart);
+    chunkStart = chunkEnd;
+  }
 }
 
 // Returns a weight for each word on the page, given each paragraph's lowercase

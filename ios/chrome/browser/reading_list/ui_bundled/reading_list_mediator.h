@@ -9,9 +9,11 @@
 
 #import "base/memory/scoped_refptr.h"
 #import "ios/chrome/browser/reading_list/ui_bundled/reading_list_data_source.h"
+#import "ios/chrome/browser/reading_list/ui_bundled/reading_list_mutator.h"
 
 class FaviconLoader;
 class GURL;
+class PasteboardService;
 class ReadingListEntry;
 @class ReadingListListItemFactory;
 class ReadingListModel;
@@ -20,22 +22,24 @@ class SyncService;
 }
 
 // Mediator between the Model and the UI.
-@interface ReadingListMediator : NSObject <ReadingListDataSource>
+@interface ReadingListMediator
+    : NSObject <ReadingListDataSource, ReadingListMutator>
 
-- (nullable instancetype)init NS_UNAVAILABLE;
-
-- (nullable instancetype)initWithModel:(nonnull ReadingListModel*)model
-                           syncService:(nonnull syncer::SyncService*)syncService
-                         faviconLoader:(nonnull FaviconLoader*)faviconLoader
-                       listItemFactory:
-                           (nonnull ReadingListListItemFactory*)itemFactory
+// Initializes the mediator. All parameters except `syncService` must be
+// non-null.
+- (instancetype)initWithModel:(ReadingListModel*)model
+                  syncService:(syncer::SyncService*)syncService
+                faviconLoader:(FaviconLoader*)faviconLoader
+              listItemFactory:(ReadingListListItemFactory*)itemFactory
+            pasteboardService:(PasteboardService*)pasteboardService
     NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
 
 // Returns the entry corresponding to the `item`. The item should be of type
 // ReadingListCollectionViewItem. Returns nullptr if there is no corresponding
 // entry.
 - (scoped_refptr<const ReadingListEntry>)entryFromItem:
-    (nonnull id<ReadingListListItem>)item;
+    (id<ReadingListListItem>)item;
 
 // Marks the entry with `URL` as read.
 - (void)markEntryRead:(const GURL&)URL;

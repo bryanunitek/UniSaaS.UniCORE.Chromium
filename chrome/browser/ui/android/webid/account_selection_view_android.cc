@@ -46,11 +46,11 @@ namespace {
 // from badging.
 constexpr int kCircleCroppedBadgedAvatarSize = 40;
 
-ScopedJavaLocalRef<jobject> ConvertToJavaAccount(
+ScopedJavaLocalRef<JAccount> ConvertToJavaAccount(
     JNIEnv* env,
     content::IdentityRequestAccount* account,
     bool is_multi_idp,
-    ScopedJavaLocalRef<jobject> identity_provider,
+    JavaRef<JIdentityProviderData> identity_provider,
     float device_scale_factor) {
   SkBitmap circle_cropped_badged_picture;
   if (is_multi_idp) {
@@ -63,7 +63,7 @@ ScopedJavaLocalRef<jobject> ConvertToJavaAccount(
                        device_scale_factor))
             .AsBitmap();
   }
-  return Java_Account_Constructor(
+  return AccountJni::New(
       env, account->id, account->display_identifier, account->display_name,
       account->given_name,
       is_multi_idp ? std::make_optional<std::string>(
@@ -77,11 +77,12 @@ ScopedJavaLocalRef<jobject> ConvertToJavaAccount(
       account->is_filtered_out, account->fields, identity_provider);
 }
 
-ScopedJavaLocalRef<jobject> ConvertToJavaIdentityProviderMetadata(
+ScopedJavaLocalRef<JIdentityProviderMetadata>
+ConvertToJavaIdentityProviderMetadata(
     JNIEnv* env,
     const content::IdentityProviderMetadata& metadata,
     blink::mojom::RpMode rp_mode) {
-  return Java_IdentityProviderMetadata_Constructor(
+  return IdentityProviderMetadataJni::New(
       env, ui::OptionalSkColorToJavaColor(metadata.brand_text_color),
       ui::OptionalSkColorToJavaColor(metadata.brand_background_color),
       metadata.brand_decoded_icon.AsBitmap(), metadata.config_url,
@@ -94,36 +95,38 @@ ScopedJavaLocalRef<jobject> ConvertToJavaIdentityProviderMetadata(
           : metadata.supports_add_account || metadata.has_filtered_out_account);
 }
 
-ScopedJavaLocalRef<jobject> ConvertToJavaIdentityCredentialTokenError(
+ScopedJavaLocalRef<JIdentityCredentialTokenError>
+ConvertToJavaIdentityCredentialTokenError(
     JNIEnv* env,
     const std::optional<TokenError>& error) {
-  return Java_IdentityCredentialTokenError_Constructor(
-      env, error ? error->code : "", error ? error->url : GURL());
+  return IdentityCredentialTokenErrorJni::New(env, error ? error->code : "",
+                                              error ? error->url : GURL());
 }
 
-ScopedJavaLocalRef<jobject> ConvertToJavaClientIdMetadata(
+ScopedJavaLocalRef<JClientIdMetadata> ConvertToJavaClientIdMetadata(
     JNIEnv* env,
     const content::ClientMetadata& metadata) {
-  return Java_ClientIdMetadata_Constructor(
-      env, metadata.terms_of_service_url, metadata.privacy_policy_url,
-      metadata.brand_decoded_icon.AsBitmap());
+  return ClientIdMetadataJni::New(env, metadata.terms_of_service_url,
+                                  metadata.privacy_policy_url,
+                                  metadata.brand_decoded_icon.AsBitmap());
 }
 
-ScopedJavaLocalRef<jobject> ConvertToJavaRelyingPartyData(
+ScopedJavaLocalRef<JRelyingPartyData> ConvertToJavaRelyingPartyData(
     JNIEnv* env,
     const content::RelyingPartyData& rp_data) {
-  return Java_RelyingPartyData_Constructor(
+  return RelyingPartyDataJni::New(
       env, rp_data.rp_for_display, rp_data.iframe_for_display,
       rp_data.rp_icon.AsBitmap(), rp_data.display_strings_may_change);
 }
 
-std::vector<ScopedJavaLocalRef<jobject>> ConvertToJavaAccounts(
+std::vector<ScopedJavaLocalRef<JAccount>> ConvertToJavaAccounts(
     JNIEnv* env,
     const std::vector<IdentityRequestAccountPtr>& accounts,
-    const base::flat_map<IdentityProviderDataPtr, ScopedJavaLocalRef<jobject>>&
+    const base::flat_map<IdentityProviderDataPtr,
+                         ScopedJavaLocalRef<JIdentityProviderData>>&
         identity_providers_map,
     float device_scale_factor) {
-  std::vector<ScopedJavaLocalRef<jobject>> array;
+  std::vector<ScopedJavaLocalRef<JAccount>> array;
   array.reserve(accounts.size());
 
   bool is_multi_idp = identity_providers_map.size() > 1u;
@@ -136,11 +139,11 @@ std::vector<ScopedJavaLocalRef<jobject>> ConvertToJavaAccounts(
   return array;
 }
 
-ScopedJavaLocalRef<jobject> ConvertToJavaIdentityProviderData(
+ScopedJavaLocalRef<JIdentityProviderData> ConvertToJavaIdentityProviderData(
     JNIEnv* env,
     const content::IdentityProviderData& idp_data,
     blink::mojom::RpMode rp_mode) {
-  return Java_IdentityProviderData_Constructor(
+  return IdentityProviderDataJni::New(
       env, idp_data.idp_for_display,
       ConvertToJavaIdentityProviderMetadata(env, idp_data.idp_metadata,
                                             rp_mode),
@@ -149,12 +152,15 @@ ScopedJavaLocalRef<jobject> ConvertToJavaIdentityProviderData(
       idp_data.has_login_status_mismatch);
 }
 
-base::flat_map<IdentityProviderDataPtr, ScopedJavaLocalRef<jobject>>
+base::flat_map<IdentityProviderDataPtr,
+               ScopedJavaLocalRef<JIdentityProviderData>>
 ConvertToJavaIdentityProviderDataMap(
     JNIEnv* env,
     const std::vector<IdentityProviderDataPtr>& identity_providers,
     blink::mojom::RpMode rp_mode) {
-  base::flat_map<IdentityProviderDataPtr, ScopedJavaLocalRef<jobject>> map;
+  base::flat_map<IdentityProviderDataPtr,
+                 ScopedJavaLocalRef<JIdentityProviderData>>
+      map;
 
   for (const auto& identity_provider : identity_providers) {
     map[identity_provider] =
@@ -167,9 +173,13 @@ ConvertToJavaIdentityProviderDataMap(
 // `identity_providers`, which is the order of the providers in the
 // `navigator.credentials.get()` call. Iterating `identity_providers_map`
 // directly would order them by pointer address instead.
-std::vector<ScopedJavaLocalRef<jobject>> ConvertToJavaIdentityProvidersList(
+// Templated so `ConvertToJavaIdentityProvidersListForTesting()` can pass
+// placeholder `jobject` (`jstring`) values without casting them to
+// `JIdentityProviderData`.
+template <typename JType>
+std::vector<ScopedJavaLocalRef<JType>> ConvertToJavaIdentityProvidersList(
     const std::vector<IdentityProviderDataPtr>& identity_providers,
-    const base::flat_map<IdentityProviderDataPtr, ScopedJavaLocalRef<jobject>>&
+    const base::flat_map<IdentityProviderDataPtr, ScopedJavaLocalRef<JType>>&
         identity_providers_map) {
   return base::ToVector(identity_providers,
                         [&](const IdentityProviderDataPtr& identity_provider) {
@@ -196,8 +206,7 @@ AccountSelectionViewAndroid::AccountSelectionViewAndroid(
 AccountSelectionViewAndroid::~AccountSelectionViewAndroid() {
   if (java_object_internal_) {
     // Don't create an object just for destruction.
-    Java_AccountSelectionBridge_destroy(AttachCurrentThread(),
-                                        java_object_internal_);
+    java_object_internal_->destroy(AttachCurrentThread());
   }
 }
 
@@ -223,7 +232,8 @@ bool AccountSelectionViewAndroid::Show(
   // Android.
   JNIEnv* env = AttachCurrentThread();
 
-  base::flat_map<IdentityProviderDataPtr, ScopedJavaLocalRef<jobject>>
+  base::flat_map<IdentityProviderDataPtr,
+                 ScopedJavaLocalRef<JIdentityProviderData>>
       identity_providers_map =
           ConvertToJavaIdentityProviderDataMap(env, idp_list, rp_mode);
 
@@ -231,19 +241,21 @@ bool AccountSelectionViewAndroid::Show(
                                   ->GetPrimaryMainFrame()
                                   ->GetRenderWidgetHost()
                                   ->GetDeviceScaleFactor();
-  std::vector<ScopedJavaLocalRef<jobject>> accounts_obj = ConvertToJavaAccounts(
-      env, accounts, identity_providers_map, device_scale_factor);
+  std::vector<ScopedJavaLocalRef<JAccount>> accounts_obj =
+      ConvertToJavaAccounts(env, accounts, identity_providers_map,
+                            device_scale_factor);
 
-  std::vector<ScopedJavaLocalRef<jobject>> new_accounts_obj =
+  std::vector<ScopedJavaLocalRef<JAccount>> new_accounts_obj =
       ConvertToJavaAccounts(env, new_accounts, identity_providers_map,
                             device_scale_factor);
 
-  std::vector<ScopedJavaLocalRef<jobject>> identity_providers_list =
-      ConvertToJavaIdentityProvidersList(idp_list, identity_providers_map);
+  std::vector<ScopedJavaLocalRef<JIdentityProviderData>>
+      identity_providers_list =
+          ConvertToJavaIdentityProvidersList(idp_list, identity_providers_map);
 
-  return Java_AccountSelectionBridge_showAccounts(
-      env, java_object_internal_, ConvertToJavaRelyingPartyData(env, rp_data),
-      accounts_obj, identity_providers_list, new_accounts_obj);
+  return java_object_internal_->showAccounts(
+      env, ConvertToJavaRelyingPartyData(env, rp_data), accounts_obj,
+      identity_providers_list, new_accounts_obj);
 }
 
 bool AccountSelectionViewAndroid::ShowFailureDialog(
@@ -264,11 +276,11 @@ bool AccountSelectionViewAndroid::ShowFailureDialog(
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> idp_metadata_obj =
+  ScopedJavaLocalRef<JIdentityProviderMetadata> idp_metadata_obj =
       ConvertToJavaIdentityProviderMetadata(env, idp_metadata, rp_mode);
-  return Java_AccountSelectionBridge_showFailureDialog(
-      env, java_object_internal_, ConvertToJavaRelyingPartyData(env, rp_data),
-      idp_for_display, idp_metadata_obj, static_cast<int32_t>(rp_context));
+  return java_object_internal_->showFailureDialog(
+      env, ConvertToJavaRelyingPartyData(env, rp_data), idp_for_display,
+      idp_metadata_obj, static_cast<int32_t>(rp_context));
 }
 
 bool AccountSelectionViewAndroid::ShowErrorDialog(
@@ -286,11 +298,11 @@ bool AccountSelectionViewAndroid::ShowErrorDialog(
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> idp_metadata_obj =
+  ScopedJavaLocalRef<JIdentityProviderMetadata> idp_metadata_obj =
       ConvertToJavaIdentityProviderMetadata(env, idp_metadata, rp_mode);
-  return Java_AccountSelectionBridge_showErrorDialog(
-      env, java_object_internal_, ConvertToJavaRelyingPartyData(env, rp_data),
-      idp_for_display, idp_metadata_obj, static_cast<int32_t>(rp_context),
+  return java_object_internal_->showErrorDialog(
+      env, ConvertToJavaRelyingPartyData(env, rp_data), idp_for_display,
+      idp_metadata_obj, static_cast<int32_t>(rp_context),
       ConvertToJavaIdentityCredentialTokenError(env, error));
 }
 
@@ -307,9 +319,9 @@ bool AccountSelectionViewAndroid::ShowLoadingDialog(
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
-  return Java_AccountSelectionBridge_showLoadingDialog(
-      env, java_object_internal_, ConvertToJavaRelyingPartyData(env, rp_data),
-      idp_for_display, static_cast<int32_t>(rp_context));
+  return java_object_internal_->showLoadingDialog(
+      env, ConvertToJavaRelyingPartyData(env, rp_data), idp_for_display,
+      static_cast<int32_t>(rp_context));
 }
 
 bool AccountSelectionViewAndroid::ShowVerifyingDialog(
@@ -325,20 +337,20 @@ bool AccountSelectionViewAndroid::ShowVerifyingDialog(
   }
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> idp_obj =
+  ScopedJavaLocalRef<JIdentityProviderData> idp_obj =
       ConvertToJavaIdentityProviderData(env, *idp_data, rp_mode);
 
   float device_scale_factor = delegate_->GetWebContents()
                                   ->GetPrimaryMainFrame()
                                   ->GetRenderWidgetHost()
                                   ->GetDeviceScaleFactor();
-  ScopedJavaLocalRef<jobject> account_obj = ConvertToJavaAccount(
+  ScopedJavaLocalRef<JAccount> account_obj = ConvertToJavaAccount(
       env, account.get(),
       /*is_multi_idp=*/false, idp_obj, device_scale_factor);
 
-  return Java_AccountSelectionBridge_showVerifyingDialog(
-      env, java_object_internal_, ConvertToJavaRelyingPartyData(env, rp_data),
-      account_obj, sign_in_mode == Account::SignInMode::kAuto);
+  return java_object_internal_->showVerifyingDialog(
+      env, ConvertToJavaRelyingPartyData(env, rp_data), account_obj,
+      sign_in_mode == Account::SignInMode::kAuto);
 }
 
 bool AccountSelectionViewAndroid::ShowNativeAppUi(
@@ -347,16 +359,15 @@ bool AccountSelectionViewAndroid::ShowNativeAppUi(
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
-  return Java_AccountSelectionBridge_showNativeAppUi(
-      env, java_object_internal_,
-      ConvertToJavaNativeAppRequestOptions(env, request_options));
+  return java_object_internal_->showNativeAppUi(
+      env, ConvertToJavaNativeAppRequestOptions(env, request_options));
 }
 
-ScopedJavaLocalRef<jobject>
+ScopedJavaLocalRef<JNativeAppRequestOptions>
 AccountSelectionViewAndroid::ConvertToJavaNativeAppRequestOptions(
     JNIEnv* env,
     const content::NativeAppRequestOptions& request_options) {
-  return Java_NativeAppRequestOptions_Constructor(
+  return NativeAppRequestOptionsJni::New(
       env, request_options.config_url, request_options.rp_origin.Serialize(),
       request_options.assertion_params, request_options.login_hint,
       request_options.domain_hint);
@@ -364,18 +375,17 @@ AccountSelectionViewAndroid::ConvertToJavaNativeAppRequestOptions(
 
 std::string AccountSelectionViewAndroid::GetTitle() const {
   JNIEnv* env = AttachCurrentThread();
-  return Java_AccountSelectionBridge_getTitle(env, java_object_internal_);
+  return java_object_internal_->getTitle(env);
 }
 
 std::optional<std::string> AccountSelectionViewAndroid::GetSubtitle() const {
   JNIEnv* env = AttachCurrentThread();
-  return Java_AccountSelectionBridge_getSubtitle(env, java_object_internal_);
+  return java_object_internal_->getSubtitle(env);
 }
 
 void AccountSelectionViewAndroid::ShowUrl(LinkType link_type, const GURL& url) {
   JNIEnv* env = AttachCurrentThread();
-  Java_AccountSelectionBridge_showUrl(env, java_object_internal_,
-                                      static_cast<int>(link_type), url);
+  java_object_internal_->showUrl(env, static_cast<int>(link_type), url);
 }
 
 content::WebContents* AccountSelectionViewAndroid::ShowModalDialog(
@@ -396,8 +406,7 @@ content::WebContents* AccountSelectionViewAndroid::ShowModalDialog(
   }
   on_shown_async_ = std::move(on_shown_async);
   JNIEnv* env = AttachCurrentThread();
-  return Java_AccountSelectionBridge_showModalDialog(env, java_object_internal_,
-                                                     url);
+  return java_object_internal_->showModalDialog(env, url);
 }
 
 void AccountSelectionViewAndroid::CloseModalDialog() {
@@ -407,7 +416,7 @@ void AccountSelectionViewAndroid::CloseModalDialog() {
     return;
   }
   JNIEnv* env = AttachCurrentThread();
-  Java_AccountSelectionBridge_closeModalDialog(env, java_object_internal_);
+  java_object_internal_->closeModalDialog(env);
 }
 
 content::WebContents* AccountSelectionViewAndroid::GetRpWebContents() {
@@ -417,8 +426,7 @@ content::WebContents* AccountSelectionViewAndroid::GetRpWebContents() {
     return nullptr;
   }
   JNIEnv* env = AttachCurrentThread();
-  return Java_AccountSelectionBridge_getRpWebContents(env,
-                                                      java_object_internal_);
+  return java_object_internal_->getRpWebContents(env);
 }
 
 void AccountSelectionViewAndroid::SetCanShowUi(bool can_show_ui) {
@@ -434,8 +442,7 @@ void AccountSelectionViewAndroid::SetCanShowUi(bool can_show_ui) {
     return;
   }
   JNIEnv* env = AttachCurrentThread();
-  Java_AccountSelectionBridge_setCanShowUi(env, java_object_internal_,
-                                           can_show_ui);
+  java_object_internal_->setCanShowUi(env, can_show_ui);
 }
 
 void AccountSelectionViewAndroid::OnAccountSelected(
@@ -499,7 +506,7 @@ bool AccountSelectionViewAndroid::MaybeCreateJavaObject(
     return true;
   }
   JNIEnv* env = AttachCurrentThread();
-  java_object_internal_ = Java_AccountSelectionBridge_create(
+  java_object_internal_ = AccountSelectionBridgeJni::create(
       env, jni_zero::MakeRaw(this), delegate_->GetWebContents(),
       delegate_->GetNativeView()->GetWindowAndroid(),
       static_cast<int32_t>(rp_mode.value_or(blink::mojom::RpMode::kPassive)),
@@ -517,13 +524,13 @@ std::unique_ptr<AccountSelectionView> AccountSelectionView::Create(
 // static
 int AccountSelectionView::GetBrandIconMinimumSize(
     blink::mojom::RpMode rp_mode) {
-  return Java_AccountSelectionBridge_getBrandIconMinimumSize(
+  return AccountSelectionBridgeJni::getBrandIconMinimumSize(
       AttachCurrentThread(), static_cast<int32_t>(rp_mode));
 }
 
 // static
 int AccountSelectionView::GetBrandIconIdealSize(blink::mojom::RpMode rp_mode) {
-  return Java_AccountSelectionBridge_getBrandIconIdealSize(
+  return AccountSelectionBridgeJni::getBrandIconIdealSize(
       AttachCurrentThread(), static_cast<int32_t>(rp_mode));
 }
 

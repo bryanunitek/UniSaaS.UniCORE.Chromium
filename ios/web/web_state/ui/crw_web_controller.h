@@ -91,6 +91,10 @@ class WebStateImpl;
 // elements.
 @property(nonatomic) UIEdgeInsets obscuredContentInsets API_AVAILABLE(ios(26));
 
+// Whether the web view content extends into the container's safe area instead
+// of being inset by `safeAreaInsets`. Defaults to `NO`.
+@property(nonatomic, assign) BOOL extendsContentIntoSafeArea;
+
 // Whether input views (the software keyboard, input accessory views, and
 // tablet shortcut bar) should be suppressed. Defaults to `NO`.
 @property(nonatomic, assign) BOOL shouldSuppressInputViews;
@@ -103,6 +107,10 @@ class WebStateImpl;
 @property(nonatomic, readonly, getter=isWebPageInFullscreenMode)
     BOOL webPageInFullscreenMode;
 
+// Whether the current web view was created in `SustainedPageMode::kActive`.
+@property(nonatomic, readonly, getter=isWebViewCreatedInSustainedPageMode)
+    BOOL webViewCreatedInSustainedPageMode;
+
 // Designated initializer. Initializes web controller with `webState`. The
 // calling code must retain the ownership of `webState`.
 - (instancetype)initWithWebState:(web::WebStateImpl*)webState;
@@ -112,7 +120,8 @@ class WebStateImpl;
 - (web::NavigationItemImpl*)lastPendingItemForNewNavigation;
 
 // Removes the back WebView. DANGER: this method is exposed for the sole purpose
-// of allowing NavigationManagerImpl to reset the back-forward history. Please
+// of allowing NavigationManagerImpl to reset the back-forward history and
+// WebStateImpl to replace the web view when sustained page mode changes. Please
 // reconsider before using this method.
 - (void)removeWebView;
 

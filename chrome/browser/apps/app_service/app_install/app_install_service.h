@@ -5,11 +5,10 @@
 #ifndef CHROME_BROWSER_APPS_APP_SERVICE_APP_INSTALL_APP_INSTALL_SERVICE_H_
 #define CHROME_BROWSER_APPS_APP_SERVICE_APP_INSTALL_APP_INSTALL_SERVICE_H_
 
-#include <iosfwd>
-#include <optional>
+#include <memory>
+#include <string>
 
 #include "base/functional/callback_forward.h"
-#include "build/build_config.h"
 #include "chrome/browser/apps/app_service/app_install/app_install_types.h"
 #include "ui/gfx/native_ui_types.h"
 
@@ -29,17 +28,14 @@ class AppInstallService {
 
   virtual ~AppInstallService();
 
-  using WindowIdentifier = gfx::NativeWindow;
-
   // Behaves the same as InstallApp() unless `serialized_package_id` isn't
   // recognized in which case it falls back to asking Almanac for an install URL
   // to open instead. This fallback is for when the client is out of date behind
   // new PackageTypes that the Almanac server can understand.
-  virtual void InstallAppWithFallback(
-      AppInstallSurface surface,
-      std::string serialized_package_id,
-      std::optional<WindowIdentifier> anchor_window,
-      base::OnceClosure callback) = 0;
+  virtual void InstallAppWithFallback(AppInstallSurface surface,
+                                      std::string serialized_package_id,
+                                      gfx::NativeWindow anchor_window,
+                                      base::OnceClosure callback) = 0;
 
   // Requests installation of the app with ID `package_id` from `surface`. This
   // communicates with the Almanac app API to retrieve app data, and then
@@ -48,12 +44,12 @@ class AppInstallService {
   // If an app with the same package_id is already installed that app will be
   // launched instead.
   //
-  // `anchor_window`: identifier for the parent window to anchor the
-  // resultant app install dialog. If absent, the dialog window will be created
-  // on top but not anchored to a parent window.
+  // `anchor_window`: parent window to anchor the resultant app install dialog
+  // to. If null, the dialog window will be created on top but not anchored to a
+  // parent window.
   virtual void InstallApp(AppInstallSurface surface,
                           PackageId package_id,
-                          std::optional<WindowIdentifier> anchor_window,
+                          gfx::NativeWindow anchor_window,
                           base::OnceClosure callback) = 0;
 
   // Requests installation of the app with ID `package_id` from `surface`. This

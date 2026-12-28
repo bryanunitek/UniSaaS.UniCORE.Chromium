@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">Anonimno</translation>
 <translation id="1053651653201045802">Odjavljeni ste. Prijavite se ponovo da vidite oznake, lozinke i još mnogo toga na računu.</translation>
 <translation id="1054745118061919935">Ako nastavite, pristajete na <ph name="BEGIN_LINK" />Uslove korištenja usluge<ph name="END_LINK" />.</translation>
+<translation id="1058710515475358002">Uklonite <ph name="USER_EMAIL" /> s ovog uređaja</translation>
 <translation id="10614374240317010">Nikada nije sačuvano</translation>
 <translation id="1062138828266376352">PIN nije promijenjen. Provjerite internetsku vezu i pokušajte ponovo</translation>
 <translation id="1063070031224282617">Odaberite gdje želite sačuvati fajl "<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">Nacrtajte, istaknite ili dodirnite bilo šta na ekranu da pretražite</translation>
 <translation id="1678855624321223424">Na osnovu pravila vaše organizacije, ovaj fajl možda sadržava osjetljive informacije</translation>
 <translation id="1689333818294560261">Nadimak</translation>
+<translation id="1689639016934054624">Vrati kontrolu</translation>
 <translation id="169048873465870056">Ukloniti karticu i izbrisati grupu?</translation>
 <translation id="1692115862433274081">Koristi drugi račun</translation>
 <translation id="1692775886887472370">Pregledajte plan automatskog pregledanja</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Adresa će se izbrisati s uređaja.}one{Adrese će se izbrisati s uređaja.}few{Adrese će se izbrisati s uređaja.}other{Adrese će se izbrisati s uređaja.}}</translation>
 <translation id="2297989278479054870">Nakon što se odjavite, oznake, lozinke i drugo s vašeg Google računa će se ukloniti s ovog uređaja.</translation>
 <translation id="2299218006564889602">Lozinke se šifriraju na uređaju prije nego što se pohrane u Googleov Upravitelj lozinki.</translation>
+<translation id="2306203494839222173">Vrati kontrolu nad zadatkom</translation>
 <translation id="2306265833370324042">Prikaz detalja za <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="2309265394777270359">Zatvori karticu</translation>
 <translation id="2310789833878085574">Sačuvaj i automatski popunjavaj</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">Šta mogu raditi putem Geminija u Chromeu?</translation>
 <translation id="2473876017985765807">Već ste sačuvali lozinku za <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Možete postaviti podsjetnik da ponovo posjetite ovu stranicu kasnije</translation>
-<translation id="2476554421818031422">Pomažete nam da unaprijedimo poboljšano automatsko popunjavanje</translation>
 <translation id="2479148705183875116">Idi u postavke</translation>
 <translation id="2482878487686419369">Obavještenja</translation>
 <translation id="2484459871750294497">Kako omogućiti ovu funkciju?</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">Vaši chatovi će se pohranjivati u historiji Geminija. Historija uključuje zvuk, videozapise i dijeljenja ekrana iz Gemini Livea, sadržaj koji dijelite s Geminijem (kao što su upiti, <ph name="BEGIN_LINK" />prilozi<ph name="END_LINK" /> i <ph name="BEGIN_LINK" />ekrani<ph name="END_LINK" />), Geminijeve odgovore, zadatke i pozive alata, povratne informacije, informacije s web lokacija koje posjetite putem Geminija, podatke o korištenju proizvoda, opću lokaciju uređaja, IP adresu i kućnu ili poslovnu adresu na Google računu. Može uključivati i podatke iz aplikacija koje povežete s Geminijem.</translation>
 <translation id="2962516096219646456">Pregled svih podataka za automatsko popunjavanje</translation>
 <translation id="2965594942405840553">Ova radnja se ne može opozvati</translation>
+<translation id="2966390291095181124">{count,plural, =1{Grupa kartica, {title}, 1 kartica. Gemini radi u ovoj grupi.}one{Grupa kartica, {title}, {count} kartica. Gemini radi u ovoj grupi.}few{Grupa kartica, {title}, {count} kartice. Gemini radi u ovoj grupi.}other{Grupa kartica, {title}, {count} kartica. Gemini radi u ovoj grupi.}}</translation>
 <translation id="2969979262385602596">Prijava nije uspjela. Pokušajte ponovo kasnije.</translation>
 <translation id="2975761176769946178">URL je obavezan</translation>
 <translation id="2976021065742004496">Kupujte, planirajte i pitajte o bilo čemu na stranici</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">Gemini može koristiti Google Upravitelj lozinki da vas prijavi</translation>
 <translation id="3409785640040772790">Mape</translation>
 <translation id="3416023309465857378">25. okt 2023.</translation>
-<translation id="3419787211763835342">Pomozite nam da unaprijedimo poboljšano automatsko popunjavanje</translation>
 <translation id="3422958112451181446">Pritisnite i zadržite da ovdje zakačite svoj omiljeni alat</translation>
 <translation id="3430407169377889553">Koristite Gemini pažljivo i preuzmite kontrolu ako je potrebno. Odgovorni ste za Geminijeve radnje tokom zadataka.</translation>
 <translation id="3432601291244612633">Zatvori stranicu</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">Snimajte fotografije i dijelite ih s Geminijem da kreirate i remiksujete slike.</translation>
 <translation id="3622175633937495219">Historija pretraživanja (otkriveno: <ph name="COUNT" />)</translation>
 <translation id="3622367523017909177">Gemini treba vašu pomoć s ovim korakom</translation>
+<translation id="3623571857570510177">Dodaj</translation>
 <translation id="3625008969091706597">Možete prevući po rubu da se vratite.</translation>
 <translation id="362709345066740529">Ovdje prilagodite kartice, sažetak sadržaja i drugo</translation>
 <translation id="3630104167004786843">Ne preuzimaj novosti</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">Gotovo</translation>
 <translation id="3955822496205734389">Imate slabe lozinke.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, Google članstvo.</translation>
-<translation id="3958312024468322930">Prevucite je u traku u donjem dijelu početnog ekrana</translation>
 <translation id="3962326069546168954">Sačuvaj</translation>
 <translation id="3967327056943561740">Oznake</translation>
 <translation id="3967822245660637423">Preuzimanje je završeno</translation>
@@ -1495,6 +1497,7 @@ Također, Handoff mora biti omogućen u odjeljku Opće u Postavkama, a vaši ure
 <translation id="565364728543769472">Snimi videozapis</translation>
 <translation id="5656431592348714536">Poboljšan kalendar</translation>
 <translation id="5659593005791499971">E-pošta</translation>
+<translation id="5662313186118174711">Preuzimate kontrolu</translation>
 <translation id="5666313630530585305">Prijavite se na web lokaciju.</translation>
 <translation id="5669335982068190158">Bili ste odjavljeni tokom vraćanja iPhonea na zadano. Dodirnite Nastavi u nastavku da se prijavite.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@ Također, Handoff mora biti omogućen u odjeljku Opće u Postavkama, a vaši ure
 <translation id="6406506848690869874">Sinhronizacija</translation>
 <translation id="6410390304316730527">Sigurno pregledanje vas štiti od napadača koji vas mogu prevarom navesti da uradite nešto opasno, naprimjer, da instalirate zlonamjerni softver ili otkrijete lične informacije kao što su lozinke i brojevi telefona ili kreditne kartice. Ako ga isključite, budite oprezni prilikom pregledanja nepoznatih ili sumnjivih web lokacija.</translation>
 <translation id="6410883413783534063">Otvorite kartice da istovremeno posjetite različite stranice</translation>
+<translation id="6411025555607159333">Nastavi zadatak</translation>
 <translation id="6412195388778525440">Ukloni karticu</translation>
 <translation id="6417468503703810114">Zadano ponašanje</translation>
 <translation id="6418346271604475326">Pripremanje PDF-a</translation>
@@ -2517,6 +2521,7 @@ Možete ponovo pokrenuti bilo kada.</translation>
 <translation id="8739546376441802490">Web lokacija je već zakačena</translation>
 <translation id="8741627442233023406">{count,plural, =1{Pregled kartice…}one{Pregled svih kartica…}few{Pregled svih kartica…}other{Pregled svih kartica…}}</translation>
 <translation id="8741995161408053644">Vaš Google račun može imati druge oblike historije pregledanja na <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">Odgovori</translation>
 <translation id="8748678031495824833">Otvaranje AI alata na stranici</translation>
 <translation id="8750037785291841318">Kartice ćete pronaći ovdje</translation>
 <translation id="8751126814549746156">Historija se automatski briše nakon 18 mjeseci. Ovaj period možete promijeniti u Postavkama. Chatovi koje pregledaju pružaoci usluga se odvajaju od vašeg računa i čuvaju do 3 godine. Postavku historije možete <ph name="BEGIN_LINK" />isključiti<ph name="END_LINK" /> bilo kada.</translation>

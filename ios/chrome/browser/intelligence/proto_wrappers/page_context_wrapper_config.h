@@ -104,6 +104,16 @@ class PageContextWrapperConfig {
   // Returns the MIME type matching `screenshot_format()`.
   std::string screenshot_mime_type() const;
 
+  // True to allow HTTP(S) `application/pdf` tabs through the eligibility gate
+  // when `shouldGetAnnotatedPageContent` is enabled.
+  //
+  // PDF APC extraction currently only succeeds on iOS 26+, where `WKWebView`
+  // exposes a main `WebFrame` for PDFs.
+  //
+  // TODO(crbug.com/600174435): Support PDF APC extraction on earlier iOS
+  // versions.
+  bool allow_pdf_apc() const;
+
  private:
   friend class PageContextWrapperConfigBuilder;
 
@@ -123,7 +133,8 @@ class PageContextWrapperConfig {
       bool include_same_site_only,
       SnapshotCachePolicy snapshot_cache_policy,
       ScreenshotFormat screenshot_format,
-      std::optional<float> screenshot_quality);
+      std::optional<float> screenshot_quality,
+      bool allow_pdf_apc);
 
   // Bit to graft cross-origin frames.
   bool graft_cross_origin_frame_content_;
@@ -170,6 +181,9 @@ class PageContextWrapperConfig {
 
   // Compression quality for the tab screenshot.
   std::optional<float> screenshot_quality_;
+
+  // Bit to allow `application/pdf` tabs when extracting APC.
+  bool allow_pdf_apc_;
 };
 
 // Builder for PageContextWrapperConfig.
@@ -259,6 +273,13 @@ class PageContextWrapperConfigBuilder {
   // for `ScreenshotFormat::kJpeg`, which uses 1.0 if unset.
   PageContextWrapperConfigBuilder& SetScreenshotQuality(float quality);
 
+  // Sets whether HTTP(S) `application/pdf` tabs are allowed when extracting
+  // APC. Defaults to false.
+  //
+  // TODO(crbug.com/600174435): Currently succeeds on iOS 26+. Fix to support
+  // all OS versions.
+  PageContextWrapperConfigBuilder& SetAllowPdfApc(bool allow_pdf_apc);
+
   // Returns the PageContextWrapperConfig.
   PageContextWrapperConfig Build() const;
 
@@ -278,6 +299,7 @@ class PageContextWrapperConfigBuilder {
   PageContextWrapperConfig::SnapshotCachePolicy snapshot_cache_policy_;
   PageContextWrapperConfig::ScreenshotFormat screenshot_format_;
   std::optional<float> screenshot_quality_;
+  bool allow_pdf_apc_;
 };
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_PROTO_WRAPPERS_PAGE_CONTEXT_WRAPPER_CONFIG_H_

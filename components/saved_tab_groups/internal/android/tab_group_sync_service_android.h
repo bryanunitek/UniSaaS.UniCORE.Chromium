@@ -8,6 +8,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/supports_user_data.h"
 #include "components/saved_tab_groups/internal/android/versioning_message_controller_android.h"
+#include "components/saved_tab_groups/internal/jni_headers/TabGroupSyncServiceImpl_shared_jni.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -25,7 +26,7 @@ class TabGroupSyncServiceAndroid : public base::SupportsUserData::Data,
   explicit TabGroupSyncServiceAndroid(TabGroupSyncService* service);
   ~TabGroupSyncServiceAndroid() override;
 
-  ScopedJavaLocalRef<jobject> GetJavaObject();
+  ScopedJavaLocalRef<JTabGroupSyncService> GetJavaObject();
 
   // TabGroupSyncService::Observer overrides.
   void OnInitialized() override;
@@ -43,81 +44,85 @@ class TabGroupSyncServiceAndroid : public base::SupportsUserData::Data,
 
   // Mutation methods (Java -> native).
   // Mutator methods that result in group metadata mutation.
-  void AddGroup(JNIEnv* env, JavaRef<jobject> j_saved_tab_group);
+  void AddGroup(JNIEnv* env, JavaRef<JSavedTabGroup> j_saved_tab_group);
 
-  void RemoveGroupByLocalId(JNIEnv* env, JavaRef<jobject> j_local_group_id);
+  void RemoveGroupByLocalId(JNIEnv* env,
+                            JavaRef<JLocalTabGroupId> j_local_group_id);
 
   void RemoveGroupBySyncId(JNIEnv* env, JavaRef<jstring> j_sync_group_id);
 
   void UpdateVisualData(JNIEnv* env,
-                        JavaRef<jobject> j_group_id,
+                        JavaRef<JLocalTabGroupId> j_group_id,
                         JavaRef<jstring> j_title,
                         int32_t j_color);
 
   void MakeTabGroupShared(JNIEnv* env,
-                          JavaRef<jobject> j_group_id,
+                          JavaRef<JLocalTabGroupId> j_group_id,
                           JavaRef<jstring> j_collaboration_id,
-                          JavaRef<jobject> j_boolean_callback);
+                          JavaRef<JCallback<JBoolean>> j_boolean_callback);
 
   void AboutToUnShareTabGroup(JNIEnv* env,
-                              JavaRef<jobject> j_group_id,
-                              JavaRef<jobject> j_callback);
+                              JavaRef<JLocalTabGroupId> j_group_id,
+                              JavaRef<JCallback<JBoolean>> j_callback);
 
   void OnTabGroupUnShareComplete(JNIEnv* env,
-                                 JavaRef<jobject> j_group_id,
+                                 JavaRef<JLocalTabGroupId> j_group_id,
                                  const bool j_success);
 
   // Mutator methods that result in tab metadata mutation.
   void AddTab(JNIEnv* env,
-              JavaRef<jobject> j_group_id,
+              JavaRef<JLocalTabGroupId> j_group_id,
               int32_t j_tab_id,
               JavaRef<jstring> j_title,
-              JavaRef<jobject> j_url,
+              JavaRef<JGURL> j_url,
               int32_t j_position);
 
   void UpdateTab(JNIEnv* env,
-                 JavaRef<jobject> j_group_id,
+                 JavaRef<JLocalTabGroupId> j_group_id,
                  int32_t j_tab_id,
                  JavaRef<jstring> j_title,
-                 JavaRef<jobject> j_url);
+                 JavaRef<JGURL> j_url);
 
-  void RemoveTab(JNIEnv* env, JavaRef<jobject> j_group_id, int32_t j_tab_id);
+  void RemoveTab(JNIEnv* env,
+                 JavaRef<JLocalTabGroupId> j_group_id,
+                 int32_t j_tab_id);
 
   void MoveTab(JNIEnv* env,
-               JavaRef<jobject> j_group_id,
+               JavaRef<JLocalTabGroupId> j_group_id,
                int32_t j_tab_id,
                int j_new_index_in_group);
 
   void SetTabSelected(JNIEnv* env,
-                      JavaRef<jobject> j_group_id,
+                      JavaRef<JLocalTabGroupId> j_group_id,
                       int32_t j_tab_id,
                       JavaRef<jstring> j_tab_title);
 
   // Accessor methods.
-  ScopedJavaLocalRef<jobjectArray> GetAllGroupIds(JNIEnv* env);
+  ScopedJavaLocalRef<JArray<jstring>> GetAllGroupIds(JNIEnv* env);
 
-  ScopedJavaLocalRef<jobject> GetGroupBySyncGroupId(
+  ScopedJavaLocalRef<JSavedTabGroup> GetGroupBySyncGroupId(
       JNIEnv* env,
       JavaRef<jstring> j_sync_group_id);
 
-  ScopedJavaLocalRef<jobject> GetGroupByLocalGroupId(
+  ScopedJavaLocalRef<JSavedTabGroup> GetGroupByLocalGroupId(
       JNIEnv* env,
-      JavaRef<jobject> j_group_id);
+      JavaRef<JLocalTabGroupId> j_group_id);
 
-  int32_t GetArchivedGroupCount(JNIEnv* env);
+  int32_t GetArchivedGroupCount();
 
-  std::vector<ScopedJavaLocalRef<jobject>> GetDeletedGroupIds(JNIEnv* env);
+  std::vector<ScopedJavaLocalRef<JLocalTabGroupId>> GetDeletedGroupIds(
+      JNIEnv* env);
 
   // Book-keeping methods to maintain in-memory mapping of sync and local IDs.
   void UpdateLocalTabGroupMapping(JNIEnv* env,
                                   JavaRef<jstring> j_sync_id,
-                                  JavaRef<jobject> j_local_id,
+                                  JavaRef<JLocalTabGroupId> j_local_id,
                                   int32_t j_opening_source);
   void RemoveLocalTabGroupMapping(JNIEnv* env,
-                                  JavaRef<jobject> j_local_id,
+                                  JavaRef<JLocalTabGroupId> j_local_id,
                                   int32_t j_closing_source);
   void UpdateLocalTabId(JNIEnv* env,
-                        JavaRef<jobject> j_group_id,
+                        JavaRef<JLocalTabGroupId> j_group_id,
                         JavaRef<jstring> j_sync_tab_id,
                         int32_t j_local_tab_id);
   bool WasTabGroupClosedLocally(JNIEnv* env,
@@ -125,10 +130,10 @@ class TabGroupSyncServiceAndroid : public base::SupportsUserData::Data,
 
   // Helper methods for attributions.
   bool IsRemoteDevice(JNIEnv* env, JavaRef<jstring> j_sync_cache_guid);
-  bool IsSavedBridgeSyncing(JNIEnv* env) const;
+  bool IsSavedBridgeSyncing() const;
   void RecordTabGroupEvent(JNIEnv* env,
                            int32_t j_event_type,
-                           JavaRef<jobject> j_local_group_id,
+                           JavaRef<JLocalTabGroupId> j_local_group_id,
                            int32_t j_local_tab_id,
                            int32_t j_opening_source,
                            int32_t j_closing_source);
@@ -137,7 +142,8 @@ class TabGroupSyncServiceAndroid : public base::SupportsUserData::Data,
                             JavaRef<jstring> j_sync_group_id,
                             const bool j_archival_status);
 
-  ScopedJavaLocalRef<jobject> GetVersioningMessageController(JNIEnv* env);
+  ScopedJavaLocalRef<JVersioningMessageController>
+  GetVersioningMessageController();
 
   void SetCollaborationAvailableInFinderForTesting(
       JNIEnv* env,
@@ -146,7 +152,7 @@ class TabGroupSyncServiceAndroid : public base::SupportsUserData::Data,
  private:
   // A reference to the Java counterpart of this class.  See
   // TabGroupSyncServiceImpl.java.
-  ScopedJavaGlobalRef<jobject> java_obj_;
+  ScopedJavaGlobalRef<JTabGroupSyncServiceImpl> java_obj_;
 
   // Owns the JNI bridge for VersioningMessageController.
   std::unique_ptr<VersioningMessageControllerAndroid>

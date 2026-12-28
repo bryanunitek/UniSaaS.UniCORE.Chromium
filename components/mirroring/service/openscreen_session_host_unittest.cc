@@ -31,6 +31,7 @@
 #include "components/mirroring/service/fake_video_capture_host.h"
 #include "components/mirroring/service/mirror_settings.h"
 #include "components/mirroring/service/mirroring_features.h"
+#include "components/mirroring/service/video_capture_client.h"
 #include "media/base/audio_capturer_source.h"
 #include "media/base/audio_codecs.h"
 #include "media/base/media_switches.h"
@@ -85,6 +86,8 @@ using ::testing::NiceMock;
 namespace mirroring {
 
 namespace {
+
+constexpr gfx::Size kVideoFrameSize(160, 120);
 
 const openscreen::cast::Answer kAnswerWithConstraints{
     1234,
@@ -157,6 +160,11 @@ class FakeVideoSender : public media::cast::VideoSender {
   FakeVideoSender() = default;
   ~FakeVideoSender() override = default;
 
+  void InsertRawVideoFrame(scoped_refptr<media::VideoFrame> video_frame,
+                           base::TimeTicks reference_time) override {
+    inserted_frame_timestamps_.push_back(video_frame->timestamp());
+  }
+
   int GetFramesDroppedBeforeEncoding() const override {
     return frames_dropped_before_encoding_;
   }
@@ -172,9 +180,14 @@ class FakeVideoSender : public media::cast::VideoSender {
     frames_dropped_after_encoding_ = count;
   }
 
+  const std::vector<base::TimeDelta>& inserted_frame_timestamps() const {
+    return inserted_frame_timestamps_;
+  }
+
  private:
   int frames_dropped_before_encoding_ = 0;
   int frames_dropped_after_encoding_ = 0;
+  std::vector<base::TimeDelta> inserted_frame_timestamps_;
 };
 
 // Returns the expected usable bandwidth before any estimate is available. This
@@ -950,6 +963,13 @@ class OpenscreenSessionHostTest : public mojom::ResourceProvider,
 
   void InsertVideoFrame(scoped_refptr<media::VideoFrame> video_frame) {
     session_host_->InsertVideoFrame(std::move(video_frame));
+  }
+
+  void RestartVideoCaptureWithParams(const media::VideoCaptureParams& params) {
+    ASSERT_TRUE(session_host_->video_capture_client_);
+    session_host_->video_capture_client_->RestartWithParams(
+        params, base::BindRepeating(&OpenscreenSessionHost::InsertVideoFrame,
+                                    session_host_->weak_factory_.GetWeakPtr()));
   }
 
   const openscreen::cast::SenderMessage& last_sent_offer() const {
@@ -1881,8 +1901,132 @@ TEST_F(OpenscreenSessionHostTest, RestartRefreshTimerOnInsertVideoFrame) {
   StopSession();
 }
 
+TEST_F(OpenscreenSessionHostTest,
+       VideoTimestampsZeroAnchoredAfterRemotingToMirroring) {
+  CreateSession(SessionType::AUDIO_AND_VIDEO);
+  StartSession();
+
+  auto phase1_sender = std::make_unique<FakeVideoSender>();
+  FakeVideoSender* phase1_sender_ptr = phase1_sender.get();
+  SetVideoSender(std::move(phase1_sender));
+
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  video_host_->SendOneFrame(kVideoFrameSize, t0);
+  video_host_->SendOneFrame(kVideoFrameSize, t0 + base::Seconds(1));
+  task_environment_.RunUntilIdle();
+
+  ASSERT_EQ(phase1_sender_ptr->inserted_frame_timestamps().size(), 2u);
+  EXPECT_EQ(phase1_sender_ptr->inserted_frame_timestamps()[0],
+            base::TimeDelta());
+  EXPECT_EQ(phase1_sender_ptr->inserted_frame_timestamps()[1],
+            base::Seconds(1));
+
+  // Transition through remoting and back to mirroring. Video capture is paused
+  // during remoting and resumed on the same VideoCaptureClient, so raw frame
+  // timestamps continue from `t0` (~12s elapsed), while AudioEncoder resets to
+  // zero. OpenscreenSessionHost must zero-anchor video frames for the new
+  // mirroring VideoSender.
+  SendRemotingCapabilities();
+  StartRemoting();
+  RemotingStarted();
+  StopRemotingAndRestartMirroring();
+  RestartMirroringAndExpectSinkAvailable();
+
+  auto phase3_sender = std::make_unique<FakeVideoSender>();
+  FakeVideoSender* phase3_sender_ptr = phase3_sender.get();
+  SetVideoSender(std::move(phase3_sender));
+
+  video_host_->SendOneFrame(kVideoFrameSize, t0 + base::Seconds(12));
+  video_host_->SendOneFrame(kVideoFrameSize,
+                            t0 + base::Seconds(12) + base::Milliseconds(33));
+  task_environment_.RunUntilIdle();
+
+  ASSERT_EQ(phase3_sender_ptr->inserted_frame_timestamps().size(), 2u);
+  EXPECT_EQ(phase3_sender_ptr->inserted_frame_timestamps()[0],
+            base::TimeDelta());
+  EXPECT_EQ(phase3_sender_ptr->inserted_frame_timestamps()[1],
+            base::Milliseconds(33));
+
+  StopSession();
+}
+
+TEST_F(OpenscreenSessionHostTest,
+       VideoTimestampsStayMonotonicAcrossSwitchAndParamRestart) {
+  CreateSession(SessionType::AUDIO_AND_VIDEO);
+  StartSession();
+
+  SetVideoSender(std::make_unique<FakeVideoSender>());
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(1);
+  video_host_->SendOneFrame(kVideoFrameSize, t0);
+  task_environment_.RunUntilIdle();
+
+  // Go through Remoting -> Mirroring so the session has a non-zero
+  // `video_timestamp_offset_` (13s) before mid-stream capture restarts.
+  SendRemotingCapabilities();
+  StartRemoting();
+  RemotingStarted();
+  StopRemotingAndRestartMirroring();
+  RestartMirroringAndExpectSinkAvailable();
+
+  auto fake_sender = std::make_unique<FakeVideoSender>();
+  FakeVideoSender* fake_sender_ptr = fake_sender.get();
+  SetVideoSender(std::move(fake_sender));
+
+  video_host_->SendOneFrame(kVideoFrameSize, t0 + base::Seconds(12));
+  video_host_->SendOneFrame(kVideoFrameSize, t0 + base::Seconds(13));
+  task_environment_.RunUntilIdle();
+
+  ASSERT_EQ(fake_sender_ptr->inserted_frame_timestamps().size(), 2u);
+  EXPECT_EQ(fake_sender_ptr->inserted_frame_timestamps()[0], base::TimeDelta());
+  EXPECT_EQ(fake_sender_ptr->inserted_frame_timestamps()[1], base::Seconds(1));
+
+  // Mid-stream tab switch keeps the same VideoSender and offset, so frames
+  // from a new VideoCaptureHost whose timestamps restart near zero must still
+  // continue monotonically past 1s.
+  SwitchSourceTab();
+  video_host_->SendOneFrame(kVideoFrameSize,
+                            base::TimeTicks() + base::Milliseconds(10));
+  video_host_->SendOneFrame(kVideoFrameSize,
+                            base::TimeTicks() + base::Milliseconds(43));
+  task_environment_.RunUntilIdle();
+
+  ASSERT_EQ(fake_sender_ptr->inserted_frame_timestamps().size(), 4u);
+  EXPECT_GT(fake_sender_ptr->inserted_frame_timestamps()[2],
+            fake_sender_ptr->inserted_frame_timestamps()[1]);
+  EXPECT_EQ(fake_sender_ptr->inserted_frame_timestamps()[2],
+            base::Seconds(1) + base::Milliseconds(11));
+  EXPECT_EQ(fake_sender_ptr->inserted_frame_timestamps()[3],
+            base::Seconds(1) + base::Milliseconds(44));
+
+  // Mid-stream RestartWithParams (e.g. hardware FPS fallback) also keeps the
+  // same VideoSender and offset, preserving monotonicity.
+  media::VideoCaptureParams updated_params =
+      video_host_->GetVideoCaptureParams();
+  updated_params.requested_format.frame_rate = 15.0f;
+  Mock::VerifyAndClearExpectations(video_host_.get());
+  EXPECT_CALL(*video_host_, OnStopped());
+  RestartVideoCaptureWithParams(updated_params);
+  task_environment_.RunUntilIdle();
+  Mock::VerifyAndClearExpectations(video_host_.get());
+
+  video_host_->SendOneFrame(kVideoFrameSize,
+                            base::TimeTicks() + base::Milliseconds(10));
+  video_host_->SendOneFrame(kVideoFrameSize,
+                            base::TimeTicks() + base::Milliseconds(43));
+  task_environment_.RunUntilIdle();
+
+  ASSERT_EQ(fake_sender_ptr->inserted_frame_timestamps().size(), 6u);
+  EXPECT_GT(fake_sender_ptr->inserted_frame_timestamps()[4],
+            fake_sender_ptr->inserted_frame_timestamps()[3]);
+  EXPECT_EQ(fake_sender_ptr->inserted_frame_timestamps()[4],
+            base::Seconds(1) + base::Milliseconds(55));
+  EXPECT_EQ(fake_sender_ptr->inserted_frame_timestamps()[5],
+            base::Seconds(1) + base::Milliseconds(88));
+
+  StopSession();
+}
+
 TEST_F(OpenscreenSessionHostTest, Vp9CodecEnabledInOffer) {
-  base::test::ScopedFeatureList feature_list(media::kCastStreamingVp9);
   CreateSession(SessionType::VIDEO_ONLY);
   AssertCodecWasOffered(media::VideoCodec::kVP9);
 }
@@ -2226,9 +2370,8 @@ TEST_F(OpenscreenSessionHostTest, GetStatsEnabled) {
 }
 
 TEST_F(OpenscreenSessionHostTest, TwoStageNegotiationFallback) {
-  // 1. Force enable VP9, H264 for this test.
+  // 1. Force enable H264 for this test.
   std::vector<base::test::FeatureRef> features = {
-      media::kCastStreamingVp9,
       mirroring::features::kCastStreamingOfferHardwareFirst};
 #if BUILDFLAG(IS_WIN)
   features.push_back(media::kCastStreamingWinHardwareH264);
@@ -2274,10 +2417,8 @@ TEST_F(OpenscreenSessionHostTest, TwoStageNegotiationFallback) {
 }
 
 TEST_F(OpenscreenSessionHostTest, SingleStageOfferOffersAllSupportedCodecs) {
-  // 1. Force enable VP9, H264 for this test.
-  std::vector<base::test::FeatureRef> features = {
-      media::kCastStreamingVp9,
-  };
+  // 1. Force enable H264 for this test.
+  std::vector<base::test::FeatureRef> features;
 #if BUILDFLAG(IS_WIN)
   features.push_back(media::kCastStreamingWinHardwareH264);
 #endif
@@ -2475,10 +2616,10 @@ TEST_F(OpenscreenSessionHostTest, RemotingNegotiationMismatchedCodec) {
   StopSession();
 }
 
-class OpenscreenSessionHostHardwareH264Only60FpsTest
+class OpenscreenSessionHostHardwareH26460FpsTest
     : public OpenscreenSessionHostTest {
  public:
-  OpenscreenSessionHostHardwareH264Only60FpsTest()
+  OpenscreenSessionHostHardwareH26460FpsTest()
       : OpenscreenSessionHostTest(
             {
                 features::kCastStreaming60fps,
@@ -2488,12 +2629,11 @@ class OpenscreenSessionHostHardwareH264Only60FpsTest
                 media::kCastStreamingWinHardwareH264,
 #endif
             },
-            {media::kCastStreamingVp8, media::kCastStreamingVp9,
-             media::kCastStreamingAv1}) {
+            {media::kCastStreamingAv1}) {
   }
 };
 
-TEST_F(OpenscreenSessionHostHardwareH264Only60FpsTest,
+TEST_F(OpenscreenSessionHostHardwareH26460FpsTest,
        OffersHardwareH264At60FpsWhenProfileReports30Fps) {
   CreateSession(SessionType::AUDIO_AND_VIDEO);
 
@@ -2513,8 +2653,14 @@ TEST_F(OpenscreenSessionHostHardwareH264Only60FpsTest,
                         /*use_hardware_encoder=*/true);
 
   const auto& offer = std::get<Offer>(last_sent_offer().body);
-  ASSERT_EQ(offer.video_streams.size(), 1u);
-  const auto& stream = offer.video_streams[0];
+  // Software VP8 and VP9 are always offered alongside hardware H.264.
+  const auto h264_stream = std::ranges::find_if(
+      offer.video_streams, [](const VideoStream& video_stream) {
+        return video_stream.codec ==
+               media::cast::ToOpenscreenVideoCodec(media::VideoCodec::kH264);
+      });
+  ASSERT_NE(h264_stream, offer.video_streams.end());
+  const auto& stream = *h264_stream;
   EXPECT_EQ(stream.max_frame_rate, (openscreen::SimpleFraction{60, 1}));
 #if BUILDFLAG(IS_MAC)
   EXPECT_EQ(stream.stream.codec_parameter,
@@ -2534,7 +2680,6 @@ class OpenscreenSessionHostHardwareH264AndVp860FpsTest
       : OpenscreenSessionHostTest(
             {
                 features::kCastStreaming60fps,
-                media::kCastStreamingVp8,
 #if BUILDFLAG(IS_MAC)
                 media::kCastStreamingMacHardwareH264,
 #elif BUILDFLAG(IS_WIN)

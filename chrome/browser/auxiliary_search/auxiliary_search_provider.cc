@@ -103,7 +103,8 @@ class AuxiliarySearchProviderFactory : public ProfileKeyedServiceFactory {
 
 void CallJavaCallbackWithTabList(
     JNIEnv* env,
-    const jni_zero::ScopedJavaGlobalRef<jobject>& j_callback_obj,
+    const jni_zero::ScopedJavaGlobalRef<JCallback<JArray<jobject>>>&
+        j_callback_obj,
     std::vector<base::WeakPtr<TabAndroid>> non_sensitive_tabs) {
   CHECK_LE(non_sensitive_tabs.size(),
            AuxiliarySearchProvider::kMaxDonatedTabsCount,
@@ -139,11 +140,14 @@ base::WeakPtr<TabAndroid> FilterNonSensitiveSearchableTab(
   return tab;
 }
 
-void OnDataReady(JNIEnv* env,
-                 jni_zero::ScopedJavaGlobalRef<jobject> j_callback,
-                 std::vector<jni_zero::ScopedJavaLocalRef<jobject>> entries,
-                 const visited_url_ranking::URLVisitsMetadata& metadata) {
-  Java_AuxiliarySearchBridge_onDataReady(env, entries, j_callback);
+void OnDataReady(
+    JNIEnv* env,
+    jni_zero::ScopedJavaGlobalRef<JCallback<JList<JAuxiliarySearchDataEntry>>>
+        j_callback,
+    std::vector<jni_zero::ScopedJavaLocalRef<JAuxiliarySearchDataEntry>>
+        entries,
+    const visited_url_ranking::URLVisitsMetadata& metadata) {
+  AuxiliarySearchBridgeJni::onDataReady(env, entries, j_callback);
 }
 
 // Converts the first 8 bytes of a SHA-256 `digest` to a non-negative 63-bit
@@ -165,39 +169,44 @@ AuxiliarySearchProvider::~AuxiliarySearchProvider() = default;
 void AuxiliarySearchProvider::GetNonSensitiveTabs(
     JNIEnv* env,
     std::vector<TabAndroid*> tabs,
-    jni_zero::JavaRef<jobject> j_callback_obj) const {
+    jni_zero::JavaRef<JCallback<JArray<jobject>>> j_callback_obj) const {
   GetNonSensitiveTabsInternal(
       std::move(tabs), kMaxDonatedTabsCount,
       base::BindOnce(&CallJavaCallbackWithTabList, env,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(j_callback_obj)));
+                     jni_zero::ScopedJavaGlobalRef<JCallback<JArray<jobject>>>(
+                         j_callback_obj)));
 }
 
 void AuxiliarySearchProvider::GetNonSensitiveHistoryData(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_callback_obj) const {
+    jni_zero::JavaRef<JCallback<JList<JAuxiliarySearchDataEntry>>>
+        j_callback_obj) const {
   CHECK(ranking_service_ != nullptr);
   scoped_refptr<FetchAndRankHelper> helper =
       base::MakeRefCounted<FetchAndRankHelper>(
           ranking_service_,
-          base::BindOnce(
-              &OnDataReady, env,
-              jni_zero::ScopedJavaGlobalRef<jobject>(j_callback_obj)));
+          base::BindOnce(&OnDataReady, env,
+                         jni_zero::ScopedJavaGlobalRef<
+                             JCallback<JList<JAuxiliarySearchDataEntry>>>(
+                             j_callback_obj)));
 
   helper->StartFetching();
 }
 
 void AuxiliarySearchProvider::GetCustomTabs(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_url,
+    jni_zero::JavaRef<JGURL> j_url,
     int64_t j_begin_time,
-    jni_zero::JavaRef<jobject> j_callback_obj) const {
+    jni_zero::JavaRef<JCallback<JList<JAuxiliarySearchDataEntry>>>
+        j_callback_obj) const {
   CHECK(ranking_service_ != nullptr);
   scoped_refptr<FetchAndRankHelper> helper =
       base::MakeRefCounted<FetchAndRankHelper>(
           ranking_service_,
           base::BindOnce(
               &OnDataReady, env,
-              jni_zero::ScopedJavaGlobalRef<jobject>(j_callback_obj)),
+              jni_zero::ScopedJavaGlobalRef<
+                  JCallback<JList<JAuxiliarySearchDataEntry>>>(j_callback_obj)),
           url::GURLAndroid::ToNativeGURL(env, j_url),
           base::Time::FromMillisecondsSinceUnixEpoch(j_begin_time));
 
@@ -249,7 +258,7 @@ static void JNI_AuxiliarySearchBridge_GetNonSensitiveTabs(
     JNIEnv* env,
     Profile* profile,
     std::vector<TabAndroid*> tabs,
-    jni_zero::JavaRef<jobject> j_callback_obj) {
+    jni_zero::JavaRef<JCallback<JArray<jobject>>> j_callback_obj) {
   CHECK(profile);
   CHECK_DEREF(AuxiliarySearchProviderFactory::GetForProfile(profile))
       .GetNonSensitiveTabs(env, std::move(tabs), j_callback_obj);
@@ -258,7 +267,8 @@ static void JNI_AuxiliarySearchBridge_GetNonSensitiveTabs(
 static void JNI_AuxiliarySearchBridge_GetNonSensitiveHistoryData(
     JNIEnv* env,
     Profile* profile,
-    jni_zero::JavaRef<jobject> j_callback_obj) {
+    jni_zero::JavaRef<JCallback<JList<JAuxiliarySearchDataEntry>>>
+        j_callback_obj) {
   CHECK(profile);
   CHECK_DEREF(AuxiliarySearchProviderFactory::GetForProfile(profile))
       .GetNonSensitiveHistoryData(env, j_callback_obj);
@@ -267,9 +277,10 @@ static void JNI_AuxiliarySearchBridge_GetNonSensitiveHistoryData(
 static void JNI_AuxiliarySearchBridge_GetCustomTabs(
     JNIEnv* env,
     Profile* profile,
-    jni_zero::JavaRef<jobject> j_url,
+    jni_zero::JavaRef<JGURL> j_url,
     int64_t j_begin_time,
-    jni_zero::JavaRef<jobject> j_callback_obj) {
+    jni_zero::JavaRef<JCallback<JList<JAuxiliarySearchDataEntry>>>
+        j_callback_obj) {
   CHECK(profile);
   CHECK_DEREF(AuxiliarySearchProviderFactory::GetForProfile(profile))
       .GetCustomTabs(env, j_url, j_begin_time, j_callback_obj);

@@ -53,8 +53,6 @@ import org.chromium.chrome.browser.bookmarks.BookmarkUiPrefs.BookmarkRowSortOrde
 import org.chromium.chrome.browser.bookmarks.BookmarkUiState.BookmarkUiMode;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.profiles.ProfileResolver;
-import org.chromium.chrome.browser.profiles.ProfileResolverJni;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.bookmarks.BookmarkId;
@@ -94,7 +92,6 @@ public class BookmarkToolbarMediatorTest {
     @Mock private PropertyObserver<PropertyKey> mPropertyObserver;
     @Mock private Runnable mEndSearchRunnable;
     @Mock private Profile mProfile;
-    @Mock private ProfileResolver.Natives mProfileResolverNatives;
     @Mock private SnackbarManager mSnackbarManager;
     @Mock private Clipboard mClipboard;
 
@@ -127,10 +124,7 @@ public class BookmarkToolbarMediatorTest {
 
         mIncognitoEnabledSupplier = () -> mIncognitoEnabled;
 
-        ProfileResolverJni.setInstanceForTesting(mProfileResolverNatives);
-
-        when(mProfileResolverNatives.tokenizeProfileToBytes(any()))
-                .thenReturn(new byte[] {1, 2, 3});
+        when(mProfile.getBaseName()).thenReturn("Default");
 
         initModelAndMediator();
     }
@@ -542,6 +536,12 @@ public class BookmarkToolbarMediatorTest {
     }
 
     @Test
+    public void testOnMenuItemClick_overflowMenu() {
+        // Tapping the overflow menu itself only opens its submenu.
+        assertTrue(mMediator.onMenuIdClick(R.id.normal_overflow_menu_id));
+    }
+
+    @Test
     public void testOnMenuItemClick_selectionModeEditMenu() {
         setCurrentSelection(
                 mBookmarkModel.addBookmark(
@@ -675,6 +675,44 @@ public class BookmarkToolbarMediatorTest {
         mMediator.onFolderStateSet(mBookmarkModel.getPartnerFolderId());
         assertTrue(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
         assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+    }
+
+    @Test
+    public void testAddNewFolder_disabledDuringLoadingAndNullFolder() {
+        mMediator.onUiModeChanged(BookmarkUiMode.LOADING);
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+        assertTrue(mMediator.onMenuIdClick(R.id.create_new_folder_menu_id));
+        verify(mBookmarkAddNewFolderCoordinator, never()).show(any());
+
+        BookmarkId folderId =
+                mBookmarkModel.addFolder(
+                        mBookmarkModel.getMobileFolderId(), /* index= */ 0, /* title= */ "Folder");
+        mMediator.onFolderStateSet(folderId);
+        assertTrue(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
+        assertTrue(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+
+        mMediator.onUiModeChanged(BookmarkUiMode.LOADING);
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+        assertTrue(mMediator.onMenuIdClick(R.id.create_new_folder_menu_id));
+
+        mMediator.onUiModeChanged(BookmarkUiMode.SEARCHING);
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+        assertTrue(mMediator.onMenuIdClick(R.id.create_new_folder_menu_id));
+
+        mMediator.onUiModeChanged(BookmarkUiMode.FOLDER);
+        assertTrue(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
+        mMediator.onFolderStateSet(/* folder= */ null);
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+        assertTrue(mMediator.onMenuIdClick(R.id.create_new_folder_menu_id));
+
+        mMediator.onFolderStateSet(mBookmarkModel.getRootFolderId());
+        assertTrue(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_VISIBLE));
+        assertFalse(mModel.get(BookmarkToolbarProperties.NEW_FOLDER_BUTTON_ENABLED));
+        assertTrue(mMediator.onMenuIdClick(R.id.create_new_folder_menu_id));
+        verify(mBookmarkAddNewFolderCoordinator, never()).show(any());
     }
 
     @Test

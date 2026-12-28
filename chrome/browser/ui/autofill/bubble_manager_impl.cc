@@ -34,22 +34,24 @@ int GetPriorityForBubbleType(BubbleType type) {
   };
   switch (type) {
     case BubbleType::kOmniboxAutofill:
-      return 14;
+      return 15;
     case BubbleType::kFilledCardInformation:
-      return 13;
+      return 14;
     case BubbleType::kPassword:
-      return 12;
+      return 13;
     case BubbleType::kSaveUpdateAutofillAi:
-      return prioritize_payments_over_autofill_ai() ? 7 : 11;
+      return prioritize_payments_over_autofill_ai() ? 8 : 12;
     case BubbleType::kSaveUpdateCard:
-      return prioritize_payments_over_autofill_ai() ? 11 : 10;
+      return prioritize_payments_over_autofill_ai() ? 12 : 11;
     case BubbleType::kVirtualCardEnrollConfirmation:
-      return prioritize_payments_over_autofill_ai() ? 10 : 9;
+      return prioritize_payments_over_autofill_ai() ? 11 : 10;
     case BubbleType::kSaveIban:
-      return prioritize_payments_over_autofill_ai() ? 9 : 8;
+      return prioritize_payments_over_autofill_ai() ? 10 : 9;
     case BubbleType::kMandatoryReauth:
-      return prioritize_payments_over_autofill_ai() ? 8 : 7;
+      return prioritize_payments_over_autofill_ai() ? 9 : 8;
     case BubbleType::kSaveUpdateAddress:
+      return 7;
+    case BubbleType::kCrossDeviceSigninPromo:
       return 6;
     case BubbleType::kOfferNotification:
       return 5;
@@ -85,6 +87,7 @@ bool ShouldAlwaysPreemptSameType(BubbleType bubble_type) {
     case BubbleType::kSaveIban:
     case BubbleType::kMandatoryReauth:
     case BubbleType::kSaveUpdateAddress:
+    case BubbleType::kCrossDeviceSigninPromo:
     case BubbleType::kOfferNotification:
     case BubbleType::kGmailOtpOptIn:
     case BubbleType::kWalletablePassConsent:
@@ -114,6 +117,8 @@ std::string_view BubbleTypeToMetricSuffix(BubbleType bubble_type) {
       return "VirtualCardEnrollConfirmation";
     case BubbleType::kMandatoryReauth:
       return "MandatoryReauth";
+    case BubbleType::kCrossDeviceSigninPromo:
+      return "CrossDeviceSigninPromo";
     case BubbleType::kOfferNotification:
       return "OfferNotification";
     case BubbleType::kFilledCardInformation:
@@ -374,14 +379,27 @@ void BubbleManagerImpl::OnBubbleHiddenByController(
     }
   } else {
     // The hidden bubble was not the active one, so remove it from the queue.
-    for (auto it = pending_bubbles_queue_.begin();
-         it != pending_bubbles_queue_.end(); ++it) {
-      if (it->controller.get() == controller_weak_ptr.get()) {
-        pending_bubbles_queue_.erase(it);
-        break;
-      }
-    }
+    RemovePendingBubble(controller_to_hide);
   }
+}
+
+void BubbleManagerImpl::RemovePendingBubble(BubbleControllerBase& controller) {
+  base::WeakPtr<BubbleControllerBase> controller_weak_ptr =
+      controller.GetBubbleControllerBaseWeakPtr();
+  if (!controller_weak_ptr) {
+    return;
+  }
+  std::erase_if(pending_bubbles_queue_,
+                [&controller_weak_ptr](const PendingRequest& request) {
+                  return request.controller.get() == controller_weak_ptr.get();
+                });
+}
+
+const BubbleControllerBase* BubbleManagerImpl::GetActiveBubble() const {
+  return active_bubble_controller_ &&
+                 active_bubble_controller_->IsShowingBubble()
+             ? active_bubble_controller_.get()
+             : nullptr;
 }
 
 bool BubbleManagerImpl::HasPendingBubbleOfSameType(

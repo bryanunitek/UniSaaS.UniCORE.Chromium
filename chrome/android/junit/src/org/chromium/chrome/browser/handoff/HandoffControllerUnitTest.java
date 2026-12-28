@@ -7,9 +7,11 @@ package org.chromium.chrome.browser.handoff;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
@@ -17,21 +19,24 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.app.HandoffActivityData;
 import android.app.HandoffActivityDataRequestInfo;
+import android.app.HandoffActivityParams;
+import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.PersistableBundle;
-import android.os.Process;
 import android.os.UserManager;
 import android.provider.Browser;
 import android.util.Base64;
@@ -51,9 +56,8 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.ContextUtils;
+import org.chromium.base.FakeTimeTestRule;
 import org.chromium.base.IntentUtils;
-import org.chromium.base.supplier.ObservableSuppliers;
-import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -68,10 +72,10 @@ import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.browserservices.intents.WebappConstants;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
+import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.share.send_tab_to_self.PageContextBridge;
 import org.chromium.chrome.browser.share.send_tab_to_self.PageContextBridgeJni;
 import org.chromium.chrome.browser.tab.Tab;
-import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.content.browser.GestureListenerManagerImpl;
 import org.chromium.content.browser.RenderCoordinatesImpl;
 import org.chromium.content_public.browser.LoadUrlParams;
@@ -84,8 +88,6 @@ import java.util.concurrent.TimeUnit;
 
 /** Unit tests for {@link HandoffController}. */
 @RunWith(BaseRobolectricTestRunner.class)
-// TODO(crbug.com/503422619): Remove HandoffController.Delegate once Robolectric shadows
-// Activity#setHandoffEnabled.
 @Config(sdk = HandoffUtils.HANDOFF_SDK_VERSION)
 @EnableFeatures(ChromeFeatureList.CROSS_DEVICE_TASK_HANDOFF)
 public class HandoffControllerUnitTest {
@@ -94,9 +96,10 @@ public class HandoffControllerUnitTest {
     @Rule
     public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
-    @Mock private TabModelSelector mTabModelSelector;
+    @Rule public final FakeTimeTestRule mFakeTime = new FakeTimeTestRule();
+
+    @Mock private ActivityLifecycleDispatcher mActivityLifecycleDispatcher;
     @Mock private Tab mTab;
-    @Mock private HandoffController.Delegate mDelegate;
     @Mock private ExternalIntentUrlChecker.Natives mExternalIntentUrlCheckerJni;
     @Mock private HandoffBridge.Natives mHandoffBridgeJni;
     @Mock private PageContextBridge.Natives mPageContextBridgeJni;
@@ -108,12 +111,14 @@ public class HandoffControllerUnitTest {
     @Mock private GestureListenerManagerImpl mGestureListenerManager;
 
     private Activity mActivity;
-    private SettableNullableObservableSupplier<Tab> mCurrentTabSupplier;
     private ActivityTabProvider mActivityTabProvider;
     private HandoffController mController;
     private UserActionTester mUserActionTester;
 
     @Before
+    // Spying real Activity to verify final setHandoffEnabled calls (Activity shadows are
+    // disallowed).
+    @SuppressWarnings("DoNotMock")
     public void setUp() {
         mUserActionTester = new UserActionTester();
 
@@ -123,8 +128,7 @@ public class HandoffControllerUnitTest {
         RenderCoordinatesImpl.setInstanceForTesting(mRenderCoordinates);
         GestureListenerManagerImpl.setInstanceForTesting(mGestureListenerManager);
 
-        mActivity = Robolectric.buildActivity(Activity.class).get();
-        mCurrentTabSupplier = ObservableSuppliers.createNullable();
+        mActivity = spy(Robolectric.buildActivity(Activity.class).get());
         mActivityTabProvider = new ActivityTabProvider();
 
         lenient().when(mTab.getUrl()).thenReturn(new GURL("https://example.com"));
@@ -143,10 +147,9 @@ public class HandoffControllerUnitTest {
     }
 
     private void initializeController() {
-        when(mTabModelSelector.getCurrentTabSupplier()).thenReturn(mCurrentTabSupplier);
         mController =
                 new HandoffController(
-                        mActivity, mTabModelSelector, mActivityTabProvider, mDelegate);
+                        mActivity, mActivityLifecycleDispatcher, mActivityTabProvider);
         ShadowLooper.idleMainLooper();
     }
 
@@ -174,9 +177,19 @@ public class HandoffControllerUnitTest {
     }
 
     private void disallowHandoffByPolicy() {
-        shadowOf(mActivity.getSystemService(UserManager.class))
-                .setUserRestriction(
-                        Process.myUserHandle(), UserManager.DISALLOW_TASK_CONTINUITY_HANDOFF, true);
+        DevicePolicyManager devicePolicyManager =
+                mActivity.getSystemService(DevicePolicyManager.class);
+        ComponentName admin = new ComponentName(mActivity, "TestDeviceAdminReceiver");
+        shadowOf(devicePolicyManager).setActiveAdmin(admin);
+        devicePolicyManager.addUserRestriction(admin, UserManager.DISALLOW_TASK_CONTINUITY_HANDOFF);
+    }
+
+    private void allowHandoffByPolicy() {
+        DevicePolicyManager devicePolicyManager =
+                mActivity.getSystemService(DevicePolicyManager.class);
+        ComponentName admin = new ComponentName(mActivity, "TestDeviceAdminReceiver");
+        devicePolicyManager.clearUserRestriction(
+                admin, UserManager.DISALLOW_TASK_CONTINUITY_HANDOFF);
     }
 
     @Test
@@ -185,7 +198,13 @@ public class HandoffControllerUnitTest {
                 HistogramWatcher.newSingleRecordWatcher("Android.Handoff.Enabled.TabSwitch", true);
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(true));
+        ArgumentCaptor<HandoffActivityParams> paramsCaptor =
+                ArgumentCaptor.forClass(HandoffActivityParams.class);
+        verify(mActivity, times(1)).setHandoffEnabled(eq(true), paramsCaptor.capture());
+        verify(mActivity, times(1)).setHandoffEnabled(anyBoolean(), any());
+        assertNotNull(paramsCaptor.getValue());
+        assertTrue(paramsCaptor.getValue().isAllowHandoffWithoutPackageInstalled());
+        assertTrue(mActivity.isHandoffEnabled());
         watcher.assertExpected();
     }
 
@@ -194,7 +213,7 @@ public class HandoffControllerUnitTest {
         when(mTab.getUrl()).thenReturn(new GURL("https://google.com"));
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(true));
+        verifySingleHandoffUpdate(true);
     }
 
     @Test
@@ -206,7 +225,7 @@ public class HandoffControllerUnitTest {
                         .build();
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
         watcher.assertExpected();
     }
 
@@ -219,15 +238,16 @@ public class HandoffControllerUnitTest {
                         .build();
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
         watcher.assertExpected();
     }
 
     @Test
     public void testOnObservingDifferentTab_Enabled() {
+        when(mTab.isIncognitoBranded()).thenReturn(true);
         initializeController();
-        when(mDelegate.isHandoffEnabled(mActivity)).thenReturn(false);
-        clearInvocations(mDelegate);
+        assertFalse(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
         Tab tabB = mock(Tab.class);
         when(tabB.isIncognitoBranded()).thenReturn(false);
@@ -239,7 +259,7 @@ public class HandoffControllerUnitTest {
         mActivityTabProvider.setForTesting(tabB);
         ShadowLooper.idleMainLooper();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(true));
+        verifySingleHandoffUpdate(true);
         watcher.assertExpected();
     }
 
@@ -248,7 +268,7 @@ public class HandoffControllerUnitTest {
         when(mTab.getUrl()).thenReturn(new GURL("chrome://settings"));
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
     }
 
     @Test
@@ -256,7 +276,7 @@ public class HandoffControllerUnitTest {
         when(mTab.getUrl()).thenReturn(new GURL("chrome://dino"));
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(true));
+        verifySingleHandoffUpdate(true);
     }
 
     @Test
@@ -264,7 +284,7 @@ public class HandoffControllerUnitTest {
         when(mTab.getUrl()).thenReturn(new GURL("file:///sdcard/test.html"));
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
     }
 
     @Test
@@ -272,7 +292,7 @@ public class HandoffControllerUnitTest {
         when(mTab.getUrl()).thenReturn(new GURL("content://com.example.provider/file"));
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
     }
 
     @Test
@@ -284,7 +304,7 @@ public class HandoffControllerUnitTest {
                                     + "link?url=content%3A%2F%2Fcom.example.provider%2Ffile.pdf"));
         initializeController();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
     }
 
     @Test
@@ -298,9 +318,9 @@ public class HandoffControllerUnitTest {
     @Test
     public void testOnHandoffActivityDataRequested_Success() {
         initializeController();
-        requestHandoffData();
+        HandoffActivityData data = requestHandoffData();
 
-        verifyHandoffDataWithoutPageContext("https://example.com/");
+        verifyHandoffDataWithoutPageContext(data, "https://example.com/");
         assertTrue(mUserActionTester.getActions().contains("HandoffDataRequested"));
     }
 
@@ -312,23 +332,13 @@ public class HandoffControllerUnitTest {
         when(mTab.getWebContents()).thenReturn(mWebContents);
         when(mHandoffBridgeJni.extractPageContext(mWebContents)).thenReturn(expectedPageContext);
 
-        requestHandoffData();
+        HandoffActivityData data = requestHandoffData();
 
-        ArgumentCaptor<PersistableBundle> extrasCaptor =
-                ArgumentCaptor.forClass(PersistableBundle.class);
-        verify(mDelegate)
-                .buildHandoffActivityData(
-                        eq(
-                                new ComponentName(
-                                        mActivity,
-                                        HandoffController.HANDOFF_INTENT_DISPATCHER_CLASS_NAME)),
-                        eq("https://example.com/"),
-                        extrasCaptor.capture());
-        PersistableBundle extras = extrasCaptor.getValue();
-        assertTrue(extras.getBoolean(IntentHandler.EXTRA_INVOKED_FROM_HANDOFF));
-        assertEquals("https://example.com/", extras.getString(IntentHandler.EXTRA_HANDOFF_URL));
-        assertEquals(mActivity.getPackageName(), extras.getString(Browser.EXTRA_APPLICATION_ID));
-        assertTrue(extras.getBoolean(Browser.EXTRA_CREATE_NEW_TAB));
+        PersistableBundle extras =
+                assertBaseHandoffData(
+                        data,
+                        HandoffController.HANDOFF_INTENT_DISPATCHER_CLASS_NAME,
+                        "https://example.com/");
         assertEquals(
                 Base64.encodeToString(expectedPageContext, Base64.NO_WRAP),
                 extras.getString(IntentHandler.EXTRA_HANDOFF_PAGE_CONTEXT));
@@ -343,9 +353,9 @@ public class HandoffControllerUnitTest {
         when(mTab.getWebContents()).thenReturn(mWebContents);
         when(mHandoffBridgeJni.extractPageContext(mWebContents)).thenReturn(new byte[0]);
 
-        requestHandoffData();
+        HandoffActivityData data = requestHandoffData();
 
-        verifyHandoffDataWithoutPageContext("https://example.com/");
+        verifyHandoffDataWithoutPageContext(data, "https://example.com/");
     }
 
     @Test
@@ -355,10 +365,10 @@ public class HandoffControllerUnitTest {
         initializeController();
         simulateExtractedTextFragment("hello%20world");
 
-        requestHandoffData();
+        HandoffActivityData data = requestHandoffData();
 
         verify(mHandoffBridgeJni, never()).extractPageContext(any());
-        verifyHandoffDataWithoutPageContext("https://example.com/#:~:text=hello%20world");
+        verifyHandoffDataWithoutPageContext(data, "https://example.com/#:~:text=hello%20world");
     }
 
     @Test
@@ -368,9 +378,9 @@ public class HandoffControllerUnitTest {
         when(mTab.getWebContents()).thenReturn(mWebContents);
         when(mHandoffBridgeJni.extractPageContext(mWebContents)).thenReturn(oversizedPageContext);
 
-        requestHandoffData();
+        HandoffActivityData data = requestHandoffData();
 
-        verifyHandoffDataWithoutPageContext("https://example.com/");
+        verifyHandoffDataWithoutPageContext(data, "https://example.com/");
     }
 
     @Test
@@ -390,9 +400,9 @@ public class HandoffControllerUnitTest {
         simulateExtractedTextFragment("hello%20world");
 
         // 2. Request Handoff payload and verify "#:~:text=hello%20world" is appended to the URL.
-        requestHandoffData();
+        HandoffActivityData data = requestHandoffData();
 
-        verifyHandoffDataWithoutPageContext("https://example.com/#:~:text=hello%20world");
+        verifyHandoffDataWithoutPageContext(data, "https://example.com/#:~:text=hello%20world");
     }
 
     @Test
@@ -430,25 +440,61 @@ public class HandoffControllerUnitTest {
     }
 
     @Test
-    public void testCurrentTabSupplier_TriggersUpdate() {
+    public void testTabSwitchToIncognito_DisablesHandoff() {
         initializeController();
-        when(mDelegate.isHandoffEnabled(mActivity)).thenReturn(true);
+        assertTrue(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
-        // Change state to incognito
-        when(mTab.isIncognitoBranded()).thenReturn(true);
+        Tab incognitoTab = mock(Tab.class);
+        when(incognitoTab.isIncognitoBranded()).thenReturn(true);
 
-        // Trigger observer
-        mCurrentTabSupplier.set(mTab);
+        mActivityTabProvider.setForTesting(incognitoTab);
+        ShadowLooper.idleMainLooper();
 
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+        verifySingleHandoffUpdate(false);
         assertTrue(mUserActionTester.getActions().contains("HandoffDisabled"));
     }
 
     @Test
-    public void testOnUrlUpdated_MultipleTimes_SameUrl_TriggersOnlyOneUpdate() {
+    public void testTabSwitchBetweenDisabledTabs_SkipsRedundantIpc() {
+        when(mTab.getUrl()).thenReturn(new GURL("chrome://newtab"));
         initializeController();
-        when(mDelegate.isHandoffEnabled(mActivity)).thenReturn(false);
-        clearInvocations(mDelegate);
+        assertFalse(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
+
+        Tab secondInternalTab = mock(Tab.class);
+        when(secondInternalTab.isIncognitoBranded()).thenReturn(false);
+        when(secondInternalTab.getUrl()).thenReturn(new GURL("chrome://settings"));
+
+        mActivityTabProvider.setForTesting(secondInternalTab);
+        ShadowLooper.idleMainLooper();
+
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
+    }
+
+    @Test
+    public void testUpdateHandoffState_Initialization_NullTab_SyncsDisabled() {
+        mActivityTabProvider.setForTesting(null);
+        initializeController();
+
+        verifySingleHandoffUpdate(false);
+        clearInvocations(mActivity);
+
+        Tab internalTab = mock(Tab.class);
+        when(internalTab.isIncognitoBranded()).thenReturn(false);
+        when(internalTab.getUrl()).thenReturn(new GURL("chrome://newtab"));
+        mActivityTabProvider.setForTesting(internalTab);
+        ShadowLooper.idleMainLooper();
+
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
+    }
+
+    @Test
+    public void testOnUrlUpdated_MultipleTimes_SameUrl_TriggersOnlyOneUpdate() {
+        when(mTab.getUrl()).thenReturn(new GURL("chrome://settings"));
+        initializeController();
+        assertFalse(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
         GURL newUrl = new GURL("https://new.url");
         when(mTab.getUrl()).thenReturn(newUrl);
@@ -457,19 +503,21 @@ public class HandoffControllerUnitTest {
                 HistogramWatcher.newSingleRecordWatcher(
                         "Android.Handoff.Enabled.UrlNavigation", true);
         mController.getActiveTabObserverForTesting().onUrlUpdated(mTab);
+        ShadowLooper.idleMainLooper();
         watcher.assertExpected();
 
         mController.getActiveTabObserverForTesting().onUrlUpdated(mTab);
+        ShadowLooper.idleMainLooper();
 
         // Now, multiple onUrlUpdated calls with same URL should only trigger one update.
-        verify(mDelegate, times(1)).setHandoffEnabled(eq(mActivity), eq(true));
+        verifySingleHandoffUpdate(true);
     }
 
     @Test
     public void testOnUrlUpdated_AfterTabSwitch_TriggersOnlyOneUpdate() {
         initializeController();
-        when(mDelegate.isHandoffEnabled(mActivity)).thenReturn(true);
-        clearInvocations(mDelegate);
+        assertTrue(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
         // 2. Switch to Tab B (URL: google.com)
         Tab tabB = mock(Tab.class);
@@ -480,41 +528,45 @@ public class HandoffControllerUnitTest {
 
         // Verify toggle - Force a state reset by toggling to false before re-enabling Handoff.
         // Handoff is already enabled, so it should reset.
-        InOrder inOrder = inOrder(mDelegate);
-        inOrder.verify(mDelegate).setHandoffEnabled(eq(mActivity), eq(false));
-        inOrder.verify(mDelegate).setHandoffEnabled(eq(mActivity), eq(true));
-        clearInvocations(mDelegate);
+        InOrder inOrder = inOrder(mActivity);
+        inOrder.verify(mActivity).setHandoffEnabled(false, null);
+        inOrder.verify(mActivity).setHandoffEnabled(eq(true), any(HandoffActivityParams.class));
+        verify(mActivity, times(2)).setHandoffEnabled(anyBoolean(), any());
+        assertTrue(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
         // 3. onUrlUpdated fires for Tab B.
         // It should be deduplicated because onObservingDifferentTab already set mTabLastUrlSeen to
         // google.com.
         mController.getActiveTabObserverForTesting().onUrlUpdated(tabB);
-        verifyNoMoreInteractions(mDelegate);
+        ShadowLooper.idleMainLooper();
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
     }
 
     @Test
     public void testOnUrlUpdated_AfterIncognitoToggle_NotTriggered() {
         initializeController();
-        when(mDelegate.isHandoffEnabled(mActivity)).thenReturn(true);
-        clearInvocations(mDelegate);
+        assertTrue(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
-        // 2. Toggle incognito (disables handoff)
-        when(mTab.isIncognitoBranded()).thenReturn(true);
-        mCurrentTabSupplier.set(mTab);
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
-        clearInvocations(mDelegate);
+        // 2. Switch to an incognito tab (disables handoff).
+        Tab incognitoTab = mock(Tab.class);
+        when(incognitoTab.isIncognitoBranded()).thenReturn(true);
+        mActivityTabProvider.setForTesting(incognitoTab);
+        ShadowLooper.idleMainLooper();
+        verifySingleHandoffUpdate(false);
+        clearInvocations(mActivity);
 
-        // 3. Toggle back (enables handoff)
-        when(mTab.isIncognitoBranded()).thenReturn(false);
-        when(mDelegate.isHandoffEnabled(mActivity)).thenReturn(false);
-        mCurrentTabSupplier.set(null);
-        mCurrentTabSupplier.set(mTab);
-        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(true));
-        clearInvocations(mDelegate);
+        // 3. Switch back to regular tab (enables handoff).
+        mActivityTabProvider.setForTesting(mTab);
+        ShadowLooper.idleMainLooper();
+        verifySingleHandoffUpdate(true);
+        clearInvocations(mActivity);
 
         // 4. onUrlUpdated fires with same URL. Should be deduplicated.
         mController.getActiveTabObserverForTesting().onUrlUpdated(mTab);
-        verifyNoMoreInteractions(mDelegate);
+        ShadowLooper.idleMainLooper();
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
     }
 
     @Test
@@ -528,13 +580,112 @@ public class HandoffControllerUnitTest {
         // 2. Switch to it (this will call onObservingDifferentTab and disable handoff)
         mActivityTabProvider.setForTesting(incognitoTab);
         ShadowLooper.idleMainLooper();
-        clearInvocations(mDelegate);
+        assertFalse(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
 
         // 3. Trigger URL update on the incognito tab
         mController.getActiveTabObserverForTesting().onUrlUpdated(incognitoTab);
+        ShadowLooper.idleMainLooper();
 
         // 4. Verify that updateHandoffState was NEVER called
-        verifyNoMoreInteractions(mDelegate);
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
+    }
+
+    @Test
+    public void testPolicyRestrictionCache_ExpiresAfterTtlAndInvalidatesOnResume() {
+        initializeController();
+        verify(mActivityLifecycleDispatcher).register(mController);
+        assertTrue(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
+
+        // Policy changes while cached; within 60s TTL the cached allowed result still applies.
+        disallowHandoffByPolicy();
+        mFakeTime.advanceMillis(30_000);
+        Tab tab2 = mock(Tab.class);
+        when(tab2.getUrl()).thenReturn(new GURL("https://example.org"));
+        mActivityTabProvider.setForTesting(tab2);
+        ShadowLooper.idleMainLooper();
+        verify(mActivity, times(1)).setHandoffEnabled(eq(true), any(HandoffActivityParams.class));
+        assertTrue(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
+
+        // After TTL expires, the new disallowed restriction takes effect.
+        mFakeTime.advanceMillis(30_000);
+        Tab tab3 = mock(Tab.class);
+        when(tab3.getUrl()).thenReturn(new GURL("https://chromium.org"));
+        mActivityTabProvider.setForTesting(tab3);
+        ShadowLooper.idleMainLooper();
+        verifySingleHandoffUpdate(false);
+        clearInvocations(mActivity);
+
+        // Re-allowing policy and resuming the activity immediately invalidates the cache.
+        allowHandoffByPolicy();
+        mController.onResumeWithNative();
+        mActivityTabProvider.setForTesting(mTab);
+        ShadowLooper.idleMainLooper();
+        verifySingleHandoffUpdate(true);
+    }
+
+    @Test
+    public void testScheduleHandoffStateUpdate_CoalescesWithinSameLooperTurn() {
+        when(mTab.getUrl()).thenReturn(new GURL("chrome://settings"));
+        initializeController();
+        assertFalse(mActivity.isHandoffEnabled());
+        clearInvocations(mActivity);
+
+        Tab tab2 = mock(Tab.class);
+        when(tab2.getUrl()).thenReturn(new GURL("https://example.org"));
+        Tab tab3 = mock(Tab.class);
+        when(tab3.getUrl()).thenReturn(new GURL("https://chromium.org"));
+
+        mActivityTabProvider.setForTesting(tab2);
+        mActivityTabProvider.setForTesting(tab3);
+        when(tab3.getUrl()).thenReturn(new GURL("https://chromium.org/next"));
+        mController.getActiveTabObserverForTesting().onUrlUpdated(tab3);
+
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
+
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher("Android.Handoff.Enabled.TabSwitch", true);
+        ShadowLooper.idleMainLooper();
+        watcher.assertExpected();
+        verifySingleHandoffUpdate(true);
+    }
+
+    @Test
+    public void testDestroy_CancelsPendingHandoffUpdate() {
+        initializeController();
+        clearInvocations(mActivity);
+
+        Tab tab2 = mock(Tab.class);
+        when(tab2.getUrl()).thenReturn(new GURL("https://example.org"));
+        mActivityTabProvider.setForTesting(tab2);
+        mController.destroy();
+        ShadowLooper.idleMainLooper();
+
+        verify(mActivityLifecycleDispatcher).unregister(mController);
+        verify(mActivity, never()).setHandoffEnabled(anyBoolean(), any());
+    }
+
+    @Test
+    public void testIneligibleTab_SkipsUserManagerPolicyQuery() {
+        int[] userServiceQueries = new int[1];
+        ContextWrapper trackingContext =
+                new ContextWrapper(mActivity) {
+                    @Override
+                    public Object getSystemService(String name) {
+                        if (Context.USER_SERVICE.equals(name)) {
+                            userServiceQueries[0]++;
+                        }
+                        return super.getSystemService(name);
+                    }
+                };
+
+        Tab internalTab = mock(Tab.class);
+        when(internalTab.getUrl()).thenReturn(new GURL("chrome://newtab"));
+        assertFalse(HandoffUtils.isHandoffEnabled(trackingContext, internalTab));
+        assertFalse(HandoffUtils.isHandoffEnabled(trackingContext, null));
+        assertEquals(0, userServiceQueries[0]);
     }
 
     @Test
@@ -712,19 +863,36 @@ public class HandoffControllerUnitTest {
         return mController.onHandoffActivityDataRequested(new HandoffActivityDataRequestInfo(true));
     }
 
-    private void verifyHandoffDataWithoutPageContext(String expectedUrl) {
-        ArgumentCaptor<PersistableBundle> extrasCaptor =
-                ArgumentCaptor.forClass(PersistableBundle.class);
-        verify(mDelegate)
-                .buildHandoffActivityData(
-                        eq(
-                                new ComponentName(
-                                        mActivity,
-                                        BrowserIntentUtils.CHROME_LAUNCHER_ACTIVITY_CLASS_NAME)),
-                        eq(expectedUrl),
-                        extrasCaptor.capture());
-        PersistableBundle extras = extrasCaptor.getValue();
+    private void verifySingleHandoffUpdate(boolean expectedEnabled) {
+        if (expectedEnabled) {
+            verify(mActivity, times(1))
+                    .setHandoffEnabled(eq(true), any(HandoffActivityParams.class));
+        } else {
+            verify(mActivity, times(1)).setHandoffEnabled(false, null);
+        }
+        verify(mActivity, times(1)).setHandoffEnabled(anyBoolean(), any());
+        assertEquals(expectedEnabled, mActivity.isHandoffEnabled());
+    }
+
+    private PersistableBundle assertBaseHandoffData(
+            @Nullable HandoffActivityData data, String targetClassName, String expectedUrl) {
+        assertNotNull(data);
+        assertEquals(new ComponentName(mActivity, targetClassName), data.getComponentName());
+        assertEquals(Uri.parse(expectedUrl), data.getFallbackUri());
+        PersistableBundle extras = data.getExtras();
+        assertNotNull(extras);
+        assertTrue(extras.getBoolean(IntentHandler.EXTRA_INVOKED_FROM_HANDOFF));
         assertEquals(expectedUrl, extras.getString(IntentHandler.EXTRA_HANDOFF_URL));
+        assertEquals(mActivity.getPackageName(), extras.getString(Browser.EXTRA_APPLICATION_ID));
+        assertTrue(extras.getBoolean(Browser.EXTRA_CREATE_NEW_TAB));
+        return extras;
+    }
+
+    private void verifyHandoffDataWithoutPageContext(
+            @Nullable HandoffActivityData data, String expectedUrl) {
+        PersistableBundle extras =
+                assertBaseHandoffData(
+                        data, BrowserIntentUtils.CHROME_LAUNCHER_ACTIVITY_CLASS_NAME, expectedUrl);
         assertFalse(extras.containsKey(IntentHandler.EXTRA_HANDOFF_PAGE_CONTEXT));
     }
 }

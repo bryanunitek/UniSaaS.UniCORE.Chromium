@@ -16,6 +16,7 @@
 #include "chrome/browser/hid/hid_chooser_context_factory.h"
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
+#include "chrome/browser/page_info/page_info_features.h"
 #include "chrome/browser/permissions/permission_actions_history_factory.h"
 #include "chrome/browser/permissions/permission_decision_auto_blocker_factory.h"
 #include "chrome/browser/permissions/permission_manager_factory.h"
@@ -40,7 +41,6 @@
 #include "components/content_settings/browser/page_specific_content_settings.h"
 #include "components/content_settings/core/common/pref_names.h"
 #include "components/infobars/content/content_infobar_manager.h"
-#include "components/page_info/core/features.h"
 #include "components/permissions/contexts/bluetooth_chooser_context.h"
 #include "components/permissions/object_permission_context_base.h"
 #include "components/permissions/permission_manager.h"
@@ -73,6 +73,7 @@
 #include "chrome/browser/safe_browsing/android/suspicious_site_controller_android.h"  // nogncheck
 #else
 #include "chrome/browser/safe_browsing/suspicious_site_warnings/suspicious_site_controller_desktop.h"  // nogncheck
+#include "chrome/browser/safe_browsing/suspicious_site_warnings/suspicious_site_ui.h"  // nogncheck
 #endif
 #include "components/safe_browsing/core/browser/suspicious_site_warning_allowlist.h"  // nogncheck
 #endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
@@ -158,8 +159,7 @@ ChromePageInfoDelegate::ChromePageInfoDelegate(
       TrustSafetySentimentServiceFactory::GetForProfile(GetProfile());
 #endif
   base::UmaHistogramBoolean("Security.PageInfo.AboutThisSiteLanguageSupported",
-                            page_info::IsAboutThisSiteFeatureEnabled(
-                                g_browser_process->GetApplicationLocale()));
+                            page_info::IsAboutThisSiteFeatureEnabled());
 }
 
 ChromePageInfoDelegate::ChromePageInfoDelegate(
@@ -470,14 +470,6 @@ void ChromePageInfoDelegate::OnSuspiciousSiteBackToSafety() {
             kBackToSafetyButton);
     return;
   }
-#else
-  if (auto* ssc =
-          safe_browsing::SuspiciousSiteControllerDesktop::FromWebContents(
-              web_contents_)) {
-    ssc->OnBackToSafetyClicked();
-    return;
-  }
-#endif
   if (!web_contents_) {
     return;
   }
@@ -501,6 +493,18 @@ void ChromePageInfoDelegate::OnSuspiciousSiteBackToSafety() {
   // Page.
   controller.LoadURLWithParams(content::NavigationController::LoadURLParams(
       GURL(chrome::kChromeUINewTabURL)));
+#else
+  if (auto* ssc =
+          safe_browsing::SuspiciousSiteControllerDesktop::FromWebContents(
+              web_contents_)) {
+    ssc->OnBackToSafetyClicked();
+    return;
+  }
+  if (!web_contents_) {
+    return;
+  }
+  safe_browsing::NavigateBackFromSuspiciousSiteFallback(web_contents_);
+#endif
 #endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 }
 
@@ -524,7 +528,12 @@ void ChromePageInfoDelegate::OnSuspiciousSiteMarkAsSafe() {
   if (!web_contents_) {
     return;
   }
+#if BUILDFLAG(IS_ANDROID)
   const GURL& current_url = web_contents_->GetLastCommittedURL();
+#else
+  const GURL current_url =
+      safe_browsing::GetEffectiveSuspiciousSiteUrl(web_contents_);
+#endif
   if (!current_url.is_valid() || current_url.host().empty()) {
     return;
   }

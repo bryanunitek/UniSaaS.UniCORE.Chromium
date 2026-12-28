@@ -47,7 +47,12 @@ class CONTENT_EXPORT ScriptToolPageUserData
     blink::DocumentToken target_token;
     WeakDocumentPtr target_document;
     std::string tool_name;
-    std::string input_arguments;
+    // The execution's JSON input, which a continuation replays into the resumed
+    // step. `nullopt` if the tool has no natural language properties, so its
+    // input (and result) are structured clones (see
+    // `blink.mojom.ScriptToolData`), which a continuation can't replay; such an
+    // execution can't mint continuation tokens.
+    std::optional<std::string> json_input_arguments;
     blink::mojom::ModelContextHost::ExecuteRemoteScriptToolCallback callback;
     // Set to true as soon as the initial target document mints a continuation
     // token via `RequestContinuationToken()`. While true, `callback` is held
@@ -85,13 +90,14 @@ class CONTENT_EXPORT ScriptToolPageUserData
   // `blink.mojom.ModelContext` (i.e., `blink::ModelContext`), the callback
   // signifying tool completion in the renderer calls this method. This method
   // in turn takes `result` and `error` (if tool execution failed), and
-  // forwards them back to the invoking renderer process by running the
-  // response callback that was added in `AddPendingScriptToolExecution()`
-  // above.
+  // `rejection` (if `error` is `kToolExecutionError`), and forwards them back
+  // to the invoking renderer process by running the response callback that was
+  // added in `AddPendingScriptToolExecution()` above.
   void CompletePendingScriptToolExecution(
       const blink::ToolInvocationToken& invocation_id,
-      const std::optional<std::string>& result,
-      std::optional<blink::mojom::ExecuteRemoteScriptToolError> error);
+      blink::mojom::ScriptToolDataPtr result,
+      std::optional<blink::mojom::ExecuteRemoteScriptToolError> error,
+      blink::mojom::ScriptToolRejectionPtr rejection);
   // The below "cancellation" methods ensure that a failure to execute a tool to
   // completion is propagated back to the calling renderer under certain
   // circumstances.

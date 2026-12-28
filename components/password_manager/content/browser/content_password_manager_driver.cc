@@ -224,20 +224,15 @@ int ContentPasswordManagerDriver::GetFrameId() const {
 
 void ContentPasswordManagerDriver::PropagateFillDataOnParsingCompletion(
     const autofill::PasswordFormFillData& form_data) {
-  if (base::FeatureList::IsEnabled(
-          features::kCallOnAddPasswordFillDataAsynchronously)) {
-    // This asynchronous call is to avoid reentrant AutofillManager::Observer
-    // calls. See crbug.com/500883329 for details.
-    // While PasswordAutofillAgent::ApplyFillDataOnParsingCompletion() may call
-    // back into the browser process, those Mojo events are processed after this
-    // posted task.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&PasswordAutofillManager::OnAddPasswordFillData,
-                       password_autofill_manager_.GetWeakPtr(), form_data));
-  } else {
-    password_autofill_manager_.OnAddPasswordFillData(form_data);
-  }
+  // Post an asynchronous task to avoid reentrant AutofillManager::Observer
+  // calls. See crbug.com/500883329 for details.
+  // While PasswordAutofillAgent::ApplyFillDataOnParsingCompletion() may call
+  // back into the browser process, those Mojo events are processed after this
+  // posted task.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&PasswordAutofillManager::OnAddPasswordFillData,
+                     password_autofill_manager_.GetWeakPtr(), form_data));
   if (const auto& agent = GetPasswordAutofillAgent()) {
     agent->ApplyFillDataOnParsingCompletion(
         autofill::MaybeClearPasswordValues(form_data));
@@ -297,6 +292,7 @@ void ContentPasswordManagerDriver::FillField(
     autofill::FieldRendererId triggering_field_id,
     const std::u16string& value,
     autofill::FieldPropertiesFlags field_flags,
+    autofill::IsSensitiveValue is_sensitive,
     base::OnceCallback<void(bool)> success_callback) {
   CHECK(success_callback);
   autofill::mojom::PasswordAutofillAgent* agent =
@@ -307,7 +303,7 @@ void ContentPasswordManagerDriver::FillField(
     return;
   }
   agent->FillField(triggering_field_id, value, field_flags,
-                   std::move(success_callback));
+                   is_sensitive.value(), std::move(success_callback));
 }
 
 void ContentPasswordManagerDriver::TriggerPasswordRecoverySuggestions(

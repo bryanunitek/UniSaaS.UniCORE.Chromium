@@ -40,25 +40,12 @@ BASE_DECLARE_FEATURE(kAndroidSelectPasswordContextMenu);
 // Enables using clientside form classifier predictions for password forms.
 BASE_DECLARE_FEATURE(kApplyClientsideModelPredictionsForPasswordTypes);
 
-// When enabled, updates to shared existing passwords from the same sender are
-// auto-approved.
-BASE_DECLARE_FEATURE(kAutoApproveSharedPasswordUpdatesFromSameSender);
-
 // If enabled, the user may be prompted a HaTS survey about the personalization
 // experience and the perceived trust they have in the features.
 BASE_DECLARE_FEATURE(kAutofillPersonalizationAndTrustPasswordSurvey);
 
 // Enables Biometrics for the Touch To Fill feature. This only effects Android.
 BASE_DECLARE_FEATURE(kBiometricTouchToFill);
-
-// Kill switch for calling OnAddPasswordFillData() asynchronously to avoid
-// reentrant AutofillManager::Observer events.
-// TODO(crbug.com/500883329): Clean up after M141 BP (June 29, 2026).
-BASE_DECLARE_FEATURE(kCallOnAddPasswordFillDataAsynchronously);
-
-// Checks if submitted form is identical to an observed form before evaluating
-// login success/failure.
-BASE_DECLARE_FEATURE(kCheckIfSubmittedFormIdenticalToObserved);
 
 // Delete undecryptable passwords from the login database.
 BASE_DECLARE_FEATURE(kClearUndecryptablePasswords);
@@ -101,10 +88,6 @@ BASE_DECLARE_FEATURE(kTrustedVaultDesktopUnlock);
 BASE_DECLARE_FEATURE(kPasskeyUnlockPromo);
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
-// Cross domain credential data is not previewed by the manual fallback
-// suggestion popup.
-BASE_DECLARE_FEATURE(kFallbackNoPreviewForCrossDomainCredentials);
-
 // Fetches change password url if the credential has been identified as leaked.
 // Later change password url is used during password change.
 BASE_DECLARE_FEATURE(kFetchChangePasswordUrlForPasswordChange);
@@ -113,25 +96,9 @@ BASE_DECLARE_FEATURE(kFetchChangePasswordUrlForPasswordChange);
 // selection, rather than autofilling on page load, with highlighting of fields.
 BASE_DECLARE_FEATURE(kFillOnAccountSelect);
 
-#if BUILDFLAG(IS_IOS)
-// Enables the clean up of hanging form extraction requests made by the
-// password suggestion helper. This is to fix the cases where the suggestions
-// pipeline is broken because the pipeline is waiting for password suggestions
-// that are never provided.
-BASE_DECLARE_FEATURE(kIosCleanupHangingPasswordFormExtractionRequests);
-
-// The feature parameter that determines the minimal period of time in
-// milliseconds before the form extraction request times out.
-extern const base::FeatureParam<int>
-    kIosPasswordFormExtractionRequestsTimeoutMs;
-#endif  // BUILDFLAG(IS_IOS)
-
 // Marks all submitted credentials as leaked, useful for testing of a password
 // leak dialog.
 BASE_DECLARE_FEATURE(kMarkAllCredentialsAsLeaked);
-
-// Enables OTP phishing checks.
-BASE_DECLARE_FEATURE(kOtpPhishGuard);
 
 // Blocks filling and saving on cryptographic origins whose host has an active
 // TLS certificate error allow exception or had one granted or honored in this
@@ -143,23 +110,10 @@ BASE_DECLARE_FEATURE(kPasswordBlockCertErrorExceptions);
 // M163.
 BASE_DECLARE_FEATURE(kPasswordBlockInsecureContent);
 
-// PasswordManagerClient::IsFillingEnabled returns `false` for opaque origins.
-// Intended as a kill-switch.
-BASE_DECLARE_FEATURE(kPasswordBlockOpaqueOrigins);
-
 // Re-checks `PasswordManagerClient::IsFillingEnabled()` (and frame activity at
 // the `ContentPasswordManagerDriver` boundary) before filling passwords.
 // Intended as a kill switch.
 BASE_DECLARE_FEATURE(kPasswordCheckFillingEnabledBeforeFill);
-
-#if BUILDFLAG(IS_ANDROID)
-// When enabled, DeletionOrigin is sent to Android Backend for password
-// deletions.
-BASE_DECLARE_FEATURE(kPassDeletionOriginToAndroidBackend);
-
-// The minimum GMS version required to send deletion origin to Android Backend.
-extern const base::FeatureParam<int> kPassDeletionOriginMinGmsVersion;
-#endif  // BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)  // Desktop
 // Kill switch for making the credential list in the manage passwords bubble
@@ -250,10 +204,6 @@ BASE_DECLARE_FEATURE(kPreventNonHttpSuggestionsInHttpManualFallbackFlows);
 // Prevents password manager from showing save/update UI on federated login.
 BASE_DECLARE_FEATURE(kPreventPasswordManagerOnFederatedLogin);
 
-// Enables publishing of the password readines metric for users with the trusted
-// vault passphrase type.
-BASE_DECLARE_FEATURE(kRecordPasswordReadiness);
-
 #if !BUILDFLAG(IS_IOS)
 // Kill switch for requiring browser-side generation acceptance before presaving
 // a generated password.
@@ -300,9 +250,6 @@ BASE_DECLARE_FEATURE(kTouchToFillPasswordInputProtection);
 // Kill switch. TODO(crbug.com/585368181): Remove in M163.
 BASE_DECLARE_FEATURE(kTouchToFillSheetShowsFrameOrigin);
 #endif  // BUILDFLAG(IS_ANDROID)
-
-// Starts passwords resync when undecryptable passwords are detected.
-BASE_DECLARE_FEATURE(kTriggerPasswordResyncWhenUndecryptablePasswordsDetected);
 
 // Controls rollout of storing `PasswordString` password values encrypted in
 // memory via `crypto::ProcessBoundU16String`. When disabled, `PasswordString`

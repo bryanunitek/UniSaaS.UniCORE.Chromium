@@ -16,9 +16,13 @@
 #include "chrome/browser/ui/android/exclusive_access/exclusive_access_context_android.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_tab_params.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_within_tab_helper.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
+#include "components/input/native_web_keyboard_event.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 
 namespace {
 
@@ -94,6 +98,27 @@ class ExclusiveAccessManagerAndroidTest
     ChromeRenderViewHostTestHarness::SetUp();
   }
 
+  std::unique_ptr<ExclusiveAccessManagerAndroid> CreateManager() {
+    return std::make_unique<ExclusiveAccessManagerAndroid>(
+        std::make_unique<FakeExclusiveAccessContextAndroid>(profile(),
+                                                            web_contents()));
+  }
+
+  bool SendEscape(ExclusiveAccessManagerAndroid& manager,
+                  bool is_key_down,
+                  int meta_state = AMETA_NONE) {
+    return manager.PreHandleEscapeKeyEvent(is_key_down, meta_state);
+  }
+
+  bool SendNativeEscapeDown(
+      ExclusiveAccessManagerAndroid& manager,
+      int modifiers = blink::WebInputEvent::kNoModifiers) {
+    input::NativeWebKeyboardEvent event(blink::WebInputEvent::Type::kKeyDown,
+                                        modifiers, base::TimeTicks::Now());
+    event.windows_key_code = ui::VKEY_ESCAPE;
+    return manager.PreHandleKeyboardEvent(reinterpret_cast<int64_t>(&event));
+  }
+
  private:
   base::test::ScopedFeatureList feature_list_;
 };
@@ -106,14 +131,14 @@ TEST_F(ExclusiveAccessManagerAndroidTest,
   ExclusiveAccessManagerAndroid manager(std::move(fake_context));
 
   // 1. Enter browser immersive mode.
-  manager.ToggleBrowserFullscreenMode(/*env=*/nullptr,
-                                      /*user_initiated=*/true);
+  manager.ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
   ASSERT_TRUE(context_ptr->IsFullscreen());
 
   // 2. Press unmodified Esc down. This should start the hold-to-exit timers
   // rather than exiting or consuming the key immediately.
   EXPECT_FALSE(manager.PreHandleEscapeKeyEvent(
-      /*env=*/nullptr, /*is_key_down=*/true, /*meta_state=*/AMETA_NONE));
+      /*is_key_down=*/true, /*meta_state=*/AMETA_NONE));
   EXPECT_TRUE(context_ptr->IsFullscreen());
 
   // 3. After 0.5s of holding Esc, the "Hold Esc to exit" bubble should be
@@ -137,20 +162,20 @@ TEST_F(ExclusiveAccessManagerAndroidTest,
   ExclusiveAccessManagerAndroid manager(std::move(fake_context));
 
   // 1. Enter browser immersive mode.
-  manager.ToggleBrowserFullscreenMode(/*env=*/nullptr,
-                                      /*user_initiated=*/true);
+  manager.ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
   ASSERT_TRUE(context_ptr->IsFullscreen());
 
   // 2. Press Esc down and hold for only 0.4s (short of the 0.5s bubble timer
   // and 1.5s exit timer).
   EXPECT_FALSE(manager.PreHandleEscapeKeyEvent(
-      /*env=*/nullptr, /*is_key_down=*/true, /*meta_state=*/AMETA_NONE));
+      /*is_key_down=*/true, /*meta_state=*/AMETA_NONE));
   task_environment()->FastForwardBy(base::Milliseconds(400));
 
   // 3. Release Esc (is_key_down=false -> kKeyUp), which must cancel the
   // in-flight timers.
   EXPECT_FALSE(manager.PreHandleEscapeKeyEvent(
-      /*env=*/nullptr, /*is_key_down=*/false, /*meta_state=*/AMETA_NONE));
+      /*is_key_down=*/false, /*meta_state=*/AMETA_NONE));
 
   // 4. Advance past both timer thresholds and verify fullscreen stayed active
   // and no bubble/exit occurred.
@@ -168,15 +193,15 @@ TEST_F(ExclusiveAccessManagerAndroidTest,
   ExclusiveAccessManagerAndroid manager(std::move(fake_context));
 
   // 1. Enter browser immersive mode.
-  manager.ToggleBrowserFullscreenMode(/*env=*/nullptr,
-                                      /*user_initiated=*/true);
+  manager.ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
   ASSERT_TRUE(context_ptr->IsFullscreen());
 
   // 2. Press Ctrl+Esc (AMETA_CTRL_ON). Android modifier bits must translate
   // into non-zero WebInputEvent modifiers so native ignores it for the
   // unmodified hold-to-exit shortcut.
   EXPECT_FALSE(manager.PreHandleEscapeKeyEvent(
-      /*env=*/nullptr, /*is_key_down=*/true, /*meta_state=*/AMETA_CTRL_ON));
+      /*is_key_down=*/true, /*meta_state=*/AMETA_CTRL_ON));
 
   // 3. Advance past 1.5s and verify fullscreen stayed active with no bubble or
   // exit triggered.
@@ -206,17 +231,20 @@ TEST_F(ExclusiveAccessManagerAndroidTest,
   ASSERT_TRUE(fullscreen_controller->IsTabFullscreen());
   ASSERT_FALSE(context_ptr->IsFullscreen());
 
-  EXPECT_FALSE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_FALSE(manager.HasExclusiveAccess());
 
-  // Pressing Esc hits ExitFullscreenModeForTab(), which returns early because
-  // context->IsFullscreen() is false, leaving tab_fullscreen_ = true while
-  // still reporting the key as handled. HasExclusiveAccess() must remain false
-  // so Java does not enable the back-press handler and swallow back gestures.
-  EXPECT_TRUE(manager.PreHandleEscapeKeyEvent(
-      /*env=*/nullptr, /*is_key_down=*/true, /*meta_state=*/AMETA_NONE));
+  // Because context->IsFullscreen() is false, PreHandleEscapeKeyEvent() must
+  // not forward the press, swallow Escape, or start the hold timer, and
+  // HasExclusiveAccess() must remain false so Java does not enable the
+  // back-press handler and swallow back gestures.
+  EXPECT_FALSE(manager.PreHandleEscapeKeyEvent(
+      /*is_key_down=*/true, /*meta_state=*/AMETA_NONE));
+  EXPECT_FALSE(manager.exclusive_access_manager_for_testing()
+                   .esc_key_hold_timer_for_test()
+                   .IsRunning());
   EXPECT_TRUE(fullscreen_controller->IsTabFullscreen());
   EXPECT_FALSE(context_ptr->IsFullscreen());
-  EXPECT_FALSE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_FALSE(manager.HasExclusiveAccess());
 }
 
 TEST_F(ExclusiveAccessManagerAndroidTest,
@@ -232,12 +260,12 @@ TEST_F(ExclusiveAccessManagerAndroidTest,
                                                    FullscreenTabParams{});
   ASSERT_TRUE(fullscreen_controller->IsTabFullscreen());
   ASSERT_TRUE(context_ptr->IsFullscreen());
-  EXPECT_TRUE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_TRUE(manager.HasExclusiveAccess());
 
-  manager.ExitExclusiveAccess(/*env=*/nullptr);
+  manager.ExitExclusiveAccess();
   EXPECT_FALSE(fullscreen_controller->IsTabFullscreen());
   EXPECT_FALSE(context_ptr->IsFullscreen());
-  EXPECT_FALSE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_FALSE(manager.HasExclusiveAccess());
 }
 
 TEST_F(ExclusiveAccessManagerAndroidTest,
@@ -251,26 +279,107 @@ TEST_F(ExclusiveAccessManagerAndroidTest,
       manager.exclusive_access_manager_for_testing().fullscreen_controller();
 
   // 1. Enter browser immersive mode, then nested tab fullscreen.
-  manager.ToggleBrowserFullscreenMode(/*env=*/nullptr,
-                                      /*user_initiated=*/true);
+  manager.ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
   fullscreen_controller->EnterFullscreenModeForTab(main_rfh(),
                                                    FullscreenTabParams{});
   ASSERT_TRUE(context_ptr->IsFullscreen());
   ASSERT_TRUE(fullscreen_controller->IsTabFullscreen());
   ASSERT_TRUE(fullscreen_controller->IsFullscreenForBrowser());
-  EXPECT_TRUE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_TRUE(manager.HasExclusiveAccess());
 
   // 2. First exit pops tab fullscreen only; browser immersive mode stays on.
-  manager.ExitExclusiveAccess(/*env=*/nullptr);
+  manager.ExitExclusiveAccess();
   EXPECT_FALSE(fullscreen_controller->IsTabFullscreen());
   EXPECT_TRUE(fullscreen_controller->IsFullscreenForBrowser());
-  EXPECT_TRUE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_TRUE(manager.HasExclusiveAccess());
 
   // 3. Second exit leaves browser immersive mode.
-  manager.ExitExclusiveAccess(/*env=*/nullptr);
+  manager.ExitExclusiveAccess();
   EXPECT_FALSE(fullscreen_controller->IsFullscreenForBrowser());
   EXPECT_FALSE(context_ptr->IsFullscreen());
-  EXPECT_FALSE(manager.HasExclusiveAccess(/*env=*/nullptr));
+  EXPECT_FALSE(manager.HasExclusiveAccess());
+}
+
+TEST_F(ExclusiveAccessManagerAndroidTest,
+       PreHandleEscapeKeyEvent_IdleSkippedAndFullscreenWithinTabConsumed) {
+  std::unique_ptr<ExclusiveAccessManagerAndroid> manager = CreateManager();
+
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/true));
+  EXPECT_FALSE(manager->exclusive_access_manager_for_testing()
+                   .esc_key_hold_timer_for_test()
+                   .IsRunning());
+
+  FullscreenWithinTabHelper::CreateForWebContents(web_contents());
+  FullscreenWithinTabHelper::FromWebContents(web_contents())
+      ->SetIsFullscreenWithinTab(true);
+  ASSERT_FALSE(manager->HasExclusiveAccess());
+  EXPECT_TRUE(SendEscape(*manager, /*is_key_down=*/true));
+}
+
+TEST_F(ExclusiveAccessManagerAndroidTest,
+       PreHandleEscapeKeyEvent_PairedKeyUpCancelsHoldTimer) {
+  std::unique_ptr<ExclusiveAccessManagerAndroid> manager = CreateManager();
+  ExclusiveAccessManager& eam = manager->exclusive_access_manager_for_testing();
+
+  // Key-up still cancels the hold timer if fullscreen exited mid-hold.
+  manager->ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/true));
+  ASSERT_TRUE(eam.esc_key_hold_timer_for_test().IsRunning());
+  manager->ExitExclusiveAccess();
+  ASSERT_FALSE(manager->HasExclusiveAccess());
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/false));
+  EXPECT_FALSE(eam.esc_key_hold_timer_for_test().IsRunning());
+
+  // Key-up also cancels a hold timer started via PreHandleKeyboardEvent.
+  manager->ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
+  EXPECT_FALSE(SendNativeEscapeDown(*manager));
+  ASSERT_TRUE(eam.esc_key_hold_timer_for_test().IsRunning());
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/false));
+  EXPECT_FALSE(eam.esc_key_hold_timer_for_test().IsRunning());
+}
+
+TEST_F(ExclusiveAccessManagerAndroidTest,
+       PreHandleEscapeKeyEvent_TabFullscreenIgnoresUnpairedKeyUpAndExits) {
+  std::unique_ptr<ExclusiveAccessManagerAndroid> manager = CreateManager();
+  ExclusiveAccessManager& eam = manager->exclusive_access_manager_for_testing();
+  auto* fc = eam.fullscreen_controller();
+
+  fc->EnterFullscreenModeForTab(main_rfh());
+  ASSERT_TRUE(manager->HasExclusiveAccess());
+
+  // Unpaired key-up (e.g. after a Dialog consumes ACTION_DOWN) must not exit.
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/false));
+  EXPECT_TRUE(fc->IsTabFullscreen());
+
+  // Paired key-down exits tab fullscreen and key-up stops the hold timer.
+  EXPECT_TRUE(SendEscape(*manager, /*is_key_down=*/true));
+  EXPECT_FALSE(fc->IsTabFullscreen());
+  EXPECT_FALSE(manager->HasExclusiveAccess());
+  ASSERT_TRUE(eam.esc_key_hold_timer_for_test().IsRunning());
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/false));
+  EXPECT_FALSE(eam.esc_key_hold_timer_for_test().IsRunning());
+}
+
+TEST_F(ExclusiveAccessManagerAndroidTest,
+       PreHandleEscapeKeyEvent_ModifiedKeyDownDoesNotArmUnpairedKeyUp) {
+  std::unique_ptr<ExclusiveAccessManagerAndroid> manager = CreateManager();
+  auto* fc =
+      manager->exclusive_access_manager_for_testing().fullscreen_controller();
+
+  // Modified Esc (e.g. Shift+Esc opening Task Manager) via either entry point
+  // must not arm key-up handling when ACTION_UP goes to another window.
+  manager->ToggleBrowserFullscreenMode(
+      /*user_initiated=*/true);
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/true, AMETA_SHIFT_ON));
+  EXPECT_FALSE(SendNativeEscapeDown(*manager, blink::WebInputEvent::kShiftKey));
+
+  fc->EnterFullscreenModeForTab(main_rfh());
+  ASSERT_TRUE(fc->IsTabFullscreen());
+  EXPECT_FALSE(SendEscape(*manager, /*is_key_down=*/false));
+  EXPECT_TRUE(fc->IsTabFullscreen());
 }
 
 }  // namespace

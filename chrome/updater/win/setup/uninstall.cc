@@ -32,6 +32,7 @@
 #include "base/win/scoped_com_initializer.h"
 #include "chrome/installer/util/install_service_work_item.h"
 #include "chrome/installer/util/registry_util.h"
+#include "chrome/installer/util/work_item.h"
 #include "chrome/updater/branded_constants.h"
 #include "chrome/updater/constants.h"
 #include "chrome/updater/updater_scope.h"
@@ -84,7 +85,7 @@ void DeleteComService(bool uninstall_all) {
 }
 
 void DeleteComInterfaces(UpdaterScope scope, bool uninstall_all) {
-  for (const auto& [iid, interface_name] : JoinVectors(
+  for (const auto& [iid, _] : JoinVectors(
            GetSideBySideInterfaces(scope),
            uninstall_all ? GetActiveInterfaces(scope)
                          : std::vector<std::pair<IID, std::wstring>>())) {

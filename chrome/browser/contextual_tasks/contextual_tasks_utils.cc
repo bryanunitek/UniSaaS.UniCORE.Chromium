@@ -12,6 +12,8 @@
 #include "base/check.h"
 #include "base/containers/fixed_flat_map.h"
 #include "base/feature_list.h"
+#include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
@@ -26,6 +28,7 @@
 #include "chrome/browser/contextual_tasks/aim_message_poster.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks.mojom.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
@@ -37,6 +40,8 @@
 #include "chrome/browser/search/search.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
@@ -56,8 +61,6 @@
 #include "build/branding_buildflags.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
-#include "chrome/browser/themes/theme_service.h"
-#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
@@ -89,26 +92,36 @@
 #include "components/contextual_tasks/public/prefs.h"
 #include "components/contextual_tasks/public/utils.h"
 #include "components/omnibox/browser/aim_eligibility_service.h"
+#include "content/public/browser/child_process_host.h"
+#include "content/public/browser/frame_tree_node_id.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/common/url_constants.h"
+#include "ipc/constants.mojom-shared.h"
 #include "net/base/url_util.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/lens_server_proto/aim_communication.pb.h"
 #include "third_party/lens_server_proto/search_communication.pb.h"
 #include "ui/base/device_form_factor.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/color/color_provider_key.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/contextual_tasks/android/contextual_tasks_panel_host_desktop_android.h"
+#include "chrome/browser/ui/webui/webui_embedding_context.h"
+#include "ui/android/window_android.h"
+#include "ui/base/base_window.h"
 #else
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host_desktop.h"
-#include "chrome/browser/themes/theme_service.h"
-#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "components/omnibox/common/omnibox_features.h"
 #endif
@@ -157,7 +170,7 @@ std::vector<contextual_search::TabInfo> ToRestoredTabInfos(
     }
     contextual_search::TabInfo tab;
     if (attachment.GetTabSessionId().is_valid()) {
-      tab.tab_id = attachment.GetTabSessionId().id();
+      tab.tab_id = attachment.GetTabSessionId();
     }
     tab.url = std::move(url);
     tab.title = std::move(title);
@@ -498,7 +511,7 @@ int32_t ResolveRestoredTabIdForProfile(int32_t session_id,
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-void RemoveTabUnderline(int32_t tab_id,
+void RemoveTabUnderline(tabs::TabHandle tab_handle,
                         const Profile* expected_profile,
                         BrowserWindowInterface* browser_window_interface,
                         content::WebContents* source_web_contents) {
@@ -507,8 +520,7 @@ void RemoveTabUnderline(int32_t tab_id,
        !IsContextualTasksSidePanelRearchitectureEnabled())) {
     return;
   }
-  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
-  tabs::TabInterface* const tab = handle.Get();
+  tabs::TabInterface* const tab = tab_handle.Get();
   if (tab && tab->GetProfile() != expected_profile) {
     return;
   }
@@ -518,7 +530,7 @@ void RemoveTabUnderline(int32_t tab_id,
           : (tab ? tab->GetBrowserWindowInterface() : nullptr);
   if (browser_window && browser_window->GetProfile() == expected_profile) {
     if (auto* provider = ActiveTaskContextProvider::From(browser_window)) {
-      provider->RemoveLocalTabUnderline(handle, source_web_contents);
+      provider->RemoveLocalTabUnderline(tab_handle, source_web_contents);
     }
   }
 }
@@ -526,7 +538,7 @@ void RemoveTabUnderline(int32_t tab_id,
 base::expected<base::UnguessableToken,
                contextual_search::ContextUploadErrorType>
 CaptureAndUploadTabContext(
-    int32_t tab_id,
+    tabs::TabHandle tab_handle,
     const Profile* expected_profile,
     contextual_search::ContextualSearchSessionHandle* session_handle,
     base::RepeatingClosure on_context_uploaded,
@@ -537,7 +549,8 @@ CaptureAndUploadTabContext(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError);
   }
 
-  tabs::TabInterface* const tab = GetTabForProfile(tab_id, expected_profile);
+  tabs::TabInterface* const tab =
+      GetTabForProfile(tab_handle.raw_value(), expected_profile);
   if (!tab) {
     return base::unexpected(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError);
@@ -586,22 +599,22 @@ CaptureAndUploadTabContext(
   session_handle->RegisterPendingTabContextCapture(
       context_token,
       base::BindOnce(
-          [](int32_t tab_id, base::UnguessableToken context_token) {
-            if (tabs::TabInterface* tab = tabs::TabHandle(tab_id).Get()) {
+          [](tabs::TabHandle tab_handle, base::UnguessableToken context_token) {
+            if (tabs::TabInterface* tab = tab_handle.Get()) {
               if (auto* controller =
                       lens::TabContextualizationController::From(tab)) {
                 controller->CancelPageContextRequest(context_token);
               }
             }
           },
-          tab_id, context_token),
+          tab_handle, context_token),
       base::BindOnce(
-          [](int32_t tab_id,
+          [](tabs::TabHandle tab_handle,
              base::WeakPtr<ContextualTasksWebContentsUserData> user_data,
              base::UnguessableToken context_token) {
             if (user_data) {
               RemoveTabUnderline(
-                  tab_id,
+                  tab_handle,
                   Profile::FromBrowserContext(
                       user_data->GetWebContents().GetBrowserContext()),
                   user_data->GetBrowserWindowInterface(),
@@ -610,7 +623,8 @@ CaptureAndUploadTabContext(
               user_data->NotifyExtensionFramesTabContextUpdated();
             }
           },
-          tab_id, user_data ? user_data->AsWeakPtr() : nullptr, context_token));
+          tab_handle, user_data ? user_data->AsWeakPtr() : nullptr,
+          context_token));
 
   tab_contextualization_controller->GetPageContext(
       base::BindOnce(
@@ -1078,6 +1092,8 @@ lens::ClientToSearchMessage GetSearchHandshakeMessageProto(Profile* profile) {
     ping->add_capabilities(lens::ClientToSearchMessage::HandshakePing::TABS);
   }
   ping->add_capabilities(lens::ClientToSearchMessage::HandshakePing::LENS);
+  ping->add_capabilities(
+      lens::ClientToSearchMessage::HandshakePing::LENS_CHIP_CORNER_CLOSE);
   return message;
 }
 
@@ -1149,17 +1165,42 @@ bool ShouldUseDarkMode(content::WebContents* web_contents, const GURL& url) {
   if (std::optional<bool> url_dark_mode = GetDarkModeFromUrl(url)) {
     return *url_dark_mode;
   }
-  // 2. Use dark mode if it's incognito or the Desktop theme is dark.
-  if (ShouldUseDarkModeForProfile(
-          Profile::FromBrowserContext(web_contents->GetBrowserContext()))) {
+  return ShouldUseDarkModeForWebContents(web_contents);
+}
+
+bool ShouldUseDarkModeForWebContents(content::WebContents* web_contents) {
+  CHECK(web_contents);
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents->GetBrowserContext());
+#if BUILDFLAG(IS_ANDROID)
+  // Always use dark mode in Incognito-branded profiles (including Incognito
+  // CCTs), even if `web_contents` has not yet bound its color provider source.
+  if (profile && profile->IsIncognitoBranded()) {
     return true;
   }
-#if BUILDFLAG(IS_ANDROID)
-  // 3. TODO(crbug.com/536100150): Android has no ThemeService, so fall back to
-  // the WebContents color mode, which follows the app's light/dark setting.
-  return web_contents->GetColorMode() == ui::ColorProviderKey::ColorMode::kDark;
+  // When attached to a window on Android, prefer the WebContents color mode
+  // so per-window light/dark overrides take precedence. Before ThinWebView
+  // attaches `web_contents`, CreateWebContents() already binds it to its host
+  // BrowserWindowInterface's WindowAndroid (so attaching that same window
+  // later will not re-fire OnColorProviderChanged()); check that host window's
+  // color mode here so initial loads match it. For windowless WebContents,
+  // fall back to the profile's ThemeServiceAndroid setting.
+  if (web_contents->GetTopLevelNativeWindow()) {
+    return web_contents->GetColorMode() ==
+           ui::ColorProviderKey::ColorMode::kDark;
+  }
+  if (auto* browser_window = webui::GetBrowserWindowInterface(web_contents)) {
+    if (ui::BaseWindow* base_window = browser_window->GetWindow()) {
+      if (ui::WindowAndroid* native_window = base_window->GetNativeWindow()) {
+        return native_window->GetColorMode() ==
+               ui::ColorProviderKey::ColorMode::kDark;
+      }
+    }
+  }
+  return ShouldUseDarkModeForProfile(profile);
 #else
-  return false;
+  // Use dark mode if it's incognito or the Desktop theme is dark.
+  return ShouldUseDarkModeForProfile(profile);
 #endif
 }
 
@@ -1169,15 +1210,21 @@ bool ShouldUseDarkModeForProfile(Profile* profile) {
     return false;
   }
 
-  // Always use dark mode in incognito.
-  if (profile->IsIncognitoProfile()) {
+  // Always use dark mode in Incognito-branded profiles (including Incognito
+  // CCTs on Android), matching ChromeWindowColorProviderDelegate.
+  if (profile->IsIncognitoBranded()) {
     return true;
   }
 
-#if !BUILDFLAG(IS_ANDROID)
-  // In all other cases, respect the theme service dark mode preferences.
+  // In all other cases, respect the theme service dark mode preferences
+  // (including ThemeServiceAndroid on Android).
   ThemeService* theme_service = ThemeServiceFactory::GetForProfile(profile);
   return theme_service && theme_service->BrowserUsesDarkColors();
+}
+
+bool IsInLockedChromeOsFullscreen(const BrowserWindowInterface* browser) {
+#if !BUILDFLAG(IS_ANDROID)
+  return BrowserWindowFullscreenController::IsLockedFullscreen(browser);
 #else
   return false;
 #endif
@@ -1285,6 +1332,169 @@ bool ConsumeUserActivation(content::RenderFrameHost* source_rfh) {
   }
   data->RecordConsumedInteractionTime(interaction_time);
   return true;
+}
+
+content::WebContents* OpenURLFromSidePanel(
+    BrowserWindowInterface* browser_window,
+    content::WebContents* hosted_web_contents,
+    content::WebContents* source,
+    const content::OpenURLParams& params,
+    base::OnceCallback<void(content::NavigationHandle&)>
+        navigation_handle_callback) {
+  if (!source || source != hosted_web_contents) {
+    return nullptr;
+  }
+
+  // Allow the side panel's own WebUI (`chrome://contextual-tasks`) to reload or
+  // navigate itself in-place without forwarding to the active browser tab.
+  if (params.disposition == ui::mojom::WindowOpenDisposition::kCurrentTab &&
+      ContextualTasksUiService::IsContextualTasksUrl(params.url)) {
+    content::NavigationController::LoadURLParams load_url_params(params);
+    base::WeakPtr<content::NavigationHandle> navigation_handle =
+        source->GetController().LoadURLWithParams(load_url_params);
+    if (navigation_handle_callback && navigation_handle) {
+      std::move(navigation_handle_callback).Run(*navigation_handle);
+    }
+    return source;
+  }
+
+  if (!browser_window) {
+    VLOG(1) << "Cannot find browser to open URL from tab.";
+    return nullptr;
+  }
+
+  TabListInterface* tab_list = TabListInterface::From(browser_window);
+  tabs::TabInterface* active_tab =
+      tab_list ? tab_list->GetActiveTab() : nullptr;
+#if !BUILDFLAG(IS_ANDROID)
+  if (!active_tab) {
+    active_tab = browser_window->GetActiveTabInterface();
+  }
+#endif
+  if (!active_tab) {
+    return nullptr;
+  }
+
+  // Resolve the frame that requested this navigation.
+  content::RenderFrameHost* source_rfh = nullptr;
+  if (params.initiator_frame_token.has_value()) {
+    source_rfh = content::RenderFrameHost::FromFrameToken(
+        content::GlobalRenderFrameHostToken(
+            params.initiator_process_id, params.initiator_frame_token.value()));
+  } else {
+    source_rfh = content::RenderFrameHost::FromID(
+        params.source_render_process_id, params.source_render_frame_id);
+  }
+  // Only an initiator that actually lives in this side panel (including an
+  // embedded <webview> guest) may be trusted; treat anything else as an unknown
+  // initiator so that its state (notably user activation) is not attributed to
+  // this side panel.
+  if (source_rfh) {
+    content::WebContents* source_rfh_wc =
+        content::WebContents::FromRenderFrameHost(source_rfh);
+    if (!source_rfh_wc ||
+        source_rfh_wc->GetOutermostWebContents() != hosted_web_contents) {
+      source_rfh = nullptr;
+    }
+  }
+
+  // Restrict forwarded navigations to valid HTTP/HTTPS URLs.
+  if (!params.url.is_valid() || !params.url.SchemeIsHTTPOrHTTPS()) {
+    return nullptr;
+  }
+
+  content::OpenURLParams modified_params = params;
+
+  // Sanitize `user_gesture`, untrusted initiator metadata, and `disposition`
+  // unless the request was created by the browser for a context menu command.
+  // Note that IPCs sent from the legacy `chrome://contextual-tasks` WebUI frame
+  // have `is_renderer_initiated` cleared by `Navigator::RequestOpenURL()`, so
+  // checking `!params.started_from_context_menu` ensures those IPCs are still
+  // validated.
+  if (params.is_renderer_initiated || !params.started_from_context_menu) {
+    if (!source_rfh) {
+      modified_params.initiator_frame_token.reset();
+      modified_params.initiator_process_id =
+          content::ChildProcessHost::kInvalidUniqueID;
+      modified_params.source_render_process_id =
+          content::ChildProcessHost::kInvalidUniqueID;
+      modified_params.source_render_frame_id = IPC::mojom::kRoutingIdNone;
+      if (modified_params.is_renderer_initiated) {
+        modified_params.initiator_origin = url::Origin();
+      }
+    }
+    if (modified_params.user_gesture && !ConsumeUserActivation(source_rfh)) {
+      modified_params.user_gesture = false;
+    }
+
+    switch (modified_params.disposition) {
+      case ui::mojom::WindowOpenDisposition::kNewForegroundTab:
+      case ui::mojom::WindowOpenDisposition::kNewBackgroundTab:
+      case ui::mojom::WindowOpenDisposition::kNewPopup:
+      case ui::mojom::WindowOpenDisposition::kNewWindow:
+        break;
+      default:
+        modified_params.disposition =
+            ui::mojom::WindowOpenDisposition::kNewForegroundTab;
+        break;
+    }
+  }
+
+  // Reset frame_tree_node_id to prevent mismatched frame tree lookups in the
+  // target navigation controller.
+  modified_params.frame_tree_node_id = content::FrameTreeNodeId();
+
+  auto* ui_service = ContextualTasksUiServiceFactory::GetForBrowserContext(
+      source->GetBrowserContext());
+  auto* controller = ContextualTasksPanelController::From(browser_window);
+  std::optional<ContextualTask> current_task =
+      controller ? controller->GetCurrentTask() : std::nullopt;
+
+  // For verified user-activated navigations in the rearchitected side panel
+  // (such as links clicked in subframes or `window.open()` with `noopener`),
+  // route through `ContextualTasksUiService::HandleNavigation` so that side
+  // panel parameter injection, citation handling, active-tab clobbering, and
+  // task association apply consistently. Unactivated requests must continue to
+  // fall through to the active tab's delegate so `PopupBlockerTabHelper` can
+  // block them.
+  if (modified_params.user_gesture && !params.started_from_context_menu &&
+      IsContextualTasksSidePanelRearchitectureEnabled() && ui_service &&
+      ui_service->HandleNavigation(
+          modified_params, source, /*is_from_embedded_page=*/false,
+          /*from_can_create_window=*/false, /*is_same_site_or_from_ui=*/false,
+          /*is_mobile_ua=*/false, modified_params.initiator_origin,
+          source_rfh ? std::make_optional(source_rfh->GetGlobalFrameToken())
+                     : std::nullopt,
+          blink::mojom::WindowFeatures())) {
+    return nullptr;
+  }
+
+  // Pass the active tab's WebContents as the source so the navigation pipeline
+  // has the correct context to evaluate disposition and popup blocking rules.
+  content::WebContents* tab_contents = active_tab->GetContents();
+  if (tab_contents && tab_contents->GetDelegate()) {
+    content::WebContents* new_contents =
+        tab_contents->GetDelegate()->OpenURLFromTab(
+            tab_contents, modified_params,
+            std::move(navigation_handle_callback));
+    if (new_contents && new_contents != tab_contents &&
+        new_contents->GetBrowserContext() == source->GetBrowserContext()) {
+      if (ui_service && current_task) {
+        ui_service->AssociateWebContentsToTask(new_contents,
+                                               current_task->GetTaskId());
+      }
+      tabs::TabInterface* new_tab =
+          tabs::TabInterface::MaybeGetFromContents(new_contents);
+      if (tab_list && new_tab && new_tab != active_tab &&
+          tab_list->GetIndexOfTab(new_tab->GetHandle()) !=
+              ::tab_list::kNoTabIndex) {
+        tab_list->SetOpenerForTab(new_tab->GetHandle(),
+                                  active_tab->GetHandle());
+      }
+    }
+    return new_contents;
+  }
+  return nullptr;
 }
 
 }  // namespace contextual_tasks

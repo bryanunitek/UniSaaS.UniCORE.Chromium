@@ -26,28 +26,24 @@ using jni_zero::JavaRef;
 
 namespace embedder_support {
 
-ContentViewRenderView::ContentViewRenderView(JNIEnv* env,
-                                             JavaRef<jobject> obj,
-                                             gfx::NativeWindow root_window)
-    : java_obj_(env, obj),
-      root_window_(root_window),
-      current_surface_format_(0) {}
+ContentViewRenderView::ContentViewRenderView(
+    JavaRef<JContentViewRenderView> obj,
+    gfx::NativeWindow root_window)
+    : java_obj_(obj), root_window_(root_window), current_surface_format_(0) {}
 
 ContentViewRenderView::~ContentViewRenderView() = default;
 
 // static
 static jni_zero::JniUniquePtr<ContentViewRenderView>
-JNI_ContentViewRenderView_Init(JNIEnv* env,
-                               JavaRef<jobject> obj,
-                               JavaRef<jobject> jroot_window_android) {
+JNI_ContentViewRenderView_Init(JavaRef<JContentViewRenderView> obj,
+                               JavaRef<JWindowAndroid> jroot_window_android) {
   gfx::NativeWindow root_window =
       ui::WindowAndroid::FromJavaWindowAndroid(jroot_window_android);
-  return jni_zero::MakeUnique<ContentViewRenderView>(env, obj, root_window);
+  return jni_zero::MakeUnique<ContentViewRenderView>(obj, root_window);
 }
 
 void ContentViewRenderView::SetCurrentWebContents(
-    JNIEnv* env,
-    JavaRef<jobject> jweb_contents) {
+    JavaRef<JWebContents> jweb_contents) {
   InitCompositor();
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
@@ -57,8 +53,7 @@ void ContentViewRenderView::SetCurrentWebContents(
 }
 
 void ContentViewRenderView::OnPhysicalBackingSizeChanged(
-    JNIEnv* env,
-    JavaRef<jobject> jweb_contents,
+    JavaRef<JWebContents> jweb_contents,
     int32_t width,
     int32_t height) {
   content::WebContents* web_contents =
@@ -67,12 +62,12 @@ void ContentViewRenderView::OnPhysicalBackingSizeChanged(
   web_contents->GetNativeView()->OnPhysicalBackingSizeChanged(size);
 }
 
-void ContentViewRenderView::SurfaceCreated(JNIEnv* env) {
+void ContentViewRenderView::SurfaceCreated() {
   current_surface_format_ = 0;
   InitCompositor();
 }
 
-void ContentViewRenderView::SurfaceDestroyed(JNIEnv* env) {
+void ContentViewRenderView::SurfaceDestroyed() {
   // When we switch from Chrome to other app we can't detach child surface
   // controls because it leads to a visible hole: b/157439199. To avoid this we
   // don't detach surfaces if the surface is going to be destroyed, they will be
@@ -84,12 +79,11 @@ void ContentViewRenderView::SurfaceDestroyed(JNIEnv* env) {
 }
 
 std::optional<int> ContentViewRenderView::SurfaceChanged(
-    JNIEnv* env,
     int32_t format,
     int32_t width,
     int32_t height,
-    JavaRef<jobject> surface,
-    JavaRef<jobject> browser_input_token) {
+    JavaRef<JSurface> surface,
+    JavaRef<JInputTransferToken> browser_input_token) {
   std::optional<int> surface_handle = std::nullopt;
   if (current_surface_format_ != format) {
     current_surface_format_ = format;
@@ -101,7 +95,7 @@ std::optional<int> ContentViewRenderView::SurfaceChanged(
   return surface_handle;
 }
 
-void ContentViewRenderView::SetOverlayVideoMode(JNIEnv* env, bool enabled) {
+void ContentViewRenderView::SetOverlayVideoMode(bool enabled) {
   compositor_->SetRequiresAlphaChannel(enabled);
   compositor_->SetBackgroundColor(enabled ? SK_ColorTRANSPARENT
                                           : SK_ColorWHITE);
@@ -113,9 +107,9 @@ void ContentViewRenderView::UpdateLayerTreeHost() {
   // Compositor related classes.
 }
 
-void ContentViewRenderView::DidSwapFrame(int pending_frames) {
+void ContentViewRenderView::DidSwapFrame() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_ContentViewRenderView_didSwapFrame(env, java_obj_);
+  java_obj_->didSwapFrame(env);
 }
 
 void ContentViewRenderView::InitCompositor() {

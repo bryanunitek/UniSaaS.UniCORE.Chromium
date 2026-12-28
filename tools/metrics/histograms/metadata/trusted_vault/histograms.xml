@@ -340,6 +340,8 @@ chromium-metrics-reviews@google.com.
     <variant name=".NoSecurityDomain"
         summary="Generic requests not tied to a specific security domain"/>
   </token>
+<!-- LINT.IfChange(TrustedVaultURLFetchReason) -->
+
   <token key="Reason">
     <variant name="" summary="Any reason"/>
     <variant name=".DownloadAuthenticationFactorsRegistrationState"
@@ -347,10 +349,13 @@ chromium-metrics-reviews@google.com.
     <variant name=".DownloadGaiaPasswordPublicKey"
         summary="Downloading of Gaia password public key"/>
     <variant name=".DownloadIsRecoverabilityDegraded"
-        summary="Downloading of the recoverability-degraded state"/>
+        summary="Downloading of the recoverability-degraded state (iOS only)"/>
     <variant name=".DownloadKeys" summary="Downloading of keys"/>
     <variant name=".DownloadRecoveryFactorsForKeyRotation"
         summary="Downloading of recovery factors for key rotation"/>
+    <variant name=".DownloadSecurityDomainState"
+        summary="Downloading of the security domain state"/>
+    <variant name=".ListProductKeys" summary="Listing of wrapped product keys"/>
     <variant name=".RegisterDevice" summary="Local device registration"/>
     <variant name=".RegisterGaiaPassword" summary="Gaia password registration"/>
     <variant name=".RegisterGooglePasswordManagerPIN"
@@ -362,8 +367,13 @@ chromium-metrics-reviews@google.com.
                  local password)"/>
     <variant name=".RegisterUnspecifiedAuthenticationFactor"
         summary="Registration of an authentication factor of unspecified type"/>
+    <variant name=".ReregisterDevice" summary="Local device re-registration"/>
     <variant name=".RotateSharedKey" summary="Rotation of the shared key"/>
+    <variant name=".StoreProductKey"
+        summary="Storing of a wrapped product key"/>
   </token>
+<!-- LINT.ThenChange(/components/trusted_vault/trusted_vault_histograms.cc:TrustedVaultURLFetchReason) -->
+
 </histogram>
 
 <histogram name="TrustedVault.SetEncryptionKeysForSecurityDomain{ProfileType}"
@@ -383,6 +393,19 @@ chromium-metrics-reviews@google.com.
     <variant name=".AllProfiles" summary="All profile types"/>
     <variant name=".OffTheRecordOnly" summary="Off-the-record profiles only"/>
   </token>
+</histogram>
+
+<histogram name="TrustedVault.StoreKeysStatus{SecurityDomainId}"
+    enum="TrustedVaultStoreKeysStatus" expires_after="2027-05-05">
+  <owner>thomasth@google.com</owner>
+  <owner>src/components/trusted_vault/OWNERS</owner>
+  <summary>
+    Recorded whenever externally provided trusted vault keys are stored for
+    {SecurityDomainId} (for example, after web key retrieval or enrollment,
+    excluding internal key recovery). Captures how the incoming keys compare
+    against any previously stored keys.
+  </summary>
+  <token key="SecurityDomainId" variants="SecurityDomainId"/>
 </histogram>
 
 <histogram

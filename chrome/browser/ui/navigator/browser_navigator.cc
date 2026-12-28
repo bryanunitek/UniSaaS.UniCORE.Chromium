@@ -38,6 +38,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/incognito_allowed_url.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params_utils.h"
@@ -47,7 +48,6 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/navigation_capturing_process.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_navigation_handle_user_data.h"
@@ -184,7 +184,7 @@ bool IsNewWindowDisposition(ui::mojom::WindowOpenDisposition disposition) {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 // Creates a new normal Browser window for |profile| if allowed, and records
-// its creation source as `waap::NewWindowCreationSource::kNavigation`.
+// its creation source as `initial_webui::NewWindowCreationSource::kNavigation`.
 BrowserWindowInterface* CreateNormalBrowserForNavigation(
     Profile* profile,
     bool user_gesture,
@@ -200,8 +200,8 @@ BrowserWindowInterface* CreateNormalBrowserForNavigation(
   }
   BrowserWindowCreateParams params(profile, user_gesture);
   params.should_trigger_session_restore = should_trigger_session_restore;
-  return waap::CreateBrowserWindowAndRecordCreationSource(
-      std::move(params), waap::NewWindowCreationSource::kNavigation,
+  return initial_webui::CreateBrowserWindowAndRecordCreationSource(
+      std::move(params), initial_webui::NewWindowCreationSource::kNavigation,
       ui::ScopedTime::GetCurrent(ui::kInputEventTime));
 }
 

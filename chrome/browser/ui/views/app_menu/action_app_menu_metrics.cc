@@ -73,6 +73,8 @@ void ActionAppMenuMetrics::OnWillShowSubMenu(actions::BaseAction* base_action) {
         base::StrCat({kTimeToActionPrefix, "ShowSkillsAndExtensions"}),
         menu_opened_timer_.Elapsed());
     LogMenuActionHistogram(MENU_ACTION_SHOW_SKILLS_AND_EXTENSIONS);
+  } else if (action_id == kActionOtherDeviceTabsSubmenu) {
+    LogMenuActionHistogram(MENU_ACTION_SHOW_OTHER_DEVICE_TABS);
   } else if (base_action->GetParent() &&
              base_action->GetParent()->GetActionItem()->GetActionId() ==
                  kActionSavedTabGroupsSubmenu) {
@@ -113,6 +115,10 @@ void ActionAppMenuMetrics::LogMenuAction(actions::BaseAction* base_action,
       }
       if (parent_id == kActionOtherDeviceTabsSubmenu) {
         LogMenuActionWithId(kActionOpenOtherDeviceTab);
+        return true;
+      }
+      if (parent_id == kActionSendTabToSelf) {
+        LogMenuActionWithId(kActionSendTabToSelf);
         return true;
       }
       if (parent_id == kActionProfileSubmenu) {
@@ -264,6 +270,14 @@ void ActionAppMenuMetrics::LogMenuActionWithId(actions::ActionId action_id) {
     case kActionOtherDeviceTabsSyncHistory:
       RecordAction(MENU_ACTION_OTHER_DEVICE_TABS_SYNC_HISTORY,
                    "OtherDeviceTabsSyncHistory");
+      break;
+    case kActionOtherDeviceTabsManageVisibility:
+      RecordAction(MENU_ACTION_OTHER_DEVICE_TABS_MANAGE_VISIBILITY,
+                   "OtherDeviceTabsManageVisibility");
+      break;
+    case kActionOtherDeviceTabsSignInOnPhone:
+      RecordAction(MENU_ACTION_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE,
+                   "OtherDeviceTabsSignInOnPhone");
       break;
     case kActionRecentTabsSeeDeviceTabs:
       RecordAction(MENU_ACTION_RECENT_TABS_SEE_DEVICE_TABS, "SeeDeviceTabs");

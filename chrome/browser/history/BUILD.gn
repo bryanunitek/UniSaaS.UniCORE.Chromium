@@ -119,6 +119,13 @@ if (is_android) {
       "//chrome/browser/flags:java",
       "//third_party/androidx:androidx_annotation_annotation_java",
     ]
+
+    # Java deps resolve through subtargets, so assert on the header jar rather
+    # than the //chrome/android:chrome_java group.
+    assert_no_deps = [
+      "//chrome/android:chrome_app_java_resources",
+      "//chrome/android:chrome_java__header",
+    ]
   }
 
   android_library("java") {
@@ -224,6 +231,10 @@ if (is_android) {
       "//url:gurl_java",
     ]
     resources_package = "org.chromium.chrome.browser.history"
+
+    # Java deps resolve through subtargets, so assert on the header jar rather
+    # than the //chrome/android:chrome_java group.
+    assert_no_deps = [ "//chrome/android:chrome_java__header" ]
   }
 
   generate_jni("jni_headers") {
@@ -293,28 +304,44 @@ if (is_android) {
       "//url:gurl_java",
       "//url:gurl_junit_test_support",
     ]
+
+    # Java deps resolve through subtargets, so assert on the header jar rather
+    # than the //chrome/android:chrome_java group.
+    assert_no_deps = [ "//chrome/android:chrome_java__header" ]
   }
 
   # Supports native unit tests.
   android_library("native_unit_test_support_java") {
     testonly = true
-    sources = [ "java/src/org/chromium/chrome/browser/history/BrowsingHistoryBridgeNativeUnitTestSupport.java" ]
+    sources = [
+      "java/src/org/chromium/chrome/browser/history/BrowsingHistoryBridgeNativeUnitTestSupport.java",
+      "java/src/org/chromium/chrome/browser/history/HistoryDeletionBridgeNativeUnitTestSupport.java",
+    ]
     deps = [
       ":java",
       ":test_support_java",
+      "//base:base_java",
       "//base:base_java_test_support",
       "//build/android:build_java",
       "//chrome/browser/profiles/android:java",
+      "//chrome/browser/tab:java",
       "//third_party/jni_zero:jni_zero_java",
       "//url:gurl_java",
     ]
     srcjar_deps = [ ":native_unit_test_support_jni" ]
+
+    # Java deps resolve through subtargets, so assert on the header jar rather
+    # than the //chrome/android:chrome_java group.
+    assert_no_deps = [ "//chrome/android:chrome_java__header" ]
   }
 
   # JNI for native unit tests.
   generate_jni("native_unit_test_support_jni") {
     testonly = true
-    sources = [ "java/src/org/chromium/chrome/browser/history/BrowsingHistoryBridgeNativeUnitTestSupport.java" ]
+    sources = [
+      "java/src/org/chromium/chrome/browser/history/BrowsingHistoryBridgeNativeUnitTestSupport.java",
+      "java/src/org/chromium/chrome/browser/history/HistoryDeletionBridgeNativeUnitTestSupport.java",
+    ]
   }
 
   robolectric_library("junit") {
@@ -466,6 +493,7 @@ source_set("test_support") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "chrome_history_client_unittest.cc",
     "history_service_factory_unittest.cc",
     "history_tab_helper_unittest.cc",
     "history_utils_unittest.cc",
@@ -485,6 +513,8 @@ source_set("unit_tests") {
     "//chrome/common:chrome_features",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//components/bookmarks/browser",
+    "//components/bookmarks/test",
     "//components/history/core/browser",
     "//components/policy/core/common:common_constants",
     "//components/prefs",

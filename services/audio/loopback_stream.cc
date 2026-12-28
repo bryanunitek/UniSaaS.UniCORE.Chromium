@@ -17,6 +17,7 @@
 #include "media/base/audio_bus.h"
 #include "media/base/audio_processing_metadata.h"
 #include "media/base/vector_math.h"
+#include "media/mojo/mojom/media_types.mojom-shared.h"
 #include "mojo/public/cpp/system/buffer.h"
 #include "mojo/public/cpp/system/platform_handle.h"
 #include "third_party/perfetto/include/perfetto/tracing/track_event_args.h"
@@ -51,14 +52,13 @@ LoopbackStream::LoopbackStream(
   TRACE_EVENT1("audio", "LoopbackStream::LoopbackStream", "params",
                params.AsHumanReadableString());
 
-  // Generate an error and shut down automatically whenever any of the mojo
-  // bindings is closed.
+  // Shut down automatically whenever any of the mojo bindings is closed.
   receiver_.set_disconnect_handler(
-      base::BindOnce(&LoopbackStream::OnError, base::Unretained(this)));
+      base::BindOnce(&LoopbackStream::OnStreamClosed, base::Unretained(this)));
   client_.set_disconnect_handler(
-      base::BindOnce(&LoopbackStream::OnError, base::Unretained(this)));
+      base::BindOnce(&LoopbackStream::OnStreamClosed, base::Unretained(this)));
   observer_.set_disconnect_handler(
-      base::BindOnce(&LoopbackStream::OnError, base::Unretained(this)));
+      base::BindOnce(&LoopbackStream::OnStreamClosed, base::Unretained(this)));
 
   // Construct the components of the AudioDataPipe, for delivering the data to
   // the consumer. If successful, create the LoopbackSignalForwarder too.
@@ -140,20 +140,32 @@ void LoopbackStream::OnError() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   if (!binding_lost_callback_) {
-    return;  // OnError() was already called.
+    return;  // Already shutting down.
   }
 
   TRACE_EVENT0("audio", "LoopbackStream::OnError");
 
-  receiver_.reset();
   if (client_) {
     client_->OnError(media::mojom::InputStreamErrorCode::kUnknown);
-    client_.reset();
   }
+  OnStreamClosed();
+}
+
+void LoopbackStream::OnStreamClosed() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  if (!binding_lost_callback_) {
+    return;  // Already shutting down.
+  }
+
+  TRACE_EVENT0("audio", "LoopbackStream::OnStreamClosed");
+
+  receiver_.reset();
+  client_.reset();
   observer_.reset();
 
   // Post a task to run the BindingLostCallback, since this method can be called
-  // from the constructor.
+  // from the constructor (via OnError()).
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(
@@ -226,6 +238,7 @@ void LoopbackStream::LoopbackSignalForwarder::
 LoopbackStream::LoopbackSignalForwarder::~LoopbackSignalForwarder() {
   DCHECK(loopback_task_runner_->RunsTasksInCurrentSequence());
   DCHECK_EQ(loopback_signal_provider_, nullptr);
+  writer_->Close();
 }
 
 void LoopbackStream::LoopbackSignalForwarder::GenerateMoreAudio() {

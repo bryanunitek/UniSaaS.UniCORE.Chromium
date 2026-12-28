@@ -35,14 +35,13 @@ blink::mojom::FaviconIconType ToType(std::string_view type) {
 
 }  // namespace
 
-static void JNI_ContentCaptureTestSupport_DisableGetFaviconFromWebContents(
-    JNIEnv* env) {
+static void JNI_ContentCaptureTestSupport_DisableGetFaviconFromWebContents() {
   ContentCaptureReceiver::DisableGetFaviconFromWebContentsForTesting();
 }
 
 static void JNI_ContentCaptureTestSupport_SimulateDidUpdateFaviconURL(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jwebContents,
+    jni_zero::JavaRef<JWebContents> jwebContents,
     jni_zero::JavaRef<jstring> jfaviconJson) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jwebContents);

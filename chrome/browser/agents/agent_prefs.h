@@ -93,6 +93,18 @@ inline constexpr char kAgentsSidePanelRightAligned[] =
 // Integer preference storing `TabIndicatorStyle`.
 inline constexpr char kAgentsTabIndicatorStyle[] = "agents.tab_indicator_style";
 
+// Boolean preference controlling whether the agent notification center button
+// is shown. When it is hidden, each agent button shows its own status
+// indicator instead.
+inline constexpr char kAgentsShowNotificationCenterButton[] =
+    "agents.show_notification_center_button";
+
+// Boolean preference controlling whether the content-area actuation overlay
+// (scrim, pulsing border, input lock, and "Take over task" button) is shown on
+// tabs an agent is actively working on.
+inline constexpr char kAgentsShowActuationOverlay[] =
+    "agents.show_actuation_overlay";
+
 // List preference storing canonical serialized HTTP(S) origins configured by
 // the user in chrome://settings/ai/agents that agents are always allowed to
 // navigate to without prompting.
@@ -107,6 +119,11 @@ inline constexpr char kAgentsAlwaysAllowedOrigins[] =
 inline constexpr char kAgentsAlwaysDisallowedOrigins[] =
     "agents.always_disallowed_origins";
 
+// List preference storing extension IDs of 3P agents explicitly unpinned by the
+// user. Agents not in this list are pinned by default.
+inline constexpr char kAgentsUnpinnedExtensionIds[] =
+    "agents.unpinned_extension_ids";
+
 inline constexpr EntryPointPosition kDefaultEntryPointPosition =
     EntryPointPosition::kRightOfOmnibox;
 inline constexpr LeftClickAction kDefaultLeftClickAction =
@@ -117,6 +134,8 @@ inline constexpr int kMaxHoverDelayMs = 1000;
 inline constexpr TabIndicatorStyle kDefaultTabIndicatorStyle =
     TabIndicatorStyle::kRightOfTab;
 inline constexpr FlyoutContent kDefaultFlyoutContent = FlyoutContent::kChrome;
+inline constexpr bool kDefaultShowNotificationCenterButton = false;
+inline constexpr bool kDefaultShowActuationOverlay = true;
 
 // Registers profile preferences for agents.
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
@@ -138,9 +157,20 @@ bool GetDefaultSidePanelRightAligned();
 // is null or the preference is unset.
 bool IsSidePanelRightAligned(const PrefService* prefs);
 
+// Returns whether the agent notification center button is shown, or
+// `kDefaultShowNotificationCenterButton` when `prefs` is null.
+bool ShouldShowNotificationCenterButton(const PrefService* prefs);
+
+// Returns whether the agent actuation overlay is shown on actively working
+// tabs, or `kDefaultShowActuationOverlay` when `prefs` is null.
+bool ShouldShowActuationOverlay(const PrefService* prefs);
+
 // Returns the configured hover delay clamped to [0, kMaxHoverDelayMs], or
 // `kDefaultHoverDelayMs` when `prefs` is null.
 base::TimeDelta GetHoverDelay(const PrefService* prefs);
+
+// Returns whether `origin` is a non-opaque HTTP(S) origin with a non-zero port.
+bool IsValidHttpOrHttpsOrigin(const url::Origin& origin);
 
 // Parses user-provided origin input (such as "https://example.com",
 // "http://localhost:8080/path", or "example.com") into a canonical HTTP(S)
@@ -185,6 +215,20 @@ bool AddAlwaysDisallowedOrigin(PrefService* prefs, const url::Origin& origin);
 // Removes `origin` from `kAgentsAlwaysDisallowedOrigins` if present.
 void RemoveAlwaysDisallowedOrigin(PrefService* prefs,
                                   const url::Origin& origin);
+
+// Returns whether the agent identified by `extension_id` is pinned (true by
+// default when `prefs` is null or `extension_id` is not unpinned).
+bool IsAgentPinned(const PrefService* prefs, std::string_view extension_id);
+
+// Updates the pinned state of `extension_id` in `kAgentsUnpinnedExtensionIds`.
+// No-op when `prefs` is null or `extension_id` is empty.
+void SetAgentPinned(PrefService* prefs,
+                    std::string_view extension_id,
+                    bool pinned);
+
+// Toggles the pinned state of `extension_id`. No-op when `prefs` is null or
+// `extension_id` is empty.
+void ToggleAgentPinned(PrefService* prefs, std::string_view extension_id);
 
 }  // namespace agents::prefs
 

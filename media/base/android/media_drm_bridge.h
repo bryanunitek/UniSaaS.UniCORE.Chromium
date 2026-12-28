@@ -25,6 +25,7 @@
 #include "media/base/android/media_crypto_context.h"
 #include "media/base/android/media_crypto_context_impl.h"
 #include "media/base/android/media_drm_storage_bridge.h"
+#include "media/base/android/media_jni_headers/MediaDrmBridge_shared_jni.h"
 #include "media/base/callback_registry.h"
 #include "media/base/cdm_context.h"
 #include "media/base/cdm_factory.h"
@@ -280,25 +281,23 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   // posted by MediaDrm listeners run after preceding promise resolutions.
 
   // Called by Java after a MediaCrypto object is created.
-  void OnMediaCryptoReady(JNIEnv* env,
-                          jni_zero::JavaRef<jobject> j_media_crypto);
+  void OnMediaCryptoReady(jni_zero::JavaRef<JMediaCrypto> j_media_crypto);
 
   // Called by Java when we need to send a provisioning request,
   void OnProvisionRequest(JNIEnv* env,
                           jni_zero::JavaRef<jstring> j_default_url,
-                          jni_zero::JavaRef<jbyteArray> j_request_data);
+                          jni_zero::JavaRef<JArray<int8_t>> j_request_data);
 
   // Called by Java when provisioning is complete. This is only in response to a
   // provision() request.
-  void OnProvisioningComplete(
-      JNIEnv* env,
-      bool success);
+  void OnProvisioningComplete(bool success);
 
   // Callbacks to resolve the promise for |promise_id|.
-  void OnPromiseResolved(JNIEnv* env, int32_t j_promise_id);
-  void OnPromiseResolvedWithSession(JNIEnv* env,
-                                    int32_t j_promise_id,
-                                    jni_zero::JavaRef<jbyteArray> j_session_id);
+  void OnPromiseResolved(int32_t j_promise_id);
+  void OnPromiseResolvedWithSession(
+      JNIEnv* env,
+      int32_t j_promise_id,
+      jni_zero::JavaRef<JArray<int8_t>> j_session_id);
 
   // Callback to reject the promise for |promise_id| with |error_message|.
   // Note: No |system_error| is available from MediaDrm.
@@ -310,21 +309,19 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
 
   // Session event callbacks.
 
-  void OnSessionMessage(JNIEnv* env,
-                        jni_zero::JavaRef<jbyteArray> j_session_id,
-                        int32_t j_message_type,
-                        jni_zero::JavaRef<jbyteArray> j_message);
+  void OnSessionMessage(std::string&& session_id,
+                        int32_t message_type,
+                        std::vector<uint8_t>&& message);
   void OnSessionClosed(JNIEnv* env,
-                       jni_zero::JavaRef<jbyteArray> j_session_id,
+                       jni_zero::JavaRef<JArray<int8_t>> j_session_id,
                        int32_t j_reason);
 
   // Called when key statuses of session are changed. |is_key_release| is set to
   // true when releasing keys. Some of the MediaDrm key status codes should be
   // mapped to CDM key status differently (e.g. EXPIRE -> RELEASED).
-  void OnSessionKeysChange(JNIEnv* env,
-                           jni_zero::JavaRef<jbyteArray> j_session_id,
-                           // List<KeyStatus>
-                           jni_zero::JavaRef<jobjectArray> j_keys_info,
+  void OnSessionKeysChange(std::string&& session_id,
+                           const std::vector<std::vector<uint8_t>>& key_ids,
+                           const std::vector<int32_t>& status_codes,
                            bool has_additional_usable_key,
                            bool is_key_release);
 
@@ -332,16 +329,16 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   // The time is in milliseconds, relative to the Unix epoch. A time of 0
   // indicates that the keys never expire.
   void OnSessionExpirationUpdate(JNIEnv* env,
-                                 jni_zero::JavaRef<jbyteArray> j_session_id,
+                                 jni_zero::JavaRef<JArray<int8_t>> j_session_id,
                                  int64_t expiry_time_ms);
 
   // Called when an error happens during creation of the MediaDrmBridge Java
   // object.
-  void OnCreateError(JNIEnv* env, int32_t j_error_code);
+  void OnCreateError(int32_t j_error_code);
 
   // Posts a Java Runnable to |task_runner_| for MediaDrm listener callbacks.
   // May be called on any thread.
-  void PostToTaskRunner(JNIEnv* env, base::OnceClosure runnable);
+  void PostToTaskRunner(base::OnceClosure runnable);
 
  private:
   friend class MediaDrmBridgeFactory;
@@ -399,7 +396,7 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
 
   // A helper method that is called when MediaCrypto is ready.
   void NotifyMediaCryptoReady(
-      jni_zero::ScopedJavaGlobalRef<jobject> j_media_crypto);
+      jni_zero::ScopedJavaGlobalRef<JMediaCrypto> j_media_crypto);
 
   // Sends HTTP provisioning request to a provisioning server.
   void SendProvisioningRequest(const GURL& default_url,
@@ -430,7 +427,7 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   std::unique_ptr<MediaDrmStorageBridge> storage_;
 
   // Java MediaDrm instance.
-  jni_zero::ScopedJavaGlobalRef<jobject> j_media_drm_;
+  jni_zero::ScopedJavaGlobalRef<JMediaDrmBridge> j_media_drm_;
 
   // Java MediaCrypto instance. Possible values are:
   // `!j_media_crypto_.has_value()`:
@@ -440,7 +437,7 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   //   MediaCrypto creation failed and it has been notified.
   // `j_media_crypto_.has_value() && !j_media_crypto_->is_null()`:
   //   MediaCrypto creation succeeded and it has been notified.
-  std::optional<jni_zero::ScopedJavaGlobalRef<jobject>> j_media_crypto_;
+  std::optional<jni_zero::ScopedJavaGlobalRef<JMediaCrypto>> j_media_crypto_;
 
   // The callback to create a ProvisionFetcher.
   CreateFetcherCB create_fetcher_cb_;

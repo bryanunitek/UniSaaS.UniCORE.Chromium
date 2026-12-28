@@ -7,6 +7,8 @@ static_library("trusted_vault") {
     "features.cc",
     "features.h",
     "local_recovery_factor.h",
+    "product_key_and_version.cc",
+    "product_key_and_version.h",
     "trusted_vault_client.h",
     "trusted_vault_histograms.cc",
     "trusted_vault_histograms.h",
@@ -28,15 +30,19 @@ static_library("trusted_vault") {
       "chrome_sync_enrollment_handler.h",
       "command_line_switches.cc",
       "command_line_switches.h",
+      "domain_state_handler.h",
+      "domain_state_handler_impl.cc",
+      "domain_state_handler_impl.h",
       "download_keys_response_handler.cc",
       "download_keys_response_handler.h",
       "enrollment_handler.h",
       "frontend_trusted_vault_connection.cc",
       "frontend_trusted_vault_connection.h",
-      "gpm_pin_recovery_factor.cc",
       "gpm_pin_recovery_factor.h",
       "gpm_pin_recovery_factor_impl.cc",
       "gpm_pin_recovery_factor_impl.h",
+      "gpm_pin_state.cc",
+      "gpm_pin_state.h",
       "legacy_standalone_trusted_vault_storage.cc",
       "legacy_standalone_trusted_vault_storage.h",
       "legacy_standalone_trusted_vault_storage_adapter.cc",
@@ -79,13 +85,14 @@ static_library("trusted_vault") {
       "trusted_vault_connection_impl.h",
       "trusted_vault_crypto.cc",
       "trusted_vault_crypto.h",
-      "trusted_vault_degraded_recoverability_handler.cc",
-      "trusted_vault_degraded_recoverability_handler.h",
       "trusted_vault_request.cc",
       "trusted_vault_request.h",
       "trusted_vault_throttling_connection.h",
       "trusted_vault_throttling_connection_impl.cc",
       "trusted_vault_throttling_connection_impl.h",
+      "vault_service_client.h",
+      "vault_service_client_impl.cc",
+      "vault_service_client_impl.h",
     ]
 
     deps += [
@@ -132,6 +139,7 @@ source_set("unit_tests") {
   if (!is_android && !is_ios) {
     sources += [
       "chrome_sync_enrollment_handler_unittest.cc",
+      "domain_state_handler_impl_unittest.cc",
       "download_keys_response_handler_unittest.cc",
       "legacy_standalone_trusted_vault_storage_adapter_unittest.cc",
       "legacy_standalone_trusted_vault_storage_unittest.cc",
@@ -143,6 +151,7 @@ source_set("unit_tests") {
       "recovery_key_store_certificate_unittest.cc",
       "recovery_key_store_connection_unittest.cc",
       "securebox_unittest.cc",
+      "security_domain_service_client_impl_unittest.cc",
       "standalone_trusted_vault_backend_unittest.cc",
       "standalone_trusted_vault_client_unittest.cc",
       "standalone_trusted_vault_frontend_unittest.cc",
@@ -152,10 +161,10 @@ source_set("unit_tests") {
       "trusted_vault_connection_impl_unittest.cc",
       "trusted_vault_connection_unittest.cc",
       "trusted_vault_crypto_unittest.cc",
-      "trusted_vault_degraded_recoverability_handler_unittest.cc",
       "trusted_vault_request_unittest.cc",
       "trusted_vault_server_constants_unittest.cc",
       "trusted_vault_throttling_connection_impl_unittest.cc",
+      "vault_service_client_impl_unittest.cc",
     ]
 
     configs += [ "//build/config:precompiled_headers" ]
@@ -225,8 +234,12 @@ static_library("test_support") {
       "test/fake_security_domains_url_loader_factory.h",
       "test/legacy_fake_file_access.cc",
       "test/legacy_fake_file_access.h",
+      "test/mock_security_domain_service_client.cc",
+      "test/mock_security_domain_service_client.h",
       "test/mock_trusted_vault_throttling_connection.cc",
       "test/mock_trusted_vault_throttling_connection.h",
+      "test/mock_vault_service_client.cc",
+      "test/mock_vault_service_client.h",
     ]
 
     deps += [ "//services/network:test_support" ]

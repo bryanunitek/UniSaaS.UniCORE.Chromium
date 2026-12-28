@@ -8,6 +8,12 @@ dictionary ToolManagerTool {
   required DOMString name;
   required ToolExecuteCallback execute;
   NaturalLanguageProperties naturalLanguageProperties;
+  sequence<USVString> exposedToOrigins = [];
+  // The origins that the ancestors of this document can have for the tool to
+  // be composed with the tools and content of other frames, besides this
+  // document's own origin. A list with only `*` allows any origin.
+  sequence<USVString> composedUnderAncestorOrigins = [];
+  AbortSignal signal;
 };
 
 dictionary NaturalLanguageProperties {
@@ -18,4 +24,33 @@ dictionary NaturalLanguageProperties {
   required object inputSchema;
   required object outputSchema;
   ToolAnnotations annotations;
+};
+
+enum ToolEffect {
+  "unknown",
+  "none",
+  "modifies",
+  "consequential"
+};
+
+enum ToolOutputTrust {
+  "unknown",
+  "trusted",
+  "untrusted"
+};
+
+enum ToolAudience {
+  "unknown",
+  "user",
+  "developer"
+};
+
+// `[ConvertibleToObject]` so that `Tool.annotations` can expose this dictionary
+// back to script. Since that attribute is typed as `object?` (dictionaries
+// can't be attribute types), the bindings generator can't otherwise tell that
+// this dictionary needs a conversion to a script value.
+[ConvertibleToObject] dictionary ToolAnnotations {
+  ToolEffect effectHint = "unknown";
+  ToolOutputTrust outputTrustHint = "unknown";
+  ToolAudience audienceHint = "unknown";
 };

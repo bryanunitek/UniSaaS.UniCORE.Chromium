@@ -6,10 +6,10 @@
 
 #import "base/feature_list.h"
 #import "base/i18n/rtl.h"
+#import "ios/chrome/browser/first_run/default_browser/ui/default_browser_steps.h"
 #import "ios/chrome/browser/first_run/model/first_run_metrics.h"
 #import "ios/chrome/browser/first_run/public/features.h"
 #import "ios/chrome/browser/first_run/public/first_run_constants.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/animated_promo/animated_promo_utils.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
@@ -131,10 +131,7 @@ NSDictionary<NSString*, UIColor*>* ColorProvider() {
         l10n_util::GetNSString(IDS_IOS_SHOW_ME_HOW_FIRST_RUN_TITLE);
   }
 
-  BOOL useDefaultAppsDestination =
-      IsDefaultAppsDestinationAvailable() &&
-      IsUseDefaultAppsDestinationForPromosEnabled();
-  UIStackView* contentStack = [self contentStack:useDefaultAppsDestination];
+  UIStackView* contentStack = [self contentStack];
   [self.specificContentView addSubview:contentStack];
   AddSameConstraints(contentStack, self.specificContentView);
 
@@ -154,8 +151,8 @@ NSDictionary<NSString*, UIColor*>* ColorProvider() {
 #pragma mark - Private
 
 // Returns a content stack that includes the animation and instructions views.
-- (UIStackView*)contentStack:(BOOL)useDefaultAppsDestination {
-  [self createAnimationViews:useDefaultAppsDestination];
+- (UIStackView*)contentStack {
+  [self createAnimationViews];
   UIStackView* stack = [[UIStackView alloc]
       initWithArrangedSubviews:@[ _animationViewWrapper.animationView ]];
   [NSLayoutConstraint activateConstraints:@[
@@ -172,8 +169,7 @@ NSDictionary<NSString*, UIColor*>* ColorProvider() {
   }
 
   if ([self shouldShowInstructions]) {
-    UIView* instructionsView =
-        [self instructionsView:useDefaultAppsDestination];
+    UIView* instructionsView = [self instructionsView];
     [stack addArrangedSubview:instructionsView];
     [NSLayoutConstraint activateConstraints:@[
       [instructionsView.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
@@ -191,12 +187,12 @@ NSDictionary<NSString*, UIColor*>* ColorProvider() {
 
 // Creates the animation views. Sets `_animationViewWrapper` and, for
 // animations not using dynamic colors, `_animationViewWrapperDarkMode`.
-- (void)createAnimationViews:(BOOL)useDefaultAppsDestination {
+- (void)createAnimationViews {
   NSString* animationAssetName = nil;
   // Stays nil for animations using dynamic colors.
   NSString* animationAssetNameDarkMode = nil;
 
-  if (useDefaultAppsDestination) {
+  if (first_run::IsDefaultAppsDestinationInFREEnabled()) {
     animationAssetName = base::i18n::IsRTL()
                              ? kDefaultBrowserDefaultAppsAnimationRtl
                              : kDefaultBrowserDefaultAppsAnimation;
@@ -224,7 +220,8 @@ NSDictionary<NSString*, UIColor*>* ColorProvider() {
     kDefaultBrowserAppKeypath : l10n_util::GetNSString(
         IDS_IOS_DEFAULT_BROWSER_VIDEO_PROMO_DEFAULT_BROWSER_APP),
     kChromeKeypath : l10n_util::GetNSString(IDS_IOS_SHORT_PRODUCT_NAME),
-    kChromeSecondaryKeypath : l10n_util::GetNSString(IDS_IOS_SHORT_PRODUCT_NAME)
+    kChromeSecondaryKeypath :
+        l10n_util::GetNSString(IDS_IOS_SHORT_PRODUCT_NAME),
   };
   [_animationViewWrapper setDictionaryTextProvider:textProvider];
   [_animationViewWrapperDarkMode setDictionaryTextProvider:textProvider];
@@ -247,31 +244,9 @@ NSDictionary<NSString*, UIColor*>* ColorProvider() {
 }
 
 // Returns an InstructionView configured with steps to set default browser.
-- (UIView*)instructionsView:(BOOL)useDefaultAppsDestination {
-  NSMutableArray* defaultBrowserSteps = [[NSMutableArray alloc] init];
-  if (useDefaultAppsDestination) {
-    [defaultBrowserSteps
-        addObject:
-            l10n_util::GetNSString(
-                IDS_IOS_FIRST_RUN_DEFAULT_BROWSER_SCREEN_DEFAULT_APPS_FIRST_STEP)];
-    [defaultBrowserSteps
-        addObject:
-            l10n_util::GetNSString(
-                IDS_IOS_FIRST_RUN_DEFAULT_BROWSER_SCREEN_DEFAULT_APPS_SECOND_STEP)];
-  } else {
-    [defaultBrowserSteps
-        addObject:l10n_util::GetNSString(
-                      IDS_IOS_FIRST_RUN_DEFAULT_BROWSER_SCREEN_FIRST_STEP)];
-    [defaultBrowserSteps
-        addObject:l10n_util::GetNSString(
-                      IDS_IOS_FIRST_RUN_DEFAULT_BROWSER_SCREEN_SECOND_STEP)];
-  }
-  [defaultBrowserSteps
-      addObject:l10n_util::GetNSString(
-                    IDS_IOS_FIRST_RUN_DEFAULT_BROWSER_SCREEN_THIRD_STEP)];
-
+- (UIView*)instructionsView {
   UIView* instructionView =
-      [[InstructionView alloc] initWithList:defaultBrowserSteps];
+      [[InstructionView alloc] initWithList:FirstRunDefaultBrowserSteps()];
   instructionView.translatesAutoresizingMaskIntoConstraints = NO;
   return instructionView;
 }

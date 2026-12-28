@@ -485,8 +485,6 @@ BASE_FEATURE_PARAM(size_t,
                    "max_report_body_size_kb",
                    1024);
 
-BASE_FEATURE(kRelatedWebsitePartitionAPI, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Network-change migration requires NetworkHandle support, which are currently
 // only supported on Android (see
 // NetworkChangeNotifier::AreNetworkHandlesSupported).
@@ -1065,6 +1063,9 @@ BASE_FEATURE_PARAM(int,
                    &kLogicalClearHttpCache,
                    500);
 
+BASE_FEATURE(kLogicalClearHttpCacheDoomActiveEntriesAndCapEndTime,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kSQLitePersistentCookieStoreEarlyInit,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1078,8 +1079,6 @@ BASE_FEATURE(kEnableErrorCodePropagationForPreconnect,
 
 BASE_FEATURE(kPermitTcpSocketPoolConnectBackupJobs,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kLocalNetworkPermissionCheck, base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kAvoidDlopenForNetworkBlockedReason,
@@ -1307,5 +1306,23 @@ BASE_FEATURE(kAsyncCloseUDPSocket, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCleanupLegacyNetworkAnonymizationKeys,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+#if !BUILDFLAG(IS_WIN)
+BASE_FEATURE(kDisableNtlmV1, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // !BUILDFLAG(IS_WIN)
+
+BASE_FEATURE(kRetryPreStreamRequestsOnSessionGoingAway,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kRetryBeforeSendingOnNetworkChanged,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kRetryBeforeSendingOnNetworkChangedDelay,
+                   &kRetryBeforeSendingOnNetworkChanged,
+                   base::Milliseconds(0));
+BASE_FEATURE_PARAM(size_t,
+                   kRetryBeforeSendingOnNetworkChangedMaxRetries,
+                   &kRetryBeforeSendingOnNetworkChanged,
+                   1);
 
 }  // namespace net::features

@@ -23,6 +23,7 @@ import {TestToolbarBrowserProxy} from './test_contextual_tasks_browser_proxy.js'
 // clang-format off
 // <if expr="not is_android">
 import {LhsChipIdentifier, PermissionChipTheme} from 'chrome://contextual-tasks/toolbar_ui_api_data_model.mojom-webui.js';
+import type {PermissionDashboardElement} from 'chrome://resources/webui_toolbar_shared/permission_dashboard.js';
 
 import {createFakePermissionChip as createFakeChip} from './test_contextual_tasks_browser_proxy.js';
 import type {TestContextualTasksToolbarUiService} from './test_contextual_tasks_browser_proxy.js';
@@ -86,31 +87,6 @@ suite('TopToolbarTest', () => {
     assertEquals(1, topToolbar.contextInfos.length);
     assertEquals('Example', topToolbar.contextInfos[0]!.tab!.title);
   });
-
-  test(
-      'updates expand button visibility when setExpandButtonEnabled fires',
-      async () => {
-        loadTimeData.overrideValues({expandButtonEnabled: false});
-        document.body.innerHTML = window.trustedTypes!.emptyHTML;
-        topToolbar = document.createElement('top-toolbar');
-        document.body.appendChild(topToolbar);
-        await microtasksFinished();
-
-        assertFalse(
-            !!topToolbar.shadowRoot.querySelector('#openInNewTabButton'));
-
-        toolbarProxy.callbackRouterRemote.setExpandButtonEnabled(true);
-        await microtasksFinished();
-
-        assertTrue(
-            !!topToolbar.shadowRoot.querySelector('#openInNewTabButton'));
-
-        toolbarProxy.callbackRouterRemote.setExpandButtonEnabled(false);
-        await microtasksFinished();
-
-        assertFalse(
-            !!topToolbar.shadowRoot.querySelector('#openInNewTabButton'));
-      });
 
   (loadTimeData.getBoolean('isSmallDeviceFormFactor') ?
        suite.skip :
@@ -337,26 +313,6 @@ suite('TopToolbarTest', () => {
       const url = await toolbarProxy.handler.whenCalled(
           'onImageClickedFromSourcesMenu');
       assertDeepEquals(url, image.url);
-    });
-
-    test('handles open in new tab click', async () => {
-      topToolbar.enableOpenInNewTabButton = true;
-      await microtasksFinished();
-
-      const openInNewTabButton =
-          topToolbar.shadowRoot.querySelector<CrIconButtonElement>(
-              '#openInNewTabButton');
-      assertTrue(!!openInNewTabButton);
-      assertFalse(openInNewTabButton.disabled);
-      openInNewTabButton.click();
-      await toolbarProxy.handler.whenCalled('moveTaskUiToNewTab');
-
-      topToolbar.enableOpenInNewTabButton = false;
-      await microtasksFinished();
-      assertTrue(openInNewTabButton.disabled);
-      toolbarProxy.handler.reset();
-      openInNewTabButton.click();
-      assertEquals(0, toolbarProxy.handler.getCallCount('moveTaskUiToNewTab'));
     });
 
     test('shows 3 tab icons without number for 3 tabs', async () => {
@@ -763,7 +719,8 @@ suite('TopToolbarTest', () => {
       await toolbarProxy.callbackRouterRemote.$.flushForTesting();
       await topToolbar.updateComplete;
 
-      assertFalse((topToolbar as any).isPinned);
+      const menu = topToolbar.$.overflowMenu.get();
+      assertFalse(menu.isPinned);
     });
   });
 
@@ -1160,7 +1117,7 @@ suite('TopToolbarTest', () => {
           const logoContainer =
               topRow.querySelector<HTMLElement>('.top-toolbar-logo-container');
           assertHTMLElement(logoContainer);
-          const dashboard = topRow.querySelector<HTMLElement&{delegate: any}>(
+          const dashboard = topRow.querySelector<PermissionDashboardElement>(
               'permission-dashboard');
           assertHTMLElement(dashboard);
 
@@ -1222,7 +1179,7 @@ suite('TopToolbarTest', () => {
           const logoContainer =
               topRow.querySelector<HTMLElement>('.top-toolbar-logo-container');
           assertHTMLElement(logoContainer);
-          const dashboard = topRow.querySelector<HTMLElement&{delegate: any}>(
+          const dashboard = topRow.querySelector<PermissionDashboardElement>(
               'permission-dashboard');
           assertHTMLElement(dashboard);
 
@@ -1308,7 +1265,7 @@ suite('TopToolbarTest', () => {
 
       const topRow = topToolbar.shadowRoot.querySelector('#top-row');
       assertTrue(!!topRow);
-      const dashboard = topRow.querySelector<HTMLElement&{delegate: any}>(
+      const dashboard = topRow.querySelector<PermissionDashboardElement>(
           'permission-dashboard');
       assertTrue(!!dashboard);
       assertTrue(!!dashboard.delegate);

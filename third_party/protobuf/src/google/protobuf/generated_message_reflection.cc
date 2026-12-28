@@ -3641,23 +3641,6 @@ static uint32_t AlignTo(uint32_t v) {
   return (v + alignof(T) - 1) & ~(alignof(T) - 1);
 }
 
-static internal::TailCallParseFunc GetFastParseFunction(
-    internal::TcParseFunction func) {
-#define PROTOBUF_TC_PARSE_FUNCTION_X(value) internal::TcParser::value,
-  static constexpr internal::TailCallParseFunc kFuncs[] = {
-      {}, PROTOBUF_TC_PARSE_FUNCTION_LIST};
-#undef PROTOBUF_TC_PARSE_FUNCTION_X
-  const int index = static_cast<int>(func);
-  if (index < 0 || index >= std::end(kFuncs) - std::begin(kFuncs) ||
-      kFuncs[index] == nullptr) {
-    ABSL_DLOG(FATAL) << "Failed to find function: " << static_cast<int>(func);
-    // Let's not crash in opt, just in case.
-    // MiniParse is always a valid parser.
-    return &internal::TcParser::MiniParse;
-  }
-  return kFuncs[index];
-}
-
 void Reflection::PopulateTcParseFastEntries(
     const internal::TailCallTableInfo& table_info,
     TcParseTableBase* tc_table) const {
@@ -3665,30 +3648,30 @@ void Reflection::PopulateTcParseFastEntries(
   for (const auto& fast_field : table_info.fast_path_fields) {
     if (auto* nonfield = fast_field.AsNonField()) {
       // No field, but still a special entry.
-      *fast_entries++ = {GetFastParseFunction(nonfield->func),
+      *fast_entries++ = {nonfield->func,
                          {nonfield->coded_tag, nonfield->nonfield_info}};
     } else if (auto* as_field = fast_field.AsField()) {
       const uint32_t field_offset = schema_.GetFieldOffset(as_field->field);
       if (static_cast<uint16_t>(field_offset) == field_offset) {
         *fast_entries++ = {
-            GetFastParseFunction(as_field->func),
+            as_field->func,
             {as_field->coded_tag, as_field->hasbit_idx, as_field->aux_idx,
              static_cast<uint16_t>(field_offset)}};
       } else {
         // The offset is too large, so just ignore the fast field.
-        *fast_entries++ = {internal::TcParser::MiniParse, {}};
+        *fast_entries++ = {internal::TcParseFunction::kNone, {}};
       }
     } else if (auto* as_mp_field = fast_field.AsMpField()) {
       *fast_entries++ = {
-          GetFastParseFunction(as_mp_field->func),
+          as_mp_field->func,
           {as_mp_field->coded_tag, as_mp_field->function_index,
-           static_cast<uint32_t>(tc_table->field_entries_offset +
+           static_cast<uint32_t>(tc_table->data->field_entries_offset +
                                  sizeof(TcParseTableBase::FieldEntry) *
                                      as_mp_field->field_index)}};
     } else {
       ABSL_DCHECK(fast_field.is_empty());
       // No fast entry here. Use mini parser.
-      *fast_entries++ = {internal::TcParser::MiniParse, {}};
+      *fast_entries++ = {internal::TcParseFunction::kNone, {}};
     }
   }
 }
@@ -3824,23 +3807,23 @@ const internal::TcParseTableBase* Reflection::CreateTcParseTable() const {
   const size_t fast_entries_count = table_info.fast_path_fields.size();
   ABSL_CHECK_EQ(static_cast<int>(fast_entries_count),
                 1 << table_info.table_size_log2);
-  const uint16_t lookup_table_offset = AlignTo<uint16_t>(
+  const uint32_t data_offset = AlignTo<internal::TcParseTableDataBase>(
       sizeof(TcParseTableBase) +
+      sizeof(TcParseTableBase::FieldAux) * table_info.aux_entries.size());
+  const uint16_t lookup_table_offset = AlignTo<uint16_t>(
+      sizeof(internal::TcParseTableDataBase) +
       fast_entries_count * sizeof(TcParseTableBase::FastFieldEntry));
   const uint32_t field_entry_offset = AlignTo<TcParseTableBase::FieldEntry>(
       lookup_table_offset +
       sizeof(uint16_t) * table_info.num_to_entry_table.size16());
-  const uint32_t aux_offset = AlignTo<TcParseTableBase::FieldAux>(
-      field_entry_offset +
-      sizeof(TcParseTableBase::FieldEntry) * fields.size());
 
-  int byte_size =
-      aux_offset +
-      sizeof(TcParseTableBase::FieldAux) * table_info.aux_entries.size() +
-      sizeof(char) * table_info.field_name_data.size();
+  int byte_size = data_offset + field_entry_offset +
+                  sizeof(TcParseTableBase::FieldEntry) * fields.size() +
+                  sizeof(char) * table_info.field_name_data.size();
 
   void* p = internal::Allocate(byte_size);
-  auto* res = ::new (p) TcParseTableBase{
+  void* data_mem = static_cast<char*>(p) + data_offset;
+  auto* data_ptr = ::new (data_mem) internal::TcParseTableDataBase{
       static_cast<uint16_t>(
           schema_.HasHasbits()
               ? schema_.HasBitsOffset()
@@ -3856,11 +3839,10 @@ const internal::TcParseTableBase* Reflection::CreateTcParseTable() const {
       table_info.num_to_entry_table.skipmap32,
       field_entry_offset,
       static_cast<uint16_t>(fields.size()),
-      static_cast<uint16_t>(table_info.aux_entries.size()),
-      aux_offset,
-      internal::GetClassData(*schema_.default_instance()),
-      nullptr,
-      GetFastParseFunction(table_info.fallback_function)};
+      /*has_post_loop_handler=*/false,
+      table_info.fallback_function};
+  auto* res = ::new (p) TcParseTableBase{
+      data_ptr, internal::GetClassData(*schema_.default_instance())};
 
   // Now copy the rest of the payloads
   PopulateTcParseFastEntries(table_info, res);

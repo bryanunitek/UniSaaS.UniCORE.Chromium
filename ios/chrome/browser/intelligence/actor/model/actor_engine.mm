@@ -9,6 +9,7 @@
 #import <string>
 #import <string_view>
 #import <utility>
+#import <vector>
 
 #import "base/check_deref.h"
 #import "base/check_op.h"
@@ -18,6 +19,7 @@
 #import "base/strings/string_util.h"
 #import "base/strings/stringprintf.h"
 #import "base/task/sequenced_task_runner.h"
+#import "base/time/time.h"
 #import "base/types/pass_key.h"
 #import "components/actor/core/safety_list_manager.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
@@ -43,7 +45,9 @@
 #import "ios/chrome/browser/intelligence/actor/tools/utils/logging_util.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/profile_context_resolver.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
+#import "ios/chrome/browser/intelligence/proto_wrappers/page_context_eligibility_utils.h"
 #import "ios/components/security_interstitials/ios_blocking_page_tab_helper.h"
+#import "ios/public/provider/chrome/browser/intelligence/proto_wrappers/page_context_wrapper_api.h"
 #import "ios/web/public/web_state.h"
 #import "net/base/mime_util.h"
 #import "third_party/abseil-cpp/absl/container/flat_hash_set.h"
@@ -159,6 +163,69 @@ origin_gating::Decision BlockTabErrorDocument(
     return origin_gating::Decision::kBlocked;
   }
   return origin_gating::Decision::kNoDecision;
+}
+
+// Timeout for per-frame DOM eligibility inspection during pre-execution checks.
+constexpr base::TimeDelta kProtectedContentCheckTimeout = base::Seconds(1);
+
+// Blocks navigations and page actions targeting provider-designated protected
+// URLs or tabs with protected subframes.
+origin_gating::Decision BlockProtectedUrl(
+    origin_gating::GatingDecisionContext* context,
+    const origin_gating::GateableEvent& event) {
+  if (ios::provider::IsProtectedUrl(event.destination())) {
+    return origin_gating::Decision::kBlocked;
+  }
+  if (event.is_page_action() && context) {
+    web::WebState* web_state =
+        static_cast<const PageActionGatingContext*>(context)->web_state.get();
+    if (HasProtectedUrlInWebState(web_state)) {
+      return origin_gating::Decision::kBlocked;
+    }
+  }
+  return origin_gating::Decision::kNoDecision;
+}
+
+// Stores `result.snapshot` on `page_context` and translates `result` into an
+// origin-gating decision, failing closed if the context expired or was
+// cancelled.
+origin_gating::Decision OnProtectedPageContentEligibilityChecked(
+    base::WeakPtr<PageActionGatingContext> page_context,
+    PageContextEligibilityCheckResult result) {
+  if (!page_context || page_context->is_cancelled) {
+    return origin_gating::Decision::kBlocked;
+  }
+  page_context->eligibility_snapshot = std::move(result.snapshot);
+  return result.is_eligible ? origin_gating::Decision::kNoDecision
+                            : origin_gating::Decision::kBlocked;
+}
+
+// Blocks page actions when any frame in the target tab signals detachment
+// during DOM inspection or fails native page-context eligibility for the
+// active account.
+void BlockProtectedPageContent(
+    origin_gating::GatingDecisionContext* context,
+    const origin_gating::GateableEvent& event,
+    base::OnceCallback<void(origin_gating::Decision)> callback) {
+  if (!context) {
+    std::move(callback).Run(origin_gating::Decision::kNoDecision);
+    return;
+  }
+  auto* page_context = static_cast<PageActionGatingContext*>(context);
+  if (page_context->is_cancelled) {
+    std::move(callback).Run(origin_gating::Decision::kBlocked);
+    return;
+  }
+  web::WebState* web_state = page_context->web_state.get();
+  if (!web_state) {
+    std::move(callback).Run(origin_gating::Decision::kNoDecision);
+    return;
+  }
+  CheckWebStatePageContextEligibility(
+      web_state, kProtectedContentCheckTimeout,
+      base::BindOnce(&OnProtectedPageContentEligibilityChecked,
+                     page_context->weak_ptr_factory.GetWeakPtr())
+          .Then(std::move(callback)));
 }
 
 // Blocks navigation responses with dangerous MIME types (e.g., JSON, XML,
@@ -337,12 +404,24 @@ bool HasSameCommittedOrigin(const GURL& gated_url, const GURL& current_url) {
       url::Origin::Create(current_url));
 }
 
-}  // namespace
+// Validates that `web_state` remained live on `gated_url`'s committed origin
+// with no protected URLs, returning the failure code if execution must abort.
+std::optional<mojom::ActionResultCode> ValidatePreExecutionWebState(
+    web::WebState* web_state,
+    const GURL& gated_url) {
+  if (!web_state || web_state->IsBeingDestroyed()) {
+    return mojom::ActionResultCode::kTabWentAway;
+  }
+  if (!HasSameCommittedOrigin(gated_url, web_state->GetLastCommittedURL())) {
+    return mojom::ActionResultCode::kCrossOriginNavigation;
+  }
+  if (HasProtectedUrlInWebState(web_state)) {
+    return mojom::ActionResultCode::kUrlBlocked;
+  }
+  return std::nullopt;
+}
 
-PageActionGatingContext::PageActionGatingContext(
-    base::WeakPtr<web::WebState> web_state)
-    : web_state(web_state) {}
-PageActionGatingContext::~PageActionGatingContext() = default;
+}  // namespace
 
 ActorEngine::ActorEngine(ExecutionUpdatesDelegate* execution_updates_delegate,
                          ActorTask* owner_task)
@@ -387,6 +466,7 @@ void ActorEngine::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
   completion_callback_ = std::move(callback);
   next_action_index_ = 0;
   action_results_.clear();
+  pending_batch_failure_.reset();
 
   LogActStart(GetJournal(), GetTaskId(), action_sequence_);
 
@@ -400,7 +480,9 @@ void ActorEngine::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
 void ActorEngine::CancelOngoingAndPendingActions(
     ActorEngine::EngineResult reason) {
   weak_ptr_factory_.InvalidateWeakPtrs();
+  CancelInFlightPageActionGating();
   deferred_finish_tool_invoke_.Reset();
+  pending_batch_failure_.reset();
   action_sequence_.clear();
 
   tool_controller_->Cancel();
@@ -431,6 +513,37 @@ void ActorEngine::FailCurrentTool(mojom::ActionResultCode reason) {
   tool_controller_->FailCurrentTool(reason);
 }
 
+void ActorEngine::FailActiveBatch(mojom::ActionResultCode reason) {
+  CHECK_NE(reason, mojom::ActionResultCode::kOk);
+  switch (state_) {
+    case State::kUnknown:
+    case State::kInit:
+    case State::kCompleted:
+    case State::kFailed:
+      return;
+    case State::kToolInvoke:
+      // A tool result already queued or held for user input wins over a batch
+      // failure. In that case only the next action, if any, should fail.
+      pending_batch_failure_ = reason;
+      if (!deferred_finish_tool_invoke_) {
+        // TODO(crbug.com/587358758): Preserve the tool's result if execution
+        // finished and `ToolController` is only waiting for page stability.
+        tool_controller_->FailCurrentTool(reason);
+      }
+      return;
+    case State::kPreExecutionChecks:
+    case State::kToolVerify:
+    case State::kUiPreInvoke:
+    case State::kUiPostInvoke:
+      break;
+  }
+
+  weak_ptr_factory_.InvalidateWeakPtrs();
+  CancelInFlightPageActionGating();
+  tool_controller_->Cancel();
+  CompleteActions(ActionResult(ToolExecutionResult(reason)));
+}
+
 void ActorEngine::PauseOngoingActions() {
   tool_controller_->Pause();
 }
@@ -453,6 +566,13 @@ void ActorEngine::FlushDeferredFinishToolInvoke() {
   if (deferred_finish_tool_invoke_ &&
       owner_task_->GetState() == ActorTaskState::kActing) {
     std::move(deferred_finish_tool_invoke_).Run();
+  }
+}
+
+void ActorEngine::CancelInFlightPageActionGating() {
+  if (in_flight_page_action_gating_context_) {
+    in_flight_page_action_gating_context_->is_cancelled = true;
+    in_flight_page_action_gating_context_.reset();
   }
 }
 
@@ -534,6 +654,21 @@ origin_gating::OriginGatingConfiguration ActorEngine::CreateOriginGatingConfig(
               /*predicate=*/origin_gating::CustomPredicate(
                   base::BindRepeating(&BlockTabErrorDocument),
                   ActorCustomPredicate::kTabErrorDocument),
+              /*applicable_events=*/
+              {origin_gating::GateableEvent::kPageAction}),
+          // Evaluate protected URL and page-content checks ahead of
+          // `kAllowAboutBlank` and `kCacheWithUserConfirmation` so
+          // `about:blank` frames inheriting protected origins or cached origins
+          // cannot bypass them.
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::CustomPredicate(
+                  base::BindRepeating(&BlockProtectedUrl),
+                  ActorCustomPredicate::kProtectedUrl),
+              /*applicable_events=*/origin_gating::GateableEventSet::All()),
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::CustomPredicate(
+                  base::BindRepeating(&BlockProtectedPageContent),
+                  ActorCustomPredicate::kProtectedPageContent),
               /*applicable_events=*/
               {origin_gating::GateableEvent::kPageAction}),
           origin_gating::PredicateConfiguration(
@@ -646,6 +781,11 @@ void ActorEngine::ExecuteNextAction() {
 
   next_action_index_++;
 
+  if (pending_batch_failure_) {
+    CompleteActions(ActionResult(ToolExecutionResult(*pending_batch_failure_)));
+    return;
+  }
+
   SetState(State::kPreExecutionChecks);
   const ActorToolRequest* action =
       action_sequence_[InProgressActionIndex()].get();
@@ -669,8 +809,11 @@ void ActorEngine::ExecuteNextAction() {
       return;
     }
     const GURL gated_url = web_state->GetLastCommittedURL();
+    auto page_context = std::make_unique<PageActionGatingContext>(web_state);
+    in_flight_page_action_gating_context_ =
+        page_context->weak_ptr_factory.GetWeakPtr();
     checker->ComputeGatingDecision(
-        std::make_unique<PageActionGatingContext>(web_state),
+        std::move(page_context),
         origin_gating::GateableEvent(origin_gating::PageActionEvent{
             .destination = web_state->GetLastCommittedURL(),
             .tool = origin_gating::ClientTool(action->GetToolType())}),
@@ -714,8 +857,7 @@ void ActorEngine::FinishedUiPreInvoke(ActionResult result) {
     return;
   }
 
-  SetState(State::kToolInvoke);
-
+  SetState(State::kToolVerify);
   const ActorToolRequest* action =
       action_sequence_[InProgressActionIndex()].get();
   tool_controller_->CreateToolAndValidate(
@@ -724,6 +866,7 @@ void ActorEngine::FinishedUiPreInvoke(ActionResult result) {
 }
 
 void ActorEngine::OnToolValidationComplete(ToolExecutionResult result) {
+  SetState(State::kToolInvoke);
   if (!result.IsOk()) {
     OnToolExecutionComplete(std::move(result));
     return;
@@ -804,6 +947,7 @@ void ActorEngine::CompleteActions(ActionResult result) {
 
   SetState(success ? State::kCompleted : State::kFailed);
 
+  pending_batch_failure_.reset();
   action_sequence_.clear();
 
   if (completion_callback_) {
@@ -833,19 +977,59 @@ void ActorEngine::OnPreExecutionGatingDecision(
     const GURL& gated_url,
     std::unique_ptr<origin_gating::GatingDecisionContext> context,
     origin_gating::GatingDecision decision) {
-  if (!web_state) {
-    CompleteActions(ActionResult(
-        ToolExecutionResult(mojom::ActionResultCode::kTabWentAway)));
+  in_flight_page_action_gating_context_.reset();
+
+  if (std::optional<mojom::ActionResultCode> error =
+          ValidatePreExecutionWebState(web_state.get(), gated_url)) {
+    CompleteActions(ActionResult(ToolExecutionResult(*error)));
     return;
   }
 
-  if (!HasSameCommittedOrigin(gated_url, web_state->GetLastCommittedURL())) {
+  const auto* page_context =
+      static_cast<const PageActionGatingContext*>(context.get());
+  if (!decision.is_allowed || !page_context ||
+      !page_context->eligibility_snapshot.has_value() ||
+      GetActiveAccountEmailForWebState(web_state.get()) !=
+          page_context->eligibility_snapshot->account_email) {
     CompleteActions(ActionResult(
-        ToolExecutionResult(mojom::ActionResultCode::kCrossOriginNavigation)));
+        ToolExecutionResult(mojom::ActionResultCode::kUrlBlocked)));
     return;
   }
 
-  if (!decision.is_allowed) {
+  const PageContextEligibilitySnapshot& snapshot =
+      *page_context->eligibility_snapshot;
+  if (page_context->did_prompt_user ||
+      HasWebStateEligibilitySnapshotChanged(web_state.get(), snapshot)) {
+    CheckWebStatePageContextEligibility(
+        web_state.get(), kProtectedContentCheckTimeout,
+        base::BindOnce(&ActorEngine::OnPreExecutionContentRecheckComplete,
+                       weak_ptr_factory_.GetWeakPtr(), web_state, gated_url));
+    return;
+  }
+  if (HasUninspectedIneligibleUrlInWebState(web_state.get(), snapshot)) {
+    CompleteActions(ActionResult(
+        ToolExecutionResult(mojom::ActionResultCode::kUrlBlocked)));
+    return;
+  }
+
+  OnPreExecutionChecksComplete();
+}
+
+void ActorEngine::OnPreExecutionContentRecheckComplete(
+    base::WeakPtr<web::WebState> web_state,
+    const GURL& gated_url,
+    PageContextEligibilityCheckResult result) {
+  if (std::optional<mojom::ActionResultCode> error =
+          ValidatePreExecutionWebState(web_state.get(), gated_url)) {
+    CompleteActions(ActionResult(ToolExecutionResult(*error)));
+    return;
+  }
+
+  // Fail closed if recheck blocked or uninspected/shifted state (including
+  // account drift) occurred while JS ran.
+  if (!result.is_eligible ||
+      HasUninspectedIneligibleUrlInWebState(web_state.get(), result.snapshot) ||
+      HasWebStateEligibilitySnapshotChanged(web_state.get(), result.snapshot)) {
     CompleteActions(ActionResult(
         ToolExecutionResult(mojom::ActionResultCode::kUrlBlocked)));
     return;
@@ -855,9 +1039,7 @@ void ActorEngine::OnPreExecutionGatingDecision(
 }
 
 void ActorEngine::OnPreExecutionChecksComplete() {
-  // TODO(crbug.com/503072595): Add tool verification.
-  SetState(State::kToolVerify);
-
+  // TODO(crbug.com/503072595): Add tool verification before UI pre-invoke.
   UiPreInvoke();
 }
 

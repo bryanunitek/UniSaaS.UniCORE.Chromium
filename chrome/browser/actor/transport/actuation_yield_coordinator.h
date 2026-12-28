@@ -18,24 +18,24 @@
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "components/actor/core/task_id.h"
-#include "components/actor/transport/actuation_delegate.h"
 #include "components/actor/transport/proto/actuation_transport.pb.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 
 namespace actor {
 
-// Coordinates in-flight `PerformActions` turns and paused user yields per
-// `TaskId`, tracking active observation configurations and routing yield
+// Coordinates in-flight `PerformActions` turns and paused user or agent yields
+// per `TaskId`, tracking active observation configurations and routing yield
 // resolutions back to the paused action.
 class ActuationYieldCoordinator {
  public:
-  using ActCallback = ActuationDelegate::ActCallback;
-  using ResolveYieldCallback = ActuationDelegate::ResolveYieldCallback;
+  using ActCallback = base::OnceCallback<void(proto::PerformActionsResponse)>;
+  using ResolveYieldCallback =
+      base::OnceCallback<void(proto::ResolveYieldResponse)>;
   using BuildResponseCallback = base::FunctionRef<proto::PerformActionsResponse(
       const proto::ObservationConfig*)>;
   using YieldEventCallback = base::RepeatingCallback<void(TaskId)>;
 
-  // Handles resolution or cancellation of a single paused user yield.
+  // Handles resolution or cancellation of a single paused yield.
   //
   // A handler may be destroyed without either `Resolve()` or `Cancel()` being
   // called (for example, on `InvalidatePendingYield()`, coordinator
@@ -47,13 +47,13 @@ class ActuationYieldCoordinator {
 
     // Validates `request` for the paused action. Returns a non-null
     // continuation closure if `request` was accepted (including an explicit
-    // user denial that unwinds under `STATUS_OK`); the coordinator notifies
-    // `on_yield_resolved` and destroys this handler before invoking the
-    // continuation, so the returned closure must not bind `this` or
-    // handler-owned state. Returns a null `base::OnceClosure` if `request` was
-    // rejected (for example, mismatched resolution type or unknown choice ID),
-    // leaving the pending yield active so the caller may retry until
-    // expiration.
+    // user or agent denial that unwinds under `STATUS_OK`); the coordinator
+    // notifies `on_user_yield_resolved` (for user yields only) and destroys
+    // this handler before invoking the continuation, so the returned closure
+    // must not bind `this` or handler-owned state. Returns a null
+    // `base::OnceClosure` if `request` was rejected (for example, mismatched
+    // resolution type or unknown choice ID), leaving the pending yield active
+    // so the caller may retry until expiration.
     virtual base::OnceClosure Resolve(
         const proto::ResolveYieldRequest& request) = 0;
 
@@ -109,14 +109,15 @@ class ActuationYieldCoordinator {
     base::ScopedClosureRunner cleanup_;
   };
 
-  // `on_yield_began` runs when an act yields to the user. `on_yield_resolved`
-  // runs when the user's answer resolves the yield, before the paused action
-  // resumes. `on_yield_cancelled` runs when a pending yield expires or is
-  // invalidated without a user answer.
+  // `on_user_yield_began` runs when an act yields to the user (`UserYield`).
+  // `on_user_yield_resolved` runs when the user's answer resolves a user yield,
+  // before the paused action resumes. `on_user_yield_cancelled` runs when a
+  // pending user yield expires or is invalidated without a user answer. None of
+  // these callbacks fire for agent yields (`AgentYield`).
   explicit ActuationYieldCoordinator(
-      YieldEventCallback on_yield_began = base::DoNothing(),
-      YieldEventCallback on_yield_resolved = base::DoNothing(),
-      YieldEventCallback on_yield_cancelled = base::DoNothing());
+      YieldEventCallback on_user_yield_began = base::DoNothing(),
+      YieldEventCallback on_user_yield_resolved = base::DoNothing(),
+      YieldEventCallback on_user_yield_cancelled = base::DoNothing());
   ActuationYieldCoordinator(const ActuationYieldCoordinator&) = delete;
   ActuationYieldCoordinator& operator=(const ActuationYieldCoordinator&) =
       delete;
@@ -146,6 +147,20 @@ class ActuationYieldCoordinator {
   bool BeginYield(TaskId task_id,
                   uint64_t generation,
                   proto::UserYield user_yield,
+                  base::Time expire_time,
+                  std::unique_ptr<PendingYieldHandler> handler);
+
+  // Transitions `(task_id, generation)` into a pending agent yield, populating
+  // `agent_yield.yield_id` and `agent_yield.expiration_timestamp_sec`
+  // (truncated to whole seconds and capped at 24 hours) and completing the
+  // active turn with `STATUS_YIELDED_TO_AGENT`. Does not invoke
+  // `on_user_yield_began`, `on_user_yield_resolved`, or
+  // `on_user_yield_cancelled`. `handler` must be non-null. Returns false
+  // without invoking `handler` if no matching active turn exists or
+  // `expire_time` is invalid or already expired.
+  bool BeginYield(TaskId task_id,
+                  uint64_t generation,
+                  proto::AgentYield agent_yield,
                   base::Time expire_time,
                   std::unique_ptr<PendingYieldHandler> handler);
 
@@ -192,6 +207,15 @@ class ActuationYieldCoordinator {
   struct PendingYield;
   struct InFlightAct;
 
+  bool BeginYieldInternal(
+      TaskId task_id,
+      uint64_t generation,
+      bool is_user_yield,
+      base::Time expire_time,
+      std::unique_ptr<PendingYieldHandler> handler,
+      base::FunctionRef<proto::PerformActionsResponse(const std::string&,
+                                                      int64_t)>
+          build_yielded_response);
   void OnPendingYieldExpired(TaskId task_id,
                              uint64_t generation,
                              const std::string& yield_id);
@@ -200,9 +224,9 @@ class ActuationYieldCoordinator {
   // Monotonically increasing generation counter; starts at 1 so 0 is reserved
   // as the invalid/moved-from/completed sentinel in `StartedAct::generation_`.
   uint64_t next_generation_ = 1;
-  YieldEventCallback on_yield_began_;
-  YieldEventCallback on_yield_resolved_;
-  YieldEventCallback on_yield_cancelled_;
+  YieldEventCallback on_user_yield_began_;
+  YieldEventCallback on_user_yield_resolved_;
+  YieldEventCallback on_user_yield_cancelled_;
   absl::flat_hash_map<TaskId, std::unique_ptr<InFlightAct>> in_flight_acts_;
   base::WeakPtrFactory<ActuationYieldCoordinator> weak_ptr_factory_{this};
 };

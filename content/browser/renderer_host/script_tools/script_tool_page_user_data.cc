@@ -77,11 +77,16 @@ void ScriptToolPageUserData::OnContinuationTokenCreated(
             auto callback = std::move(pending_it->second.callback);
             self->pending_script_tool_executions_.erase(pending_it);
             if (cont_result.has_value()) {
-              std::move(callback).Run(*cont_result, std::nullopt);
+              // Continuations only replay JSON input, so the resumed step's
+              // result is JSON too.
+              std::move(callback).Run(
+                  blink::mojom::ScriptToolData::NewJson(*cont_result),
+                  std::nullopt, nullptr);
             } else {
               std::move(callback).Run(
-                  std::nullopt,
-                  blink::mojom::ExecuteRemoteScriptToolError::kOperationError);
+                  nullptr,
+                  blink::mojom::ExecuteRemoteScriptToolError::kOperationError,
+                  nullptr);
             }
           },
           GetWeakPtr(), invocation_id));
@@ -89,8 +94,9 @@ void ScriptToolPageUserData::OnContinuationTokenCreated(
 
 void ScriptToolPageUserData::CompletePendingScriptToolExecution(
     const blink::ToolInvocationToken& invocation_id,
-    const std::optional<std::string>& result,
-    std::optional<blink::mojom::ExecuteRemoteScriptToolError> error) {
+    blink::mojom::ScriptToolDataPtr result,
+    std::optional<blink::mojom::ExecuteRemoteScriptToolError> error,
+    blink::mojom::ScriptToolRejectionPtr rejection) {
   // We are here because a tool just returned a result, and we should forward
   // the result to the tool's invoker. But it's possible that no pending
   // execution exists for this tool anymore. This can happen if the invoker
@@ -114,7 +120,8 @@ void ScriptToolPageUserData::CompletePendingScriptToolExecution(
     return;
   }
 
-  std::move(it->second.callback).Run(result, error);
+  std::move(it->second.callback)
+      .Run(std::move(result), error, std::move(rejection));
   pending_script_tool_executions_.erase(it);
 }
 
@@ -167,8 +174,8 @@ void ScriptToolPageUserData::CancelPendingScriptToolExecution(
   }
   if (execution.callback) {
     std::move(execution.callback)
-        .Run(std::nullopt,
-             blink::mojom::ExecuteRemoteScriptToolError::kAbortError);
+        .Run(nullptr, blink::mojom::ExecuteRemoteScriptToolError::kAbortError,
+             nullptr);
   }
 }
 
@@ -218,8 +225,8 @@ void ScriptToolPageUserData::CancelPendingScriptToolExecutionsForDocument(
     }
     if (execution.callback) {
       std::move(execution.callback)
-          .Run(std::nullopt,
-               blink::mojom::ExecuteRemoteScriptToolError::kAbortError);
+          .Run(nullptr, blink::mojom::ExecuteRemoteScriptToolError::kAbortError,
+               nullptr);
     }
   }
 }

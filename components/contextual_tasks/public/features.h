@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_CONTEXTUAL_TASKS_PUBLIC_FEATURES_H_
 #define COMPONENTS_CONTEXTUAL_TASKS_PUBLIC_FEATURES_H_
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,7 @@
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/time/time.h"
 #include "components/contextual_tasks/public/host_override.h"
 
 namespace contextual_tasks {
@@ -57,9 +59,6 @@ BASE_DECLARE_FEATURE(kContextualTasksForceEntryPointEligibility);
 
 // Enables context menu settings for contextual tasks.
 BASE_DECLARE_FEATURE(kContextualTasksContextMenu);
-
-// Enables context menu settings for contextual tasks.
-BASE_DECLARE_FEATURE(kContextualTasksSuggestionsEnabled);
 
 // Force the application locale to US and the gl query parameter to us.
 BASE_DECLARE_FEATURE(kContextualTasksForceCountryCodeUS);
@@ -126,9 +125,6 @@ BASE_DECLARE_FEATURE(kContextualTasksPdfCitations);
 // When enabled, the back button can expand the side panel.
 BASE_DECLARE_FEATURE(kContextualTasksBackButtonExpandsSidePanel);
 
-// When enabled, close tab actions can expand the side panel.
-BASE_DECLARE_FEATURE(kContextualTasksCloseTabExpandsSidePanel);
-
 // Enables lazy fetching of cluster info for multimodal queries.
 BASE_DECLARE_FEATURE(kContextualTasksLazyFetchClusterInfo);
 
@@ -157,11 +153,6 @@ BASE_DECLARE_FEATURE(kContextualTasksRearchitecture);
 
 // Enables the side panel changes as part of the rearchitecture.
 BASE_DECLARE_FEATURE(kContextualTasksSidePanelRearchitecture);
-
-// Allows the rearchitected side panel to offer expanding the active task into
-// a full tab ("Open in new tab"). Has no effect unless
-// `kContextualTasksSidePanelRearchitecture` is enabled.
-BASE_DECLARE_FEATURE(kContextualTasksSidePanelRearchitectureExpandToFullTab);
 
 // Killswitch for allowing `window.open()` to create windows natively from the
 // desktop rearchitected side panel. Has no effect unless
@@ -257,10 +248,16 @@ extern const base::FeatureParam<size_t> kABASearchJourneysMaxRingBufferSize;
 extern const base::FeatureParam<size_t> kABASearchJourneysMinQueryMatchLength;
 extern const base::FeatureParam<bool> kABASearchJourneysAllowIntermediateTabs;
 extern const base::FeatureParam<size_t> kABASearchJourneysMinWordsWithoutHint;
+extern const base::FeatureParam<bool>
+    kABASearchJourneysSuppressWhenSearchTabClosed;
+extern const base::FeatureParam<base::TimeDelta>
+    kABASearchJourneysMinSearchDwellTime;
 
 bool IsABASearchJourneysEnabled();
 
 base::TimeDelta GetABASearchJourneysTtl();
+// Capped at `50` (negative values fall back to the default `10`) to bound
+// UI-thread partial-match hashing work.
 size_t GetABASearchJourneysMaxRingBufferSize();
 size_t GetABASearchJourneysMinQueryMatchLength();
 
@@ -273,6 +270,43 @@ bool ShouldAllowABASearchJourneysIntermediateTabs();
 // results page didn't register any `AimPromoQueryHint`s. `0` (the default)
 // allows queries of any length.
 size_t GetABASearchJourneysMinWordsWithoutHint();
+
+// Returns whether ABA search journey cues should be suppressed when the user
+// closed the search tab (Tab B) before returning to the source tab (Tab A). Off
+// by default, so closing Tab B keeps the journey eligible for a cue.
+bool ShouldSuppressABASearchJourneysWhenSearchTabClosed();
+
+// Returns the minimum active dwell time on Tab B after the search commits
+// before an ABA search journey is eligible to show a cue. `0` (the default;
+// negative values clamp to `0`) allows cues regardless of search dwell time.
+base::TimeDelta GetABASearchJourneysMinSearchDwellTime();
+
+// When true (alongside `kABASearchJourneys`), labels a search query as a
+// partial copy match when a recent copy appears verbatim inside a longer query
+// (without splitting ASCII alphanumeric words) and meets the minimum
+// character-ratio threshold.
+extern const base::FeatureParam<bool> kABASearchJourneysPartialCopyMatch;
+
+// Minimum `copy_length / query_length` percentage required for a verbatim
+// substring match to count as a partial copy match. Read via
+// `GetABASearchJourneysPartialCopyMatchMinRatioPercent()`.
+extern const base::FeatureParam<int>
+    kABASearchJourneysPartialCopyMatchMinRatioPercent;
+
+// Maximum normalized query length (in UTF-16 code units) checked by the
+// sliding-window partial match. Read via
+// `GetABASearchJourneysPartialCopyMatchMaxQueryLength()`.
+extern const base::FeatureParam<size_t>
+    kABASearchJourneysPartialCopyMatchMaxQueryLength;
+
+bool IsABASearchJourneysPartialCopyMatchEnabled();
+// Capped at `100` (values `<= 0` fall back to the default `60`), or `0` when
+// partial copy matching is disabled.
+int GetABASearchJourneysPartialCopyMatchMinRatioPercent();
+// Capped at `500` (`0` disables partial matching, and negative values fall back
+// to the default `200`) to bound UI-thread partial-match hashing work. Returns
+// `0` when partial copy matching is disabled.
+size_t GetABASearchJourneysPartialCopyMatchMaxQueryLength();
 
 BASE_DECLARE_FEATURE(kContextualTasksEnableSpatialModelToolbarLayout);
 
@@ -495,6 +529,12 @@ extern const base::FeatureParam<bool>
 // submenu.
 extern const base::FeatureParam<bool> kContextualTasksContextMenuSubmenu;
 
+// Controls whether Lens overlay entry points use the updated label
+// ("Search with Google Lens") when `kContextualTasksUpdatedEntryPoints` is
+// enabled.
+extern const base::FeatureParam<bool>
+    kContextualTasksUseUpdatedLensEntrypointLabel;
+
 // Whether the context menu is enabled for Nextbox.
 extern bool GetIsContextualTasksNextboxContextMenuEnabled();
 
@@ -586,10 +626,6 @@ extern std::string GetContextualTasksDisplayUrlHost();
 // tasks page.
 extern std::string GetContextualTasksDisplayUrlPath();
 
-// Returns whether to show the expanded security chip in the location bar for
-// the contextual tasks page.
-extern bool ShouldShowExpandedSecurityChip();
-
 // Returns the host that all URLs loaded in the embedded page in the Contextual
 // Tasks WebUi should be routed to.
 extern std::optional<HostOverride> GetForcedEmbeddedPageHost();
@@ -614,9 +650,6 @@ GetForcedEmbeddedPageParams();
 // Returns the domains for the sign in page.
 extern std::vector<std::string> GetContextualTasksSignInDomains();
 
-// Whether the suggestions are enabled for Nextbox.
-extern bool GetIsContextualTasksSuggestionsEnabled();
-
 // Returns the timeout for smart tab sharing tab selection.
 extern base::TimeDelta GetSmartTabSharingTabSelectionTimeout();
 
@@ -630,11 +663,6 @@ extern bool GetIsTabAutoSuggestionChipEnabled();
 // Returns whether Lens is enabled in contextual tasks. When this is enabled,
 // Lens entry points will open results in the contextual tasks panels.
 extern bool GetEnableLensInContextualTasks();
-
-// Returns whether we should force the gsc=2 param to be added. This is used as
-// a temporary workaround since the server is not yet ready to adapt the side
-// panel UI unless the gsc=2 param is set.
-extern bool ShouldForceGscInTabMode();
 
 // Returns whether the country code should be forced to US.
 extern bool ShouldForceCountryCodeUS();
@@ -771,8 +799,6 @@ extern bool GetIsWebpageApcComparisonEnabled();
 
 extern bool IsContextualTasksRearchitectureEnabled();
 extern bool IsContextualTasksSidePanelRearchitectureEnabled();
-// Returns whether the rearchitected side panel may expand to a full tab.
-extern bool IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled();
 // Returns whether the rearchitected side panel allows native `window.open()`.
 extern bool IsContextualTasksSidePanelAllowWindowOpenEnabled();
 extern bool IsContextualTasksClobberActiveTabEnabled();
@@ -834,12 +860,8 @@ extern const char kContextualTasksContextMultiTurnTabRelevanceName[];
 extern const char kContextualTasksContextMultiTurnTabRelevanceDescription[];
 extern const char kContextualTasksSearchQueryName[];
 extern const char kContextualTasksSearchQueryDescription[];
-extern const char kContextualTasksSuggestionsEnabledName[];
-extern const char kContextualTasksSuggestionsEnabledDescription[];
 extern const char kContextualTasksBackButtonExpandsSidePanelName[];
 extern const char kContextualTasksBackButtonExpandsSidePanelDescription[];
-extern const char kContextualTasksCloseTabExpandsSidePanelName[];
-extern const char kContextualTasksCloseTabExpandsSidePanelDescription[];
 extern const char kContextualTasksCookiePrefetchName[];
 extern const char kContextualTasksCookiePrefetchDescription[];
 extern const char kEnableContextualTasksPinButtonInToolbarName[];

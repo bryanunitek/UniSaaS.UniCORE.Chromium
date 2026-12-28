@@ -12,7 +12,9 @@
   await session.evaluate(() => {
     document.body.innerHTML =
         `<div id="target" data-x="42" class="a b">hello <b>world</b></div>` +
-        `<input id="input" value="initial"><!-- comment -->`;
+        `<input id="input" value="initial">` +
+        `<select id="select"><option value="a" selected>A</option></select>` +
+        `<a id="link" href="/a">a</a><img id="pic" alt="pic"><!-- comment -->`;
 
     window.traps = [];
     const trapGetter = (proto, name) => {
@@ -34,28 +36,76 @@
       };
     };
     for (const name of ['nodeType', 'nodeName', 'nodeValue', 'textContent',
-                        'parentNode', 'firstChild', 'lastChild',
-                        'previousSibling', 'nextSibling', 'childNodes']) {
+                        'parentNode', 'parentElement', 'firstChild',
+                        'lastChild', 'previousSibling', 'nextSibling',
+                        'childNodes', 'isConnected']) {
       trapGetter(Node.prototype, name);
     }
-    for (const name
-             of ['tagName', 'id', 'className', 'shadowRoot', 'children']) {
+    for (const name of ['contains', 'getRootNode']) {
+      trapMethod(Node.prototype, name);
+    }
+    for (const name of ['tagName', 'id', 'className', 'shadowRoot', 'children',
+                        'firstElementChild', 'lastElementChild',
+                        'previousElementSibling', 'nextElementSibling',
+                        'childElementCount', 'assignedSlot', 'scrollWidth',
+                        'scrollHeight', 'scrollTop', 'scrollLeft',
+                        'clientWidth', 'clientHeight']) {
       trapGetter(Element.prototype, name);
     }
-    for (const name of ['hasAttribute', 'getAttribute', 'getAttributeNames',
-                        'querySelector', 'querySelectorAll', 'closest',
-                        'matches', 'getBoundingClientRect']) {
+    for (const name
+             of ['hasAttribute', 'getAttribute', 'getAttributeNames',
+                 'querySelector', 'querySelectorAll', 'closest', 'matches',
+                 'getBoundingClientRect', 'getClientRects', 'checkVisibility',
+                 'getElementsByTagName', 'getElementsByClassName']) {
       trapMethod(Element.prototype, name);
     }
-    trapGetter(Document.prototype, 'children');
-    for (const name of ['querySelector', 'querySelectorAll']) {
+    for (const name of ['innerText', 'offsetWidth', 'offsetHeight', 'offsetTop',
+                        'offsetLeft', 'title', 'tabIndex']) {
+      trapGetter(HTMLElement.prototype, name);
+    }
+    trapGetter(ShadowRoot.prototype, 'host');
+    trapGetter(Text.prototype, 'assignedSlot');
+    for (const name of ['assignedNodes', 'assignedElements']) {
+      trapMethod(HTMLSlotElement.prototype, name);
+    }
+    window.originalBody =
+        Object.getOwnPropertyDescriptor(Document.prototype, 'body').get;
+    const originalDocumentElement =
+        Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement')
+            .get;
+    const originalGetElementById = Document.prototype.getElementById;
+    for (const name
+             of ['children', 'body', 'documentElement', 'head',
+                 'scrollingElement', 'URL', 'title', 'readyState', 'referrer',
+                 'visibilityState', 'hidden', 'activeElement']) {
+      trapGetter(Document.prototype, name);
+    }
+    for (const name of ['querySelector', 'querySelectorAll', 'getElementById',
+                        'elementFromPoint', 'elementsFromPoint',
+                        'getElementsByTagName', 'getElementsByClassName']) {
       trapMethod(Document.prototype, name);
     }
     const originalInputValue =
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
             .get;
-    for (const name of ['value', 'checked']) {
+    for (const name
+             of ['value', 'checked', 'disabled', 'readOnly', 'required',
+                 'multiple', 'placeholder', 'type', 'name', 'src', 'alt']) {
       trapGetter(HTMLInputElement.prototype, name);
+    }
+    for (const name
+             of ['options', 'selectedOptions', 'selectedIndex', 'multiple',
+                 'disabled', 'required', 'type', 'name', 'value']) {
+      trapGetter(HTMLSelectElement.prototype, name);
+    }
+    for (const name of ['selected', 'value', 'disabled']) {
+      trapGetter(HTMLOptionElement.prototype, name);
+    }
+    for (const name of ['href', 'name']) {
+      trapGetter(HTMLAnchorElement.prototype, name);
+    }
+    for (const name of ['src', 'alt']) {
+      trapGetter(HTMLImageElement.prototype, name);
     }
 
     window.events = [];
@@ -73,8 +123,9 @@
       attributes: true,
       characterData: true,
     });
-    window.snapshot = () => document.documentElement.outerHTML + '|' +
-        originalInputValue.call(document.getElementById('input'));
+    window.snapshot = () => originalDocumentElement.call(document).outerHTML +
+        '|' +
+        originalInputValue.call(originalGetElementById.call(document, 'input'));
     window.initialSnapshot = snapshot();
     traps.length = 0;
   });
@@ -109,7 +160,7 @@
           mutationRecords: observer.takeRecords().length,
           mainScriptCalls: traps.length,
           events: events,
-          bodyHasExpando: 'expando' in document.body,
+          bodyHasExpando: 'expando' in originalBody.call(document),
           objectPrototypeIsPolluted: 'sandboxPollution' in {},
           globalIsPolluted: 'sandboxGlobal' in window,
         }));
@@ -145,6 +196,8 @@
           errorInfo}`);
   await log(`try { document.querySelector('!!!') } ${errorInfo}`);
   await log(`try { document.getAttribute() } ${errorInfo}`);
+  await log(`try { document.contains({}) } ${errorInfo}`);
+  await log(`try { document.checkVisibility('invalid') } ${errorInfo}`);
   await log(
       `try { document.querySelector({toString() { throw new RangeError('from toString'); }}) } catch (e) { e.name }`);
 
@@ -240,7 +293,18 @@
         if (descriptor.get) {
           value = descriptor.get.call(node);
         } else if (typeof descriptor.value === 'function') {
-          value = descriptor.value.call(node, '*');
+          if (key === 'elementFromPoint' || key === 'elementsFromPoint') {
+            value = descriptor.value.call(node, 0, 0);
+          } else if (key === 'contains') {
+            value = [
+              descriptor.value.call(node, node),
+              descriptor.value.call(node, null),
+            ];
+          } else if (key === 'checkVisibility') {
+            value = descriptor.value.call(node);
+          } else {
+            value = descriptor.value.call(node, '*');
+          }
         }
         if (!ok(value)) {
           bad.push(key);

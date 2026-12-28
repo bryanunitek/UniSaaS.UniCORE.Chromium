@@ -5,12 +5,15 @@
 #ifndef COMPONENTS_DATA_SHARING_INTERNAL_ANDROID_DATA_SHARING_NETWORK_LOADER_ANDROID_H_
 #define COMPONENTS_DATA_SHARING_INTERNAL_ANDROID_DATA_SHARING_NETWORK_LOADER_ANDROID_H_
 
+#include <stdint.h>
+
 #include <memory>
 #include <string>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/supports_user_data.h"
+#include "components/data_sharing/internal/jni_headers/DataSharingNetworkLoaderImpl_shared_jni.h"
 #include "components/data_sharing/public/data_sharing_network_loader.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -31,18 +34,18 @@ class DataSharingNetworkLoaderAndroid {
   ~DataSharingNetworkLoaderAndroid();
 
   void LoadUrl(JNIEnv* env,
-               JavaRef<jobject> j_url,
-               JavaRef<jbyteArray> j_post_data,
+               JavaRef<JGURL> j_url,
+               JavaRef<JArray<int8_t>> j_post_data,
                int32_t j_network_annotation_hash_code,
-               JavaRef<jobject> j_callback);
+               JavaRef<JCallback<JDataSharingNetworkResult>> j_callback);
 
   // Gets the java side object.
-  ScopedJavaLocalRef<jobject> GetJavaObject();
+  ScopedJavaLocalRef<JDataSharingNetworkLoaderImpl> GetJavaObject();
 
  private:
   // Called when network response is received.
   void OnResponseAvailable(
-      ScopedJavaGlobalRef<jobject> j_callback,
+      ScopedJavaGlobalRef<JCallback<JDataSharingNetworkResult>> j_callback,
       std::unique_ptr<DataSharingNetworkLoader::LoadResult> response);
 
   // Called to get NetworkTrafficAnnotationTag from RequestType from Server.
@@ -51,7 +54,7 @@ class DataSharingNetworkLoaderAndroid {
 
   // A reference to the Java counterpart of this class.  See
   // DataSharingNetworkLoaderImpl.java.
-  ScopedJavaGlobalRef<jobject> java_obj_;
+  ScopedJavaGlobalRef<JDataSharingNetworkLoaderImpl> java_obj_;
 
   // Not owned.
   raw_ptr<DataSharingNetworkLoader> data_sharing_network_loader_;

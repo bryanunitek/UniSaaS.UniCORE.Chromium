@@ -46,7 +46,10 @@
 #include "third_party/blink/public/mojom/frame/frame.mojom.h"
 #include "third_party/blink/public/mojom/frame/frame_owner_properties.mojom.h"
 #include "third_party/blink/public/mojom/frame/tree_scope_type.mojom.h"
+#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-shared.h"
+#include "third_party/blink/public/mojom/input/focus_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/loader/mixed_content.mojom.h"
+#include "third_party/blink/public/mojom/navigation/initiator_navigation_state.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
 #include "third_party/blink/public/mojom/security_context/insecure_request_policy.mojom.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_container.mojom.h"
@@ -395,6 +398,22 @@ void TestRenderFrameHost::SimulateManifestURLUpdate(const GURL& manifest_url) {
   GetPage().UpdateManifestUrl(manifest_url);
 }
 
+std::vector<blink::mojom::ScriptToolPtr>
+TestRenderFrameHost::GetScriptToolsForHostedAgents() {
+  if (script_tools_for_user_agent_) {
+    return mojo::Clone(*script_tools_for_user_agent_);
+  }
+  return RenderFrameHostImpl::GetScriptToolsForHostedAgents();
+}
+
+void TestRenderFrameHost::SetScriptToolsForHostedAgents(
+    std::vector<blink::mojom::ScriptToolPtr> tools) {
+  for (const blink::mojom::ScriptToolPtr& tool : tools) {
+    CHECK(tool->natural_language_properties);
+  }
+  script_tools_for_user_agent_ = std::move(tools);
+}
+
 TestRenderFrameHost* TestRenderFrameHost::AppendFencedFrame() {
   return AppendChild("fenced_frame");
 }
@@ -500,10 +519,8 @@ void TestRenderFrameHost::SendRendererInitiatedNavigationRequest(
 
   blink::mojom::BeginNavigationParamsPtr begin_params =
       blink::mojom::BeginNavigationParams::New(
-          std::nullopt /* initiator_frame_token */,
-          current_initiator_state_token(), GetDocumentToken(),
-          std::string() /* headers */, net::LOAD_NORMAL,
-          false /* skip_service_worker */,
+          std::nullopt /* initiator_frame_token */, std::string() /* headers */,
+          net::LOAD_NORMAL, false /* skip_service_worker */,
           blink::mojom::RequestContextType::HYPERLINK,
           blink::mojom::MixedContentContextType::kBlockable,
           false /* is_form_submission */,
@@ -538,10 +555,15 @@ void TestRenderFrameHost::SendRendererInitiatedNavigationRequest(
       navigation_client_remote;
   GetRemoteAssociatedInterfaces()->GetInterface(
       navigation_client_remote.InitWithNewEndpointAndPassReceiver());
+  mojo::PendingRemote<blink::mojom::NavigationStateKeepAliveHandle> keep_alive;
+  std::ignore = keep_alive.InitWithNewPipeAndPassReceiver();
   BeginNavigation(std::move(common_params), std::move(begin_params),
+                  blink::mojom::InitiatorNavigationStateParams::New(
+                      current_initiator_state_token(), GetDocumentToken(),
+                      std::move(keep_alive)),
                   mojo::NullRemote(), std::move(navigation_client_remote),
-                  mojo::NullRemote(), mojo::NullReceiver(),
-                  mojo::NullReceiver(), mojo::NullReceiver());
+                  mojo::NullReceiver(), mojo::NullReceiver(),
+                  mojo::NullReceiver());
 }
 
 void TestRenderFrameHost::SimulateDidChangeOpener(

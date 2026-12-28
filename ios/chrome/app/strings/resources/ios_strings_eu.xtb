@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">Ezkutuko modua</translation>
 <translation id="1053651653201045802">Amaitu da saioa. Hasi saioa berriro kontuko laster-markak, pasahitzak eta bestelakoak erabiltzeko.</translation>
 <translation id="1054745118061919935">Aurrera egiten baduzu, onartu egingo dituzu <ph name="BEGIN_LINK" />Zerbitzu-baldintzak<ph name="END_LINK" />.</translation>
+<translation id="1058710515475358002">Kendu <ph name="USER_EMAIL" /> gailu honetatik</translation>
 <translation id="10614374240317010">Sekula gorde gabeak</translation>
 <translation id="1062138828266376352">Ez da aldatu PINa. Egiaztatu Internetera konektatuta zaudela eta saiatu berriro</translation>
 <translation id="1063070031224282617">Aukeratu non gorde nahi duzun "<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">Marraztu, nabarmendu edo sakatu pantailako edozer bilatzeko</translation>
 <translation id="1678855624321223424">Zure erakundearen gidalerroen arabera, baliteke fitxategi honek kontuzko informazioa izatea</translation>
 <translation id="1689333818294560261">Goitizena</translation>
+<translation id="1689639016934054624">Itzuli kontrola</translation>
 <translation id="169048873465870056">Fitxa kendu, eta taldea ezabatu nahi duzu?</translation>
 <translation id="1692115862433274081">Erabili beste kontu bat</translation>
 <translation id="1692775886887472370">Berrikusi arakatze automatikoko plana</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Helbidea gailutik ezabatuko da.}other{Helbideak gailutik ezabatuko dira.}}</translation>
 <translation id="2297989278479054870">Saioa amaitu ondoren, Google-ko kontuko laster-markak, pasahitzak eta bestelako elementuak kendu egingo dira gailu honetatik.</translation>
 <translation id="2299218006564889602">Pasahitzak gailuan bertan enkriptatzen dira Google-ren Pasahitz-kudeatzailea zerbitzuan gorde aurretik.</translation>
+<translation id="2306203494839222173">Itzuli zeregina</translation>
 <translation id="2306265833370324042">Erakutsi <ph name="SEARCH_ENGINE_NAME" /> bilatzailearen xehetasunak</translation>
 <translation id="2309265394777270359">Itxi fitxa</translation>
 <translation id="2310789833878085574">Gorde eta bete automatikoki</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">Zer egin dezaket Chrome-ko Gemini-rekin?</translation>
 <translation id="2473876017985765807">Gordeta daukazu jada <ph name="WEBSITE" /> webguneari dagokion pasahitza</translation>
 <translation id="247430852844518481">Geroago orri honetara itzultzeko gogorarazpen bat ezar dezakezu</translation>
-<translation id="2476554421818031422">Betetze automatiko hobetua hobetzen laguntzen ari zara</translation>
 <translation id="2479148705183875116">Joan "Ezarpenak" atalera</translation>
 <translation id="2482878487686419369">Jakinarazpenak</translation>
 <translation id="2484459871750294497">Nola gaitzen da eginbide hau?</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">Gemini-ko historian gordeko dira elkarrizketak. Datu hauek sartzen dira historian: audioak, Gemini Live-ko bideoak eta pantaila-partekatzeak, Gemini-rekin partekatzen duzuna (hala nola eskaera-mezuak, <ph name="BEGIN_LINK" />eranskinak<ph name="END_LINK" /> eta <ph name="BEGIN_LINK" />pantailak<ph name="END_LINK" />), Gemini-ren erantzunak, zereginak eta tresna-abiarazteak, oharrak, Gemini-rekin bisitatzen dituzun webguneei buruzko informazioa, produktuen erabilera-datuak, gailuaren kokapen zehaztugabea, IP helbidea, eta Google-ko kontuan gordeta daukazun etxeko edo laneko helbidea. Baliteke Gemini-rekin konektatzen dituzun aplikazioetako datuak ere sartzea.</translation>
 <translation id="2962516096219646456">Ikusi betetze automatikoaren datu guztiak</translation>
 <translation id="2965594942405840553">Ezin da desegin ekintza</translation>
+<translation id="2966390291095181124">{count,plural, =1{Fitxa taldea, {title}, 1 fitxa. Gemini talde honetan ari da lanean.}other{Fitxa taldea, {title}, {count} fitxa. Gemini talde honetan ari da lanean.}}</translation>
 <translation id="2969979262385602596">Ezin izan da hasi saioa. Saiatu berriro geroago.</translation>
 <translation id="2975761176769946178">URL bat behar da</translation>
 <translation id="2976021065742004496">Erosi, planifikatu eta galdetu orriko edozeri buruz</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">Gemini-k Google-ren Pasahitz-kudeatzailea erabil dezake zure izenean saioa hasteko</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">2023ko urriaren 25a</translation>
-<translation id="3419787211763835342">Lagundu betetze automatiko hobetua hobetzen</translation>
 <translation id="3422958112451181446">Eduki sakatuta gogoko duzun tresna hemen ainguratzeko</translation>
 <translation id="3430407169377889553">Erabili Gemini kontuz eta hartu kontrola behar izanez gero. Zeu zara Gemini-k zereginak burutzean egiten duenaren erantzule.</translation>
 <translation id="3432601291244612633">Itxi orria</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">Atera argazkiak eta parteka itzazu Gemini-rekin irudiak sortzeko eta nahasteko.</translation>
 <translation id="3622175633937495219">Bilatu historian (<ph name="COUNT" /> aurkituta)</translation>
 <translation id="3622367523017909177">Gemini-k zure laguntza behar du urrats honekin</translation>
+<translation id="3623571857570510177">Gehitu</translation>
 <translation id="3625008969091706597">Atzera egiteko, hatza ertzetik pasa dezakezu.</translation>
 <translation id="362709345066740529">Pertsonalizatu txartelak, jarioak eta abar hemen</translation>
 <translation id="3630104167004786843">Ez jaso berritasunik</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">Eginda</translation>
 <translation id="3955822496205734389">Seguruak ez diren pasahitzak dauzkazu.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, Google-ko kidetza.</translation>
-<translation id="3958312024468322930">Arrastatu orri nagusiko behealdean dagoen zintara</translation>
 <translation id="3962326069546168954">Gorde</translation>
 <translation id="3967327056943561740">Laster-markak</translation>
 <translation id="3967822245660637423">Deskargatzen amaitu da</translation>
@@ -1495,6 +1497,7 @@
 <translation id="565364728543769472">Grabatu bideo bat</translation>
 <translation id="5656431592348714536">Egutegi hobetua</translation>
 <translation id="5659593005791499971">Helbide elektronikoa</translation>
+<translation id="5662313186118174711">Kontrola hartzen ari zara</translation>
 <translation id="5666313630530585305">Hasi saioa webgune batean.</translation>
 <translation id="5669335982068190158">iPhone-a berrezarri duzunez, saioa amaitu zaizu. Saioa hasteko, sakatu aurrera egiteko aukera.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@
 <translation id="6406506848690869874">Sinkronizazioa</translation>
 <translation id="6410390304316730527">Arakatze seguruaren helburua zu balizko erasotzaileen aurrean babestea da, litekeena baita halakoek, azpikeriaz, zu zerbait arriskutsua egitera bultzatzea; esate baterako, software gaiztoa instalatu edo informazio pertsonala ezagutzera eman (adibidez, pasahitzak, telefono-zenbakiak edo kreditu-txartelak). Arakatze segurua desaktibatuz gero, tentuz ibili ezagunak edo izen onekoak ez diren webguneak arakatzean.</translation>
 <translation id="6410883413783534063">Erabili fitxak aldi berean webgune bat baino gehiago ikusteko</translation>
+<translation id="6411025555607159333">Jarraitu zereginarekin</translation>
 <translation id="6412195388778525440">Kendu fitxa</translation>
 <translation id="6417468503703810114">Jokaera lehenetsia</translation>
 <translation id="6418346271604475326">Prestatzen</translation>
@@ -2517,6 +2521,7 @@ Nahi duzunean has zaitezke berriro.</translation>
 <translation id="8739546376441802490">Ainguratutako webgunea lehendik dago</translation>
 <translation id="8741627442233023406">{count,plural, =1{Berrikusi fitxa…}other{Berrikusi fitxa guztiak…}}</translation>
 <translation id="8741995161408053644">Google-ko kontuko arakatze-historiaren bestelako datu batzuk gera litezke <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /> webgunean.</translation>
+<translation id="8745049112258139560">Erantzun</translation>
 <translation id="8748678031495824833">Ireki orriko AA bidezko tresnak</translation>
 <translation id="8750037785291841318">Zure fitxak aurkituko dituzu hemen</translation>
 <translation id="8751126814549746156">Historia automatikoki ezabatzen da 18 hilabeteren buruan. Denbora tarte hori aldatzeko, joan Ezarpenak atalera. Zerbitzu-hornitzaileek berrikusitako elkarrizketak zure kontutik bereizten dira, eta gehienez 3 urtez gordetzen. Edonoiz <ph name="BEGIN_LINK" />desaktiba<ph name="END_LINK" /> dezakezu historiaren ezarpena.</translation>

@@ -95,6 +95,7 @@
 #include "chrome/browser/ui/find_bar/find_bar.h"
 #include "chrome/browser/ui/find_bar/find_bar_controller.h"
 #include "chrome/browser/ui/focus/browser_focus_controller.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/intent_picker_tab_helper.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
@@ -131,7 +132,6 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
@@ -282,7 +282,6 @@
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
-#include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_close_button_controller.h"
 #endif
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -421,18 +420,6 @@ content::WebContents* DuplicateTabAt(BrowserWindowInterface* browser,
     session_service->TabRestored(raw_contents_dupe, pinned);
   }
   return raw_contents_dupe;
-}
-
-void RecordTabCloseCount(int count) {
-  base::UmaHistogramCounts100("TabStrip.Tab.HotkeyClosedCount", count);
-}
-
-void CloseSelectedTabAndRecordTabCountMetric(BrowserWindowInterface* browser) {
-  const int selected_tabs_count =
-      browser->GetTabStripModel()->selection_model().size();
-  RecordTabCloseCount(selected_tabs_count);
-
-  browser->GetTabStripModel()->CloseSelectedTabs();
 }
 
 // Preserves the focus state in the target window if a focused tab group was
@@ -581,9 +568,9 @@ void MoveTabsToWindowImpl(
 
 BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
                                          bool user_gesture) {
-  return waap::CreateBrowserWindowAndRecordCreationSource(
+  return initial_webui::CreateBrowserWindowAndRecordCreationSource(
       BrowserWindowCreateParams(browser->GetProfile(), user_gesture),
-      waap::NewWindowCreationSource::kMoveTabsToNewWindow,
+      initial_webui::NewWindowCreationSource::kMoveTabsToNewWindow,
       ui::ScopedTime::GetCurrent(ui::kInputEventTime));
 }
 
@@ -1030,8 +1017,9 @@ BrowserWindowInterface* OpenEmptyWindow(Profile* profile,
   params.should_trigger_session_restore = should_trigger_session_restore;
 
   BrowserWindowInterface* browser =
-      waap::CreateBrowserWindowAndRecordCreationSource(
-          std::move(params), waap::NewWindowCreationSource::kNewEmptyWindow,
+      initial_webui::CreateBrowserWindowAndRecordCreationSource(
+          std::move(params),
+          initial_webui::NewWindowCreationSource::kNewEmptyWindow,
           trigger_time);
 
   // Startup tabs could be created during browser creation. Add an empty tab
@@ -1531,27 +1519,13 @@ void CloseTab(BrowserWindowInterface* browser) {
       browser->GetTabStripModel()->selection_model().size() == 2;
 
   if (only_active_split_tab_selected) {
-    RecordTabCloseCount(1);
     active_tab->GetContents()->Close();
     return;
   }
 
-#if !BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(
-          contextual_tasks::kContextualTasksCloseTabExpandsSidePanel)) {
-    ContextualTasksCloseButtonController* const close_button_controller =
-        ContextualTasksCloseButtonController::From(browser);
-    if (close_button_controller &&
-        close_button_controller->ShouldShowCloseButton()) {
-      close_button_controller->MaybeCloseTabExpandSidePanel();
-      return;
-    }
-  }
-#endif
-
   ToastController* toast_controller = ToastController::From(browser);
   if (!toast_controller) {
-    CloseSelectedTabAndRecordTabCountMetric(browser);
+    browser->GetTabStripModel()->CloseSelectedTabs();
     return;
   }
 
@@ -1582,7 +1556,7 @@ void CloseTab(BrowserWindowInterface* browser) {
     params.body_string_cardinality_param = selected_tabs.size();
     toast_controller->MaybeShowToast(std::move(params));
   } else {
-    CloseSelectedTabAndRecordTabCountMetric(browser);
+    browser->GetTabStripModel()->CloseSelectedTabs();
     if (all_selected_tabs_pinned) {
       base::RecordAction(
           UserMetricsAction("Tab.PinnedTabToastClosedAfterConfirmation"));

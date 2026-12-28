@@ -133,7 +133,7 @@ export class WidgetPlatformElement extends CrLitElement {
   private eventTracker_: EventTracker = new EventTracker();
   private dragController_: WidgetDragController = new WidgetDragController({
     getGrid: () => this.$.grid,
-    getCards: () => this.shadowRoot.querySelectorAll<HTMLElement>('.grid-item'),
+    captureFlipRects: (skip?: HTMLElement) => this.captureCardRects_(skip),
     getPlaceholder: () =>
         this.shadowRoot.querySelector<HTMLElement>('.drag-placeholder'),
     getVisibleKeys: () => this.visibleEntries_.map(entry => entry.key),
@@ -498,7 +498,8 @@ export class WidgetPlatformElement extends CrLitElement {
     // the columns the cards use, so that they never sit in a column that holds
     // no card. After a single row of cards, each one adds a single column to
     // that row, as long as it fits, and with no cards at all, they get every
-    // column that fits. Cards can still be resized across all columns that
+    // column that fits, sized to fill the host width via CSS. Cards can still
+    // be resized across all columns that
     // fit, since the column count follows their spans. All tracks share the
     // same width so spans are exact multiples of a cell;
     // `<ntp-module-wrapper>` sizes each module and sets its `format` from its
@@ -643,6 +644,9 @@ export class WidgetPlatformElement extends CrLitElement {
     }
     this.resizeFlipRects_ = null;
     if (!this.prefersReducedMotion_()) {
+      // Cancel any drag glide still running so the new rects are read at rest
+      // and no element ends up with two stacked glides.
+      this.dragController_.cancelFlipAnimations();
       playFlipAnimations(rects, this.resizeFlipAnimations_);
     }
   }

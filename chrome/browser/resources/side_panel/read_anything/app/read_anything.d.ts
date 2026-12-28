@@ -116,6 +116,9 @@ declare namespace chrome {
     // Indicates if this page is a Google doc.
     let isGoogleDocs: boolean;
 
+    // Indicates whether Reading Mode has an active tree for the current page.
+    let hasActiveTree: boolean;
+
     // Indicates if this page is a PDF.
     let isPdf: boolean;
 
@@ -163,20 +166,15 @@ declare namespace chrome {
     let axTreeAnchors: Record<string, AxTreeAnchorMetadata[]>;
 
     // The active distillation method currently showing in page content.
-    // Possible values are distillationTypeScreen2x or
-    // distillationTypeReadability.
+    // This is a DistillationMethod enum value.
     let activeDistillationMethod: number;
-
-    // The constant value representing the Screen2x (AXTree) distillation
-    // method.
-    let distillationTypeScreen2x: number;
-
-    // The constant value representing the Readability (HTML string)
-    // distillation method.
-    let distillationTypeReadability: number;
 
     // The current ReadAnythingWebUiOwner enum value (0 if unset).
     let webUiOwner: number;
+
+    // The title of the tab that Reading Mode is reading, or "" if unavailable
+    // or not forwarded (only http, https, and file pages are forwarded).
+    let tabTitle: string;
 
     // Returns the AXTree mapping segments for the distilled block at the given
     // index. A segment links a character range within the block to its AXnode.
@@ -416,6 +414,9 @@ declare namespace chrome {
 
     // Updates the WebUI with the current ReadAnythingWebUiOwner enum value.
     function onWebUiOwnerReceived(webUiOwner: number): void;
+
+    // Called when `tabTitle` changes.
+    function onTabTitleChanged(): void;
 
     // Updates the WebUI on whether Reading Mode is currently shown.
     function setIsShown(isShown: boolean): void;

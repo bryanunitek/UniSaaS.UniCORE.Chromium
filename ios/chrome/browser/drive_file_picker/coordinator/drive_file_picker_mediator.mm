@@ -166,18 +166,21 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
       _acceptedTypes = @[];
       _allowsMultipleSelection = YES;
     } else {
-      // Start observing ChooseFileController.
       ChooseFileTabHelper* tabHelper =
           ChooseFileTabHelper::FromWebState(webState);
       CHECK(tabHelper->IsChoosingFiles());
-      ChooseFileController* controller = tabHelper->GetChooseFileController();
-      _chooseFileControllerObserverBridge =
-          std::make_unique<ChooseFileControllerObserverBridge>(self);
-      _chooseFileControllerObservation =
-          std::make_unique<base::ScopedObservation<
-              ChooseFileController, ChooseFileController::Observer>>(
-              _chooseFileControllerObserverBridge.get());
-      _chooseFileControllerObservation->Observe(controller);
+      // Only the root mediator observes `ChooseFileController`; it stays alive
+      // while browsing subfolders and owns ending file selection.
+      if (_isRoot) {
+        ChooseFileController* controller = tabHelper->GetChooseFileController();
+        _chooseFileControllerObserverBridge =
+            std::make_unique<ChooseFileControllerObserverBridge>(self);
+        _chooseFileControllerObservation =
+            std::make_unique<base::ScopedObservation<
+                ChooseFileController, ChooseFileController::Observer>>(
+                _chooseFileControllerObserverBridge.get());
+        _chooseFileControllerObservation->Observe(controller);
+      }
 
       // Initialize the list of accepted types.
       const ChooseFileEvent& event = tabHelper->GetChooseFileEvent();
@@ -222,6 +225,14 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
 #pragma mark - Public methods
 
 - (void)disconnect {
+  // Detach delegate, handler, and observers before stopping file selection so
+  // destroying the controller does not re-enter the coordinator.
+  _delegate = nil;
+  _driveFilePickerHandler = nil;
+  _chooseFileControllerObservation.reset();
+  _chooseFileControllerObserverBridge.reset();
+  _identityManagerObserverBridge.reset();
+  _authenticationServiceObserverBridge.reset();
   if (_isRoot && _webState && !_webState->IsBeingDestroyed()) {
     ChooseFileTabHelper* tabHelper =
         ChooseFileTabHelper::FromWebState(_webState.get());
@@ -231,11 +242,10 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
       tabHelper->StopChoosingFiles();
     }
   }
-  // Clear selection on shutdown (stops download, allows dismissal, etc...)
-  [self setSelectedFiles:{}];
-  _delegate = nil;
-  _driveFilePickerHandler = nil;
+  // Detach consumer before clearing selection so ongoing downloads are stopped
+  // without visibly resetting the dismissing UI.
   _consumer = nil;
+  [self setSelectedFiles:{}];
   _metricsHelper = nil;
   _timerBeforeFetch.Stop();
   _timerAfterFetchBeforeClearItems.Stop();
@@ -245,12 +255,8 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
   _driveDownloader = nullptr;
   _accountManagerService = nullptr;
   _identityManager = nullptr;
-  _identityManagerObserverBridge.reset();
   _authenticationService = nullptr;
-  _authenticationServiceObserverBridge.reset();
   _imageFetcher = nullptr;
-  _chooseFileControllerObservation.reset();
-  _chooseFileControllerObserverBridge.reset();
 }
 
 - (void)setCollection:(std::unique_ptr<DriveFilePickerCollection>)collection {
@@ -427,7 +433,7 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
 
 - (void)submitFileSelection {
   if (!_webState || _webState->IsBeingDestroyed()) {
-    [self.driveFilePickerHandler hideDriveFilePicker];
+    [self.driveFilePickerHandler hideDriveFilePickerAnimated:NO];
     return;
   }
 
@@ -444,7 +450,7 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
       ChooseFileTabHelper::FromWebState(_webState.get());
   CHECK(tab_helper);
   if (!tab_helper->IsChoosingFiles()) {
-    [self.driveFilePickerHandler hideDriveFilePicker];
+    [self.driveFilePickerHandler hideDriveFilePickerAnimated:NO];
     return;
   }
   NSMutableArray<NSURL*>* fileURLs = [NSMutableArray array];
@@ -459,7 +465,6 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
   _metricsHelper.submittedFiles = fileURLs;
   NSString* displayString = GetDisplayStringForFileUrls(fileURLs);
   tab_helper->StopChoosingFiles(fileURLs, displayString, /*icon_image=*/nil);
-  [self.delegate mediatorDidStopFileSelection:self];
 }
 
 - (void)setAcceptedTypesIgnored:(BOOL)ignoreAcceptedTypes {
@@ -1344,7 +1349,7 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
     (const signin::PrimaryAccountChangeEvent&)event {
   switch (event.GetEventTypeFor(signin::ConsentLevel::kSignin)) {
     case signin::PrimaryAccountChangeEvent::Type::kCleared:
-      [self.driveFilePickerHandler hideDriveFilePicker];
+      [self.driveFilePickerHandler hideDriveFilePickerAnimated:NO];
       break;
     case signin::PrimaryAccountChangeEvent::Type::kSet:
     case signin::PrimaryAccountChangeEvent::Type::kNone:
@@ -1356,7 +1361,7 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
 
 - (void)onServiceStatusChanged {
   if (!_authenticationService->SigninEnabled()) {
-    [self.driveFilePickerHandler hideDriveFilePicker];
+    [self.driveFilePickerHandler hideDriveFilePickerAnimated:NO];
   }
 }
 

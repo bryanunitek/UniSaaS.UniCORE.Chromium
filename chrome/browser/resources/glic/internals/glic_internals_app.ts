@@ -26,6 +26,7 @@ import {                            //
   FreCompletionWaitMode,            //
   GlicExperimentalTriggeringState,  //
   GlicProviderType,                 //
+  GuestUrlPreset,                   //
 } from '../glic_internals.mojom-webui.js';
 import type {                                   //
              BrowserProxy,                      //
@@ -52,6 +53,18 @@ const TAB_HASH_MAP: Record<number, string> = {
   [TAB_GENERAL]: DEFAULT_TAB_HASH,
   [TAB_DEBUG]: '#debug',
 };
+
+const GUEST_URL_PRESET_OPTIONS: Array<{value: GuestUrlPreset, label: string}> =
+    [
+      {value: GuestUrlPreset.kDefault, label: 'Default'},
+      {value: GuestUrlPreset.kAutopush, label: 'Autopush'},
+      {value: GuestUrlPreset.kStaging, label: 'Staging'},
+      {value: GuestUrlPreset.kPreprod, label: 'Preprod'},
+      {value: GuestUrlPreset.kProd, label: 'Prod'},
+    ];
+
+const GUEST_URL_PRESET_JSON_KEYS =
+    new Set(['autopush', 'staging', 'preprod', 'prod']);
 
 function getEnumEntries<E extends Record<string, unknown>>(enumObj: E):
     Array<{name: string, value: number}> {
@@ -117,6 +130,16 @@ export class GlicInternalsAppElement extends CrLitElement {
       uiLocaleActiveIndex_: {type: Number},
       uiLocaleError_: {type: Boolean},
       uiLocaleReloadWarningShown_: {type: Boolean},
+      autopushGuestUrlInput_: {type: String},
+      stagingGuestUrlInput_: {type: String},
+      preprodGuestUrlInput_: {type: String},
+      prodGuestUrlInput_: {type: String},
+      guestUrlPresetError_: {type: Boolean},
+      guestUrlPresetRestartDismissed_: {type: Boolean},
+      updatePresetsJsonDialogOpen_: {type: Boolean},
+      presetsJsonInput_: {type: String},
+      presetsJsonError_: {type: String},
+      copyPresetsJsonButtonText_: {type: String},
     };
   }
 
@@ -126,7 +149,18 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected accessor uiLocaleActiveIndex_: number = 0;
   protected accessor uiLocaleError_: boolean = false;
   protected accessor uiLocaleReloadWarningShown_: boolean = false;
+  protected accessor autopushGuestUrlInput_: string = '';
+  protected accessor stagingGuestUrlInput_: string = '';
+  protected accessor preprodGuestUrlInput_: string = '';
+  protected accessor prodGuestUrlInput_: string = '';
+  protected accessor guestUrlPresetError_: boolean = false;
+  private accessor guestUrlPresetRestartDismissed_: boolean = false;
+  protected accessor updatePresetsJsonDialogOpen_: boolean = false;
+  protected accessor presetsJsonInput_: string = '';
+  protected accessor presetsJsonError_: string = '';
+  protected accessor copyPresetsJsonButtonText_: string = 'Copy JSON';
   private copyResetTimeoutId_: number|null = null;
+  private copyPresetsJsonResetTimeoutId_: number|null = null;
   private eventTracker_: EventTracker = new EventTracker();
   private highlightTimeoutId_: number|null = null;
   private currentHighlightedElement_: HTMLElement|null = null;
@@ -182,7 +216,8 @@ export class GlicInternalsAppElement extends CrLitElement {
   override connectedCallback() {
     super.connectedCallback();
     this.eventTracker_.add(window, 'hashchange', () => this.onHashChanged_());
-    this.fetchInternalsData_();
+    this.fetchInternalsData_(
+        /*preserveDirtyPresetInputs=*/ false, /*scrollToHash=*/ true);
     this.refreshOpenTabs_();
     this.onHashChanged_();
   }
@@ -190,18 +225,30 @@ export class GlicInternalsAppElement extends CrLitElement {
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.eventTracker_.removeAll();
+    if (this.copyResetTimeoutId_ !== null) {
+      window.clearTimeout(this.copyResetTimeoutId_);
+      this.copyResetTimeoutId_ = null;
+    }
+    if (this.copyPresetsJsonResetTimeoutId_ !== null) {
+      window.clearTimeout(this.copyPresetsJsonResetTimeoutId_);
+      this.copyPresetsJsonResetTimeoutId_ = null;
+    }
     if (this.highlightTimeoutId_ !== null) {
       window.clearTimeout(this.highlightTimeoutId_);
       this.highlightTimeoutId_ = null;
     }
   }
 
-  private fetchInternalsData_(): Promise<void> {
+  private fetchInternalsData_(
+      preserveDirtyPresetInputs = false, scrollToHash = false): Promise<void> {
     return this.browserProxy_.handler.getInternalsDataPayload().then(
         async ({internalsData}: {internalsData: InternalsDataPayload}) => {
+          const previousData = this.data_;
           this.data_ = internalsData;
           this.syncUiLocaleStateFromData_();
-          if (window.location.hash) {
+          this.syncGuestUrlPresetInputsFromData_(
+              previousData, preserveDirtyPresetInputs);
+          if (scrollToHash && window.location.hash) {
             await this.updateComplete;
             const {elementId} = this.resolveTargetHash_(window.location.hash);
             if (elementId) {
@@ -209,6 +256,34 @@ export class GlicInternalsAppElement extends CrLitElement {
             }
           }
         });
+  }
+
+  private syncGuestUrlPresetInputsFromData_(
+      previousData: InternalsDataPayload|undefined, preserveDirty: boolean) {
+    const config = this.data_?.config;
+    if (!config) {
+      return;
+    }
+    const prevConfig = previousData?.config;
+    if (!preserveDirty || !prevConfig ||
+        this.autopushGuestUrlInput_ === prevConfig.autopushGuestUrl) {
+      this.autopushGuestUrlInput_ = config.autopushGuestUrl;
+    }
+    if (!preserveDirty || !prevConfig ||
+        this.stagingGuestUrlInput_ === prevConfig.stagingGuestUrl) {
+      this.stagingGuestUrlInput_ = config.stagingGuestUrl;
+    }
+    if (!preserveDirty || !prevConfig ||
+        this.preprodGuestUrlInput_ === prevConfig.preprodGuestUrl) {
+      this.preprodGuestUrlInput_ = config.preprodGuestUrl;
+    }
+    if (!preserveDirty || !prevConfig ||
+        this.prodGuestUrlInput_ === prevConfig.prodGuestUrl) {
+      this.prodGuestUrlInput_ = config.prodGuestUrl;
+    }
+    if (!preserveDirty) {
+      this.guestUrlPresetError_ = false;
+    }
   }
 
   private formatUiLocaleOverride_(code: string): string {
@@ -504,7 +579,7 @@ export class GlicInternalsAppElement extends CrLitElement {
       return;
     }
     this.uiLocaleError_ = false;
-    await this.fetchInternalsData_();
+    await this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
     if ((this.data_?.config?.uiLocaleOverride ?? '') !== previousOverride) {
       this.uiLocaleReloadWarningShown_ = true;
     }
@@ -533,21 +608,21 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected onGlicConsentChange_(e: CustomEvent<{value: boolean}>) {
     if (!(e.target as HTMLInputElement).checked) {
       this.browserProxy_.handler.revokeGlicConsent();
-      this.fetchInternalsData_();
+      this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
     }
   }
 
   protected onActuationConsentChange_(e: CustomEvent<{value: boolean}>) {
     if (!(e.target as HTMLInputElement).checked) {
       this.browserProxy_.handler.revokeActuationConsent();
-      this.fetchInternalsData_();
+      this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
     }
   }
 
   protected onExperimentalConsentChange_(e: CustomEvent<{value: boolean}>) {
     if (!(e.target as HTMLInputElement).checked) {
       this.browserProxy_.handler.revokeExperimentalTriggeringConsent();
-      this.fetchInternalsData_();
+      this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
     }
   }
 
@@ -558,45 +633,318 @@ export class GlicInternalsAppElement extends CrLitElement {
       this.data_.hotkeyGlobalScopeMigratedV2 = checked;
     }
     this.browserProxy_.handler.setHotkeyGlobalScopeMigratedV2(checked);
-    this.fetchInternalsData_();
+    this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
   }
 
-  protected onAutopushInputChange(e: Event) {
-    this.data_!.config.autopushGuestUrl = (e.target as HTMLInputElement).value;
+  protected getGuestUrlPresetOptions_():
+      Array<{value: GuestUrlPreset, label: string}> {
+    return GUEST_URL_PRESET_OPTIONS;
   }
 
-  protected onStagingInputChange(e: Event) {
-    this.data_!.config.stagingGuestUrl = (e.target as HTMLInputElement).value;
+  private getGuestUrlPresetLabel_(preset: GuestUrlPreset): string {
+    return GUEST_URL_PRESET_OPTIONS.find(opt => opt.value === preset)?.label ??
+        'Default';
   }
 
-  protected onPreprodInputChange(e: Event) {
-    this.data_!.config.preprodGuestUrl = (e.target as HTMLInputElement).value;
+  protected getActiveGuestUrlPresetLabel_(): string {
+    return this.getGuestUrlPresetLabel_(
+        this.data_?.config?.guestUrlPreset ?? GuestUrlPreset.kDefault);
   }
 
-  protected onProdInputChange(e: Event) {
-    this.data_!.config.prodGuestUrl = (e.target as HTMLInputElement).value;
+  private getSavedGuestUrlForPreset_(preset: GuestUrlPreset): string {
+    const config = this.data_?.config;
+    if (!config) {
+      return '';
+    }
+    switch (preset) {
+      case GuestUrlPreset.kAutopush:
+        return config.autopushGuestUrl;
+      case GuestUrlPreset.kStaging:
+        return config.stagingGuestUrl;
+      case GuestUrlPreset.kPreprod:
+        return config.preprodGuestUrl;
+      case GuestUrlPreset.kProd:
+        return config.prodGuestUrl;
+      case GuestUrlPreset.kDefault:
+        return '';
+      default:
+        assertNotReachedCase(preset);
+    }
   }
 
-  protected onSavePresetsClick_() {
-    const errorMsg =
-        this.shadowRoot.querySelector<HTMLDivElement>('#inputErrorMsg');
+  private isValidGuestUrlPreset_(url: string): boolean {
+    const parsed = URL.parse(url);
+    return parsed !== null &&
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+  }
 
-    try {
-      // Validate the URL. If we don't validate here, IPC will kill this
-      // renderer on invalid URLs.
-      new URL(this.data_!.config.autopushGuestUrl);
-      new URL(this.data_!.config.stagingGuestUrl);
-      new URL(this.data_!.config.preprodGuestUrl);
-      new URL(this.data_!.config.prodGuestUrl);
-    } catch {
-      console.error('Invalid URL: no-op');
-      errorMsg!.classList.remove('hiddenElement');
+  protected isGuestUrlOverriddenByCommandLine_(): boolean {
+    return this.supportsGuestUrlPresets_() &&
+        Boolean(this.data_?.config?.guestUrlOverriddenByCommandLine);
+  }
+
+  protected getActiveGuestUrlPresetStatusNote_(): string {
+    if (!this.supportsGuestUrlPresets_()) {
+      return '';
+    }
+    if (this.isGuestUrlOverriddenByCommandLine_()) {
+      return '(overridden by --glic-guest-url)';
+    }
+    if (this.getInvalidSelectedGuestUrlPresetLabel_()) {
+      return this.data_?.config?.guestUrlRestartRequired ?
+          '(invalid URL; will use Default after restart)' :
+          '(invalid URL; using Default)';
+    }
+    if (this.data_?.config?.guestUrlRestartRequired) {
+      return '(restart required)';
+    }
+    return '';
+  }
+
+  protected getInvalidSelectedGuestUrlPresetLabel_(): string|null {
+    if (!this.supportsGuestUrlPresets_() ||
+        this.isGuestUrlOverriddenByCommandLine_()) {
+      return null;
+    }
+    const preset =
+        this.data_?.config?.guestUrlPreset ?? GuestUrlPreset.kDefault;
+    if (preset === GuestUrlPreset.kDefault) {
+      return null;
+    }
+    const savedUrl = this.getSavedGuestUrlForPreset_(preset);
+    if (!savedUrl || !this.isValidGuestUrlPreset_(savedUrl)) {
+      return this.getGuestUrlPresetLabel_(preset);
+    }
+    return null;
+  }
+
+  protected shouldShowGuestUrlPresetRestartBanner_(): boolean {
+    return Boolean(this.data_?.config?.guestUrlRestartRequired) &&
+        !this.guestUrlPresetRestartDismissed_;
+  }
+
+  protected async onGuestUrlPresetChange_(e: Event) {
+    const preset =
+        Number((e.target as HTMLSelectElement).value) as GuestUrlPreset;
+    await this.browserProxy_.handler.setGuestUrlPreset(preset);
+    await this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
+    this.guestUrlPresetRestartDismissed_ = false;
+  }
+
+  protected onRestartBrowserClick_() {
+    this.browserProxy_.handler.restartBrowser();
+  }
+
+  protected onDismissGuestUrlPresetRestartClick_() {
+    this.guestUrlPresetRestartDismissed_ = true;
+    this.shadowRoot.querySelector<HTMLSelectElement>('#guestUrlPresetSelect')
+        ?.focus();
+  }
+
+  protected onAutopushInput_(e: Event) {
+    this.autopushGuestUrlInput_ = (e.target as HTMLInputElement).value;
+    this.guestUrlPresetError_ = false;
+  }
+
+  protected onStagingInput_(e: Event) {
+    this.stagingGuestUrlInput_ = (e.target as HTMLInputElement).value;
+    this.guestUrlPresetError_ = false;
+  }
+
+  protected onPreprodInput_(e: Event) {
+    this.preprodGuestUrlInput_ = (e.target as HTMLInputElement).value;
+    this.guestUrlPresetError_ = false;
+  }
+
+  protected onProdInput_(e: Event) {
+    this.prodGuestUrlInput_ = (e.target as HTMLInputElement).value;
+    this.guestUrlPresetError_ = false;
+  }
+
+  protected async onSavePresetsClick_() {
+    const autopush = this.autopushGuestUrlInput_.trim();
+    const staging = this.stagingGuestUrlInput_.trim();
+    const preprod = this.preprodGuestUrlInput_.trim();
+    const prod = this.prodGuestUrlInput_.trim();
+
+    // Validate non-empty HTTP/HTTPS URLs; empty strings clear unused preset
+    // slots.
+    for (const url of [autopush, staging, preprod, prod]) {
+      if (url && !this.isValidGuestUrlPreset_(url)) {
+        console.error('Invalid URL: no-op');
+        this.guestUrlPresetError_ = true;
+        return;
+      }
+    }
+    this.guestUrlPresetError_ = false;
+    await this.browserProxy_.handler.setGuestUrlPresets(
+        autopush, staging, preprod, prod);
+    await this.fetchInternalsData_();
+    this.guestUrlPresetRestartDismissed_ = false;
+  }
+
+  private getCurrentPresetsJson_(): string {
+    const config = this.data_?.config;
+    return JSON.stringify(
+        {
+          autopush: config?.autopushGuestUrl ?? '',
+          staging: config?.stagingGuestUrl ?? '',
+          preprod: config?.preprodGuestUrl ?? '',
+          prod: config?.prodGuestUrl ?? '',
+        },
+        null, 2);
+  }
+
+  protected async onOpenUpdatePresetsJsonClick_() {
+    this.presetsJsonInput_ = this.getCurrentPresetsJson_();
+    this.presetsJsonError_ = '';
+    this.copyPresetsJsonButtonText_ = 'Copy JSON';
+    this.updatePresetsJsonDialogOpen_ = true;
+    await this.updateComplete;
+    const dialog = this.shadowRoot.querySelector<HTMLDialogElement>(
+        '#updatePresetsJsonDialog');
+    if (this.updatePresetsJsonDialogOpen_ && dialog && !dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  private closeUpdatePresetsJsonDialog_() {
+    const dialog = this.shadowRoot.querySelector<HTMLDialogElement>(
+        '#updatePresetsJsonDialog');
+    if (dialog?.open) {
+      dialog.close();
+    }
+    this.updatePresetsJsonDialogOpen_ = false;
+    this.presetsJsonError_ = '';
+    if (this.copyPresetsJsonResetTimeoutId_ !== null) {
+      window.clearTimeout(this.copyPresetsJsonResetTimeoutId_);
+      this.copyPresetsJsonResetTimeoutId_ = null;
+    }
+    this.copyPresetsJsonButtonText_ = 'Copy JSON';
+  }
+
+  protected onUpdatePresetsJsonDialogClose_(e: Event) {
+    if (e.target !==
+        this.shadowRoot.querySelector('#updatePresetsJsonDialog')) {
       return;
     }
-    errorMsg!.classList.add('hiddenElement');
-    this.browserProxy_.handler.setGuestUrlPresets(
-        this.data_!.config.autopushGuestUrl, this.data_!.config.stagingGuestUrl,
-        this.data_!.config.preprodGuestUrl, this.data_!.config.prodGuestUrl);
+    this.closeUpdatePresetsJsonDialog_();
+  }
+
+  protected onCancelPresetsJsonClick_() {
+    this.closeUpdatePresetsJsonDialog_();
+  }
+
+  protected onPresetsJsonInput_(e: Event) {
+    this.presetsJsonInput_ = (e.target as HTMLTextAreaElement).value;
+    this.presetsJsonError_ = '';
+  }
+
+  protected async onCopyPresetsJsonClick_() {
+    try {
+      await navigator.clipboard.writeText(this.presetsJsonInput_);
+      if (!this.isConnected) {
+        return;
+      }
+      if (this.copyPresetsJsonResetTimeoutId_ !== null) {
+        window.clearTimeout(this.copyPresetsJsonResetTimeoutId_);
+      }
+      this.copyPresetsJsonButtonText_ = 'Copied!';
+      this.copyPresetsJsonResetTimeoutId_ = window.setTimeout(() => {
+        this.copyPresetsJsonButtonText_ = 'Copy JSON';
+        this.copyPresetsJsonResetTimeoutId_ = null;
+      }, 2000);
+    } catch (err) {
+      console.error('Failed to copy presets JSON to clipboard:', err);
+    }
+  }
+
+  protected async onApplyPresetsJsonClick_() {
+    const raw = this.presetsJsonInput_.trim();
+    let autopush = '';
+    let staging = '';
+    let preprod = '';
+    let prod = '';
+
+    if (raw !== '') {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        this.presetsJsonError_ =
+            'Invalid JSON: paste a JSON object with preset keys, or leave ' +
+            'empty to clear all presets.';
+        return;
+      }
+
+      if (parsed !== '') {
+        if (typeof parsed !== 'object' || parsed === null ||
+            Array.isArray(parsed)) {
+          this.presetsJsonError_ =
+              'JSON root must be an object (e.g. {"autopush": "https://..."})' +
+              ', or leave empty to clear all presets.';
+          return;
+        }
+
+        const entries = Object.entries(parsed as Record<string, unknown>);
+        if (entries.length > 0) {
+          const updates: Partial<Record<string, string>> = {};
+          for (const [key, value] of entries) {
+            if (!GUEST_URL_PRESET_JSON_KEYS.has(key)) {
+              this.presetsJsonError_ = `Unknown preset key "${key}". ` +
+                  'Allowed keys: autopush, staging, preprod, prod.';
+              return;
+            }
+            if (typeof value !== 'string') {
+              this.presetsJsonError_ =
+                  `Value for "${key}" must be a string (use "" to clear).`;
+              return;
+            }
+            const trimmed = value.trim();
+            if (trimmed && !this.isValidGuestUrlPreset_(trimmed)) {
+              this.presetsJsonError_ =
+                  `Invalid URL for "${key}" (must be empty or an http/https ` +
+                  'URL).';
+              return;
+            }
+            updates[key] = trimmed;
+          }
+
+          const config = this.data_?.config;
+          autopush =
+              updates['autopush'] ?? (config?.autopushGuestUrl ?? '').trim();
+          staging =
+              updates['staging'] ?? (config?.stagingGuestUrl ?? '').trim();
+          preprod =
+              updates['preprod'] ?? (config?.preprodGuestUrl ?? '').trim();
+          prod = updates['prod'] ?? (config?.prodGuestUrl ?? '').trim();
+
+          const mergedEntries: Array<[string, string]> = [
+            ['autopush', autopush],
+            ['staging', staging],
+            ['preprod', preprod],
+            ['prod', prod],
+          ];
+          for (const [key, url] of mergedEntries) {
+            if (url && !this.isValidGuestUrlPreset_(url)) {
+              this.presetsJsonError_ = `Existing "${key}" preset has an ` +
+                  `invalid URL; include "${key}" in the JSON to update or ` +
+                  'clear it (must be empty or an http/https URL).';
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    this.presetsJsonError_ = '';
+    this.guestUrlPresetError_ = false;
+    await this.browserProxy_.handler.setGuestUrlPresets(
+        autopush, staging, preprod, prod);
+    await this.fetchInternalsData_();
+    this.guestUrlPresetRestartDismissed_ = false;
+    this.presetsJsonInput_ = '';
+    this.closeUpdatePresetsJsonDialog_();
   }
 
   protected onGuestUrlQueryParamsInputChange(e: Event) {
@@ -607,7 +955,7 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected onSaveGuestUrlQueryParamsClick_() {
     this.browserProxy_.handler.setGuestUrlQueryParams(
         this.data_!.config.guestUrlQueryParams);
-    this.fetchInternalsData_();
+    this.fetchInternalsData_(/*preserveDirtyPresetInputs=*/ true);
   }
 
   protected onWebContinuityInputChange(e: Event) {
@@ -1541,8 +1889,8 @@ export class GlicInternalsAppElement extends CrLitElement {
 
     element.scrollIntoView({behavior: 'smooth', block: 'start'});
 
-    // Clear any pending timeout and remove highlight from any previously
-    // highlighted element.
+    // Clear any pending highlight timeout and remove highlight from any
+    // previously highlighted element.
     if (this.highlightTimeoutId_ !== null) {
       window.clearTimeout(this.highlightTimeoutId_);
       this.highlightTimeoutId_ = null;

@@ -20,11 +20,10 @@
 using jni_zero::JavaRef;
 
 static jni_zero::JniUniquePtr<ProxyNativeTask> JNI_ProxyNativeTask_Init(
-    JNIEnv* env,
-    JavaRef<jobject> jobj,
+    JavaRef<JProxyNativeTask> jobj,
     int32_t task_id,
     const std::string& extras,
-    JavaRef<jobject> jcallback) {
+    JavaRef<JCallback<JBoolean>> jcallback) {
   std::unique_ptr<background_task::BackgroundTask> background_task =
       ChromeBackgroundTaskFactory::GetNativeBackgroundTaskFromTaskId(task_id);
 
@@ -35,9 +34,9 @@ static jni_zero::JniUniquePtr<ProxyNativeTask> JNI_ProxyNativeTask_Init(
     params.extras = extras;
   }
 
-  background_task::TaskFinishedCallback finish_callback =
-      base::BindOnce(&base::android::RunBooleanCallbackAndroid,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(jcallback));
+  background_task::TaskFinishedCallback finish_callback = base::BindOnce(
+      &base::android::RunBooleanCallbackAndroid,
+      jni_zero::ScopedJavaGlobalRef<JCallback<JBoolean>>(jcallback));
 
   return jni_zero::MakeUnique<ProxyNativeTask>(std::move(background_task),
                                                std::move(params),
@@ -54,21 +53,18 @@ ProxyNativeTask::ProxyNativeTask(
 
 ProxyNativeTask::~ProxyNativeTask() = default;
 
-void ProxyNativeTask::StartBackgroundTaskInReducedMode(JNIEnv* env,
-                                                       JavaRef<jobject> jkey) {
+void ProxyNativeTask::StartBackgroundTaskInReducedMode(ProfileKey* key) {
   if (!background_task_) {
     std::move(finish_callback_).Run(false);
     return;
   }
 
-  ProfileKey* key = ProfileKeyAndroid::FromProfileKeyAndroid(jkey);
   CHECK(key, base::NotFatalUntil::M161);
   background_task_->OnStartTaskInReducedMode(task_params_,
                                              std::move(finish_callback_), key);
 }
 
-void ProxyNativeTask::StartBackgroundTaskWithFullBrowser(JNIEnv* env,
-                                                         Profile* profile) {
+void ProxyNativeTask::StartBackgroundTaskWithFullBrowser(Profile* profile) {
   if (!background_task_) {
     std::move(finish_callback_).Run(false);
     return;
@@ -79,8 +75,7 @@ void ProxyNativeTask::StartBackgroundTaskWithFullBrowser(JNIEnv* env,
       task_params_, std::move(finish_callback_), profile);
 }
 
-void ProxyNativeTask::OnFullBrowserLoaded(JNIEnv* env,
-                                          Profile* profile) {
+void ProxyNativeTask::OnFullBrowserLoaded(Profile* profile) {
   if (!background_task_)
     return;
 
@@ -88,7 +83,7 @@ void ProxyNativeTask::OnFullBrowserLoaded(JNIEnv* env,
   background_task_->OnFullBrowserLoaded(profile);
 }
 
-bool ProxyNativeTask::StopBackgroundTask(JNIEnv* env) {
+bool ProxyNativeTask::StopBackgroundTask() {
   if (!background_task_)
     return false;
 

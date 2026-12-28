@@ -4,10 +4,10 @@
 
 #include "chrome/browser/apps/app_service/app_install/app_install_service_ash.h"
 
-#include <algorithm>
+#include <memory>
+#include <optional>
 #include <variant>
 
-#include "ash/constants/ash_features.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -15,7 +15,6 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/to_string.h"
-#include "chrome/browser/apps/app_service/app_install/app_install.pb.h"
 #include "chrome/browser/apps/app_service/app_install/app_install_discovery_metrics.h"
 #include "chrome/browser/apps/app_service/app_install/app_install_types.h"
 #include "chrome/browser/apps/app_service/launch_utils.h"
@@ -23,16 +22,11 @@
 #include "chrome/browser/ui/webui/ash/app_install/app_install.mojom.h"
 // TODO(crbug.com/40283709): Remove circular dependency.
 #include "chrome/browser/ui/webui/ash/app_install/app_install_dialog.h"  // nogncheck
-#include "chrome/browser/ui/webui/ash/app_install/app_install_page_handler.h"  // nogncheck
 #include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
-#include "chromeos/constants/chromeos_features.h"
-#include "components/services/app_service/public/cpp/app_registry_cache.h"
 #include "components/services/app_service/public/cpp/app_types.h"
 #include "components/services/app_service/public/cpp/package_id.h"
-#include "components/services/app_service/public/cpp/types_util.h"
 #include "components/user_manager/user_manager.h"
-#include "net/base/url_util.h"
-#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "ui/aura/window_tracker.h"
 #include "ui/gfx/native_ui_types.h"
 
 namespace apps {
@@ -79,6 +73,12 @@ void RecordInstallResult(base::OnceClosure callback,
   std::move(callback).Run();
 }
 
+gfx::NativeWindow MaybeFront(const aura::WindowTracker& window_tracker) {
+  return window_tracker.windows().empty()
+             ? nullptr
+             : window_tracker.windows().front().get();
+}
+
 }  // namespace
 
 base::OnceCallback<void(PackageId)>&
@@ -97,7 +97,7 @@ AppInstallServiceAsh::~AppInstallServiceAsh() = default;
 void AppInstallServiceAsh::InstallAppWithFallback(
     AppInstallSurface surface,
     std::string serialized_package_id,
-    std::optional<WindowIdentifier> anchor_window,
+    gfx::NativeWindow anchor_window,
     base::OnceClosure callback) {
   if (std::optional<PackageId> package_id =
           PackageId::FromString(serialized_package_id)) {
@@ -116,11 +116,10 @@ void AppInstallServiceAsh::InstallAppWithFallback(
                      std::move(result_callback)));
 }
 
-void AppInstallServiceAsh::InstallApp(
-    AppInstallSurface surface,
-    PackageId package_id,
-    std::optional<gfx::NativeWindow> anchor_window,
-    base::OnceClosure callback) {
+void AppInstallServiceAsh::InstallApp(AppInstallSurface surface,
+                                      PackageId package_id,
+                                      gfx::NativeWindow anchor_window,
+                                      base::OnceClosure callback) {
   if (InstallAppCallbackForTesting()) {
     std::move(InstallAppCallbackForTesting()).Run(package_id);
   }
@@ -142,16 +141,16 @@ void AppInstallServiceAsh::InstallApp(
     case PackageType::kWeb:
     case PackageType::kWebsite: {
       // Observe for `anchor_window` being destroyed during async work.
-      std::unique_ptr<ui::NativeWindowTracker> anchor_window_tracker;
+      auto anchor_window_tracker = std::make_unique<aura::WindowTracker>();
       if (anchor_window) {
-        anchor_window_tracker = ui::NativeWindowTracker::Create(*anchor_window);
+        anchor_window_tracker->Add(anchor_window);
       }
 
       FetchAppInstallData(
           package_id,
           base::BindOnce(&AppInstallServiceAsh::ShowDialogAndInstall,
                          weak_ptr_factory_.GetWeakPtr(), surface, package_id,
-                         anchor_window, std::move(anchor_window_tracker),
+                         std::move(anchor_window_tracker),
                          std::move(result_callback)));
       return;
     }
@@ -228,18 +227,21 @@ void AppInstallServiceAsh::PerformInstallHeadless(
   PerformInstall(surface, *data, std::move(callback));
 }
 
+void AppInstallServiceAsh::RetryInstallApp(
+    AppInstallSurface surface,
+    PackageId package_id,
+    std::unique_ptr<aura::WindowTracker> anchor_window_tracker) {
+  InstallApp(surface, std::move(package_id), MaybeFront(*anchor_window_tracker),
+             base::DoNothing());
+}
+
 void AppInstallServiceAsh::ShowDialogAndInstall(
     AppInstallSurface surface,
     PackageId expected_package_id,
-    std::optional<gfx::NativeWindow> anchor_window,
-    std::unique_ptr<ui::NativeWindowTracker> anchor_window_tracker,
+    std::unique_ptr<aura::WindowTracker> anchor_window_tracker,
     base::OnceCallback<void(AppInstallResult)> callback,
     base::expected<AppInstallData, QueryError> data) {
-  gfx::NativeWindow parent =
-      anchor_window.has_value() &&
-              !anchor_window_tracker->WasNativeWindowDestroyed()
-          ? anchor_window.value()
-          : nullptr;
+  gfx::NativeWindow parent = MaybeFront(*anchor_window_tracker);
 
   if (std::optional<QueryError::Type> query_error =
           VerifyAppInstallData(data, expected_package_id)) {
@@ -248,10 +250,10 @@ void AppInstallServiceAsh::ShowDialogAndInstall(
     switch (query_error.value()) {
       case QueryError::kConnectionError:
         dialog->ShowConnectionError(
-            parent, base::BindOnce(&AppInstallServiceAsh::InstallApp,
+            parent, base::BindOnce(&AppInstallServiceAsh::RetryInstallApp,
                                    weak_ptr_factory_.GetWeakPtr(), surface,
-                                   expected_package_id, anchor_window,
-                                   base::DoNothing()));
+                                   expected_package_id,
+                                   std::move(anchor_window_tracker)));
         break;
       case QueryError::kBadRequest:
       case QueryError::kBadResponse:

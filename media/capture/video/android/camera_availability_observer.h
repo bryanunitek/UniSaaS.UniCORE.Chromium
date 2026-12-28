@@ -5,9 +5,8 @@
 #ifndef MEDIA_CAPTURE_VIDEO_ANDROID_CAMERA_AVAILABILITY_OBSERVER_H_
 #define MEDIA_CAPTURE_VIDEO_ANDROID_CAMERA_AVAILABILITY_OBSERVER_H_
 
-#include <jni.h>
-
 #include "media/capture/capture_export.h"
+#include "media/capture/video/android/capture_jni_headers/CameraAvailabilityObserver_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace media {
@@ -25,10 +24,11 @@ class CAPTURE_EXPORT CameraAvailabilityObserver {
 
   // Implement
   // org.chromium.media.CameraAvailabilityObserver.nativeOnCameraAvailabilityChanged.
-  void OnCameraAvailabilityChanged(JNIEnv* env);
+  void OnCameraAvailabilityChanged();
 
  private:
-  jni_zero::ScopedJavaLocalRef<jobject> j_camera_availability_observer_;
+  jni_zero::ScopedJavaLocalRef<JCameraAvailabilityObserver>
+      j_camera_availability_observer_;
 };
 
 }  // namespace media

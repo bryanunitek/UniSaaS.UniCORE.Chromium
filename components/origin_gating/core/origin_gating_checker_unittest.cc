@@ -598,6 +598,30 @@ TEST_F(OriginGatingCheckerTest,
 }
 
 TEST_F(OriginGatingCheckerTest,
+       BuiltInPredicate_RequireHttpsOrLocalhost_InvalidHttpsUrlBlocked) {
+  auto checker = OriginGatingChecker::CreateForTesting(
+      delegate_.GetWeakPtr(),
+      OriginGatingConfiguration(
+          {{DecisionSource::kRequireHttpsOrLocalhost, GateableEventSet::All()}},
+          OriginGatingConfiguration::CacheScope::kOrigin));
+
+  GURL source("https://example.com");
+  GURL invalid_https("https://example.com:9999999");
+  ASSERT_FALSE(invalid_https.is_valid());
+  ASSERT_TRUE(invalid_https.SchemeIs(url::kHttpsScheme));
+
+  EXPECT_CALL(delegate_, DoesOriginRequireUserConfirmation(_, _, _)).Times(0);
+  EXPECT_CALL(delegate_, OnNoVerdict(_, _, _, _)).Times(0);
+
+  EXPECT_THAT(ComputeGatingDecisionAndVerifyAsynchrony(
+                  *checker, nullptr,
+                  GateableEvent(NavigationResponseEvent{
+                      .source = source, .destination = invalid_https})),
+              GatingDecisionIs(/*is_allowed*/ false,
+                               DecisionSource::kRequireHttpsOrLocalhost));
+}
+
+TEST_F(OriginGatingCheckerTest,
        BuiltInPredicate_RequireHttpsOrHttp_HttpsFallsBack) {
   auto checker = OriginGatingChecker::CreateForTesting(
       delegate_.GetWeakPtr(),
@@ -670,6 +694,30 @@ TEST_F(OriginGatingCheckerTest,
 }
 
 TEST_F(OriginGatingCheckerTest,
+       BuiltInPredicate_RequireHttpsOrHttp_InvalidHttpUrlBlocked) {
+  auto checker = OriginGatingChecker::CreateForTesting(
+      delegate_.GetWeakPtr(),
+      OriginGatingConfiguration(
+          {{DecisionSource::kRequireHttpsOrHttp, GateableEventSet::All()}},
+          OriginGatingConfiguration::CacheScope::kOrigin));
+
+  GURL source("https://example.com");
+  GURL invalid_http("http://example.com:9999999");
+  ASSERT_FALSE(invalid_http.is_valid());
+  ASSERT_TRUE(invalid_http.SchemeIsHTTPOrHTTPS());
+
+  EXPECT_CALL(delegate_, DoesOriginRequireUserConfirmation(_, _, _)).Times(0);
+  EXPECT_CALL(delegate_, OnNoVerdict(_, _, _, _)).Times(0);
+
+  EXPECT_THAT(ComputeGatingDecisionAndVerifyAsynchrony(
+                  *checker, nullptr,
+                  GateableEvent(NavigationResponseEvent{
+                      .source = source, .destination = invalid_http})),
+              GatingDecisionIs(/*is_allowed*/ false,
+                               DecisionSource::kRequireHttpsOrHttp));
+}
+
+TEST_F(OriginGatingCheckerTest,
        BuiltInPredicate_AllowHttpLocalhost_HttpLocalhostAllowed) {
   auto checker = OriginGatingChecker::CreateForTesting(
       delegate_.GetWeakPtr(),
@@ -689,6 +737,34 @@ TEST_F(OriginGatingCheckerTest,
                       .source = source, .destination = destination})),
               GatingDecisionIs(/*is_allowed*/ true,
                                DecisionSource::kAllowHttpLocalhost));
+}
+
+TEST_F(OriginGatingCheckerTest,
+       BuiltInPredicate_AllowHttpLocalhost_InvalidHttpLocalhostFallsBack) {
+  auto checker = OriginGatingChecker::CreateForTesting(
+      delegate_.GetWeakPtr(),
+      OriginGatingConfiguration(
+          {{DecisionSource::kAllowHttpLocalhost, GateableEventSet::All()}},
+          OriginGatingConfiguration::CacheScope::kOrigin));
+
+  GURL source("https://example.com");
+  GURL invalid_localhost("http://localhost:9999999");
+  ASSERT_FALSE(invalid_localhost.is_valid());
+  ASSERT_TRUE(invalid_localhost.SchemeIsHTTPOrHTTPS());
+
+  SetUpDelegateExpectations(
+      GateableEvent(NavigationResponseEvent{.source = source,
+                                            .destination = invalid_localhost}),
+      /*requires_user_confirmation=*/false,
+      /*is_allowed=*/false,
+      /*did_prompt_user=*/false);
+
+  EXPECT_THAT(
+      ComputeGatingDecisionAndVerifyAsynchrony(
+          *checker, nullptr,
+          GateableEvent(NavigationResponseEvent{
+              .source = source, .destination = invalid_localhost})),
+      GatingDecisionIs(/*is_allowed*/ false, DecisionSource::kNoVerdict));
 }
 
 TEST_F(OriginGatingCheckerTest,
@@ -1880,16 +1956,20 @@ TEST_F(OriginGatingCheckerTest, DelegateDestroyedBeforeEvaluation) {
   // Destroy the delegate before computing decision.
   delegate.reset();
 
+  bool context_alive = false;
   base::test::TestFuture<std::unique_ptr<GatingDecisionContext>, GatingDecision>
       future;
   checker->ComputeGatingDecision(
-      nullptr,
+      std::make_unique<LifetimeContext>(&context_alive),
       GateableEvent(NavigationResponseEvent{
           .source = GURL("https://example.com"),
           .destination = GURL("https://destination.com")}),
       future.GetCallback());
 
   // If the delegate was destroyed, the callback is not executed.
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !context_alive || future.IsReady(); }));
+  EXPECT_FALSE(context_alive);
   EXPECT_FALSE(future.IsReady());
 }
 
@@ -2155,6 +2235,116 @@ TEST_F(OriginGatingCheckerTest,
   EXPECT_TRUE(does_require_confirmation_called);
   EXPECT_TRUE(on_no_verdict_called);
   EXPECT_EQ(checker->GetCacheSizeMetrics().confirmed_list_size, 1u);
+}
+
+TEST_F(OriginGatingCheckerTest,
+       ComputeGatingDecision_DoesNotInvokePredicatesOrDelegateSynchronously) {
+  bool sync_predicate_called = false;
+  bool enterprise_policy_called = false;
+  bool does_require_confirmation_called = false;
+  bool on_no_verdict_called = false;
+
+  CustomPredicate custom1(base::BindLambdaForTesting([&](GatingDecisionContext*,
+                                                         const GateableEvent&) {
+                            sync_predicate_called = true;
+                            return Decision::kNoDecision;
+                          }),
+                          TestCustomPredicate::kCustom1);
+
+  auto checker = OriginGatingChecker::CreateForTesting(
+      delegate_.GetWeakPtr(),
+      OriginGatingConfiguration(
+          {
+              {custom1, GateableEventSet::All()},
+              {DecisionSource::kEnterprisePolicy, GateableEventSet::All()},
+          },
+          OriginGatingConfiguration::CacheScope::kOrigin));
+
+  EXPECT_CALL(delegate_, EvaluateEnterprisePolicy(_, _))
+      .WillOnce(
+          [&](const GURL&,
+              OriginGatingChecker::Delegate::EvaluateEnterprisePolicyCallback
+                  callback) {
+            enterprise_policy_called = true;
+            std::move(callback).Run(
+                {.decision = Decision::kNoDecision, .bypass_cache = false});
+          });
+  EXPECT_CALL(delegate_, DoesOriginRequireUserConfirmation(_, _, _))
+      .WillOnce([&](GatingDecisionContext*, const GateableEvent&,
+                    OriginGatingChecker::Delegate::
+                        DoesOriginRequireUserConfirmationCallback callback) {
+        does_require_confirmation_called = true;
+        std::move(callback).Run(/*requires_user_confirmation=*/false);
+      });
+  EXPECT_CALL(delegate_,
+              OnNoVerdict(_, _, /*requires_user_confirmation=*/false, _))
+      .WillOnce(
+          [&](GatingDecisionContext*, const GateableEvent&, bool,
+              base::OnceCallback<void(
+                  OriginGatingChecker::Delegate::NoVerdictResult)> callback) {
+            on_no_verdict_called = true;
+            std::move(callback).Run(
+                {.is_allowed = true, .did_prompt_user = false});
+          });
+
+  base::test::TestFuture<std::unique_ptr<GatingDecisionContext>, GatingDecision>
+      future;
+  checker->ComputeGatingDecision(
+      nullptr,
+      GateableEvent(NavigationResponseEvent{
+          .source = GURL("https://example.com"),
+          .destination = GURL("https://destination.com")}),
+      future.GetCallback());
+
+  EXPECT_FALSE(sync_predicate_called);
+  EXPECT_FALSE(enterprise_policy_called);
+  EXPECT_FALSE(does_require_confirmation_called);
+  EXPECT_FALSE(on_no_verdict_called);
+  EXPECT_FALSE(future.IsReady());
+
+  EXPECT_THAT(future.Get<1>(), GatingDecisionIs(/*is_allowed*/ true,
+                                                DecisionSource::kNoVerdict));
+  EXPECT_TRUE(sync_predicate_called);
+  EXPECT_TRUE(enterprise_policy_called);
+  EXPECT_TRUE(does_require_confirmation_called);
+  EXPECT_TRUE(on_no_verdict_called);
+}
+
+TEST_F(OriginGatingCheckerTest,
+       ComputeGatingDecision_CheckerDestroyedBeforePostedEvaluation) {
+  bool sync_predicate_called = false;
+  CustomPredicate custom1(base::BindLambdaForTesting([&](GatingDecisionContext*,
+                                                         const GateableEvent&) {
+                            sync_predicate_called = true;
+                            return Decision::kAllowed;
+                          }),
+                          TestCustomPredicate::kCustom1);
+
+  auto checker = OriginGatingChecker::CreateForTesting(
+      delegate_.GetWeakPtr(),
+      OriginGatingConfiguration(
+          {{custom1, GateableEventSet::All()}},
+          OriginGatingConfiguration::CacheScope::kOrigin));
+
+  EXPECT_CALL(delegate_, DoesOriginRequireUserConfirmation(_, _, _)).Times(0);
+  EXPECT_CALL(delegate_, OnNoVerdict(_, _, _, _)).Times(0);
+
+  bool context_alive = false;
+  base::test::TestFuture<std::unique_ptr<GatingDecisionContext>, GatingDecision>
+      future;
+  checker->ComputeGatingDecision(
+      std::make_unique<LifetimeContext>(&context_alive),
+      GateableEvent(NavigationResponseEvent{
+          .source = GURL("https://example.com"),
+          .destination = GURL("https://destination.com")}),
+      future.GetCallback());
+  checker.reset();
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !context_alive || future.IsReady(); }));
+  EXPECT_FALSE(sync_predicate_called);
+  EXPECT_FALSE(context_alive);
+  EXPECT_FALSE(future.IsReady());
 }
 
 }  // namespace

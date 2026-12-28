@@ -16,6 +16,7 @@
 #import "base/functional/callback_helpers.h"
 #import "base/memory/weak_ptr.h"
 #import "base/not_fatal_until.h"
+#import "base/task/bind_post_task.h"
 #import "ios/chrome/browser/assistant/coordinator/assistant_container_commands.h"
 #import "ios/chrome/browser/assistant/ui/assistant_container_detent.h"
 #import "ios/chrome/browser/intelligence/actor/coordinator/actuation_worklog_coordinator.h"
@@ -30,6 +31,7 @@
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_inline_worklog_view_provider.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_web_modal_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_session_metrics_manager.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_actuation_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_custom_ui_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_gateway_manager.h"
@@ -128,6 +130,16 @@
                                             completion:completion];
 }
 
+- (void)forceDismiss {
+  // Stop before dismissing so teardown (including `ResetGemini()`) finishes
+  // before any queued dismissal completion runs synchronously. Passing a nil
+  // completion preserves any previously queued completion (e.g., cross-window
+  // barriers).
+  id<AssistantContainerCommands> containerHandler = _containerHandler;
+  [self stop];
+  [containerHandler dismissAssistantContainerAnimated:NO completion:nil];
+}
+
 - (void)minimize {
   [self dismissWebModal];
   [_containerHandler
@@ -163,6 +175,7 @@
       _inlineWorklogViewProvider = nil;
     }
     if (_confirmationCardViewProvider) {
+      _confirmationCardViewProvider.delegate = nil;
       [_mediator.gatewayManager.customUIHandler
           removeViewProvider:_confirmationCardViewProvider];
       _confirmationCardViewProvider = nil;
@@ -286,21 +299,22 @@
     worklogViewController = _actuationWorklogCoordinator.viewController;
     interventionViewController =
         _actuationWorklogCoordinator.interventionViewController;
+    GeminiGatewayManager* gatewayManager = _mediator.gatewayManager;
+    GeminiCustomUIHandler* customUIHandler = gatewayManager.customUIHandler;
     // The SDK decides whether Chrome renders a block when the block is first
     // shown, so the provider must be in place before the first response.
     _inlineWorklogViewProvider = [[GeminiInlineWorklogViewProvider alloc]
         initWithSuggestionsPresenter:_actuationWorklogCoordinator];
-    [_mediator.gatewayManager.customUIHandler
-        addViewProvider:_inlineWorklogViewProvider];
+    [customUIHandler addViewProvider:_inlineWorklogViewProvider];
     _confirmationCardViewProvider =
         [[GeminiConfirmationCardViewProvider alloc] init];
+    _confirmationCardViewProvider.delegate = gatewayManager.actuationHandler;
     if (GeminiBrowserAgent* geminiBrowserAgent =
             GeminiBrowserAgent::FromBrowser(self.browser)) {
       _confirmationCardViewProvider.linkOpeningHandler =
           geminiBrowserAgent->GetLinkOpeningHandler();
     }
-    [_mediator.gatewayManager.customUIHandler
-        addViewProvider:_confirmationCardViewProvider];
+    [customUIHandler addViewProvider:_confirmationCardViewProvider];
   }
 
   _viewController = [[GeminiContainerViewController alloc]
@@ -377,9 +391,13 @@
   }
 
   // Gate the completion behind this barrier closure which executes it when all
-  // other browsers have dismissed their Gemini sessions.
-  base::RepeatingClosure barrier =
-      base::BarrierClosure(otherBrowsers.size(), std::move(completion));
+  // other browsers have dismissed their Gemini sessions. Post the completion so
+  // that if a dismissal finishes synchronously inside an observer notification
+  // (e.g., `IdentityManager`), remaining observers on this window can cancel
+  // the pending presentation before it starts.
+  base::RepeatingClosure barrier = base::BarrierClosure(
+      otherBrowsers.size(),
+      base::BindPostTaskToCurrentDefault(std::move(completion)));
 
   // Dismiss Gemini in all the other browsers for all profiles.
   for (base::WeakPtr<Browser> browser : otherBrowsers) {

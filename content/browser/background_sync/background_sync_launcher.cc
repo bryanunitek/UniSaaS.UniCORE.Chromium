@@ -51,7 +51,7 @@ base::TimeDelta BackgroundSyncLauncher::GetSoonestWakeupDelta(
 void BackgroundSyncLauncher::FireBackgroundSyncEvents(
     BrowserContext* browser_context,
     blink::mojom::BackgroundSyncType sync_type,
-    jni_zero::JavaRef<jobject> j_runnable) {
+    jni_zero::JavaRef<JRunnable> j_runnable) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(browser_context, base::NotFatalUntil::M159);
 
@@ -61,7 +61,7 @@ void BackgroundSyncLauncher::FireBackgroundSyncEvents(
 void BackgroundSyncLauncher::FireBackgroundSyncEventsImpl(
     BrowserContext* browser_context,
     blink::mojom::BackgroundSyncType sync_type,
-    jni_zero::JavaRef<jobject> j_runnable) {
+    jni_zero::JavaRef<JRunnable> j_runnable) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(browser_context, base::NotFatalUntil::M159);
   if (sync_type == blink::mojom::BackgroundSyncType::PERIODIC)
@@ -69,7 +69,7 @@ void BackgroundSyncLauncher::FireBackgroundSyncEventsImpl(
   base::RepeatingClosure done_closure = base::BarrierClosure(
       browser_context->GetLoadedStoragePartitionCount(),
       base::BindOnce(jni_zero::RunRunnable,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(j_runnable)));
+                     jni_zero::ScopedJavaGlobalRef<JRunnable>(j_runnable)));
 
   browser_context->ForEachLoadedStoragePartition(
       [&](StoragePartition* storage_partition) {

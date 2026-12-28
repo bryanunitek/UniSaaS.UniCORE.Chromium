@@ -5,6 +5,7 @@
 #include "components/contextual_tasks/public/features.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <optional>
 #include <string>
@@ -21,6 +22,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "net/base/url_util.h"
@@ -354,10 +356,6 @@ BASE_FEATURE(kContextualTasksContextLogging, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enables context menu settings for contextual tasks.
 BASE_FEATURE(kContextualTasksContextMenu, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Enables suggestions for contextual tasks.
-BASE_FEATURE(kContextualTasksSuggestionsEnabled,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kContextualTasksShowOnboardingTooltip,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -432,10 +430,6 @@ BASE_FEATURE(kContextualTasksCustomNlmUi, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kContextualTasksBackButtonExpandsSidePanel,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// When enabled, close tab actions can expand the side panel.
-BASE_FEATURE(kContextualTasksCloseTabExpandsSidePanel,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Enables the use of APC comparison for webpages in the recontextualization
 // flow.
 BASE_FEATURE(kContextualTasksWebpageApcComparison,
@@ -480,6 +474,16 @@ const base::FeatureParam<size_t> kABASearchJourneysMinWordsWithoutHint(
     "aba_search_journeys_min_words_without_hint",
     0);
 
+const base::FeatureParam<bool> kABASearchJourneysSuppressWhenSearchTabClosed(
+    &kABASearchJourneys,
+    "aba_search_journeys_suppress_when_search_tab_closed",
+    false);
+
+const base::FeatureParam<base::TimeDelta> kABASearchJourneysMinSearchDwellTime(
+    &kABASearchJourneys,
+    "aba_search_journeys_min_search_dwell_time",
+    base::TimeDelta());
+
 bool IsABASearchJourneysEnabled() {
   return base::FeatureList::IsEnabled(kABASearchJourneys);
 }
@@ -495,7 +499,9 @@ size_t GetABASearchJourneysMaxRingBufferSize() {
   if (!IsABASearchJourneysEnabled()) {
     return 0;
   }
-  return kABASearchJourneysMaxRingBufferSize.Get();
+  constexpr size_t kMaxRingBufferSize = 50;
+  return std::min(kABASearchJourneysMaxRingBufferSize.Get(),
+                  kMaxRingBufferSize);
 }
 
 size_t GetABASearchJourneysMinQueryMatchLength() {
@@ -517,15 +523,66 @@ size_t GetABASearchJourneysMinWordsWithoutHint() {
   return kABASearchJourneysMinWordsWithoutHint.Get();
 }
 
+bool ShouldSuppressABASearchJourneysWhenSearchTabClosed() {
+  return IsABASearchJourneysEnabled() &&
+         kABASearchJourneysSuppressWhenSearchTabClosed.Get();
+}
+
+base::TimeDelta GetABASearchJourneysMinSearchDwellTime() {
+  if (!IsABASearchJourneysEnabled()) {
+    return base::TimeDelta();
+  }
+  return std::max(base::TimeDelta(),
+                  kABASearchJourneysMinSearchDwellTime.Get());
+}
+
+const base::FeatureParam<bool> kABASearchJourneysPartialCopyMatch(
+    &kABASearchJourneys,
+    "aba_search_journeys_partial_copy_match",
+    false);
+
+const base::FeatureParam<int> kABASearchJourneysPartialCopyMatchMinRatioPercent(
+    &kABASearchJourneys,
+    "aba_search_journeys_partial_copy_match_min_ratio_percent",
+    60);
+
+const base::FeatureParam<size_t>
+    kABASearchJourneysPartialCopyMatchMaxQueryLength(
+        &kABASearchJourneys,
+        "aba_search_journeys_partial_copy_match_max_query_length",
+        200);
+
+bool IsABASearchJourneysPartialCopyMatchEnabled() {
+  return IsABASearchJourneysEnabled() &&
+         kABASearchJourneysPartialCopyMatch.Get();
+}
+
+int GetABASearchJourneysPartialCopyMatchMinRatioPercent() {
+  if (!IsABASearchJourneysPartialCopyMatchEnabled()) {
+    return 0;
+  }
+  const int value = kABASearchJourneysPartialCopyMatchMinRatioPercent.Get();
+  if (value <= 0) {
+    return kABASearchJourneysPartialCopyMatchMinRatioPercent.default_value;
+  }
+  return std::min(value, 100);
+}
+
+size_t GetABASearchJourneysPartialCopyMatchMaxQueryLength() {
+  if (!IsABASearchJourneysPartialCopyMatchEnabled()) {
+    return 0;
+  }
+  constexpr size_t kMaxQueryLength = 500;
+  return std::min(kABASearchJourneysPartialCopyMatchMaxQueryLength.Get(),
+                  kMaxQueryLength);
+}
+
 BASE_FEATURE(kContextualTasksEnableSpatialModelToolbarLayout,
              kEnabledByPinningLaunch);
 
 BASE_FEATURE(kContextualTasksRearchitecture, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kContextualTasksSidePanelRearchitecture,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kContextualTasksSidePanelRearchitectureExpandToFullTab,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kContextualTasksSidePanelAllowWindowOpen,
@@ -937,11 +994,6 @@ const base::FeatureParam<bool> kEnableLensInContextualTasks(
     "ContextualTasksEnableLensInContextualTasks",
     true);
 
-const base::FeatureParam<bool> kForceGscInTabMode(
-    &kContextualTasks,
-    "ContextualTasksForceGscInTabMode",
-    false);
-
 // The user agent suffix to use for requests from the contextual tasks UI.
 // Version 1.0: Initial version/implementation.
 // Version 1.1: Client is capable of native suggestions.
@@ -1054,6 +1106,11 @@ const base::FeatureParam<bool> kContextualTasksContextMenuSubmenu(
     "ContextualTasksContextMenuSubmenu",
     false);
 
+const base::FeatureParam<bool> kContextualTasksUseUpdatedLensEntrypointLabel(
+    &kContextualTasksUpdatedEntryPoints,
+    "ContextualTasksUseUpdatedLensEntrypointLabel",
+    true);
+
 // The URL parameter name to check for NLM mode.
 const base::FeatureParam<std::string> kContextualTasksNlmUrlParam{
     &kContextualTasksCustomNlmUi, "ContextualTasksNlmUrlParam", "ajid"};
@@ -1072,11 +1129,6 @@ const base::FeatureParam<std::string> kContextualTasksDisplayUrlPath(
     &kContextualTasks,
     "ContextualTasksDisplayUrlPath",
     "/search");
-
-const base::FeatureParam<bool> kContextualTasksShowExpandedSecurityChip(
-    &kContextualTasks,
-    "ContextualTasksShowExpandedSecurityChip",
-    false);
 
 const base::FeatureParam<bool>
     kContextualTasksForceBasicModeIfOpeningThreadHistory(
@@ -1198,10 +1250,6 @@ bool ShouldForceBasicModeIfOpeningThreadHistory() {
   return kContextualTasksForceBasicModeIfOpeningThreadHistory.Get();
 }
 
-bool ShouldForceGscInTabMode() {
-  return kForceGscInTabMode.Get();
-}
-
 bool ShouldForceCountryCodeUS() {
   return base::FeatureList::IsEnabled(kContextualTasksForceCountryCodeUS);
 }
@@ -1224,10 +1272,6 @@ std::string GetContextualTasksDisplayUrlHost() {
 
 std::string GetContextualTasksDisplayUrlPath() {
   return kContextualTasksDisplayUrlPath.Get();
-}
-
-bool ShouldShowExpandedSecurityChip() {
-  return kContextualTasksShowExpandedSecurityChip.Get();
 }
 
 std::optional<HostOverride> GetForcedEmbeddedPageHost() {
@@ -1303,10 +1347,6 @@ const base::FeatureParam<std::string>
 const base::FeatureParam<int> kContextualTasksNextboxMaxFileSize{
     &kContextualTasksContextMenu, "ContextualTasksNextboxMaxFileSize",
     100 * 1024 * 1024};
-
-bool GetIsContextualTasksSuggestionsEnabled() {
-  return base::FeatureList::IsEnabled(kContextualTasksSuggestionsEnabled);
-}
 
 base::TimeDelta GetSmartTabSharingTabSelectionTimeout() {
   if (kSmartTabSharingTabSelectionTimeout.Get().is_positive()) {
@@ -1424,12 +1464,6 @@ bool IsContextualTasksSidePanelRearchitectureEnabled() {
   return base::FeatureList::IsEnabled(kContextualTasksSidePanelRearchitecture);
 }
 
-bool IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled() {
-  return IsContextualTasksSidePanelRearchitectureEnabled() &&
-         base::FeatureList::IsEnabled(
-             kContextualTasksSidePanelRearchitectureExpandToFullTab);
-}
-
 bool IsContextualTasksSidePanelAllowWindowOpenEnabled() {
   return IsContextualTasksSidePanelRearchitectureEnabled() &&
          base::FeatureList::IsEnabled(kContextualTasksSidePanelAllowWindowOpen);
@@ -1535,20 +1569,10 @@ const char kContextualTasksContextLibraryName[] =
 const char kContextualTasksContextLibraryDescription[] =
     "Enables integration with the server side context library.";
 
-const char kContextualTasksSuggestionsEnabledName[] =
-    "Contextual Tasks Suggestions Enabled";
-const char kContextualTasksSuggestionsEnabledDescription[] =
-    "Enables suggestions for contextual tasks.";
-
 const char kContextualTasksBackButtonExpandsSidePanelName[] =
     "Contextual Tasks Back Button Expands Side Panel";
 const char kContextualTasksBackButtonExpandsSidePanelDescription[] =
     "Enables expanding the side panel on back navigations.";
-
-const char kContextualTasksCloseTabExpandsSidePanelName[] =
-    "Contextual Tasks Close Tab Expands Side Panel";
-const char kContextualTasksCloseTabExpandsSidePanelDescription[] =
-    "Enables expanding the contextual tasks side panel on close tab actions.";
 
 const char kContextualTasksCookiePrefetchName[] =
     "Contextual Tasks Cookie Prefetch";

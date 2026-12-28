@@ -15,6 +15,7 @@
 #include "chrome/browser/agents/agent.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -49,6 +50,10 @@ namespace agents {
 //   back".
 // - `kIdle`, `kReading`, `kPausedByAgent`: releases any input lock, stops
 //   animations, and hides itself.
+//
+// When `prefs::kAgentsShowActuationOverlay` is disabled, `kWorking` tabs stay
+// unlocked with the overlay hidden; tabs already in `kPausedByUser` keep
+// showing the "Give task back" pill so they can still be resumed.
 class AgentActuationOverlayView : public views::View,
                                   public views::ViewTargeterDelegate,
                                   public views::AnimationDelegateViews,
@@ -118,6 +123,7 @@ class AgentActuationOverlayView : public views::View,
   void OnContentsViewDeleting();
   void UpdatePulseAnimation();
   void ApplyActivityState(TabActivityState state,
+                          bool input_locked,
                           content::WebContents* target_contents);
   void ReleaseInputBlock();
   std::pair<tabs::TabHandle, content::WebContents*> ResolveTargetTab();
@@ -135,6 +141,7 @@ class AgentActuationOverlayView : public views::View,
   base::WeakPtr<content::WebContents> ignored_web_contents_;
 
   TabActivityState state_ = TabActivityState::kIdle;
+  bool input_locked_ = true;
   gfx::RoundedCornersF rounded_corners_;
   gfx::ThrobAnimation pulse_animation_{this};
   std::optional<content::WebContents::ScopedIgnoreInputEvents>
@@ -142,6 +149,7 @@ class AgentActuationOverlayView : public views::View,
 
   base::ScopedObservation<AgentService, AgentService::Observer>
       agent_service_observation_{this};
+  PrefChangeRegistrar pref_change_registrar_;
   base::CallbackListSubscription web_contents_attached_subscription_;
   base::CallbackListSubscription web_contents_detached_subscription_;
 };

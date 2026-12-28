@@ -80,9 +80,9 @@
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "base/android/device_info.h"
 #include "chrome/browser/glic/experimental_triggering/glic_background_opt_in_notifier_android.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace glic {
@@ -2311,6 +2311,179 @@ TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
   ASSERT_TRUE(response.has_value());
   EXPECT_FALSE(actor_service->HasPendingTask(kTestContextId));
   EXPECT_EQ(actor_service->GetPendingTasksCount(), 0u);
+}
+
+base::ScopedClosureRunner SetIsDesktopForTesting(bool is_desktop) {
+  base::android::device_info::set_is_desktop_for_testing(is_desktop);
+  return base::ScopedClosureRunner(base::BindOnce(
+      &base::android::device_info::reset_is_desktop_for_testing));
+}
+
+void SendTriggerActuationProto(
+    GlicExperimentalTriggeringCoordinator& coordinator,
+    Profile* profile,
+    base::test::TestFuture<std::optional<ExperimentalTriggeringResponse>>&
+        response_future) {
+  components_sharing_message::GlicExperimentalTriggering proto;
+  proto.set_context_id(kTestContextId);
+  proto.set_glic_experimental_triggering_version(1);
+  proto.mutable_task_metadata()->set_conversation_id(kTestConversationId);
+  proto.mutable_request()->mutable_trigger_actuation_request();
+  coordinator.OnProtoMessage(
+      kTestContextId, proto,
+      ScopedIncomingMessageResultLogger(GlicMetricReporter(profile),
+                                        ScopedIncomingMessageResultLogger::
+                                            Channel::kBrowserActuatorTransport),
+      base::DoNothing(), response_future.GetCallback());
+}
+
+void ExpectRejectedDesktopBackground(
+    base::test::TestFuture<std::optional<ExperimentalTriggeringResponse>>&
+        response_future,
+    actor::ActorKeyedService* actor_service,
+    const base::HistogramTester& histogram_tester) {
+  ASSERT_TRUE(response_future.IsReady());
+  std::optional<ExperimentalTriggeringResponse> response =
+      response_future.Take();
+  ASSERT_TRUE(response.has_value());
+  ASSERT_TRUE(response->task_update.has_value());
+  EXPECT_EQ(response->task_update->state, TaskUpdate::State::kFailed);
+  EXPECT_EQ(response->task_update->data,
+            "Background actuation is unsupported on desktop.");
+  EXPECT_THAT(response->task_update->metadata,
+              ElementsAre(Pair("chrome_error_code", "ET_NO_BROWSER_WINDOW")));
+  EXPECT_FALSE(actor_service->HasPendingTask(kTestContextId));
+  EXPECT_EQ(actor_service->GetPendingTasksCount(), 0u);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.ExperimentalTriggering.IncomingMessageResult."
+      "BrowserActuatorTransport",
+      GlicExperimentalTriggeringIncomingMessageResult::kNoBrowserWindow, 1);
+}
+
+TEST_F(GlicExperimentalTriggeringCoordinatorTest,
+       OnProtoMessage_DesktopInBackground_RejectsWithoutPendingTask) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(true);
+  coordinator_->set_is_chrome_in_background(true);
+
+  auto* actor_service =
+      actor::ActorKeyedServiceFactory::GetActorKeyedService(profile_);
+  ASSERT_TRUE(actor_service);
+
+  base::HistogramTester histogram_tester;
+  base::test::TestFuture<std::optional<ExperimentalTriggeringResponse>>
+      response_future;
+  SendTriggerActuationProto(*coordinator_, profile_, response_future);
+  ExpectRejectedDesktopBackground(response_future, actor_service,
+                                  histogram_tester);
+}
+
+TEST_F(
+    GlicExperimentalTriggeringCoordinatorWithTabTest,
+    OnProtoMessage_DesktopInBackground_BackgroundTriggeringDisabled_RejectsWithoutPendingTask) {
+  base::test::ScopedFeatureList bg_feature;
+  bg_feature.InitAndDisableFeature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(true);
+  coordinator_->set_is_chrome_in_background(true);
+
+  auto* actor_service =
+      actor::ActorKeyedServiceFactory::GetActorKeyedService(profile_);
+  ASSERT_TRUE(actor_service);
+
+  base::HistogramTester histogram_tester;
+  base::test::TestFuture<std::optional<ExperimentalTriggeringResponse>>
+      response_future;
+  SendTriggerActuationProto(*coordinator_, profile_, response_future);
+  ExpectRejectedDesktopBackground(response_future, actor_service,
+                                  histogram_tester);
+}
+
+TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
+       OnProtoMessage_DesktopInForeground_QueuesPendingTask) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(true);
+  coordinator_->set_is_chrome_in_background(false);
+
+  auto* actor_service =
+      actor::ActorKeyedServiceFactory::GetActorKeyedService(profile_);
+  ASSERT_TRUE(actor_service);
+
+  base::HistogramTester histogram_tester;
+  base::test::TestFuture<std::optional<ExperimentalTriggeringResponse>>
+      response_future;
+  SendTriggerActuationProto(*coordinator_, profile_, response_future);
+
+  EXPECT_FALSE(response_future.IsReady());
+  EXPECT_TRUE(actor_service->HasPendingTask(kTestContextId));
+  EXPECT_EQ(actor_service->GetPendingTasksCount(), 1u);
+  histogram_tester.ExpectTotalCount(
+      "Glic.ExperimentalTriggering.IncomingMessageResult."
+      "BrowserActuatorTransport",
+      0);
+}
+
+TEST_F(GlicExperimentalTriggeringCoordinatorTest,
+       OnProtoMessage_NonDesktopInBackground_QueuesPendingTask) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(false);
+  coordinator_->set_is_chrome_in_background(true);
+
+  auto* actor_service =
+      actor::ActorKeyedServiceFactory::GetActorKeyedService(profile_);
+  ASSERT_TRUE(actor_service);
+
+  base::HistogramTester histogram_tester;
+  base::test::TestFuture<std::optional<ExperimentalTriggeringResponse>>
+      response_future;
+  SendTriggerActuationProto(*coordinator_, profile_, response_future);
+
+  EXPECT_FALSE(response_future.IsReady());
+  EXPECT_TRUE(actor_service->HasPendingTask(kTestContextId));
+  EXPECT_EQ(actor_service->GetPendingTasksCount(), 1u);
+  histogram_tester.ExpectTotalCount(
+      "Glic.ExperimentalTriggering.IncomingMessageResult."
+      "BrowserActuatorTransport",
+      0);
+}
+
+TEST_F(
+    GlicExperimentalTriggeringCoordinatorTest,
+    GetDeviceCapabilities_DesktopWithoutWindow_ReportsBrowserWindowUnavailable) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(true);
+
+  DeviceCapabilities capabilities = coordinator_->GetDeviceCapabilities();
+  EXPECT_EQ(capabilities.browser_window_available, false);
+}
+
+TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
+       GetDeviceCapabilities_DesktopWithWindow_ReportsBrowserWindowAvailable) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(true);
+
+  DeviceCapabilities capabilities = coordinator_->GetDeviceCapabilities();
+  EXPECT_EQ(capabilities.browser_window_available, true);
+}
+
+TEST_F(
+    GlicExperimentalTriggeringCoordinatorWithTabTest,
+    GetDeviceCapabilities_DesktopWithWindowInBackground_ReportsBrowserWindowUnavailable) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(true);
+  coordinator_->set_is_chrome_in_background(true);
+
+  DeviceCapabilities capabilities = coordinator_->GetDeviceCapabilities();
+  EXPECT_EQ(capabilities.browser_window_available, false);
+}
+
+TEST_F(
+    GlicExperimentalTriggeringCoordinatorTest,
+    GetDeviceCapabilities_NonDesktopWithoutWindow_ReportsBrowserWindowAvailable) {
+  base::test::ScopedFeatureList bg_feature(features::kGlicBackgroundTriggering);
+  auto reset_desktop = SetIsDesktopForTesting(false);
+
+  DeviceCapabilities capabilities = coordinator_->GetDeviceCapabilities();
+  EXPECT_EQ(capabilities.browser_window_available, true);
 }
 #endif
 
@@ -5760,18 +5933,17 @@ TEST_F(GlicExperimentalTriggeringCoordinatorBackgroundOptInTest,
   // Post-native startup finishes creating the browser window and active tab
   // without firing another ActivityState.RESUMED transition.
   coordinator_->set_is_chrome_in_background(false);
-  JNIEnv* env = jni_zero::AttachCurrentThread();
   const int64_t browser_ptr = reinterpret_cast<int64_t>(&mock_browser_window_);
   GlobalBrowserCollection::GetInstance()
       ->GetPlatformDelegate()
-      ->OnBrowserCreated(env, browser_ptr);
+      ->OnBrowserCreated(browser_ptr);
   base::ScopedClosureRunner close_browser(base::BindOnce(
-      [](JNIEnv* env, int64_t browser_ptr) {
+      [](int64_t browser_ptr) {
         GlobalBrowserCollection::GetInstance()
             ->GetPlatformDelegate()
-            ->OnBrowserClosed(env, browser_ptr);
+            ->OnBrowserClosed(browser_ptr);
       },
-      env, browser_ptr));
+      browser_ptr));
 
   auto result = update_future.Take();
   EXPECT_FALSE(is_background_opt_in_notification_showing());

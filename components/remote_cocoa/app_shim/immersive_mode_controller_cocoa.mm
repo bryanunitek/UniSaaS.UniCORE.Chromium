@@ -4,6 +4,10 @@
 
 #include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
 
+#import <Foundation/Foundation.h>
+
+#include <cstddef>
+#include <memory>
 #include <utility>
 
 #include "base/apple/foundation_util.h"
@@ -12,6 +16,7 @@
 #include "base/mac/mac_util.h"
 #include "components/remote_cocoa/app_shim/features.h"
 #import "components/remote_cocoa/app_shim/immersive_mode_delegate_mac.h"
+#include "components/remote_cocoa/app_shim/immersive_mode_tabbed_controller_cocoa.h"
 #import "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
 #include "ui/display/screen.h"
 #include "ui/gfx/geometry/rect.h"
@@ -63,7 +68,7 @@ void CloseNSPopovers(NSWindow* parent_window) {
 - (instancetype)initWithController:
     (base::WeakPtr<remote_cocoa::ImmersiveModeControllerCocoa>)
         immersiveModeController {
-  if ((self = [super init])) {
+  if ((self = [super initWithNibName:nil bundle:nil])) {
     _blank_separator_view = [[NSView alloc] init];
     _immersive_mode_controller = immersiveModeController;
   }
@@ -132,7 +137,10 @@ void CloseNSPopovers(NSWindow* parent_window) {
 // NSTitlebarAccessoryViewController API.
 @interface ImmersiveModeView : NSView
 - (instancetype)initWithController:
-    (base::WeakPtr<remote_cocoa::ImmersiveModeControllerCocoa>)controller;
+    (base::WeakPtr<remote_cocoa::ImmersiveModeControllerCocoa>)controller
+    NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithFrame:(NSRect)frame NS_UNAVAILABLE;
+- (instancetype)initWithCoder:(NSCoder*)coder NS_UNAVAILABLE;
 @end
 
 @implementation ImmersiveModeView {
@@ -141,7 +149,7 @@ void CloseNSPopovers(NSWindow* parent_window) {
 
 - (instancetype)initWithController:
     (base::WeakPtr<remote_cocoa::ImmersiveModeControllerCocoa>)controller {
-  self = [super init];
+  self = [super initWithFrame:NSZeroRect];
   if (self) {
     _controller = std::move(controller);
   }
@@ -263,13 +271,18 @@ ImmersiveModeControllerCocoa::ImmersiveModeControllerCocoa(
 }
 
 ImmersiveModeControllerCocoa::~ImmersiveModeControllerCocoa() {
-  overlay_window_.commandDispatchParentOverride = nil;
   StopObservingChildWindows(overlay_window_);
+  if (tab_controller_) {
+    tab_controller_->PrepareForDetach(/*for_destruction=*/true);
+    tab_controller_.reset();
+  }
+  overlay_window_.commandDispatchParentOverride = nil;
 
   // Rollback the view shuffling from enablement.
   browser_window_.thinTitlebarViewController.hidden = YES;
   [overlay_content_view_ removeFromSuperview];
   overlay_window_.contentView = overlay_content_view_;
+  overlay_window_.ignoresMouseEvents = NO;
   NSWindow* titlebar_window =
       immersive_mode_titlebar_view_controller_.view.window;
   if (IsNSToolbarFullScreenWindow(titlebar_window) &&
@@ -310,6 +323,41 @@ void ImmersiveModeControllerCocoa::Init() {
       .active = YES;
 }
 
+void ImmersiveModeControllerCocoa::SetTabWindow(
+    NativeWidgetMacOverlayNSWindow* tab_window) {
+  CHECK(initialized_);
+  if (tab_window && tab_controller_ &&
+      tab_controller_->tab_window() == tab_window) {
+    return;
+  }
+  if (!tab_controller_ && !tab_window) {
+    return;
+  }
+
+  if (tab_controller_) {
+    const size_t dropped_locks =
+        tab_controller_->PrepareForDetach(/*for_destruction=*/false);
+    // Reset `tab_controller_` before running its destructor so IsTabbed() is
+    // already false if AppKit triggers titlebar layout synchronously.
+    tab_controller_.reset();
+    for (size_t i = 0; i < dropped_locks; ++i) {
+      RevealUnlock();
+    }
+    Reanchor();
+  }
+
+  if (tab_window) {
+    // If `tab_window` was already observed as a child window while non-tabbed,
+    // drop its reveal lock now that it is tracked as the tab overlay.
+    if (window_lock_received_.erase(tab_window) > 0) {
+      RevealUnlock();
+    }
+    tab_controller_ =
+        std::make_unique<ImmersiveModeTabbedControllerCocoa>(this, tab_window);
+    tab_controller_->Init();
+  }
+}
+
 void ImmersiveModeControllerCocoa::FullscreenTransitionCompleted() {
   // When restoring a window into a fullscreen Split View space (e.g. after a
   // Chrome update), AppKit sends -[NSWindowDelegate windowDidEnterFullScreen:]
@@ -320,19 +368,13 @@ void ImmersiveModeControllerCocoa::FullscreenTransitionCompleted() {
   ForceToolbarVisibilityUpdate();
   if (is_first_complete_notification) {
     // Establish reveal locks for windows that exist before entering
-    // fullscreen, such as permission popups and the find bar. Do this after
-    // the fullscreen transition has ended to avoid graphical flashes during
-    // the animation.
-    for (NSWindow* child in overlay_window_.childWindows) {
-      if (!ShouldObserveChildWindow(child)) {
-        continue;
-      }
-      OnChildWindowAdded(child);
-    }
-
-    // Watch for child windows. When they are added the overlay view will be
-    // revealed as appropriate.
+    // fullscreen, such as permission popups and the find bar, and watch for
+    // future child windows. Do this after the fullscreen transition has ended
+    // to avoid graphical flashes during the animation.
     ObserveChildWindows(overlay_window_);
+    if (tab_controller_ && tab_controller_->tab_window()) {
+      ObserveChildWindows(tab_controller_->tab_window());
+    }
   }
 
   NotifyBrowserWindowAboutToolbarRevealChanged();
@@ -383,6 +425,10 @@ void ImmersiveModeControllerCocoa::OnTopViewBoundsChanged(
   // signals (toolbar visibility change, reveal amount change) won't fire in
   // this case.
   Reanchor();
+
+  if (tab_controller_) {
+    tab_controller_->OnTopViewBoundsChanged(bounds);
+  }
 }
 
 void ImmersiveModeControllerCocoa::UpdateToolbarVisibility(
@@ -390,50 +436,66 @@ void ImmersiveModeControllerCocoa::UpdateToolbarVisibility(
   // Remember the last used style for internal use of UpdateToolbarVisibility.
   std::optional<mojom::ToolbarVisibilityStyle> old_style =
       std::exchange(last_used_style_, style);
-  if (!style.has_value() || old_style == style) {
+  if (!style.has_value()) {
     return;
   }
 
-  // Content fullscreen keeps top chrome hidden by ignoring reveal locks.
-  SetIgnoreRevealLocks(style.value() == mojom::ToolbarVisibilityStyle::kNone);
-  // Only defer hiding the toolbar while reveal locks are held. Applying
-  // kAlways must still run to clear NSWindowStyleMaskFullSizeContentView even
-  // when a lock is active.
-  if (style.value() == mojom::ToolbarVisibilityStyle::kAutohide &&
-      reveal_lock_count_ > 0) {
-    return;
+  if (tab_controller_) {
+    tab_controller_->UpdateToolbarVisibility(style.value());
   }
-  [immersive_mode_titlebar_view_controller_ setVisibility:style.value()];
 
-  switch (style.value()) {
-    case mojom::ToolbarVisibilityStyle::kAlways:
-      // Top chrome is removed from the content view when the browser window
-      // starts the fullscreen transition, however the request is asynchronous
-      // and sometimes top chrome is still present in the content view when the
-      // animation starts. This results in top chrome being painted twice during
-      // the fullscreen animation, once in the content view and once in
-      // `immersive_mode_titlebar_view_controller_`. Keep
-      // NSWindowStyleMaskFullSizeContentView active during the fullscreen
-      // transition to allow
-      // `immersive_mode_titlebar_view_controller_` to be
-      // displayed z-order on top of the content view. This will cover up any
-      // perceived jank.
-      // TODO(crbug.com/40873399): Handle fullscreen exit.
-      if (!fullscreen_transition_complete_) {
-        break;
-      }
+  if (old_style != style) {
+    // Content fullscreen keeps top chrome hidden by ignoring reveal locks.
+    SetIgnoreRevealLocks(style.value() == mojom::ToolbarVisibilityStyle::kNone);
+    // Only defer hiding the toolbar while reveal locks are held. Applying
+    // kAlways must still run to clear NSWindowStyleMaskFullSizeContentView even
+    // when a lock is active.
+    if (style.value() != mojom::ToolbarVisibilityStyle::kAutohide ||
+        reveal_lock_count_ == 0) {
+      [immersive_mode_titlebar_view_controller_ setVisibility:style.value()];
 
-      // Only force a visibility refresh if necessary.
-      if (browser_window_.styleMask & NSWindowStyleMaskFullSizeContentView) {
-        browser_window_.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
-        [immersive_mode_titlebar_view_controller_ forceVisibilityRefresh];
+      switch (style.value()) {
+        case mojom::ToolbarVisibilityStyle::kAlways:
+          // Top chrome is removed from the content view when the browser window
+          // starts the fullscreen transition, however the request is
+          // asynchronous and sometimes top chrome is still present in the
+          // content view when the animation starts. This results in top chrome
+          // being painted twice during the fullscreen animation, once in the
+          // content view and once in
+          // `immersive_mode_titlebar_view_controller_`. Keep
+          // NSWindowStyleMaskFullSizeContentView active during the fullscreen
+          // transition to allow `immersive_mode_titlebar_view_controller_` to
+          // be displayed z-order on top of the content view. This will cover up
+          // any perceived jank.
+          // TODO(crbug.com/40873399): Handle fullscreen exit.
+          if (!fullscreen_transition_complete_) {
+            break;
+          }
+
+          // Only force a visibility refresh if necessary.
+          if (browser_window_.styleMask &
+              NSWindowStyleMaskFullSizeContentView) {
+            browser_window_.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+            [immersive_mode_titlebar_view_controller_ forceVisibilityRefresh];
+          }
+          break;
+        case mojom::ToolbarVisibilityStyle::kAutohide:
+          browser_window_.styleMask |= NSWindowStyleMaskFullSizeContentView;
+          break;
+        case mojom::ToolbarVisibilityStyle::kNone:
+          break;
       }
-      break;
-    case mojom::ToolbarVisibilityStyle::kAutohide:
-      browser_window_.styleMask |= NSWindowStyleMaskFullSizeContentView;
-      break;
-    case mojom::ToolbarVisibilityStyle::kNone:
-      break;
+    }
+  }
+
+  if (tab_controller_) {
+    // Ensures that tab window is in the correct z-order.
+    tab_controller_->OrderTabWindowZOrderOnTop();
+
+    // Reanchor after styleMask, forceVisibilityRefresh, and z-order updates
+    // settle (and when `old_style == style` or locked kAutohide skips
+    // `setVisibility:`).
+    Reanchor();
   }
 }
 
@@ -463,9 +525,14 @@ void ImmersiveModeControllerCocoa::OnPrimaryDisplayChanged() {
 }
 
 void ImmersiveModeControllerCocoa::ObserveChildWindows(NSWindow* window) {
-  // Watch the Widget for addition and removal of child Widgets.
   NativeWidgetMacNSWindow* widget_window =
       base::apple::ObjCCastStrict<NativeWidgetMacNSWindow>(window);
+  if (widget_window.childWindowAddedHandler) {
+    return;
+  }
+
+  // Install child-window handlers before applying reveal locks so any
+  // re-entrant child addition or removal triggered by RevealLock() is observed.
   widget_window.childWindowAddedHandler = ^(NSWindow* child) {
     OnChildWindowAdded(child);
   };
@@ -475,6 +542,32 @@ void ImmersiveModeControllerCocoa::ObserveChildWindows(NSWindow* window) {
   widget_window.childWindowKeyChangedHandler = ^(NSWindow* child) {
     OnChildWindowKeyChanged(child);
   };
+
+  bool has_observable_child = false;
+  bool added_lock = false;
+  for (NSWindow* child in [window.childWindows copy]) {
+    if (!ShouldObserveChildWindow(child)) {
+      continue;
+    }
+    has_observable_child = true;
+    if (((NativeWidgetMacNSWindow*)child).isShufflingForOrdering) {
+      continue;
+    }
+    if (RevealLockRequiresKey(child) && !child.keyWindow) {
+      continue;
+    }
+    CHECK(!window_lock_received_.contains(child));
+    window_lock_received_.insert(child);
+    reveal_lock_count_++;
+    added_lock = true;
+  }
+
+  if (has_observable_child && tab_controller_) {
+    tab_controller_->OrderTabWindowZOrderOnTop();
+  }
+  if (added_lock && !ignore_reveal_locks_) {
+    ApplyRevealLockState();
+  }
 }
 
 void ImmersiveModeControllerCocoa::StopObservingChildWindows(NSWindow* window) {
@@ -485,8 +578,9 @@ void ImmersiveModeControllerCocoa::StopObservingChildWindows(NSWindow* window) {
   widget_window.childWindowKeyChangedHandler = nil;
 }
 
-bool ImmersiveModeControllerCocoa::ShouldObserveChildWindow(NSWindow* child) {
-  return true;
+bool ImmersiveModeControllerCocoa::ShouldObserveChildWindow(
+    NSWindow* child) const {
+  return !tab_controller_ || child != tab_controller_->tab_window();
 }
 
 NSWindow* ImmersiveModeControllerCocoa::browser_window() {
@@ -500,6 +594,18 @@ BridgedContentView* ImmersiveModeControllerCocoa::overlay_content_view() {
 }
 
 void ImmersiveModeControllerCocoa::OnChildWindowAdded(NSWindow* child) {
+  // The tab window is a child of the `overlay_window_`. Ignore it for reveal
+  // locking, and reanchor overlays once attached (e.g. after space switch).
+  if (tab_controller_ && child == tab_controller_->tab_window()) {
+    if (!tab_controller_->is_reordering_tab_window()) {
+      Reanchor();
+    }
+    return;
+  }
+  if (tab_controller_) {
+    tab_controller_->OrderTabWindowZOrderOnTop();
+  }
+
   // Skip applying the reveal lock if the window is in the process of being
   // re-ordered, as this may inadvertently trigger a recursive re-ordering.
   // This is because changing the titlebar visibility (which reveal lock does)
@@ -524,6 +630,10 @@ void ImmersiveModeControllerCocoa::OnChildWindowAdded(NSWindow* child) {
 }
 
 void ImmersiveModeControllerCocoa::OnChildWindowRemoved(NSWindow* child) {
+  // The tab window is a child of the `overlay_window_`. Ignore it.
+  if (tab_controller_ && child == tab_controller_->tab_window()) {
+    return;
+  }
   // Skip applying the reveal lock if the window is in the process of being
   // re-ordered, as this may inadvertently trigger a recursive re-ordering.
   // This is because changing the titlebar visibility (which reveal lock does)
@@ -597,11 +707,17 @@ void ImmersiveModeControllerCocoa::SetIgnoreRevealLocks(bool ignore) {
 }
 
 void ImmersiveModeControllerCocoa::RevealLocked() {
+  if (tab_controller_) {
+    tab_controller_->RevealLocked();
+  }
   [immersive_mode_titlebar_view_controller_
       setVisibility:mojom::ToolbarVisibilityStyle::kAlways];
 }
 
 void ImmersiveModeControllerCocoa::RevealUnlocked() {
+  if (tab_controller_) {
+    tab_controller_->RevealUnlocked();
+  }
   ForceToolbarVisibilityUpdate();
 }
 
@@ -661,8 +777,8 @@ void ImmersiveModeControllerCocoa::ImmersiveModeViewWillMoveToWindow(
   }
 }
 
-bool ImmersiveModeControllerCocoa::IsTabbed() {
-  return false;
+bool ImmersiveModeControllerCocoa::IsTabbed() const {
+  return tab_controller_ != nullptr;
 }
 
 bool ImmersiveModeControllerCocoa::IsContentFullscreen() {
@@ -738,14 +854,19 @@ void ImmersiveModeControllerCocoa::LayoutWindowWithAnchorView(
   NSPoint point_on_screen =
       [anchor_view.window convertPointToScreen:point_in_window];
 
-  // If the anchor view is clipped move the window off screen. A clipped
-  // anchor view indicates the titlebar is hidden or is in transition AND the
-  // browser content view takes up the whole window
-  // ("Always Show Toolbar in Full Screen" is disabled). When we are in this
-  // state we don't want the window on screen, otherwise it may mask input to
-  // the browser view. In all other cases will not enter this branch and the
-  // window will be placed at the same coordinates as the anchor view.
-  if (anchor_view.visibleRect.size.height != anchor_view.frame.size.height) {
+  // If the anchor view is detached, clipped, or the toolbar is not revealed,
+  // move the window off screen. A clipped anchor view or unrevealed toolbar
+  // indicates the titlebar is hidden or in transition AND the browser content
+  // view takes up the whole window ("Always Show Toolbar in Full Screen" is
+  // disabled); checking `!IsToolbarRevealed()` also handles newly attached
+  // `BridgedContentView`s whose frame is zeroed by `viewDidMoveToWindow` before
+  // AutoLayout runs (where `visibleRect.size.height == frame.size.height ==
+  // 0`). When we are in this state we don't want the window on screen,
+  // otherwise it may mask input to the browser view. In all other cases we will
+  // not enter this branch and the window will be placed at the same coordinates
+  // as the anchor view.
+  if (!anchor_view.window || !IsToolbarRevealed() ||
+      anchor_view.visibleRect.size.height != anchor_view.frame.size.height) {
     point_on_screen.y = GetOffscreenYOrigin();
   }
 
@@ -761,6 +882,9 @@ void ImmersiveModeControllerCocoa::LayoutWindowWithAnchorView(
 
 void ImmersiveModeControllerCocoa::Reanchor() {
   LayoutWindowWithAnchorView(overlay_window_, overlay_content_view_);
+  if (tab_controller_) {
+    tab_controller_->Reanchor();
+  }
 }
 
 }  // namespace remote_cocoa

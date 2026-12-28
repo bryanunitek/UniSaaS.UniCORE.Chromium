@@ -4,7 +4,6 @@
 
 #include "content/browser/devtools/protocol/emulation_handler.h"
 
-#include <cmath>
 #include <utility>
 
 #include "base/check_deref.h"
@@ -19,6 +18,8 @@
 #include "base/types/expected_macros.h"
 #include "build/build_config.h"
 #include "components/download/public/common/download_url_parameters.h"
+#include "components/viz/host/host_frame_sink_manager.h"
+#include "content/browser/compositor/surface_utils.h"
 #include "content/browser/compute_pressure/web_contents_pressure_manager_proxy.h"
 #include "content/browser/device_posture/device_posture_provider_impl.h"
 #include "content/browser/devtools/devtools_agent_host_impl.h"
@@ -167,6 +168,7 @@ void EmulationHandler::SetRenderer(int process_host_id,
     ResetWebContentsEmulation();
   }
   host_ = frame_host;
+  UpdateUndrawnFrameThrottleState();
   if (touch_emulation_enabled_)
     UpdateTouchEventEmulationState();
   if (device_emulation_enabled_)
@@ -747,42 +749,9 @@ Response EmulationHandler::SetDeviceMetricsOverride(
         "deviceScaleFactor must be zero or between 0.01 and 100");
   }
 
-  if (!std::isfinite(scale.value_or(1)) || scale.value_or(1) <= 0 ||
-      scale.value_or(1) > max_scale) {
+  if (scale.value_or(1) <= 0 || scale.value_or(1) > max_scale) {
     return Response::InvalidParams("scale must be positive, not greater than " +
                                    base::NumberToString(max_scale));
-  }
-
-  std::optional<double> validated_viewport_scale;
-  if (viewport) {
-    if (!std::isfinite(static_cast<float>(viewport->GetX())) ||
-        !std::isfinite(static_cast<float>(viewport->GetY())) ||
-        !std::isfinite(viewport->GetWidth()) ||
-        !std::isfinite(viewport->GetHeight()) ||
-        !std::isfinite(static_cast<float>(viewport->GetScale()))) {
-      return Response::InvalidParams("Viewport parameters must be finite");
-    }
-    if (viewport->GetWidth() < 0 || viewport->GetHeight() < 0 ||
-        viewport->GetScale() < 0) {
-      return Response::InvalidParams(
-          "Viewport width, height, and scale must be non-negative");
-    }
-    double dpfactor =
-        device_scale_factor
-            ? device_scale_factor /
-                  host_->GetRenderWidgetHost()->GetDeviceScaleFactor()
-            : 1;
-    double viewport_scale = viewport->GetScale() * dpfactor;
-    double scaled_width = viewport->GetWidth() * viewport_scale;
-    double scaled_height = viewport->GetHeight() * viewport_scale;
-    if (!std::isfinite(static_cast<float>(viewport_scale)) ||
-        !std::isfinite(scaled_width) || !std::isfinite(scaled_height) ||
-        scaled_width > max_size || scaled_height > max_size) {
-      return Response::InvalidParams(
-          "Viewport width and height values must not be greater than " +
-          base::NumberToString(max_size));
-    }
-    validated_viewport_scale = viewport_scale;
   }
 
   display::mojom::ScreenOrientation orientationType =
@@ -879,12 +848,6 @@ Response EmulationHandler::SetDeviceMetricsOverride(
         content_display_feature->ComputeViewportSegments(params.view_size);
   }
 
-  if (device_posture) {
-    params.device_posture =
-        DevicePostureTypeFromString(device_posture->GetType()).value();
-    SetDevicePostureOverride(std::move(device_posture));
-  }
-
   params.scrollbar_type_override = scrollbar_type_override;
 
   params.force_viewport_meta =
@@ -900,12 +863,42 @@ Response EmulationHandler::SetDeviceMetricsOverride(
            Emulation::SetDeviceMetricsOverride::TextLayoutModeEnum::Mobile);
 
   if (viewport) {
-    params.viewport_offset.SetPoint(viewport->GetX(), viewport->GetY());
-    params.viewport_scale = *validated_viewport_scale;
+    if (viewport->GetWidth() < 0 || viewport->GetHeight() < 0 ||
+        viewport->GetScale() < 0) {
+      return Response::InvalidParams(
+          "Viewport width, height, and scale must be non-negative");
+    }
+    double dpfactor =
+        device_scale_factor
+            ? device_scale_factor /
+                  host_->GetRenderWidgetHost()->GetDeviceScaleFactor()
+            : 1;
+    std::optional<float> viewport_x = base::try_cast<float>(viewport->GetX());
+    std::optional<float> viewport_y = base::try_cast<float>(viewport->GetY());
+    std::optional<float> viewport_scale =
+        base::try_cast<float>(viewport->GetScale() * dpfactor);
+    if (!viewport_x || !viewport_y || !viewport_scale) {
+      return Response::InvalidParams("Viewport parameters must be finite");
+    }
+    double scaled_width = viewport->GetWidth() * *viewport_scale;
+    double scaled_height = viewport->GetHeight() * *viewport_scale;
+    if (scaled_width > max_size || scaled_height > max_size) {
+      return Response::InvalidParams(
+          "Viewport width and height values must not be greater than " +
+          base::NumberToString(max_size));
+    }
+    params.viewport_offset.SetPoint(*viewport_x, *viewport_y);
+    params.viewport_scale = *viewport_scale;
 
     // Resize the RenderWidgetHostView to the size of the overridden viewport.
-    width = base::ClampRound(viewport->GetWidth() * params.viewport_scale);
-    height = base::ClampRound(viewport->GetHeight() * params.viewport_scale);
+    width = base::ClampRound(scaled_width);
+    height = base::ClampRound(scaled_height);
+  }
+
+  if (device_posture) {
+    params.device_posture =
+        DevicePostureTypeFromString(device_posture->GetType()).value();
+    SetDevicePostureOverride(std::move(device_posture));
   }
 
   bool size_changed = false;
@@ -1125,7 +1118,24 @@ Response EmulationHandler::SetFocusEmulationEnabled(bool enabled) {
   } else {
     capture_handle_.RunAndReset();
   }
+  UpdateUndrawnFrameThrottleState();
   return Response::FallThrough();
+}
+
+void EmulationHandler::UpdateUndrawnFrameThrottleState() {
+  // Focus emulation keeps the page visible while its tab is not selected, so
+  // viz must not throttle it for not being drawn. Viz applies this to the
+  // descendants of the main frame widget too, e.g. out-of-process iframes.
+  base::ScopedClosureRunner disabler;
+  // There is no HostFrameSinkManager without a compositor, e.g. during
+  // shutdown.
+  viz::HostFrameSinkManager* manager = GetHostFrameSinkManager();
+  if (focus_emulation_enabled_ && host_ && manager) {
+    disabler = manager->DisableUndrawnFrameThrottle(
+        host_->GetMainFrame()->GetRenderWidgetHost()->GetFrameSinkId());
+  }
+  // Releases the previous request only after taking the new one.
+  undrawn_frame_throttle_disabler_ = std::move(disabler);
 }
 
 Response EmulationHandler::SetEmulatedMedia(

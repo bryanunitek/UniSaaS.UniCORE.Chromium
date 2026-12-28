@@ -164,6 +164,7 @@ android_library("content_full_java") {
   deps = [
     ":content_java_resources",
     ":content_main_dex_java",
+    ":content_public_browser_jni_java",
     ":content_util_java",
     "$google_play_services_package:google_play_services_auth_api_phone_java",
     "$google_play_services_package:google_play_services_base_java",
@@ -328,6 +329,7 @@ android_library("content_full_java") {
     "java/src/org/chromium/content/browser/input/ImeKeyEventReplayer.java",
     "java/src/org/chromium/content/browser/input/ImeMetricsUtils.java",
     "java/src/org/chromium/content/browser/input/ImeTextSpan.java",
+    "java/src/org/chromium/content/browser/input/ImeTextSpanConverter.java",
     "java/src/org/chromium/content/browser/input/ImeUtils.java",
     "java/src/org/chromium/content/browser/input/InputMethodManagerWrapperImpl.java",
     "java/src/org/chromium/content/browser/input/InputTokenForwarderManager.java",
@@ -514,8 +516,13 @@ generate_jar_jni("jar_jni") {
 # //content/browser can expose only these public API headers via public_deps.
 generate_jni("content_public_browser_jni") {
   sources = [
+    "java/src/org/chromium/content_public/browser/AdditionalNavigationParams.java",
     "java/src/org/chromium/content_public/browser/BackForwardTransitionAnimationManager.java",
+    "java/src/org/chromium/content_public/browser/BrowserContextHandle.java",
     "java/src/org/chromium/content_public/browser/MessagePayload.java",
+    "java/src/org/chromium/content_public/browser/MessagePort.java",
+    "java/src/org/chromium/content_public/browser/NavigationHandle.java",
+    "java/src/org/chromium/content_public/browser/Page.java",
     "java/src/org/chromium/content_public/browser/RenderFrameHost.java",
     "java/src/org/chromium/content_public/browser/WebContents.java",
   ]
@@ -580,7 +587,6 @@ generate_jni("content_jni_headers") {
     "java/src/org/chromium/content_public/browser/InputTransferHandler.java",
     "java/src/org/chromium/content_public/browser/LoadCommittedDetails.java",
     "java/src/org/chromium/content_public/browser/LoadUrlParams.java",
-    "java/src/org/chromium/content_public/browser/NavigationHandle.java",
     "java/src/org/chromium/content_public/browser/NavigationResult.java",
     "java/src/org/chromium/content_public/browser/SharedArrayBuffer.java",
   ]
@@ -772,6 +778,7 @@ robolectric_binary("content_junit_tests") {
     "junit/src/org/chromium/content/browser/input/ImeAdapterImplTest.java",
     "junit/src/org/chromium/content/browser/input/ImeKeyEventReplayerTest.java",
     "junit/src/org/chromium/content/browser/input/ImeMetricsUtilsTest.java",
+    "junit/src/org/chromium/content/browser/input/ImeTextSpanConverterTest.java",
     "junit/src/org/chromium/content/browser/input/ImeUtilsTest.java",
     "junit/src/org/chromium/content/browser/input/InputDialogContainerUnitTest.java",
     "junit/src/org/chromium/content/browser/input/InputMethodManagerWrapperImplTest.java",

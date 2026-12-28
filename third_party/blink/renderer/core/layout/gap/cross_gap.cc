@@ -11,24 +11,25 @@
 namespace blink {
 
 void CrossGapRange::Increment(wtf_size_t cross_gap_index) {
-  if (!start_index_.has_value()) {
+  CHECK_NE(cross_gap_index, kNotFound);
+  if (start_index_ == kNotFound) {
     start_index_ = cross_gap_index;
 
     // Both start at the same index, but subsequent calls will increment the
     // end index.
     end_index_ = cross_gap_index;
   } else {
-    CHECK(end_index_.has_value());
-    CHECK_GT(cross_gap_index, *end_index_);
-    CHECK_GT(cross_gap_index, *start_index_);
+    CHECK_NE(end_index_, kNotFound);
+    CHECK_GT(cross_gap_index, end_index_);
+    CHECK_GT(cross_gap_index, start_index_);
     end_index_ = cross_gap_index;
   }
 }
 
 String CrossGapRange::ToString() const {
   return StrCat(
-      {"(", (start_index_.has_value() ? String::Number(*start_index_) : "null"),
-       " --> ", (end_index_.has_value() ? String::Number(*end_index_) : "null"),
+      {"(", (start_index_ != kNotFound ? String::Number(start_index_) : "null"),
+       " --> ", (end_index_ != kNotFound ? String::Number(end_index_) : "null"),
        ")"});
 }
 
@@ -46,9 +47,9 @@ String CrossGap::ToString(bool verbose) const {
     }
 
     String segment_state_ranges_str;
-    if (gap_segment_state_ranges_.has_value()) {
+    if (HasGapSegmentStateRanges()) {
       segment_state_ranges_str = "[";
-      for (const auto& range : gap_segment_state_ranges_.value()) {
+      for (const auto& range : gap_segment_state_ranges_) {
         segment_state_ranges_str =
             Format("{}[{}, {}) {}, ", segment_state_ranges_str, range.start,
                    range.end, range.state.ToString());
@@ -77,10 +78,7 @@ String CrossGap::ToString(bool verbose) const {
 
 void CrossGap::AddGapSegmentStateRange(
     const GapSegmentStateRange& gap_segment_state_range) {
-  if (!HasGapSegmentStateRanges()) {
-    gap_segment_state_ranges_ = GapSegmentStateRanges();
-  }
-  gap_segment_state_ranges_->emplace_back(gap_segment_state_range);
+  gap_segment_state_ranges_.emplace_back(gap_segment_state_range);
 }
 
 void CrossGap::AdjustGapSegmentStateRangesForFragmentation(
@@ -90,7 +88,7 @@ void CrossGap::AdjustGapSegmentStateRangesForFragmentation(
   CHECK(HasGapSegmentStateRanges());
   GapSegmentStateRanges adjusted_ranges;
 
-  const auto& ranges = gap_segment_state_ranges_.value();
+  const auto& ranges = gap_segment_state_ranges_;
   for (; range_start_idx < ranges.size(); ++range_start_idx) {
     // If the start of the range is greater than the first unprocessed track, it
     // means all subsequent ranges will also be beyond the current fragment, so

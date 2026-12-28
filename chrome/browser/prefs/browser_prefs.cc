@@ -199,9 +199,9 @@
 #include "components/segmentation_platform/public/segmentation_platform_service.h"
 #include "components/sessions/core/session_id_generator.h"
 #include "components/sharing_message/sharing_sync_preference.h"
-#include "components/signin/core/browser/active_primary_accounts_metrics_recorder.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_prefs.h"
+#include "components/signin/public/browser/active_primary_accounts_metrics_recorder.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/site_engagement/content/site_engagement_service.h"
 #include "components/site_token_provider/site_token_provider_prefs.h"
@@ -291,7 +291,6 @@
 #include "chrome/browser/android/oom_intervention/oom_intervention_decider.h"
 #include "chrome/browser/android/preferences/browser_prefs_android.h"
 #include "chrome/browser/android/preferences/shared_preferences_migrator_android.h"
-#include "chrome/browser/android/usage_stats/usage_stats_bridge.h"
 #include "chrome/browser/auxiliary_search/auxiliary_search_donation_service.h"
 #include "chrome/browser/finds/core/finds_service.h"
 #include "chrome/browser/first_run/android/first_run_prefs.h"
@@ -502,6 +501,7 @@
 #include "chromeos/ash/components/system/scheduler_configuration_manager_base.h"
 #include "chromeos/ash/components/system_client_cert/system_client_cert_network_observer.h"
 #include "chromeos/ash/components/timezone/timezone_resolver.h"
+#include "chromeos/ash/components/user_removal_service/user_removal_service.h"
 #include "chromeos/ash/experiences/arc/arc_prefs.h"
 #include "chromeos/ash/experiences/policy/restriction_schedule/post_logout_notification_controller.h"
 #include "chromeos/ash/services/auth_factor_config/auth_factor_config.h"
@@ -1344,6 +1344,11 @@ constexpr char kFuseboxAimQuerySubmitted[] =
     "omnibox.fusebox_aim_query_submitted";
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_MAC)
+// Deprecated 12/2026.
+constexpr char kWebAuthnTouchIdLastUsed[] = "webauthn.touchid.last_used";
+#endif  // BUILDFLAG(IS_MAC)
+
 // Register local state used only for migration (clearing or moving to a new
 // key).
 void RegisterLocalStatePrefsForMigration(PrefRegistrySimple* registry) {
@@ -2002,6 +2007,11 @@ void RegisterProfilePrefsForMigration(
   // Deprecated 12/2026.
   registry->RegisterBooleanPref(kFuseboxAimQuerySubmitted, false);
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_MAC)
+  // Deprecated 12/2026.
+  registry->RegisterStringPref(kWebAuthnTouchIdLastUsed, std::string());
+#endif  // BUILDFLAG(IS_MAC)
 }
 
 }  // namespace
@@ -2169,6 +2179,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   ash::ManagedCellularPrefHandler::RegisterLocalStatePrefs(registry);
   ash::ChromeSessionManager::RegisterPrefs(registry);
   user_manager::UserManagerImpl::RegisterPrefs(registry);
+  ash::UserRemovalService::RegisterLocalStatePrefs(registry);
   user_manager::MultiUserSignInPolicyController::RegisterPrefs(registry);
   ash::CupsPrintersManager::RegisterLocalStatePrefs(registry);
   ash::bluetooth_config::BluetoothPowerControllerImpl::RegisterLocalStatePrefs(
@@ -2600,7 +2611,6 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
       registry);
   readaloud::RegisterProfilePrefs(registry);
   RecentTabsPagePrefs::RegisterProfilePrefs(registry);
-  usage_stats::UsageStatsBridge::RegisterProfilePrefs(registry);
   variations::VariationsService::RegisterProfilePrefs(registry);
   webapps::InstallPromptPrefs::RegisterProfilePrefs(registry);
 #else   // BUILDFLAG(IS_ANDROID)
@@ -3641,6 +3651,11 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
   // Added 12/2026.
   profile_prefs->ClearPref(kFuseboxAimQuerySubmitted);
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_MAC)
+  // Added 12/2026.
+  profile_prefs->ClearPref(kWebAuthnTouchIdLastUsed);
+#endif  // BUILDFLAG(IS_MAC)
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
   // END_MIGRATE_OBSOLETE_PROFILE_PREFS

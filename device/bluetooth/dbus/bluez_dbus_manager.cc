@@ -17,6 +17,7 @@
 #include "build/build_config.h"
 #include "chromeos/constants/chromeos_features.h"
 #include "dbus/bus.h"
+#include "dbus/dbus_result.h"
 #include "dbus/dbus_statistics.h"
 #include "dbus/message.h"
 #include "dbus/object_manager.h"
@@ -77,6 +78,8 @@ BluezDBusManager::BluezDBusManager(dbus::Bus* bus, bool use_dbus_fakes)
   CHECK(GetSystemBus()) << "Can't initialize real clients without DBus.";
   dbus::MethodCall method_call(dbus::kObjectManagerInterface,
                                dbus::kObjectManagerGetManagedObjects);
+  // Don't let this probe D-Bus-activate a stopped BlueZ.
+  method_call.SetAutoStart(false);
   GetSystemBus()
       ->GetObjectProxy(
           bluez_object_manager::kBluezObjectManagerServiceName,
@@ -185,7 +188,10 @@ bluez::BluezDBusManager::GetBluetoothProfileManagerClient() {
 void BluezDBusManager::OnObjectManagerResponse(
     dbus::Response* response,
     dbus::ErrorResponse* error_response) {
-  if (response) {
+  // If BlueZ isn't running, initialize the clients anyway. Their object
+  // managers pick up BlueZ if it starts later.
+  if (response || dbus::GetResult(error_response) ==
+                      dbus::DBusResult::kErrorNameHasNoOwner) {
     DVLOG(1) << "Bluetooth supported. Initializing clients.";
     object_manager_supported_ = true;
 

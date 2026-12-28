@@ -11,6 +11,7 @@
 #include <tuple>
 #include <type_traits>
 
+#include "base/functional/function_ref.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/autocomplete/chrome_aim_eligibility_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
@@ -85,6 +86,7 @@ class TestContextualTasksUiService : public ContextualTasksUiService {
 
   bool IsSignedInToBrowserWithValidCredentials() override;
   bool CookieJarContainsPrimaryAccount() override;
+  bool IsSignedInToBrowserAndWeb() override;
   bool IsUrlForPrimaryAccount(const GURL& url) override;
   void SetSignedIn(bool is_signed_in);
   void GetAccessToken(
@@ -115,6 +117,12 @@ class ContextualTasksInteractiveTestBase
   static std::vector<base::test::FeatureRefAndParams>
   GetDefaultEnabledFeatures();
   static std::vector<base::test::FeatureRef> GetDefaultDisabledFeatures();
+
+  // Runs the message loop with `kNestableTasksAllowed` until `condition`
+  // evaluates to true. `base::test::RunUntil` uses `RunLoop::Type::kDefault`,
+  // which blocks application tasks when called inside an `InteractionSequence`
+  // step.
+  static bool RunUntilNestable(base::FunctionRef<bool()> condition);
 
   void SetUpCommandLine(base::CommandLine* command_line) override;
   void SetUpFeatureList() override;

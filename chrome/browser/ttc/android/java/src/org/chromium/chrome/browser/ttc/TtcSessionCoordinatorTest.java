@@ -6,10 +6,12 @@ package org.chromium.chrome.browser.ttc;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -18,6 +20,7 @@ import static org.mockito.Mockito.when;
 import android.app.Activity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CompoundButton;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ListAdapter;
@@ -38,6 +41,7 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
+import org.chromium.base.ResettersForTesting;
 import org.chromium.base.UnownedUserDataHost;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
@@ -47,6 +51,7 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher.ActivityState;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarPrefs;
@@ -56,6 +61,7 @@ import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncCoor
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.SettingsNavigation.SettingsFragment;
 import org.chromium.components.browser_ui.util.CustomTabLauncher;
+import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.listmenu.ListMenuHost;
@@ -90,9 +96,11 @@ public class TtcSessionCoordinatorTest {
     private FrameLayout mRoot;
     private SettableMonotonicObservableSupplier<Profile> mProfileSupplier;
     private TtcSessionCoordinator mCoordinator;
+    private final PrefService mPrefs = AdaptiveToolbarPrefs.createPrefServiceForTesting();
 
     @Before
     public void setUp() {
+        ResettersForTesting.register(TtcSessionWindowTracker::resetForTesting);
         mActivity = Robolectric.buildActivity(Activity.class).setup().get();
         mActivity.setTheme(R.style.Theme_BrowserUI_DayNight);
         mRoot = new FrameLayout(mActivity);
@@ -103,12 +111,11 @@ public class TtcSessionCoordinatorTest {
         when(mService.shouldShowSessionUi(any())).thenReturn(true);
         when(mService.getWindowTracker())
                 .thenReturn(new TtcSessionWindowTracker(mService::endSession, () -> {}));
-        TtcKeyedServiceFactory.setForTesting(mService);
+        TtcKeyedServiceFactory.setForTesting(mProfile, mService);
         TtcShortcutHandlerJni.setInstanceForTesting(mShortcutHandlerJni);
         when(mShortcutHandlerJni.init(any(), any(), any())).thenReturn(1L);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
-        UserPrefs.setPrefServiceForTesting(
-                mProfile, AdaptiveToolbarPrefs.createPrefServiceForTesting());
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefs);
         when(mWindowAndroid.getUnownedUserDataHost()).thenReturn(new UnownedUserDataHost());
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
         when(mLifecycleDispatcher.getCurrentActivityState())
@@ -132,6 +139,33 @@ public class TtcSessionCoordinatorTest {
                         mLifecycleDispatcher,
                         mCustomTabLauncher,
                         delegate -> mSigninCoordinator);
+    }
+
+    // Each profile is offered the service that was set for it, and none if it was set to have none.
+    @Test
+    public void testGetServiceIfAvailableIsPerProfile() {
+        Profile otherProfile = mock(Profile.class);
+        TtcKeyedService otherService = mock(TtcKeyedService.class);
+        when(otherService.isEnabled()).thenReturn(true);
+        TtcKeyedServiceFactory.setForTesting(otherProfile, otherService);
+        Profile profileWithoutService = mock(Profile.class);
+        TtcKeyedServiceFactory.setForTesting(profileWithoutService, null);
+
+        assertEquals(mService, TtcSessionCoordinator.getServiceIfAvailable(mProfile));
+        assertEquals(otherService, TtcSessionCoordinator.getServiceIfAvailable(otherProfile));
+        assertNull(TtcSessionCoordinator.getServiceIfAvailable(profileWithoutService));
+    }
+
+    // A profile that no service was set for isn't given another profile's. It is looked up as it
+    // is outside of tests.
+    @Test
+    public void testProfileWithoutServiceForTestingIsLookedUpNatively() {
+        TtcKeyedServiceFactory.Natives natives = mock(TtcKeyedServiceFactory.Natives.class);
+        TtcKeyedServiceFactoryJni.setInstanceForTesting(natives);
+        Profile unsetProfile = mock(Profile.class);
+
+        assertNull(TtcSessionCoordinator.getServiceIfAvailable(unsetProfile));
+        verify(natives).getForProfile(unsetProfile);
     }
 
     @Test
@@ -242,10 +276,20 @@ public class TtcSessionCoordinatorTest {
 
         clickVoicePlateMenuItem(plate, R.string.ttc_overflow_menu_close);
         verify(mService).endSession();
+
+        // The switch turns captions on, and shows it, leaving the menu open: its button is only
+        // activated while the menu shows.
+        View captionsRow = clickVoicePlateMenuItem(plate, R.string.ttc_overflow_menu_captions);
+        assertTrue(mPrefs.getBoolean(Pref.TTC_CAPTIONS_ENABLED));
+        assertTrue(((CompoundButton) captionsRow.findViewById(R.id.menu_item_switch)).isChecked());
+        assertTrue(plate.getChildAt(plate.getChildCount() - 1).isActivated());
     }
 
-    /** Opens the voice plate's menu from its last button, and clicks the item titled titleId. */
-    private static void clickVoicePlateMenuItem(ViewGroup plate, int titleId) {
+    /**
+     * Opens the voice plate's menu from its last button, and clicks the item titled titleId, whose
+     * row it returns.
+     */
+    private static View clickVoicePlateMenuItem(ViewGroup plate, int titleId) {
         AnchoredPopupWindow[] popup = new AnchoredPopupWindow[1];
         ListMenuHost.setMenuChangedListenerForTesting(
                 menu -> {
@@ -259,8 +303,9 @@ public class TtcSessionCoordinatorTest {
             PropertyModel item = ((ListItem) adapter.getItem(i)).model;
             if (item.containsKey(ListMenuItemProperties.TITLE_ID)
                     && item.get(ListMenuItemProperties.TITLE_ID) == titleId) {
-                adapter.getView(i, null, list).performClick();
-                return;
+                View row = adapter.getView(i, null, list);
+                row.performClick();
+                return row;
             }
         }
         throw new AssertionError("No menu item " + titleId);

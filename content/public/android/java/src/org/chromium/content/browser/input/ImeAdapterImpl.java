@@ -9,7 +9,6 @@ import static org.chromium.build.NullUtil.assumeNonNull;
 
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -18,14 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
-import android.text.SpannableString;
-import android.text.Spanned;
 import android.text.TextUtils;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.CharacterStyle;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.SuggestionSpan;
-import android.text.style.UnderlineSpan;
 import android.util.LongSparseArray;
 import android.util.SparseArray;
 import android.view.KeyCharacterMap;
@@ -49,7 +41,6 @@ import android.view.inputmethod.SelectGesture;
 import android.view.inputmethod.SelectRangeGesture;
 
 import androidx.annotation.VisibleForTesting;
-import androidx.core.view.inputmethod.EditorInfoCompat;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
@@ -103,8 +94,6 @@ import org.chromium.ui.mojom.VirtualKeyboardPolicy;
 import org.chromium.ui.mojom.VirtualKeyboardVisibilityRequest;
 
 import java.lang.ref.WeakReference;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -142,12 +131,7 @@ public class ImeAdapterImpl
     private static final String TAG = "Ime";
     private static final boolean DEBUG_LOGS = false;
 
-    private static final float SUGGESTION_HIGHLIGHT_BACKGROUND_TRANSPARENCY = 0.4f;
-
     public static final int COMPOSITION_KEY_CODE = ImeAdapter.COMPOSITION_KEY_CODE;
-
-    // Color used by AOSP Android for a SuggestionSpan with FLAG_EASY_CORRECT set
-    private static final int DEFAULT_SUGGESTION_SPAN_COLOR = 0x88C8C8C8;
 
     // A map of native helper objects to their Java counterparts allows unlimited scaling in number
     // of tabs. The UserDataHost owns the ImeAdapterImpl objects. This is used since
@@ -290,9 +274,8 @@ public class ImeAdapterImpl
     }
 
     /**
-     * Get {@link ImeAdapter} object used for the give WebContents. {@link #create()} should precede
-     * any calls to this. Returns null if the web contents are not initialized or if UserDataHost
-     * can't be found.
+     * Get {@link ImeAdapter} object used for the given WebContents. Returns null if the web
+     * contents are not initialized or if UserDataHost can't be found.
      *
      * @param webContents {@link WebContents} object.
      * @return {@link ImeAdapter} object.
@@ -375,11 +358,6 @@ public class ImeAdapterImpl
                         ContentFeatures.ANDROID_PK_AUTOCORRECT_UNDERLINE_V2)) {
             mAutocorrectManager = new AutocorrectManager(this);
         }
-    }
-
-    @Override
-    public @Nullable InputConnection getActiveInputConnection() {
-        return mInputConnection;
     }
 
     @Override
@@ -570,7 +548,7 @@ public class ImeAdapterImpl
         }
 
         if (!allowKeyboardLearning) {
-            outAttrs.imeOptions |= EditorInfoCompat.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            outAttrs.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         }
 
         // Without this line, some third-party IMEs will try to compose text even when
@@ -891,49 +869,9 @@ public class ImeAdapterImpl
                         mTextInputType != TextInputType.TEXT_AREA
                                 && mTextInputType != TextInputType.CONTENT_EDITABLE;
 
-                CharSequence textParam;
-                if (imeTextSpans == null || imeTextSpans.length == 0) {
-                    textParam = text;
-                } else {
-                    SpannableString spannable = new SpannableString(text);
-                    for (ImeTextSpan info : imeTextSpans) {
-                        int flags = 0;
-
-                        // Autocorrect spans are intentionally omitted here. They are used
-                        // internally for rendering the underline but are not reported to the IME
-                        // to prevent unexpected behavior in the IME.
-                        if (mAutocorrectManager != null
-                                && info.getType() == ImeTextSpanType.AUTOCORRECT) {
-                            continue;
-                        }
-
-                        if (info.getType() == ImeTextSpanType.MISSPELLING_SUGGESTION) {
-                            flags = SuggestionSpan.FLAG_MISSPELLED;
-                        } else if (info.getType() == ImeTextSpanType.GRAMMAR_SUGGESTION) {
-                            flags = SuggestionSpan.FLAG_GRAMMAR_ERROR;
-                        }
-
-                        // When we decide to show the system's suggestion menu, then we should use
-                        // FLAG_EASY_CORRECT to tell the IME not to show their custom suggestion
-                        // menu.
-                        if (!info.shouldHideSuggestionMenu()) {
-                            flags = flags | SuggestionSpan.FLAG_EASY_CORRECT;
-                        }
-
-                        SuggestionSpan suggestionSpan =
-                                new SuggestionSpan(
-                                        ContextUtils.getApplicationContext(),
-                                        info.getSuggestions(),
-                                        flags);
-
-                        spannable.setSpan(
-                                suggestionSpan,
-                                info.getStartOffset(),
-                                info.getEndOffset(),
-                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                    textParam = spannable;
-                }
+                CharSequence textParam =
+                        ImeTextSpanConverter.toSpannableText(
+                                text, imeTextSpans, mAutocorrectManager != null);
 
                 mInputConnection.updateStateOnUiThread(
                         textParam,
@@ -1162,7 +1100,7 @@ public class ImeAdapterImpl
             // TODO(changwan): check if we can skip this for hardware keyboard configurations.
             showIme();
         } else if (focusedNodeEditable()) {
-            // The focused node is editable but disllows the virtual keyboard. We may need to
+            // The focused node is editable but disallows the virtual keyboard. We may need to
             // show soft keyboard (for IME composition window only) if a hardware keyboard is
             // present.
             restartInput();
@@ -1383,7 +1321,7 @@ public class ImeAdapterImpl
         }
 
         // If mTextInputAction has been specified (indicating an enterKeyHint
-        // has been specified in the HTML) then we do will send the enter key
+        // has been specified in the HTML) then we will send the enter key
         // events. Otherwise we fallback to having the enter key move focus
         // between the elements.
         if (mTextInputAction == TextInputAction.DEFAULT) {
@@ -1689,7 +1627,7 @@ public class ImeAdapterImpl
      * @param start The character index where the replacement should start. Value is 0 or greater
      * @param end the character index where the replacement should end. Value is 0 or greater
      * @param text the text to replace.
-     * @param nextCursorPosition the new cursor position around the text.
+     * @param newCursorPosition the new cursor position around the text.
      * @return Whether the native counterpart of ImeAdapter received the call.
      */
     boolean replaceText(int start, int end, CharSequence text, int newCursorPosition) {
@@ -2141,11 +2079,6 @@ public class ImeAdapterImpl
             // pieces of state are updated asynchronously. If we're waiting to scroll (non-empty
             // mFocusPreOSKViewportRect), don't scroll yet, but don't cancel the request either.
             // TODO(b/462636368): Avoid excessive churn in the Blink viewport height.
-            if (!ContentFeatureMap.isEnabled(
-                    ContentInternalFeatures.SCROLL_AFTER_OSK_VIEWPORT_SHRINK_FIX)) {
-                cancelRequestToScrollFocusedEditableNodeIntoView();
-                return;
-            }
             if (!mFocusPreOSKViewportRect.isEmpty()) {
                 containerView.getWindowVisibleDisplayFrame(mCurrentDisplayFrameRect);
                 if (mCurrentDisplayFrameRect.width() != mFocusPreOSKViewportRect.width()) {
@@ -2188,19 +2121,6 @@ public class ImeAdapterImpl
         }
     }
 
-    private int getUnderlineColorForSuggestionSpan(SuggestionSpan suggestionSpan) {
-        try {
-            Method getUnderlineColorMethod = SuggestionSpan.class.getMethod("getUnderlineColor");
-            return (int) getUnderlineColorMethod.invoke(suggestionSpan);
-        } catch (IllegalAccessException e) {
-            return DEFAULT_SUGGESTION_SPAN_COLOR;
-        } catch (InvocationTargetException e) {
-            return DEFAULT_SUGGESTION_SPAN_COLOR;
-        } catch (NoSuchMethodException e) {
-            return DEFAULT_SUGGESTION_SPAN_COLOR;
-        }
-    }
-
     @CalledByNative
     @VisibleForTesting
     void populateImeTextSpansFromJava(CharSequence text, long imeTextSpans) {
@@ -2211,102 +2131,7 @@ public class ImeAdapterImpl
                     text,
                     imeTextSpans);
         }
-        if (!(text instanceof SpannableString)) return;
-
-        SpannableString spannableString = ((SpannableString) text);
-        CharacterStyle[] spans = spannableString.getSpans(0, text.length(), CharacterStyle.class);
-
-        for (CharacterStyle span : spans) {
-            final int spanFlags = spannableString.getSpanFlags(span);
-            if (span instanceof BackgroundColorSpan) {
-                ImeAdapterImplJni.get()
-                        .appendBackgroundColorSpan(
-                                imeTextSpans,
-                                spannableString.getSpanStart(span),
-                                spannableString.getSpanEnd(span),
-                                ((BackgroundColorSpan) span).getBackgroundColor());
-            } else if (span instanceof ForegroundColorSpan) {
-                ImeAdapterImplJni.get()
-                        .appendForegroundColorSpan(
-                                imeTextSpans,
-                                spannableString.getSpanStart(span),
-                                spannableString.getSpanEnd(span),
-                                ((ForegroundColorSpan) span).getForegroundColor());
-            } else if (span instanceof UnderlineSpan) {
-                ImeAdapterImplJni.get()
-                        .appendUnderlineSpan(
-                                imeTextSpans,
-                                spannableString.getSpanStart(span),
-                                spannableString.getSpanEnd(span));
-            } else if (span instanceof SuggestionSpan) {
-                final SuggestionSpan suggestionSpan = (SuggestionSpan) span;
-                // See android.text.Spanned#SPAN_COMPOSING, We are using this flag to determine if
-                // we need to remove the SuggestionSpan after IMEs done with composing state.
-                final boolean removeOnFinishComposing = (spanFlags & Spanned.SPAN_COMPOSING) != 0;
-                // We support all three flags of SuggestionSpans with caveat:
-                // - FLAG_EASY_CORRECT, full support.
-                // - FLAG_MISSPELLED, full support.
-                // - FLAG_AUTO_CORRECTION, no animation support for this flag for
-                //   commitCorrection().
-                // Note that FLAG_AUTO_CORRECTION has precedence than the other two flags.
-
-                // Other cases:
-                // - Some IMEs (e.g. the AOSP keyboard on Jelly Bean) add SuggestionSpans with no
-                //   flags set and no underline color to add suggestions to words marked as
-                //   misspelled (instead of having the spell checker return the suggestions when
-                //   called). We don't support these either.
-                final boolean isEasyCorrectSpan =
-                        (suggestionSpan.getFlags() & SuggestionSpan.FLAG_EASY_CORRECT) != 0;
-                final boolean isMisspellingSpan =
-                        (suggestionSpan.getFlags() & SuggestionSpan.FLAG_MISSPELLED) != 0;
-                final boolean isGrammarSpan =
-                        (suggestionSpan.getFlags() & SuggestionSpan.FLAG_GRAMMAR_ERROR) != 0;
-                final boolean isAutoCorrectionSpan =
-                        (suggestionSpan.getFlags() & SuggestionSpan.FLAG_AUTO_CORRECTION) != 0;
-
-                if (!isEasyCorrectSpan
-                        && !isMisspellingSpan
-                        && !isGrammarSpan
-                        && !isAutoCorrectionSpan) {
-                    continue;
-                }
-
-                // Copied from Android's Editor.java so we use the same colors
-                // as the native Android text widget.
-                final int underlineColor = getUnderlineColorForSuggestionSpan(suggestionSpan);
-                final int newAlpha =
-                        (int)
-                                (Color.alpha(underlineColor)
-                                        * SUGGESTION_HIGHLIGHT_BACKGROUND_TRANSPARENCY);
-                final int suggestionHighlightColor =
-                        (underlineColor & 0x00FFFFFF) + (newAlpha << 24);
-
-                // In native side, we treat FLAG_AUTO_CORRECTION span as kAutocorrect
-                // marker with 0 suggestion.
-                @ImeTextSpanType.EnumType int type = ImeTextSpanType.SUGGESTION;
-                if (isAutoCorrectionSpan) {
-                    type = ImeTextSpanType.AUTOCORRECT;
-                } else if (isMisspellingSpan) {
-                    type = ImeTextSpanType.MISSPELLING_SUGGESTION;
-                } else if (isGrammarSpan) {
-                    type = ImeTextSpanType.GRAMMAR_SUGGESTION;
-                }
-
-                ImeAdapterImplJni.get()
-                        .appendSuggestionSpan(
-                                imeTextSpans,
-                                spannableString.getSpanStart(suggestionSpan),
-                                spannableString.getSpanEnd(suggestionSpan),
-                                type,
-                                removeOnFinishComposing,
-                                underlineColor,
-                                suggestionHighlightColor,
-                                isAutoCorrectionSpan
-                                        ? new String[0]
-                                        : suggestionSpan.getSuggestions(),
-                                /* shouldHideSuggestionMenu= */ !isEasyCorrectSpan);
-            }
-        }
+        ImeTextSpanConverter.populateNativeImeTextSpans(text, imeTextSpans);
     }
 
     @CalledByNative
@@ -2375,7 +2200,7 @@ public class ImeAdapterImpl
 
         void appendBackgroundColorSpan(long spanPtr, int start, int end, int backgroundColor);
 
-        void appendForegroundColorSpan(long spanPtr, int start, int end, int backgroundColor);
+        void appendForegroundColorSpan(long spanPtr, int start, int end, int foregroundColor);
 
         void appendSuggestionSpan(
                 long spanPtr,

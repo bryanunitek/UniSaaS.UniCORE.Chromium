@@ -2,7 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +12,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "base/values.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/renderer_host/render_frame_host_manager.h"
@@ -25,6 +25,7 @@
 #include "content/public/browser/script_tool_continuation.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -35,7 +36,6 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "content/shell/browser/shell.h"
 #include "content/test/content_browser_test_utils_internal.h"
-#include "mojo/public/cpp/bindings/lib/validation_context.h"
 #include "mojo/public/cpp/test_support/fake_message_dispatch_context.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "net/dns/mock_host_resolver.h"
@@ -94,6 +94,13 @@ class ScriptToolUserDataBrowserTest : public ContentBrowserTest {
         NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
   }
 
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ContentBrowserTest::SetUpCommandLine(command_line);
+    // For `window.toolManager`.
+    command_line->AppendSwitchASCII(switches::kEnableBlinkFeatures,
+                                    "WebMCPv2,DeclarativeWebMCP");
+  }
+
   WebContents* web_contents() { return shell()->web_contents(); }
 
   RenderFrameHost* main_rfh() { return web_contents()->GetPrimaryMainFrame(); }
@@ -114,49 +121,96 @@ class ScriptToolUserDataBrowserTest : public ContentBrowserTest {
         [&]() { return main_rfh()->GetScriptToolsReadyState() == state; });
   }
 
-  // Appends a subframe with `allow="tools"` to the main frame and waits for
-  // its initial navigation to commit.
-  [[nodiscard]] bool AddToolsSubframe(std::string_view id, const GURL& url) {
+  // Appends a subframe with the `allow` attribute to the main frame and waits
+  // for its initial navigation to commit.
+  [[nodiscard]] bool AddToolsSubframe(std::string_view id,
+                                      const GURL& url,
+                                      std::string_view allow = "") {
     TestNavigationObserver observer(web_contents());
     if (!ExecJs(main_rfh(), JsReplace(R"(
         const iframe = document.createElement('iframe');
         iframe.id = $1;
-        iframe.allow = 'tools';
+        iframe.allow = $3;
         iframe.src = $2;
         document.body.appendChild(iframe);
     )",
-                                      id, url))) {
+                                      id, url, allow))) {
       return false;
     }
     observer.Wait();
     return true;
   }
 
-  // Registers a script tool on `rfh` exposed to `exposed_origin`.
-  [[nodiscard]] bool RegisterScriptTool(RenderFrameHost* rfh,
-                                        std::string_view name,
-                                        const url::Origin& exposed_origin) {
-    auto tool = blink::mojom::ScriptTool::New();
-    tool->tool_id = blink::ScriptToolToken();
-    tool->name = std::string(name);
-    tool->natural_language_properties =
-        blink::mojom::NaturalLanguageProperties::New();
-    tool->natural_language_properties->description = std::string(name);
-    base::test::TestFuture<void> register_future;
-    auto* user_data =
-        ScriptToolDocumentUserData::GetOrCreateForCurrentDocument(rfh);
-    user_data->RegisterScriptTool(std::move(tool), {exposed_origin},
-                                  register_future.GetCallback());
-    if (!register_future.Wait()) {
-      return false;
+  // Appends a subframe with the `allow` and `sandbox` attributes to `parent`,
+  // waits for its initial navigation to commit, and returns it.
+  RenderFrameHost* AddNestedSubframe(RenderFrameHost* parent,
+                                     const GURL& url,
+                                     std::string_view allow,
+                                     std::string_view sandbox = "") {
+    TestNavigationObserver observer(web_contents());
+    if (!ExecJs(parent, JsReplace(R"(
+        const iframe = document.createElement('iframe');
+        iframe.allow = $2;
+        if ($3) {
+          iframe.sandbox = $3;
+        }
+        iframe.src = $1;
+        document.body.appendChild(iframe);
+    )",
+                                  url, allow, sandbox))) {
+      return nullptr;
     }
-    user_data = ScriptToolDocumentUserData::GetForCurrentDocument(rfh);
-    return user_data &&
-           std::ranges::any_of(
-               user_data->script_tools(),
-               [&](const ScriptToolDocumentUserData::RegisteredScriptTool& t) {
-                 return t.tool->name == name;
-               });
+    observer.Wait();
+    size_t child_count = static_cast<RenderFrameHostImpl*>(parent)
+                             ->frame_tree_node()
+                             ->child_count();
+    CHECK_GT(child_count, 0u);
+    return ChildFrameAt(parent, child_count - 1);
+  }
+
+  // Registers a tool named `name` in `rfh` from script, and waits for the
+  // browser to register it. The tool has natural language properties if
+  // `natural_language` is true. `exposed_to` and `composition_under_ancestors`
+  // are passed as the tool's `exposedToOrigins` and
+  // `composedUnderAncestorOrigins`.
+  [[nodiscard]] bool RegisterToolFromScript(
+      RenderFrameHost* rfh,
+      std::string_view name,
+      bool natural_language = true,
+      const std::vector<url::Origin>& exposed_to = {},
+      const std::vector<std::string>& composition_under_ancestors = {}) {
+    base::DictValue options;
+    {
+      base::ListValue exposed_to_list;
+      for (const url::Origin& origin : exposed_to) {
+        exposed_to_list.Append(origin.Serialize());
+      }
+      base::ListValue composition_list;
+      for (const std::string& entry : composition_under_ancestors) {
+        composition_list.Append(entry);
+      }
+      options.Set("exposedToOrigins", std::move(exposed_to_list));
+      options.Set("composedUnderAncestorOrigins", std::move(composition_list));
+    }
+    if (natural_language) {
+      return ExecJs(rfh, JsReplace(R"(
+          window.toolManager.registerTool({
+            ...$2,
+            name: $1,
+            execute: () => {},
+            naturalLanguageProperties: {
+              description: $1,
+              inputSchema: {type: 'object'},
+              outputSchema: {type: 'object'},
+            },
+          });
+      )",
+                                   name, std::as_const(options)));
+    }
+    return ExecJs(rfh, JsReplace(R"(
+        window.toolManager.registerTool({...$2, name: $1, execute: () => {}});
+    )",
+                                 name, std::as_const(options)));
   }
 
   // Queries `GetScriptTools()` for `rfh` synchronously.
@@ -309,21 +363,296 @@ IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest, CrashedRenderer) {
   EXPECT_EQ(main_rfh()->GetScriptToolsReadyState(), ReadyState::kNoRenderer);
 }
 
-// Ensures that a frame where WebMCP is not enabled reports a bad message if it
-// updates its script tools ready state.
+namespace {
+
+std::vector<std::string> GetScriptToolNamesForHostedAgents(
+    RenderFrameHost* rfh) {
+  std::vector<std::string> names;
+  for (const auto& tool : rfh->GetScriptToolsForHostedAgents()) {
+    names.push_back(tool->name);
+  }
+  return names;
+}
+
+}  // namespace
+
+// `GetScriptToolsForHostedAgents()` returns only the tools with natural
+// language properties.
+IN_PROC_BROWSER_TEST_F(
+    ScriptToolUserDataBrowserTest,
+    ScriptToolsForHostedAgentsHaveNaturalLanguageProperties) {
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(main_rfh()),
+              testing::IsEmpty());
+
+  ASSERT_TRUE(RegisterToolFromScript(main_rfh(), "first"));
+  ASSERT_TRUE(RegisterToolFromScript(main_rfh(), "no_nlp",
+                                     /*natural_language=*/false));
+  ASSERT_TRUE(RegisterToolFromScript(main_rfh(), "second"));
+
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(main_rfh()),
+              testing::UnorderedElementsAre("first", "second"));
+}
+
+// The outermost main frame's tools aren't returned if its own
+// `Permissions-Policy` header disables `tool-composition`.
+IN_PROC_BROWSER_TEST_F(
+    ScriptToolUserDataBrowserTest,
+    ScriptToolsForHostedAgentsMainFrameRequiresToolComposition) {
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_test_server()->GetURL(
+                   "/set-header?Permissions-Policy: tool-composition%3D()")));
+  ASSERT_FALSE(main_rfh()->IsFeatureEnabled(
+      network::mojom::PermissionsPolicyFeature::kToolComposition));
+
+  ASSERT_TRUE(RegisterToolFromScript(main_rfh(), "main_frame_tool"));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(main_rfh()),
+              testing::IsEmpty());
+}
+
+// `GetScriptToolsForHostedAgents()` only returns a frame's tools if the frame
+// has the `tool-composition` permissions policy, which is enabled for
+// same-origin frames by default.
 IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
-                       FrameWithoutToolsPolicyIsKilled) {
-  // No `allow` attribute, so the `tools` permissions policy is disabled in
-  // this cross-origin iframe.
-  RenderFrameHost* child =
-      CreateSubframe(static_cast<WebContentsImpl*>(web_contents()), "child",
-                     embedded_test_server()->GetURL("b.test", "/title1.html"),
-                     /*wait_for_navigation=*/true);
+                       ScriptToolsForHostedAgentsRequireToolComposition) {
+  const GURL same_origin_url = embedded_test_server()->GetURL("/title1.html");
+  // `localhost` is cross-origin with the main frame's `127.0.0.1`, and both are
+  // secure contexts, as WebMCP requires.
+  const GURL cross_origin_url =
+      embedded_test_server()->GetURL("localhost", "/title1.html");
+  ASSERT_TRUE(AddToolsSubframe("same_origin", same_origin_url));
+  ASSERT_TRUE(AddToolsSubframe("same_origin_opted_out", same_origin_url,
+                               "tool-composition 'none'"));
+  ASSERT_TRUE(AddToolsSubframe("cross_origin", cross_origin_url));
+  ASSERT_TRUE(AddToolsSubframe("cross_origin_opted_in", cross_origin_url,
+                               "tool-composition"));
+
+  const std::vector<std::pair<std::string, bool>> expectations = {
+      {"same_origin", true},
+      {"same_origin_opted_out", false},
+      {"cross_origin", false},
+      {"cross_origin_opted_in", true},
+  };
+  for (size_t i = 0; i < expectations.size(); ++i) {
+    const auto& [name, exposed] = expectations[i];
+    SCOPED_TRACE(name);
+    RenderFrameHost* subframe = ChildFrameAt(main_rfh(), i);
+    ASSERT_TRUE(subframe);
+    EXPECT_EQ(subframe->IsFeatureEnabled(
+                  network::mojom::PermissionsPolicyFeature::kToolComposition),
+              exposed);
+    // Allow composition under any ancestors, so that only the permissions
+    // policy matters here.
+    ASSERT_TRUE(RegisterToolFromScript(subframe, name,
+                                       /*natural_language=*/true,
+                                       /*exposed_to=*/{},
+                                       /*composition_under_ancestors=*/{"*"}));
+    if (exposed) {
+      EXPECT_THAT(GetScriptToolNamesForHostedAgents(subframe),
+                  testing::ElementsAre(name));
+    } else {
+      EXPECT_THAT(GetScriptToolNamesForHostedAgents(subframe),
+                  testing::IsEmpty());
+    }
+  }
+}
+
+// Without `composedUnderAncestorOrigins`, a subframe's tools are only returned
+// if every ancestor is same-origin with it.
+IN_PROC_BROWSER_TEST_F(
+    ScriptToolUserDataBrowserTest,
+    ScriptToolsForHostedAgentsCompositionUnderAncestorsDefault) {
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  ASSERT_TRUE(AddToolsSubframe(
+      "same_origin",
+      embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  ASSERT_TRUE(AddToolsSubframe(
+      "cross_origin",
+      embedded_https_test_server().GetURL("b.com", "/title1.html"),
+      "tool-composition"));
+  RenderFrameHost* same_origin = ChildFrameAt(main_rfh(), 0);
+  RenderFrameHost* cross_origin = ChildFrameAt(main_rfh(), 1);
+  ASSERT_TRUE(same_origin);
+  ASSERT_TRUE(cross_origin);
+
+  ASSERT_TRUE(RegisterToolFromScript(same_origin, "tool"));
+  ASSERT_TRUE(RegisterToolFromScript(cross_origin, "tool"));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(same_origin),
+              testing::ElementsAre("tool"));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(cross_origin),
+              testing::IsEmpty());
+}
+
+// With `composedUnderAncestorOrigins: ['*']`, a cross-origin subframe's tools
+// are returned.
+IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
+                       ScriptToolsForHostedAgentsCompositionUnderAnyAncestor) {
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  ASSERT_TRUE(AddToolsSubframe(
+      "cross_origin",
+      embedded_https_test_server().GetURL("b.com", "/title1.html"),
+      "tool-composition"));
+  RenderFrameHost* cross_origin = ChildFrameAt(main_rfh(), 0);
+  ASSERT_TRUE(cross_origin);
+
+  ASSERT_TRUE(RegisterToolFromScript(cross_origin, "any_ancestor",
+                                     /*natural_language=*/true,
+                                     /*exposed_to=*/{},
+                                     /*composition_under_ancestors=*/{"*"}));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(cross_origin),
+              testing::ElementsAre("any_ancestor"));
+}
+
+// In a subframe two levels deep, `composedUnderAncestorOrigins` must allow
+// every ancestor, not only the parent.
+IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
+                       ScriptToolsForHostedAgentsCompositionUnderAllAncestors) {
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  ASSERT_TRUE(AddToolsSubframe(
+      "child", embedded_https_test_server().GetURL("b.com", "/title1.html"),
+      "tool-composition"));
+  RenderFrameHost* child = ChildFrameAt(main_rfh(), 0);
   ASSERT_TRUE(child);
+
+  TestNavigationObserver observer(web_contents());
+  ASSERT_TRUE(ExecJs(child, JsReplace(R"(
+      const iframe = document.createElement('iframe');
+      iframe.allow = 'tool-composition';
+      iframe.src = $1;
+      document.body.appendChild(iframe);
+  )",
+                                      embedded_https_test_server().GetURL(
+                                          "c.com", "/title1.html"))));
+  observer.Wait();
+  RenderFrameHost* grandchild = ChildFrameAt(child, 0);
+  ASSERT_TRUE(grandchild);
+  ASSERT_TRUE(grandchild->IsFeatureEnabled(
+      network::mojom::PermissionsPolicyFeature::kToolComposition));
+
+  const std::string main_origin =
+      main_rfh()->GetLastCommittedOrigin().Serialize();
+  const std::string child_origin = child->GetLastCommittedOrigin().Serialize();
+  ASSERT_TRUE(RegisterToolFromScript(
+      grandchild, "parent_only", /*natural_language=*/true, /*exposed_to=*/{},
+      /*composition_under_ancestors=*/{child_origin}));
+  ASSERT_TRUE(RegisterToolFromScript(
+      grandchild, "all_ancestors", /*natural_language=*/true,
+      /*exposed_to=*/{},
+      /*composition_under_ancestors=*/{main_origin, child_origin}));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(grandchild),
+              testing::ElementsAre("all_ancestors"));
+}
+
+// By default, a subframe that is same-origin with the main frame but not with
+// its parent doesn't expose its tools: every ancestor must be same-origin.
+// Listing the parent's origin exposes them.
+IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
+                       ScriptToolsForHostedAgentsCompositionUnderAncestorsABA) {
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  RenderFrameHost* child = AddNestedSubframe(
+      main_rfh(), embedded_https_test_server().GetURL("b.com", "/title1.html"),
+      "tool-composition");
+  ASSERT_TRUE(child);
+  RenderFrameHost* grandchild = AddNestedSubframe(
+      child, embedded_https_test_server().GetURL("a.com", "/title1.html"),
+      "tool-composition");
+  ASSERT_TRUE(grandchild);
+
+  ASSERT_TRUE(RegisterToolFromScript(grandchild, "default"));
+  ASSERT_TRUE(RegisterToolFromScript(
+      grandchild, "parent_origin", /*natural_language=*/true,
+      /*exposed_to=*/{},
+      /*composition_under_ancestors=*/
+      {child->GetLastCommittedOrigin().Serialize()}));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(grandchild),
+              testing::ElementsAre("parent_origin"));
+}
+
+// A sandboxed subframe has an opaque origin, so it's never same-origin with its
+// ancestors, and it must list them to expose its tools.
+IN_PROC_BROWSER_TEST_F(
+    ScriptToolUserDataBrowserTest,
+    ScriptToolsForHostedAgentsCompositionUnderAncestorsOpaque) {
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  RenderFrameHost* sandboxed = AddNestedSubframe(
+      main_rfh(), embedded_https_test_server().GetURL("a.com", "/title1.html"),
+      "tool-composition *", "allow-scripts");
+  ASSERT_TRUE(sandboxed);
+  ASSERT_TRUE(sandboxed->GetLastCommittedOrigin().opaque());
+  ASSERT_TRUE(sandboxed->IsFeatureEnabled(
+      network::mojom::PermissionsPolicyFeature::kToolComposition));
+
+  ASSERT_TRUE(RegisterToolFromScript(sandboxed, "default"));
+  ASSERT_TRUE(RegisterToolFromScript(
+      sandboxed, "main_origin", /*natural_language=*/true, /*exposed_to=*/{},
+      /*composition_under_ancestors=*/
+      {main_rfh()->GetLastCommittedOrigin().Serialize()}));
+  EXPECT_THAT(GetScriptToolNamesForHostedAgents(sandboxed),
+              testing::ElementsAre("main_origin"));
+}
+
+// Declarative tools can't set `composedUnderAncestorOrigins`, so like
+// `document.modelContext` tools, they can be composed under any ancestor.
+IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
+                       ScriptToolsForHostedAgentsDeclarativeToolAnyAncestor) {
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_https_test_server().GetURL("a.com", "/title1.html")));
+  RenderFrameHost* cross_origin = AddNestedSubframe(
+      main_rfh(), embedded_https_test_server().GetURL("b.com", "/title1.html"),
+      "tool-composition");
+  ASSERT_TRUE(cross_origin);
+
+  ASSERT_TRUE(ExecJs(cross_origin, R"(
+      const form = document.createElement('form');
+      form.setAttribute('toolname', 'declarative_tool');
+      form.setAttribute('tooldescription', 'A declarative tool');
+      document.body.appendChild(form);
+  )"));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return GetScriptToolNamesForHostedAgents(cross_origin) ==
+           std::vector<std::string>{"declarative_tool"};
+  }));
+}
+
+class ScriptToolUserDataFeatureDisabledBrowserTest : public ContentBrowserTest {
+ public:
+  ScriptToolUserDataFeatureDisabledBrowserTest() {
+    scoped_feature_list_.InitWithFeatures(
+        /*enabled_features=*/{},
+        /*disabled_features=*/{blink::features::kWebMCP,
+                               blink::features::kWebMCPv2});
+  }
+
+  void SetUpOnMainThread() override {
+    ContentBrowserTest::SetUpOnMainThread();
+    ASSERT_TRUE(embedded_test_server()->Start());
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Ensures that a frame reports a bad message if it updates its script tools
+// ready state while WebMCP is disabled.
+IN_PROC_BROWSER_TEST_F(ScriptToolUserDataFeatureDisabledBrowserTest,
+                       SetScriptToolsReadyIsBadMessage) {
+  ASSERT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
+  RenderFrameHost* main_rfh = shell()->web_contents()->GetPrimaryMainFrame();
 
   mojo::FakeMessageDispatchContext fake_dispatch_context;
   mojo::test::BadMessageObserver bad_message_observer;
-  ScriptToolDocumentUserData::GetOrCreateForCurrentDocument(child)
+  ScriptToolDocumentUserData::GetOrCreateForCurrentDocument(main_rfh)
       ->SetScriptToolsReady(false);
   EXPECT_EQ(bad_message_observer.WaitForBadMessage(), "WebMCP is not enabled.");
 }
@@ -455,7 +784,7 @@ IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBackForwardCacheBrowserTest,
   auto* cached_user_data =
       ScriptToolDocumentUserData::GetForCurrentDocument(main_rfh());
   ASSERT_TRUE(cached_user_data);
-  ASSERT_FALSE(cached_user_data->script_tools().empty());
+  ASSERT_FALSE(cached_user_data->script_tools_.empty());
 
   RenderFrameHostWrapper cached_rfh(main_rfh());
   ASSERT_TRUE(NavigateToURL(
@@ -477,10 +806,13 @@ IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBackForwardCacheBrowserTest,
 // have already been reset.
 IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
                        GetScriptToolsSkipsPendingDeletionSubframe) {
-  IsolateOriginsForTesting(embedded_test_server(), web_contents(), {"b.test"});
-  ASSERT_TRUE(
-      NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
-  GURL child_url = embedded_test_server()->GetURL("b.test", "/title1.html");
+  // Use HTTPS, since `window.toolManager` requires a secure context.
+  ASSERT_TRUE(embedded_https_test_server().Start());
+  GURL main_url = embedded_https_test_server().GetURL("a.com", "/title1.html");
+  GURL child_url = embedded_https_test_server().GetURL("b.com", "/title1.html");
+  IsolateOriginsForTesting(embedded_test_server(), web_contents(),
+                           {url::Origin::Create(child_url)});
+  ASSERT_TRUE(NavigateToURL(shell(), main_url));
   ASSERT_TRUE(AddToolsSubframe("child", child_url));
 
   RenderFrameHostWrapper child_rfh(ChildFrameAt(main_rfh(), 0));
@@ -488,12 +820,11 @@ IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
   ASSERT_NE(
       static_cast<SiteInstanceImpl*>(child_rfh->GetSiteInstance())->group(),
       static_cast<SiteInstanceImpl*>(main_rfh()->GetSiteInstance())->group());
-  ASSERT_TRUE(child_rfh->IsFeatureEnabled(
-      network::mojom::PermissionsPolicyFeature::kTools));
 
   const url::Origin child_origin = child_rfh->GetLastCommittedOrigin();
-  ASSERT_TRUE(RegisterScriptTool(child_rfh.get(), "child_tool",
-                                 main_rfh()->GetLastCommittedOrigin()));
+  ASSERT_TRUE(RegisterToolFromScript(child_rfh.get(), "child_tool",
+                                     /*natural_language=*/true,
+                                     {main_rfh()->GetLastCommittedOrigin()}));
 
   EXPECT_EQ(GetScriptTools(main_rfh(), {child_origin}).size(), 1u);
 
@@ -570,10 +901,6 @@ IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
   ASSERT_TRUE(child2->IsActive());
   ASSERT_TRUE(child1->IsRenderFrameLive());
   ASSERT_TRUE(child2->IsRenderFrameLive());
-  ASSERT_TRUE(child1->IsFeatureEnabled(
-      network::mojom::PermissionsPolicyFeature::kTools));
-  ASSERT_TRUE(child2->IsFeatureEnabled(
-      network::mojom::PermissionsPolicyFeature::kTools));
 
   SiteInstanceGroup* child2_group =
       static_cast<SiteInstanceImpl*>(child2->GetSiteInstance())->group();
@@ -583,8 +910,9 @@ IN_PROC_BROWSER_TEST_F(ScriptToolUserDataBrowserTest,
                    ->GetFrameTokenForSiteInstanceGroup(child2_group)
                    .has_value());
 
-  ASSERT_TRUE(RegisterScriptTool(child1, "sibling_tool",
-                                 child2->GetLastCommittedOrigin()));
+  ASSERT_TRUE(RegisterToolFromScript(child1, "sibling_tool",
+                                     /*natural_language=*/true,
+                                     {child2->GetLastCommittedOrigin()}));
 
   EXPECT_TRUE(
       GetScriptTools(child2, {child1->GetLastCommittedOrigin()}).empty());

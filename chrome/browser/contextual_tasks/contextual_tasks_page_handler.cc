@@ -527,13 +527,6 @@ void ContextualTasksPageHandler::GetCommonSearchParams(
     bool is_dark_mode,
     bool is_side_panel,
     GetCommonSearchParamsCallback callback) {
-  // The server is not yet ready to adapt the side panel UI unless the gsc=2
-  // param is set. So force side panel mode if the temporary feature flag is
-  // enabled.
-  if (contextual_tasks::ShouldForceGscInTabMode()) {
-    is_side_panel = true;
-  }
-
   std::string country_code(g_browser_process->GetFeatures()
                                ->application_locale_storage()
                                ->GetTag()
@@ -753,10 +746,13 @@ void ContextualTasksPageHandler::OnContextFetchedForTabs(
     auto tab_info = searchbox::mojom::TabInfo::New();
     tab_info->url = tab.url;
     tab_info->title = tab.title;
-    const int32_t session_id =
-        tab.tab_id.value_or(SessionID::InvalidValue().id());
-    tab_info->tab_id =
-        contextual_tasks::ResolveRestoredTabIdForProfile(session_id, profile);
+    const SessionID session_id = tab.tab_id.value_or(SessionID::InvalidValue());
+    // TODO(crbug.com/568858103): For a tab without a live `TabHandle`, this
+    // can be a `SessionID` value, which WebUI treats as a `TabHandle` value.
+    // See `GetMojoTabId()` in
+    // `ContextualTasksWebContentsUserData::ContextLibraryTab`.
+    tab_info->tab_id = contextual_tasks::ResolveRestoredTabIdForProfile(
+        session_id.id(), profile);
     tabs.push_back(std::move(tab_info));
   }
   web_ui_controller_->OnRestoredTabsFetched(std::move(tabs));

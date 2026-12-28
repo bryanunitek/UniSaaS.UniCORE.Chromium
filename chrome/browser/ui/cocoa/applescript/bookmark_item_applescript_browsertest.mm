@@ -10,7 +10,7 @@
 
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/profiles/profile.h"
-#import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
+#import "chrome/browser/ui/cocoa/applescript/applescript_test_utils.h"
 #import "chrome/browser/ui/cocoa/applescript/bookmark_applescript_test_utils.h"
 #include "chrome/browser/ui/cocoa/applescript/error_applescript.h"
 #include "chrome/common/pref_names.h"
@@ -43,11 +43,8 @@ IN_PROC_BROWSER_TEST_F(BookmarkItemAppleScriptTest, GetAndSetURL) {
             GURL(base::SysNSStringToUTF8(item1.URL)));
 
   // If scripter enters invalid URL.
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-  item1.URL = @"invalid-url.org";
   EXPECT_EQ(std::to_underlying(Error::kInvalidURL),
-            fake_script_command.scriptErrorNumber);
+            RunWithScriptCommand([&] { item1.URL = @"invalid-url.org"; }));
 }
 
 // Creating bookmarks with javascript: URLs is controlled by a preference.
@@ -59,17 +56,40 @@ IN_PROC_BROWSER_TEST_F(BookmarkItemAppleScriptTest, GetAndSetJavascriptURL) {
   BookmarkItemAppleScript* item1 = bookmark_items[0];
   NSString* original_url = [item1.URL copy];
 
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-  item1.URL = @"javascript:alert('hi');";
-  EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
-            fake_script_command.scriptErrorNumber);
+  EXPECT_EQ(
+      std::to_underlying(Error::kJavaScriptUnsupported),
+      RunWithScriptCommand([&] { item1.URL = @"javascript:alert('hi');"; }));
   EXPECT_NSEQ(original_url, item1.URL);
 
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, true);
-  item1.URL = @"javascript:alert('hi');";
+  EXPECT_EQ(
+      0, RunWithScriptCommand([&] { item1.URL = @"javascript:alert('hi');"; }));
   EXPECT_EQ(GURL("javascript:alert('hi');"),
             GURL(base::SysNSStringToUTF8(item1.URL)));
+}
+
+// Accessing or mutating a bookmark node when `lastProfile` is null must report
+// Error::kGetProfile instead of crashing.
+IN_PROC_BROWSER_TEST_F(BookmarkItemAppleScriptTest,
+                       NullLastProfileDoesNotCrash) {
+  BookmarkItemAppleScript* item1 = bookmark_bar_.bookmarkItems[0];
+  ASSERT_TRUE(item1);
+
+  ScopedLastProfileOverride null_profile(nullptr);
+
+  const int expected = std::to_underlying(Error::kGetProfile);
+  EXPECT_EQ(expected, RunWithScriptCommand(
+                          [&] { EXPECT_EQ(nullptr, item1.bookmarkModel); }));
+  EXPECT_EQ(expected, RunWithScriptCommand(
+                          [&] { EXPECT_EQ(nullptr, item1.bookmarkNode); }));
+  EXPECT_EQ(expected,
+            RunWithScriptCommand([&] { EXPECT_EQ(nil, item1.index); }));
+  EXPECT_EQ(expected,
+            RunWithScriptCommand([&] { item1.URL = @"https://example.com/"; }));
+  EXPECT_EQ(expected, RunWithScriptCommand(
+                          [&] { item1.URL = @"javascript:alert('hi');"; }));
+  EXPECT_EQ(expected,
+            RunWithScriptCommand([&] { item1.title = @"New Title"; }));
 }
 
 }  // namespace

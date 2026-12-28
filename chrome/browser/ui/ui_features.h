@@ -32,8 +32,6 @@ BASE_DECLARE_FEATURE(kBookmarkBarAreaKeyboardNavigation);
 
 BASE_DECLARE_FEATURE(kCtrlTabMru);
 
-BASE_DECLARE_FEATURE(kFastFaviconDisplay);
-
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 BASE_DECLARE_FEATURE(kDseIntegrity);
 BASE_DECLARE_FEATURE(kFeedbackDisabledDialog);
@@ -64,15 +62,10 @@ BASE_DECLARE_FEATURE(kLinuxPerProfileAppId);
 
 // All feature flags associated with Glow Up, apart from those in
 // ui_base_features.h
-BASE_DECLARE_FEATURE(kTabStripDeclutter);
 BASE_DECLARE_FEATURE(kTabStripDeclutterFollowUp);
 BASE_DECLARE_FEATURE_PARAM(bool, kTabStripDeclutterActiveTabCloseHideEnabled);
 BASE_DECLARE_FEATURE_PARAM(bool, kTabStripDeclutterInactiveTabCloseHideEnabled);
 BASE_DECLARE_FEATURE_PARAM(int, kTabStripDeclutterMaxTabWidthForCloseHide);
-BASE_DECLARE_FEATURE(kToolbarGlowUp);
-BASE_DECLARE_FEATURE_PARAM(bool, kToolbarGlowUpReloadEnabled);
-BASE_DECLARE_FEATURE_PARAM(bool, kToolbarGlowUpBackForwardEnabled);
-BASE_DECLARE_FEATURE_PARAM(bool, kToolbarGlowUpBookmarkEnabled);
 BASE_DECLARE_FEATURE(kMenuSimplification);
 BASE_DECLARE_FEATURE_PARAM(bool,
                            kMenuSimplificationGlicSearchAboveSaveAndPrint);
@@ -99,13 +92,8 @@ BASE_DECLARE_FEATURE_PARAM(double, kChroMenuSearchSecondaryWeight);
 BASE_DECLARE_FEATURE_PARAM(double, kChroMenuSearchSynonymWeight);
 BASE_DECLARE_FEATURE_PARAM(double, kChroMenuSearchMinScore);
 
-bool IsTabStripDeclutterEnabled();
 bool IsTabStripDeclutterActiveTabCloseHideEnabled();
 bool IsTabStripDeclutterInactiveTabCloseHideEnabled();
-bool IsToolbarGlowUpEnabled();
-bool IsToolbarGlowUpReloadEnabled();
-bool IsToolbarGlowUpBackForwardEnabled();
-bool IsToolbarGlowUpBookmarkEnabled();
 bool IsMenuSimplificationEnabled();
 bool IsWebuiRefresh2026Enabled();
 bool IsSettingsRefresh2026Enabled();

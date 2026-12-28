@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/user_metrics.h"
 #include "base/notreached.h"
@@ -1733,6 +1734,12 @@ void MaybeRegisterChromeFeaturePromos(
           feature_engagement::kIPHSideBySideTabSwitchFeature,
           kBrowserDialogAnchorElementId,
           IDS_SPLIT_VIEW_TAB_SWITCH_ENTRY_IPH_BODY, kSplitViewTutorialId)
+          .SetAdditionalConditions(
+              std::move(AdditionalConditions()
+                            .set_initial_delay_days(0)
+                            .AddAdditionalCondition(AdditionalCondition{
+                                feature_engagement::events::kSplitViewCreated,
+                                AdditionalConditions::Constraint::kAtMost, 0})))
           .SetBubbleArrow(HelpBubbleArrow::kNone)
           .SetBubbleIcon(kLightbulbOutlineIcon)
           .SetBubbleTitleText(IDS_SPLIT_VIEW_TAB_SWITCH_ENTRY_IPH_TITLE)
@@ -2340,7 +2347,35 @@ void MaybeRegisterChromeFeaturePromos(
                          "Triggered when Price Tracking alerts are enabled.")));
   }
 
-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
+  // kIPHiOSSafetyPromoDesktopFeature
+  if (MobilePromoOnDesktopTypeEnabled(MobilePromoOnDesktopPromoType::kSafety)) {
+    registry.RegisterFeature(std::move(
+        FeaturePromoSpecification::CreateForCustomUi(
+            feature_engagement::kIPHiOSSafetyPromoDesktopFeature,
+            kToolbarAvatarButtonElementId,
+            user_education::CreateCustomHelpBubbleViewFactoryCallback(
+                base::BindRepeating(
+                    &IOSPromoBubbleView::Create,
+                    desktop_to_mobile_promos::PromoType::kSafety)),
+            // "Learn more" opens the URL in `IOSPromoBubbleView` and emits
+            // `UserAction::kAction`, which requires a non-null custom action
+            // callback.
+            base::DoNothing())
+            .SetAdditionalConditions(
+                std::move(AdditionalConditions().AddAdditionalCondition(
+                    AdditionalCondition{
+                        feature_engagement::events::
+                            kIOSSafetyPromoDesktopConditionsMet,
+                        AdditionalConditions::Constraint::kAtLeast, 1,
+                        /*in_days=*/28})))
+            .SetMetadata(
+                162, "bmcclure@google.com",
+                "Triggered when Chrome safety features are interacted with.")
+            .SetBubbleArrow(HelpBubbleArrow::kNone)));
+  }
+
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) ||
+        // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_COMPOSE)
   // kIPHComposeMSBBSettingsFeature:
@@ -2505,6 +2540,10 @@ void MaybeRegisterChromeFeaturePromos(
           .SetBubbleArrow(HelpBubbleArrow::kTopRight)
           .SetBubbleIcon(kLightbulbOutlineIcon)
           .SetCustomActionIsDefault(true)
+          // Shown only while the Contextual Tasks side panel is open, which
+          // highlights its toolbar action and forces the IPH anchor visible
+          // even when the narrower toolbar is in overflow mode.
+          .AddPreconditionExemption(kToolbarNotCollapsedPrecondition)
           .SetInAnyContext(true)
           .SetMetadata(
               147, "dianaou@google.com",
@@ -3373,6 +3412,12 @@ void MaybeRegisterChromeNewBadges(user_education::NewBadgeRegistry& registry) {
       user_education::Metadata(159, "kunaldaftari@google.com",
                                "Shown on the Focus on tab(s) item in the "
                                "tab context menu.")));
+
+  registry.RegisterFeature(user_education::NewBadgeSpecification(
+      syncer::kCrossDeviceTabsInAppMenu,
+      user_education::Metadata(
+          162, "ankushkush@google.com",
+          "Shown on the Other device tabs item in the app menu.")));
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry.RegisterFeature(user_education::NewBadgeSpecification(

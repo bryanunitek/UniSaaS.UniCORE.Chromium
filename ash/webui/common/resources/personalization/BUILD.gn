@@ -33,7 +33,8 @@ build_webui("build_ts") {
   ts_out_dir =
       "$root_gen_dir/ash/webui/common/resources/preprocessed/personalization"
 
-  webui_context_type = "relative"
+  import_urls_type = "relative"
   generate_grdp = true
   grd_resource_path_prefix = "ash/common/personalization"
+  import_map_serve_prefix = "//resources/${grd_resource_path_prefix}/"
 }

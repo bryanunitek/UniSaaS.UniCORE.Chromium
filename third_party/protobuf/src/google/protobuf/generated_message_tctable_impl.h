@@ -356,22 +356,65 @@ inline void AlignFail(std::integral_constant<size_t, 1>,
   PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastMc)                \
   PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastMl)                  \
   PROTOBUF_TC_PARSE_FUNCTION_LIST_END_GROUP()                     \
-  PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoopLite) \
-  PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoop)     \
-  PROTOBUF_TC_PARSE_FUNCTION_X(ReflectionParseLoop)               \
-  /* These functions have the FastMp function ABI */              \
-  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse1)                    \
-  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse2)                    \
-  /* These functions have the fallback ABI */                     \
-  PROTOBUF_TC_PARSE_FUNCTION_X(GenericFallback)                   \
-  PROTOBUF_TC_PARSE_FUNCTION_X(GenericFallbackLite)               \
-  PROTOBUF_TC_PARSE_FUNCTION_X(ReflectionFallback)                \
-  PROTOBUF_TC_PARSE_FUNCTION_X(DiscardEverythingFallback)         \
+  PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoopLite)      \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(MessageSetWireFormatParseLoop)     \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(ReflectionParseLoop)               \
+  PROTOBUF_TC_PARSE_FUNCTION_X(ImplicitWeakParse)                      \
+  /* These functions have the FastMp function ABI */                   \
+  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse1)                         \
+  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse2)                         \
+  /* These functions have the fallback ABI */                          \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(GenericFallback)                   \
+  PROTOBUF_TC_PARSE_FUNCTION_X(GenericFallbackLite)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(ReflectionFallback)                \
+  PROTOBUF_TC_PARSE_FUNCTION_X(DiscardEverythingFallback)              \
   PROTOBUF_TC_PARSE_FUNCTION_X(MpUnknownFields)
 
 #define PROTOBUF_TC_PARSE_FUNCTION_X(value) k##value,
+#define PROTOBUF_TC_PARSE_FUNCTION_FULL_X(value) k##value,
 enum class TcParseFunction : uint8_t { kNone, PROTOBUF_TC_PARSE_FUNCTION_LIST };
+#undef PROTOBUF_TC_PARSE_FUNCTION_FULL_X
 #undef PROTOBUF_TC_PARSE_FUNCTION_X
+
+// Returns true for fast-path handlers disabled in `TcParser::kParseFunctions[]`
+// (routed to `MiniParse`, or `Error` for unimplemented `FastMl*`) so
+// `--gc-sections` can strip their `.text`. Shared with `PopulateFastFields` so
+// disabled handlers do not occupy fast slots, evict active entries, or block
+// fast-table halving.
+constexpr bool IsDisabledFastParseFunction(TcParseFunction id) {
+  switch (id) {
+#define PROTOBUF_TC_PARSE_FUNCTION_X(value) case TcParseFunction::k##value:
+    // Already MiniParse stubs or disabled in open-source protobuf / Chromium:
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBi)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUi)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastBc)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastUc)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBm)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUm)
+    // Unimplemented in open-source protobuf (IsLazy() always returns false):
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastMl)
+    // Deprecated proto2 groups and rare field families in Chromium:
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastGc)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_END_GROUP()
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastZ32)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastZ64)
+    PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr)
+#undef PROTOBUF_TC_PARSE_FUNCTION_X
+    case TcParseFunction::kFastV8R1:
+    case TcParseFunction::kFastV8R2:
+    case TcParseFunction::kFastV8P1:
+    case TcParseFunction::kFastV8P2:
+    case TcParseFunction::kFastEr0P1:
+    case TcParseFunction::kFastEr0P2:
+    case TcParseFunction::kFastEr1R1:
+    case TcParseFunction::kFastEr1R2:
+    case TcParseFunction::kFastEr1P1:
+    case TcParseFunction::kFastEr1P2:
+      return true;
+    default:
+      return false;
+  }
+}
 
 // TcParser implements most of the parsing logic for tailcall tables.
 class PROTOBUF_EXPORT TcParser final {
@@ -805,6 +848,10 @@ class PROTOBUF_EXPORT TcParser final {
       PROTOBUF_TC_PARAM_DECL);
   PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMiniParse2(
       PROTOBUF_TC_PARAM_DECL);
+  PROTOBUF_CC static const char* ImplicitWeakParse(PROTOBUF_TC_PARAM_DECL);
+
+  // Global dispatch table indexed by TcParseFunction.
+  static const TailCallParseFunc kParseFunctions[];
 
   // For `map` mini parsing generate a type card for the key/value.
   static constexpr MapAuxInfo GetMapAuxInfo(bool fail_on_utf8_failure,
@@ -882,7 +929,7 @@ class PROTOBUF_EXPORT TcParser final {
 
   static PROTOBUF_ALWAYS_INLINE void SyncHasbits(
       MessageLite* msg, uint64_t hasbits, const TcParseTableBase* table) {
-    const uint32_t has_bits_offset = table->has_bits_offset;
+    const uint32_t has_bits_offset = table->data->has_bits_offset;
     if constexpr (internal::PerformDebugChecks()) {
       // We always have some offset to write to.
       ABSL_DCHECK_NE(has_bits_offset, 0u);
@@ -931,8 +978,8 @@ class PROTOBUF_EXPORT TcParser final {
       return ptr;
     }
 
-    ABSL_DCHECK(table->extension_offset != 0);
-    return RefAt<ExtensionSet>(msg, table->extension_offset)
+    ABSL_DCHECK(table->data->extension_offset != 0);
+    return RefAt<ExtensionSet>(msg, table->data->extension_offset)
         .ParseField(*msg, tag, ptr,
                     static_cast<const MessageBaseT*>(table->default_instance()),
                     ctx);
@@ -941,7 +988,7 @@ class PROTOBUF_EXPORT TcParser final {
   template <class MessageBaseT>
   PROTOBUF_CC static const char* MessageSetWireFormatParseLoopImpl(
       PROTOBUF_TC_PARAM_NO_DATA_DECL) {
-    return RefAt<ExtensionSet>(msg, table->extension_offset)
+    return RefAt<ExtensionSet>(msg, table->data->extension_offset)
         .ParseMessageSet(
             *msg, ptr,
             static_cast<const MessageBaseT*>(table->default_instance()), ctx);
@@ -1104,16 +1151,28 @@ class PROTOBUF_EXPORT TcParser final {
       PROTOBUF_TC_PARAM_DECL);
 };
 
+inline TailCallParseFunc TcParseTableBase::fallback_func() const {
+  return TcParser::kParseFunctions[static_cast<uint8_t>(data->fallback)];
+}
+
+inline TailCallParseFunc TcParseTableBase::FastFieldEntry::target() const {
+  return TcParser::kParseFunctions[target_idx_byte()];
+}
+
 // Dispatch to the designated parse function
 PROTOBUF_ALWAYS_INLINE const char* TcParser::TagDispatch(
     PROTOBUF_TC_PARAM_NO_DATA_DECL) {
   const auto coded_tag = UnalignedLoad<uint16_t>(ptr);
-  const size_t idx = coded_tag & table->fast_idx_mask;
+  const size_t idx = coded_tag & table->data->fast_idx_mask;
   PROTOBUF_ASSUME((idx & 7) == 0);
   auto* fast_entry = table->fast_entry(idx >> 3);
+  // Load the 1-byte function index before the 8-byte entry so the compiler
+  // issues a separate byte load in parallel with `fast_entry->bits`, avoiding a
+  // shift and zero-extension on the indirect-jump target critical path.
+  const uint8_t target = fast_entry->target_idx_byte();
   TcFieldData data = fast_entry->bits;
   data.data ^= coded_tag;
-  PROTOBUF_MUSTTAIL return fast_entry->target()(PROTOBUF_TC_PARAM_PASS);
+  PROTOBUF_MUSTTAIL return kParseFunctions[target](PROTOBUF_TC_PARAM_PASS);
 }
 
 // We can only safely call from field to next field if the call is optimized
@@ -1140,29 +1199,12 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::ToParseLoop(
 PROTOBUF_ALWAYS_INLINE const char* TcParser::ParseLoop(
     MessageLite* msg, const char* ptr, ParseContext* ctx,
     const TcParseTableBase* table) {
-  // Note: TagDispatch uses a dispatch table at "&table->fast_entries".
-  // For fast dispatch, we'd like to have a pointer to that, but if we use
-  // that expression, there's no easy way to get back to "table", which we also
-  // need during dispatch.  It turns out that "table + 1" points exactly to
-  // fast_entries, so we just increment table by 1 here, to get the register
-  // holding the value we want.
-  table += 1;
   while (!ctx->Done(&ptr)) {
-#if defined(__GNUC__)
-    // Note: this asm prevents the compiler (clang, specifically) from
-    // believing (thanks to CSE) that it needs to dedicate a register both
-    // to "table" and "&table->fast_entries".
-    // TODO: remove this asm
-    asm("" : "+r"(table));
-#endif
-    ptr = TagDispatch(msg, ptr, ctx, TcFieldData::DefaultInit(), table - 1, 0);
+    ptr = TagDispatch(msg, ptr, ctx, TcFieldData::DefaultInit(), table, 0);
     if (ptr == nullptr) break;
     if (ctx->LastTag() != 1) break;  // Ended on terminating tag
   }
-  table -= 1;
-  if (ABSL_PREDICT_FALSE(table->has_post_loop_handler)) {
-    return table->post_loop_handler(msg, ptr, ctx);
-  }
+  ABSL_DCHECK(!table->data->has_post_loop_handler);
   if (ABSL_PREDICT_FALSE(PerformDebugChecks() && ptr == nullptr)) {
     CheckHasBitConsistency(msg, table);
   }

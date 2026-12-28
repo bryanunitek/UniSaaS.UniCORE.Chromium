@@ -5,8 +5,11 @@
 #ifndef ANDROID_WEBVIEW_JS_SANDBOX_SERVICE_JS_SANDBOX_MESSAGE_PORT_H_
 #define ANDROID_WEBVIEW_JS_SANDBOX_SERVICE_JS_SANDBOX_MESSAGE_PORT_H_
 
+#include <stdint.h>
+
 #include <string>
 
+#include "android_webview/js_sandbox/js_sandbox_jni_headers/JsSandboxMessagePort_shared_jni.h"
 #include "android_webview/js_sandbox/service/js_sandbox_isolate.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
@@ -37,10 +40,11 @@ class JsSandboxMessagePort : public gin::Wrappable<JsSandboxMessagePort> {
 
   static JsSandboxMessagePort* Create(
       JsSandboxIsolate* js_sandbox_isolate,
-      jni_zero::JavaRef<jobject> j_message_port);
+      jni_zero::JavaRef<JMessagePortInternal> j_message_port);
 
-  explicit JsSandboxMessagePort(JsSandboxIsolate* js_sandbox_isolate,
-                                jni_zero::JavaRef<jobject> j_message_port);
+  explicit JsSandboxMessagePort(
+      JsSandboxIsolate* js_sandbox_isolate,
+      jni_zero::JavaRef<JMessagePortInternal> j_message_port);
   ~JsSandboxMessagePort() override;
 
   JsSandboxMessagePort(const JsSandboxMessagePort&) = delete;
@@ -49,13 +53,12 @@ class JsSandboxMessagePort : public gin::Wrappable<JsSandboxMessagePort> {
   // JNI entry point for receiving string messages.
   // Called from a Binder thread.
   // Offloads string handling to the isolate thread.
-  void HandleString(JNIEnv* env, std::string string, int64_t size);
+  void HandleString(std::string string, int64_t size);
 
   // JNI entry point for receiving array buffer messages.
   // Called from a Binder thread.
   // Offloads array buffer handling to the isolate thread.
-  void HandleArrayBuffer(JNIEnv* env,
-                         jni_zero::JavaRef<jbyteArray> j_array_buffer,
+  void HandleArrayBuffer(jni_zero::JavaRef<JArray<int8_t>> j_array_buffer,
                          int64_t size);
 
   // Closes the message port.
@@ -74,7 +77,7 @@ class JsSandboxMessagePort : public gin::Wrappable<JsSandboxMessagePort> {
   // If allocation fails, the sandbox is killed.
   //
   // This method is thread-safe.
-  bool TryAllocateMemoryBudget(JNIEnv* env, int64_t size);
+  bool TryAllocateMemoryBudget(int64_t size);
 
  private:
   // Send a message to the other side of the message channel. This method does
@@ -113,11 +116,12 @@ class JsSandboxMessagePort : public gin::Wrappable<JsSandboxMessagePort> {
   void HandleStringOnIsolateThread(std::string string, size_t size);
   // Executes onmessage callback with the given ArrayBuffer as a MessageEvent.
   void HandleArrayBufferOnIsolateThread(
-      jni_zero::ScopedJavaGlobalRef<jbyteArray> j_array_buffer,
+      jni_zero::ScopedJavaGlobalRef<JArray<int8_t>> j_array_buffer,
       size_t size);
 
   // Java-side JsSandboxMessagePort object corresponding to this message port.
-  jni_zero::ScopedJavaGlobalRef<jobject> j_js_sandbox_message_port_;
+  jni_zero::ScopedJavaGlobalRef<JJsSandboxMessagePort>
+      j_js_sandbox_message_port_;
   // Called for each message received.
   v8::TracedReference<v8::Function> onmessage_;
   // Used to interact with the isolate that owns this message port.

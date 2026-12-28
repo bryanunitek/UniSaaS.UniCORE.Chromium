@@ -2,12 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "base/logging.h"
-
 #include <memory>
 #include <string>
 
+#include "base/logging.h"
 #include "components/webapps/browser/android/add_to_homescreen_data_fetcher.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/gfx/android/java_bitmap.h"
 #include "url/gurl.h"
 
@@ -26,8 +26,7 @@ class AppDataFetcher : public webapps::AddToHomescreenDataFetcher::Observer {
  public:
   AppDataFetcher(content::WebContents* web_contents,
                  JNIEnv* env,
-                 JavaRef<jobject> jcaller) {
-    env_ = env;
+                 JavaRef<JPwaUniversalInstallBottomSheetCoordinator> jcaller) {
     java_watcher_.Reset(env, jcaller);
 
     data_fetcher_ = std::make_unique<webapps::AddToHomescreenDataFetcher>(
@@ -45,8 +44,8 @@ class AppDataFetcher : public webapps::AddToHomescreenDataFetcher::Observer {
       const SkBitmap& primary_icon,
       webapps::AddToHomescreenParams::AppType app_type,
       const webapps::InstallableStatusCode installable_status) override {
-    webapps::Java_PwaUniversalInstallBottomSheetCoordinator_onAppDataFetched(
-        env_, java_watcher_, (int)app_type,
+    java_watcher_->onAppDataFetched(
+        jni_zero::AttachCurrentThread(), (int)app_type,
         !primary_icon.isNull()
             ? gfx::ConvertToJavaBitmap(primary_icon,
                                        gfx::OomBehavior::kReturnNullOnOom)
@@ -59,8 +58,8 @@ class AppDataFetcher : public webapps::AddToHomescreenDataFetcher::Observer {
   // Fetches data required to add a shortcut.
   std::unique_ptr<webapps::AddToHomescreenDataFetcher> data_fetcher_;
 
-  raw_ptr<JNIEnv> env_;
-  jni_zero::ScopedJavaGlobalRef<jobject> java_watcher_;
+  jni_zero::ScopedJavaGlobalRef<JPwaUniversalInstallBottomSheetCoordinator>
+      java_watcher_;
 };
 
 }  // namespace
@@ -69,8 +68,8 @@ namespace webapps {
 
 static void JNI_PwaUniversalInstallBottomSheetCoordinator_FetchAppData(
     JNIEnv* env,
-    JavaRef<jobject> jcaller,
-    JavaRef<jobject> java_web_contents) {
+    JavaRef<JPwaUniversalInstallBottomSheetCoordinator> jcaller,
+    JavaRef<JWebContents> java_web_contents) {
   // This class manages its own lifetime:
   new AppDataFetcher(
       content::WebContents::FromJavaWebContents(java_web_contents), env,

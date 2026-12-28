@@ -140,6 +140,8 @@
 #include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
 #include "third_party/blink/renderer/core/html/html_plugin_element.h"
+#include "third_party/blink/renderer/core/html/persistent_widgets/document_persistent_widgets.h"
+#include "third_party/blink/renderer/core/html/persistent_widgets/html_persistent_widget_element.h"
 #include "third_party/blink/renderer/core/html/plugin_document.h"
 #include "third_party/blink/renderer/core/input/context_menu_allowed_scope.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
@@ -334,6 +336,22 @@ void ForEachRemoteFrameChildrenControlledByWidget(
       // controlled by another widget.
       if (!local_frame->IsLocalRoot()) {
         ForEachRemoteFrameChildrenControlledByWidget(local_frame, callback);
+      }
+    }
+  }
+
+  if (auto* local_frame = DynamicTo<LocalFrame>(frame)) {
+    if (Document* document = local_frame->GetDocument()) {
+      // Iterate on any persistent widgets owned by a local frame.
+      if (auto* persistent_widgets =
+              DocumentPersistentWidgets::Get(*document)) {
+        for (HTMLPersistentWidgetElement* widget :
+             persistent_widgets->GetPersistentWidgets()) {
+          if (auto* remote_frame =
+                  DynamicTo<RemoteFrame>(widget->ContentFrame())) {
+            callback(remote_frame);
+          }
+        }
       }
     }
   }
@@ -2016,8 +2034,8 @@ AnimationFrameTimingInfo* WebFrameWidgetImpl::RecordRenderingUpdateEndTime(
       *LocalRootImpl()->GetFrame()->DomWindow(), rendering_update_time);
 }
 
-base::TimeTicks WebFrameWidgetImpl::CurrentRenderStartTime() const {
-  return ShouldRecordRenderingUpdate() ? current_render_start_time_
+base::TimeTicks WebFrameWidgetImpl::CurrentStyleAndLayoutStartTime() const {
+  return ShouldRecordRenderingUpdate() ? current_style_and_layout_start_time_
                                        : base::TimeTicks();
 }
 
@@ -2051,7 +2069,7 @@ void WebFrameWidgetImpl::DidBeginMainFrame() {
   CHECK(local_root_frame);
 
   if (ShouldRecordRenderingUpdate()) {
-    current_render_start_time_ = base::TimeTicks();
+    has_active_begin_main_frame_ = false;
     if (animation_frame_timing_monitor_) {
       animation_frame_timing_monitor_->DidBeginMainFrame();
     }
@@ -2073,10 +2091,15 @@ void WebFrameWidgetImpl::UpdateLifecycle(WebLifecycleUpdate requested_update,
     return;
   }
 
-  const bool should_record_rendering_update = ShouldRecordRenderingUpdate();
-  if (requested_update == WebLifecycleUpdate::kAll &&
-      animation_frame_timing_monitor_ && should_record_rendering_update) {
-    animation_frame_timing_monitor_->WillPerformStyleAndLayoutCalculation();
+  const bool should_record_lifecycle_update =
+      requested_update == WebLifecycleUpdate::kAll &&
+      has_active_begin_main_frame_ && ShouldRecordRenderingUpdate();
+  if (should_record_lifecycle_update) {
+    current_style_and_layout_start_time_ = base::TimeTicks::Now();
+    if (animation_frame_timing_monitor_) {
+      animation_frame_timing_monitor_->WillPerformStyleAndLayoutCalculation(
+          current_style_and_layout_start_time_);
+    }
   }
 
   GetPage()->UpdateLifecycle(*LocalRootImpl()->GetFrame(), requested_update,
@@ -2085,8 +2108,9 @@ void WebFrameWidgetImpl::UpdateLifecycle(WebLifecycleUpdate requested_update,
     return;
   }
 
-  if (should_record_rendering_update) {
-    current_render_start_time_ = base::TimeTicks();
+  if (should_record_lifecycle_update) {
+    has_active_begin_main_frame_ = false;
+    current_style_and_layout_start_time_ = base::TimeTicks();
   }
 
   UpdatePointerLockInputState();
@@ -3369,13 +3393,13 @@ void WebFrameWidgetImpl::BeginMainFrame(const viz::BeginFrameArgs& args) {
   LocalDOMWindow& local_root_window =
       CHECK_DEREF(LocalRootImpl()->GetFrame()->DomWindow());
   if (should_record_rendering_update) {
-    current_render_start_time_ = base::TimeTicks::Now();
+    has_active_begin_main_frame_ = true;
     if (args.frame_id.source_id != 0) {
       last_begin_main_frame_source_id_ = args.frame_id.source_id;
     }
     if (animation_frame_timing_monitor_) {
       animation_frame_timing_monitor_->BeginMainFrame(
-          local_root_window, args.frame_id, current_render_start_time_);
+          local_root_window, args.frame_id, base::TimeTicks::Now());
     }
   }
 

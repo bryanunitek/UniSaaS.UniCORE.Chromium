@@ -411,6 +411,7 @@ if (!is_android) {
       "//chrome/browser/lifetime",
       "//chrome/browser/metrics/critical_user_journeys",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/pwc",
       "//chrome/browser/reading_list",
       "//chrome/browser/resource_coordinator",
       "//chrome/browser/search",
@@ -777,6 +778,7 @@ if (!is_android) {
       "//chrome/browser/ui/webui:webui_util",
       "//chrome/browser/ui/webui_browser:headers",
       "//chrome/browser/ui/window_metadata",
+      "//chrome/browser/user_education",
       "//chrome/browser/v8_compile_hints",
       "//chrome/browser/vr",
       "//chrome/browser/web_applications",
@@ -830,6 +832,7 @@ if (!is_android) {
       "//components/security_interstitials/content:security_interstitial_page",
       "//components/sessions",
       "//components/sessions:session_id",
+      "//components/signin/public/base:signin_switches",
       "//components/site_engagement/content",
       "//components/strings",
       "//components/sync_sessions",
@@ -911,6 +914,7 @@ if (!is_android) {
     if (enable_dice_support) {
       deps += [
         "//chrome/browser/contextual_tasks:ui",
+        "//chrome/browser/ui/signin:cross_device_signin_qr_promo_bubble_controller",
         "//components/signin/public/base:signin_switches",
       ]
     }
@@ -1080,6 +1084,7 @@ if (!is_android) {
       "//chrome/browser/policy:test_support",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles/keep_alive",
+      "//chrome/browser/signin",
       "//chrome/browser/signin:identity_test_support",
       "//chrome/browser/sync",
       "//chrome/browser/tab_group_sync:factories",
@@ -1102,6 +1107,7 @@ if (!is_android) {
       "//chrome/browser/ui/views/send_tab_to_self",
       "//chrome/browser/ui/views/toolbar:test_support",
       "//chrome/browser/ui/web_applications/test:test_support_ui",
+      "//chrome/browser/user_education",
       "//chrome/browser/web_applications",
       "//chrome/browser/web_applications:prevent_close_test_support",
       "//chrome/browser/web_applications:web_applications_test_support",
@@ -1136,6 +1142,7 @@ if (!is_android) {
       "//components/sync_device_info:test_support",
       "//components/sync_sessions:test_support",
       "//components/tab_groups",
+      "//components/user_education/common",
       "//components/webapps/common",
       "//content/public/browser",
       "//content/test:test_support",

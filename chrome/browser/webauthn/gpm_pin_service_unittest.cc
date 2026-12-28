@@ -18,6 +18,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/trusted_vault/features.h"
 #include "content/public/test/browser_task_environment.h"
 #include "crypto/process_bound_string.h"
 #include "device/fido/public/features.h"
@@ -30,21 +31,31 @@ namespace {
 class GpmPinServiceTest : public testing::Test {
  protected:
   base::test::ScopedFeatureList feature_list_{
-      device::kWebAuthnLocalGpmPasskeys};
+      {device::kWebAuthnLocalGpmPasskeys,
+       trusted_vault::kTrustedVaultSharedRecoveryFactorsAndEncryption}};
   content::BrowserTaskEnvironment task_environment_;
-  TestingProfile profile_;
 };
 
-TEST_F(GpmPinServiceTest, NullWhenFeatureDisabled) {
+TEST_F(GpmPinServiceTest, NullWhenLocalGpmPasskeysDisabled) {
   base::test::ScopedFeatureList disabled;
   disabled.InitAndDisableFeature(device::kWebAuthnLocalGpmPasskeys);
-  EXPECT_FALSE(GpmPinServiceFactory::GetForProfile(&profile_));
+  TestingProfile profile;
+  EXPECT_FALSE(GpmPinServiceFactory::GetForProfile(&profile));
+}
+
+TEST_F(GpmPinServiceTest, NullWhenSharedStorageDisabled) {
+  base::test::ScopedFeatureList disabled;
+  disabled.InitAndDisableFeature(
+      trusted_vault::kTrustedVaultSharedRecoveryFactorsAndEncryption);
+  TestingProfile profile;
+  EXPECT_FALSE(GpmPinServiceFactory::GetForProfile(&profile));
 }
 
 TEST_F(GpmPinServiceTest, NullForOffTheRecordProfile) {
-  ASSERT_TRUE(GpmPinServiceFactory::GetForProfile(&profile_));
+  TestingProfile profile;
+  ASSERT_TRUE(GpmPinServiceFactory::GetForProfile(&profile));
   EXPECT_FALSE(GpmPinServiceFactory::GetForProfile(
-      profile_.GetPrimaryOTRProfile(/*create_if_needed=*/true)));
+      profile.GetPrimaryOTRProfile(/*create_if_needed=*/true)));
 }
 
 TEST_F(GpmPinServiceTest, NullForGuestProfile) {
@@ -54,7 +65,7 @@ TEST_F(GpmPinServiceTest, NullForGuestProfile) {
   EXPECT_FALSE(GpmPinServiceFactory::GetForProfile(guest.get()));
 }
 
-TEST_F(GpmPinServiceTest, DoesPinExistResolvesTrueForPrimaryAccount) {
+TEST_F(GpmPinServiceTest, HasCachedPinReturnsNulloptAsPlaceholder) {
   signin::IdentityTestEnvironment identity_env;
   identity_env.MakePrimaryAccountAvailable("user@example.com",
                                            signin::ConsentLevel::kSignin);
@@ -64,15 +75,15 @@ TEST_F(GpmPinServiceTest, DoesPinExistResolvesTrueForPrimaryAccount) {
   GpmPinService service(identity_env.identity_manager());
 
   base::test::TestFuture<std::optional<bool>> future;
-  service.DoesPinExist(account, future.GetCallback());
+  service.HasCachedPin(account, future.GetCallback());
   EXPECT_FALSE(future.IsReady());
-  EXPECT_EQ(future.Take(), true);
+  EXPECT_EQ(future.Take(), std::nullopt);
 
   service.Shutdown();
 }
 
 TEST_F(GpmPinServiceTest,
-       DoesPinExistReturnsNulloptForInvalidNonPrimarySignedOutAndShutdown) {
+       HasCachedPinReturnsNulloptForInvalidNonPrimarySignedOutAndShutdown) {
   signin::IdentityTestEnvironment identity_env;
   identity_env.MakePrimaryAccountAvailable("user@example.com",
                                            signin::ConsentLevel::kSignin);
@@ -87,7 +98,7 @@ TEST_F(GpmPinServiceTest,
   // Empty account asynchronously reports std::nullopt.
   {
     base::test::TestFuture<std::optional<bool>> future;
-    service.DoesPinExist(CoreAccountInfo(), future.GetCallback());
+    service.HasCachedPin(CoreAccountInfo(), future.GetCallback());
     EXPECT_FALSE(future.IsReady());
     EXPECT_EQ(future.Take(), std::nullopt);
   }
@@ -95,7 +106,7 @@ TEST_F(GpmPinServiceTest,
   // Non-primary account asynchronously reports std::nullopt.
   {
     base::test::TestFuture<std::optional<bool>> future;
-    service.DoesPinExist(other, future.GetCallback());
+    service.HasCachedPin(other, future.GetCallback());
     EXPECT_FALSE(future.IsReady());
     EXPECT_EQ(future.Take(), std::nullopt);
   }
@@ -104,7 +115,7 @@ TEST_F(GpmPinServiceTest,
   {
     GpmPinService null_identity_service(/*identity_manager=*/nullptr);
     base::test::TestFuture<std::optional<bool>> future;
-    null_identity_service.DoesPinExist(primary, future.GetCallback());
+    null_identity_service.HasCachedPin(primary, future.GetCallback());
     EXPECT_FALSE(future.IsReady());
     EXPECT_EQ(future.Take(), std::nullopt);
   }
@@ -115,7 +126,7 @@ TEST_F(GpmPinServiceTest,
     signin::IdentityTestEnvironment signed_out_env;
     GpmPinService signed_out_service(signed_out_env.identity_manager());
     base::test::TestFuture<std::optional<bool>> future;
-    signed_out_service.DoesPinExist(primary, future.GetCallback());
+    signed_out_service.HasCachedPin(primary, future.GetCallback());
     EXPECT_FALSE(future.IsReady());
     EXPECT_EQ(future.Take(), std::nullopt);
     signed_out_service.Shutdown();
@@ -126,7 +137,7 @@ TEST_F(GpmPinServiceTest,
   identity_env.ClearPrimaryAccount();
   {
     base::test::TestFuture<std::optional<bool>> future;
-    service.DoesPinExist(primary, future.GetCallback());
+    service.HasCachedPin(primary, future.GetCallback());
     EXPECT_FALSE(future.IsReady());
     EXPECT_EQ(future.Take(), std::nullopt);
   }
@@ -141,10 +152,25 @@ TEST_F(GpmPinServiceTest,
   service.Shutdown();
   {
     base::test::TestFuture<std::optional<bool>> future;
-    service.DoesPinExist(primary, future.GetCallback());
+    service.HasCachedPin(primary, future.GetCallback());
     EXPECT_FALSE(future.IsReady());
     EXPECT_EQ(future.Take(), std::nullopt);
   }
+}
+
+TEST_F(GpmPinServiceTest, HasCachedPinChecksNonNullCallback) {
+  signin::IdentityTestEnvironment identity_env;
+  identity_env.MakePrimaryAccountAvailable("user@example.com",
+                                           signin::ConsentLevel::kSignin);
+  CoreAccountInfo account =
+      identity_env.identity_manager()->GetPrimaryAccountInfo(
+          signin::ConsentLevel::kSignin);
+  GpmPinService service(identity_env.identity_manager());
+
+  EXPECT_CHECK_DEATH(
+      service.HasCachedPin(account, GpmPinService::HasCachedPinCallback()));
+
+  service.Shutdown();
 }
 
 TEST_F(GpmPinServiceTest, SetPinResolvesTrueForPrimaryAccount) {

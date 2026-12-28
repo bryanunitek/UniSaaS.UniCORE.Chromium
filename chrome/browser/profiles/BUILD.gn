@@ -179,6 +179,7 @@ source_set("misc") {
       "//chrome/browser/flags:flags_android",
       "//chrome/browser/preferences:android",
       "//chrome/browser/profiles/android:jni_headers",
+      "//chrome/browser/profiles/android:profile_jni",
       "//chrome/common:constants",
       "//content/public/browser",
       "//skia",
@@ -265,6 +266,7 @@ source_set("misc") {
       "//chromeos/ash/components/browser_context_helper",
       "//chromeos/ash/components/demo_mode",
       "//chromeos/components/kiosk",
+      "//chromeos/dbus/common",
     ]
   }
 
@@ -466,7 +468,8 @@ source_set("profile") {
     ]
   }
   if (is_android) {
-    public_deps += [ "//chrome/browser/profiles/android:jni_headers" ]
+    public_deps += [ "//chrome/browser/profiles/android:profile_jni" ]
+    deps += [ "//chrome/browser/profiles/android:jni_headers" ]
   }
 }
 
@@ -541,8 +544,8 @@ source_set("profile_manager_impl") {
     "//components/crash/core/common",
     "//components/profile_metrics",
     "//components/search_engines",
-    "//components/signin/core/browser",
     "//components/signin/public/base:signin_buildflags",
+    "//components/signin/public/browser",
     "//components/signin/public/identity_manager",
     "//components/supervised_user/core/browser",
     "//components/supervised_user/core/common",
@@ -579,6 +582,7 @@ source_set("profile_manager_impl") {
       "//chrome/browser/chromeos/extensions/desk_api",
       "//chromeos/ash/components/browser_context_helper",
       "//chromeos/ash/experiences/arc/session:arc_base_enums",
+      "//chromeos/dbus/common",
     ]
   }
 }
@@ -958,6 +962,9 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/ntp_customization",
       "//chrome/browser/tab",
       "//chrome/browser/ui/android",
+
+      # Needed for the circular include of autocomplete_controller_android.h.
+      "//chrome/browser/ui/android/omnibox:jni_headers",
       "//components/commerce/core:merchant_signal_db_proto",
     ]
     if (enable_webui_ntp) {
@@ -985,6 +992,8 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/ui/desktop_to_mobile_promos:service",
       "//chrome/browser/ui/global_error",
       "//chrome/browser/ui/global_media_controls",
+      "//chrome/browser/ui/initial_webui",
+      "//chrome/browser/ui/initial_webui:manager",
       "//chrome/browser/ui/lens",
       "//chrome/browser/ui/media_router",
       "//chrome/browser/ui/performance_controls",
@@ -994,8 +1003,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/ui/views/omnibox",
       "//chrome/browser/ui/views/profiles:avatar_toolbar_button",
       "//chrome/browser/ui/views/side_panel",
-      "//chrome/browser/ui/waap",
-      "//chrome/browser/ui/waap:manager",
       "//chrome/browser/ui/webui:theme_source",
       "//chrome/browser/ui/webui/ntp:ntp_resource_cache",
       "//chrome/browser/ui/webui/signin",
@@ -1236,6 +1243,7 @@ source_set("unit_tests") {
       "//chrome/browser/ui/ash/wallpaper",
       "//chrome/browser/ui/ash/wallpaper:test_support",
       "//chromeos/ash/components/system",
+      "//chromeos/dbus/common",
       "//components/live_caption:constants",
     ]
   }

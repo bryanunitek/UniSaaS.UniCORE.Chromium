@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -32,6 +33,7 @@
 #include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
@@ -1473,9 +1475,9 @@ TEST_F(UpdateClientTest, TwoCrxUpdateNoUpdate) {
       {-1, -1},     {-1, -1},     {-1, -1},     {-1, -1}, {507, 1015},
       {1015, 1015}, {1015, 1015}, {1015, 1015}, {-1, -1}};
   EXPECT_EQ(items.size(), progress_bytes.size());
-  for (size_t i{0}; i != items.size(); ++i) {
-    EXPECT_EQ(items[i].downloaded_bytes, std::get<0>(progress_bytes[i]));
-    EXPECT_EQ(items[i].total_bytes, std::get<1>(progress_bytes[i]));
+  for (auto [item, progress] : std::views::zip(items, progress_bytes)) {
+    EXPECT_EQ(item.downloaded_bytes, std::get<0>(progress));
+    EXPECT_EQ(item.total_bytes, std::get<1>(progress));
   }
 }
 
@@ -2427,8 +2429,8 @@ TEST_F(UpdateClientTest, OneCrxDiffUpdate) {
 
     std::vector samples = {-1, -1, -1, -1, -1, -1, -1, 50, 100, 100};
     EXPECT_EQ(items.size(), samples.size());
-    for (size_t i = 0; i != items.size(); ++i) {
-      EXPECT_EQ(items[i].install_progress, samples[i]);
+    for (auto [item, sample] : std::views::zip(items, samples)) {
+      EXPECT_EQ(item.install_progress, sample);
     }
   }
 
@@ -2470,8 +2472,8 @@ TEST_F(UpdateClientTest, OneCrxDiffUpdate) {
 
     std::vector<int> samples = {-1, -1, -1, -1, -1, -1, -1, 50, 100, 100};
     EXPECT_EQ(items.size(), samples.size());
-    for (size_t i = 0; i != items.size(); ++i) {
-      EXPECT_EQ(items[i].install_progress, samples[i]);
+    for (auto [item, sample] : std::views::zip(items, samples)) {
+      EXPECT_EQ(item.install_progress, sample);
     }
   }
 }
@@ -4613,8 +4615,8 @@ TEST_F(UpdateClientTest, DiskFullDiff) {
 
     std::vector samples = {-1, -1, -1, -1, -1, -1, -1, 50, 100, 100};
     EXPECT_EQ(items.size(), samples.size());
-    for (size_t i = 0; i != items.size(); ++i) {
-      EXPECT_EQ(items[i].install_progress, samples[i]);
+    for (auto [item, sample] : std::views::zip(items, samples)) {
+      EXPECT_EQ(item.install_progress, sample);
     }
   }
 
@@ -6933,10 +6935,13 @@ TEST_F(UpdateClientTest, UpdateCheck_UpdateDisabled) {
   runloop_.Run();
   EXPECT_EQ(items.size(), 3u);
   EXPECT_EQ(items[0].state, ComponentState::kChecking);
+  EXPECT_EQ(items[0].previous_state, ComponentState::kNew);
   EXPECT_EQ(items[0].id, "jebgalgnebhfojomionfpkfelancnnkf");
   EXPECT_EQ(items[1].state, ComponentState::kCanUpdate);
+  EXPECT_EQ(items[1].previous_state, ComponentState::kChecking);
   EXPECT_EQ(items[1].id, "jebgalgnebhfojomionfpkfelancnnkf");
   EXPECT_EQ(items[2].state, ComponentState::kUpdateError);
+  EXPECT_EQ(items[2].previous_state, ComponentState::kCanUpdate);
   EXPECT_EQ(items[2].id, "jebgalgnebhfojomionfpkfelancnnkf");
 }
 
@@ -7132,8 +7137,8 @@ TEST_F(UpdateClientTest, OneCrxCachedUpdate) {
 
     std::vector samples = {-1, -1, -1, -1, -1, -1, 25, 25};
     EXPECT_EQ(items.size(), samples.size());
-    for (size_t i = 0; i != items.size(); ++i) {
-      EXPECT_EQ(items[i].install_progress, samples[i]);
+    for (auto [item, sample] : std::views::zip(items, samples)) {
+      EXPECT_EQ(item.install_progress, sample);
     }
   }
 
@@ -7169,8 +7174,8 @@ TEST_F(UpdateClientTest, OneCrxCachedUpdate) {
 
     std::vector samples = {-1, -1, -1, -1, 50, 100, 100};
     EXPECT_EQ(items.size(), samples.size());
-    for (size_t i = 0; i != items.size(); ++i) {
-      EXPECT_EQ(items[i].install_progress, samples[i]);
+    for (auto [item, sample] : std::views::zip(items, samples)) {
+      EXPECT_EQ(item.install_progress, sample);
     }
   }
 }
@@ -8124,10 +8129,12 @@ TEST_F(UpdateClientTest, Install_StopCancelsActiveDownload) {
   EXPECT_EQ(ComponentState::kCanUpdate, items[1].state);
   EXPECT_EQ("jebgalgnebhfojomionfpkfelancnnkf", items[1].id);
   EXPECT_EQ(ComponentState::kDownloading, items[2].state);
+  EXPECT_EQ(ComponentState::kCanUpdate, items[2].previous_state);
   EXPECT_EQ("jebgalgnebhfojomionfpkfelancnnkf", items[2].id);
   EXPECT_EQ(ComponentState::kDownloading, items[3].state);
   EXPECT_EQ("jebgalgnebhfojomionfpkfelancnnkf", items[3].id);
   EXPECT_EQ(ComponentState::kUpdateError, items[4].state);
+  EXPECT_EQ(ComponentState::kUpdating, items[4].previous_state);
   EXPECT_EQ("jebgalgnebhfojomionfpkfelancnnkf", items[4].id);
 
   base::FileEnumerator(

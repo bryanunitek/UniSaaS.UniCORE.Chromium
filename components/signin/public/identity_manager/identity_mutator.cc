@@ -28,7 +28,6 @@ JniIdentityMutator::JniIdentityMutator(IdentityMutator* identity_mutator)
     : identity_mutator_(identity_mutator) {}
 
 int32_t JniIdentityMutator::SetPrimaryAccount(
-    JNIEnv* env,
     const CoreAccountId& primary_account_id,
     int32_t j_access_point,
     base::OnceClosure&& prefs_committed_callback) {
@@ -39,7 +38,6 @@ int32_t JniIdentityMutator::SetPrimaryAccount(
 }
 
 int32_t JniIdentityMutator::SetPrimaryAccountWithSyncConsentForTesting(
-    JNIEnv* env,
     const CoreAccountId& primary_account_id,
     int32_t j_access_point,
     base::OnceClosure&& prefs_committed_callback) {
@@ -64,7 +62,6 @@ JniIdentityMutator::SetPrimaryAccountImpl(
 }
 
 bool JniIdentityMutator::RemovePrimaryAccountButKeepTokens(
-    JNIEnv* env,
     int32_t source_metric) {
   PrimaryAccountMutator* primary_account_mutator =
       identity_mutator_->GetPrimaryAccountMutator();
@@ -75,13 +72,11 @@ bool JniIdentityMutator::RemovePrimaryAccountButKeepTokens(
 
 void JniIdentityMutator::SeedAccountsThenReloadAllAccountsWithPrimaryAccount(
     JNIEnv* env,
-    jni_zero::JavaRef<jobjectArray> j_account_infos,
-    jni_zero::JavaRef<jobject> j_primary_account_id) {
+    jni_zero::JavaRef<JArray<JAccountInfo>> j_account_infos,
+    jni_zero::JavaRef<JCoreAccountId> j_primary_account_id) {
   std::vector<AccountInfo> accounts;
-  for (int32_t i = 0; i < j_account_infos.GetLength(env); ++i) {
-    auto account_info_java = jni_zero::AdoptRef(
-        env, env->GetObjectArrayElement(j_account_infos.obj(), i));
-    accounts.push_back(ConvertFromJavaAccountInfo(env, account_info_java));
+  for (auto j_account_info : j_account_infos.CreateView(env)) {
+    accounts.push_back(ConvertFromJavaAccountInfo(env, j_account_info));
   }
 
   std::optional<CoreAccountId> primary_account_id;
@@ -116,7 +111,7 @@ IdentityMutator::IdentityMutator(
 
 #if BUILDFLAG(IS_ANDROID)
   jni_identity_mutator_.reset(new JniIdentityMutator(this));
-  java_identity_mutator_ = Java_IdentityMutator_Constructor(
+  java_identity_mutator_ = IdentityMutatorJni::New(
       jni_zero::AttachCurrentThread(),
       reinterpret_cast<intptr_t>(jni_identity_mutator_.get()));
 #endif
@@ -125,16 +120,16 @@ IdentityMutator::IdentityMutator(
 IdentityMutator::~IdentityMutator() {
 #if BUILDFLAG(IS_ANDROID)
   if (java_identity_mutator_) {
-    Java_IdentityMutator_destroy(jni_zero::AttachCurrentThread(),
-                                 java_identity_mutator_);
+    java_identity_mutator_->destroy(jni_zero::AttachCurrentThread());
   }
 #endif
 }
 
 #if BUILDFLAG(IS_ANDROID)
-jni_zero::ScopedJavaLocalRef<jobject> IdentityMutator::GetJavaObject() {
+jni_zero::ScopedJavaLocalRef<JIdentityMutator>
+IdentityMutator::GetJavaObject() {
   DCHECK(java_identity_mutator_);
-  return jni_zero::ScopedJavaLocalRef<jobject>(java_identity_mutator_);
+  return jni_zero::ScopedJavaLocalRef<JIdentityMutator>(java_identity_mutator_);
 }
 #endif
 

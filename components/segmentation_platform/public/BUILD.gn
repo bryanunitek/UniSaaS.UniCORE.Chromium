@@ -63,7 +63,7 @@ source_set("public") {
       "android/training_labels_android.cc",
       "android/training_labels_android.h",
     ]
-    deps += [ ":jni_headers" ]
+    public_deps += [ ":jni_headers" ]
   }
 }
 
@@ -99,8 +99,9 @@ source_set("test_support") {
     "testing/mock_segmentation_platform_service.h",
   ]
 
+  public_deps = [ ":public" ]
+
   deps = [
-    ":public",
     "//base",
     "//components/segmentation_platform/embedder/default_model",
     "//testing/gmock",
@@ -173,6 +174,7 @@ if (is_android) {
       "android/java/src/org/chromium/components/segmentation_platform/InputContext.java",
       "android/java/src/org/chromium/components/segmentation_platform/PredictionOptions.java",
       "android/java/src/org/chromium/components/segmentation_platform/SegmentationPlatformConversionBridge.java",
+      "android/java/src/org/chromium/components/segmentation_platform/SegmentationPlatformService.java",
       "android/java/src/org/chromium/components/segmentation_platform/TrainingLabels.java",
     ]
   }

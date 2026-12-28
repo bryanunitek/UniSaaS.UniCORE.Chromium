@@ -274,7 +274,6 @@ WebViewPlugin::WebViewHelper::WebViewHelper(
       /*client=*/this,
       /*is_hidden=*/false,
       /*prerender_param=*/nullptr,
-      /*fenced_frame_mode=*/std::nullopt,
       /*compositing_enabled=*/false,
       /*widgets_never_composited=*/false,
       /*opener=*/nullptr, mojo::NullAssociatedReceiver(),
@@ -284,7 +283,8 @@ WebViewPlugin::WebViewHelper::WebViewHelper(
       /*browsing_context_group_token=*/base::UnguessableToken(),
       /*color_provider_colors=*/nullptr,
       /*history_index=*/-1,
-      /*history_length=*/0);
+      /*history_length=*/0,
+      /*is_persistent_widget=*/false);
   // ApplyWebPreferences before making a WebLocalFrame so that the frame sees a
   // consistent view of our preferences.
   blink::WebView::ApplyWebPreferences(parent_web_preferences, web_view_);

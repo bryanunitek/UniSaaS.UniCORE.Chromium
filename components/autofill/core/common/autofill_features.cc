@@ -47,6 +47,13 @@ BASE_FEATURE(kActorFormFillingServiceEnableCreditCard,
 BASE_FEATURE(kAutofillAcceptDomMutationAfterAutofillSubmission,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// If enabled, `AccountNameEmailStore` compares email addresses
+// case-insensitively and stores the normalized hash in
+// `prefs::kAutofillNameAndEmailProfileSignatureV2` instead of using the legacy
+// case-sensitive `prefs::kAutofillNameAndEmailProfileSignature` pref.
+BASE_FEATURE(kAutofillAccountNameEmailSignatureV2,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // When enabled, the extracted APC proto includes node geometry.
 BASE_FEATURE(kAutofillActionableAIPageContent,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -222,6 +229,12 @@ BASE_FEATURE(kAutofillAiOnlineModelToggleNewTitle,
 
 // If enabled, AutofillAi supports order entities.
 BASE_FEATURE(kAutofillAiOrder, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch: When enabled, the Autofill AI add/edit dialog in Desktop
+// Settings orders date dropdowns (month, day, year) according to the UI locale
+// instead of hardcoding US month/day/year order.
+BASE_FEATURE(kAutofillAiOrderDateDropdownsByLocale,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When inference through the non-PI AutofillAi online model is run (implying
 // that AutofillAiUsePrivateAi is disabled) and this flag is enabled, an
@@ -541,12 +554,48 @@ BASE_FEATURE(kAutofillBetterMetadataRandomizationAndThrottling,
 BASE_FEATURE(kAutofillBlockCertErrorExceptions,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Check that between the time a filling flow is triggered and the popup being
-// displayed, the field id to anchor the popup on did not change.
-// TODO(crbug.com/8233280): This is a kill-switch feature, remove once we are
-// sure no bug was introduced.
-BASE_FEATURE(kAutofillCheckTriggeringFieldDoesNotChangeDuringFilling,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+// When enabled (with `kAutofillBrowserSidePreviewGeometry`), renders
+// Actor-triggered Autofill previews in trusted browser UI overlays without
+// sending preview values to the renderer process.
+BASE_FEATURE(kAutofillBrowserSidePreviewActor,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// When enabled (with `kAutofillBrowserSidePreviewGeometry`), renders
+// Autocomplete previews in trusted browser UI overlays without sending preview
+// values to the renderer process.
+BASE_FEATURE(kAutofillBrowserSidePreviewAutocomplete,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// Shadow-launch plumbing flag for browser-side field previews: extracts and
+// sends preview field geometries from the renderer to the browser process.
+// Must be enabled alongside the per-surface flags to render browser-side
+// previews.
+BASE_FEATURE(kAutofillBrowserSidePreviewGeometry,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// When enabled (with `kAutofillBrowserSidePreviewGeometry`), renders
+// fill-on-load Password Manager previews in trusted browser UI overlays without
+// sending preview values to the renderer process.
+BASE_FEATURE(kAutofillBrowserSidePreviewPasswordFillOnLoad,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// When enabled (with `kAutofillBrowserSidePreviewGeometry`), renders Password
+// Manager password generation previews in trusted browser UI overlays without
+// sending preview values to the renderer process.
+BASE_FEATURE(kAutofillBrowserSidePreviewPasswordGeneration,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// When enabled (with `kAutofillBrowserSidePreviewGeometry`), renders Password
+// Manager suggestion and manual fallback previews in trusted browser UI
+// overlays without sending preview values to the renderer process.
+BASE_FEATURE(kAutofillBrowserSidePreviewPasswordSuggestions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// When enabled (with `kAutofillBrowserSidePreviewGeometry`), renders Autofill
+// (Address, Payments, AutofillAI, Identity Credentials, Loyalty Cards) field
+// previews in trusted browser UI overlays without sending preview values to the
+// renderer process.
+BASE_FEATURE(kAutofillBrowserSidePreviewPersonalData,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// Kill switch: when enabled (with `kAutofillBrowserSidePreviewGeometry` and
+// `kAutofillBrowserSidePreviewPersonalData`), renders Undo Autofill previews in
+// trusted browser UI overlays without sending preview values to the renderer
+// process.
+BASE_FEATURE(kAutofillBrowserSidePreviewUndo, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, deduce country of a new address profile based on the phone
 // number if not explicitly observed.
@@ -571,19 +620,6 @@ BASE_FEATURE(kAutofillCustomFormControlScripts,
 // TODO(crbug.com/582024873): Remove when launched.
 BASE_FEATURE(kAutofillDeferSameDocumentSubmissionInference,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-// If enabled, `FormPredictionsTracker` will wait up to 1 second
-// for Autofill to finish parsing forms pesent on a given tab before capturing
-// APC. For more context see: go/autofill-actor-mode-implementation
-// TODO(crbug.com/479794574): Convert to killswitch if no regressions are
-// spotted.
-BASE_FEATURE(kAutofillDelayApcForPredictions,
-// The feature will be tested and rolled out independently on iOS.
-#if BUILDFLAG(IS_IOS)
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#else
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_IOS)
 
 // Kill switch for Autofill address import.
 BASE_FEATURE(kAutofillDisableAddressImport, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -872,12 +908,6 @@ BASE_FEATURE(kAutofillLogStoredProfileScriptMetrics,
 BASE_FEATURE(kAutofillMergeAddressAndAutocompleteEmailSuggestions,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Kill switch: When enabled, `ContentAutofillDriver` calls
-// `mojom::AutofillAgent::TriggerFormExtractionWithResponse()` instead of
-// `mojom::AutofillAgent::TriggerFormExtraction()`.
-BASE_FEATURE(kAutofillMergeTriggerFormExtractionFunctions,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // When enabled, all behaviours related to the on-device machine learning
 // model for field type predictions will be guarded.
 // TODO(crbug.com/40276177): Remove when launched.
@@ -912,6 +942,13 @@ BASE_FEATURE(kAutofillMoveSmallFormLogicToClient,
 // TODO(crbug.com/409962888): Remove once launched.
 BASE_FEATURE(kAutofillNewSuggestionGeneration,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// When enabled, filling and national display formatting for
+// `PHONE_HOME_CITY_AND_NUMBER` fields omit the domestic trunk prefix ('0') for
+// Indian (+91) phone numbers without modifying `PhoneNumber::GetInfo()`.
+// TODO(crbug.com/40222549): Clean up when launched.
+BASE_FEATURE(kAutofillOmitOptionalTrunkPrefix,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 // When enabled, `SuggestionType::kAddressEntryOnTyping` suggestions are offered
@@ -1085,13 +1122,6 @@ BASE_FEATURE(kAutofillRequireFocusInFrameForSuggestions,
 // elements by renderer ID or extracting/finding forms).
 BASE_FEATURE(kAutofillRequireSameDocument, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Kill switch: If enabled, `AutofillPopupControllerImpl` and
-// `AutofillKeyboardAccessoryControllerImpl` reset `barrier_for_accepting_` when
-// datalist values are updated via `UpdateDataListValues()`.
-// TODO(crbug.com/514074839): Clean up after Nov 3, 2026.
-BASE_FEATURE(kAutofillResetAcceptanceBarrierOnDataListUpdate,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Kill switch: When enabled, `FormFiller::RefillOptions::may_refill()` applies
 // field-type sensitivity rules to address, phone, and name refills rather than
 // allowing any field in an initially filled `FieldTypeGroup`.
@@ -1227,12 +1257,6 @@ BASE_FEATURE(kAutofillUseNegativePatternForAllAttributes,
 // issues.
 BASE_FEATURE(kAutofillUseOriginalPayloadIos, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Kill switch: If enabled, use the FormGlobalId and FieldGlobalId passed to
-// AutofillExternalDelegate::Did{Select,Accept}Suggestion() instead of
-// `last_query_`.
-BASE_FEATURE(kAutofillUsePassedFormAndFieldIds,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Replaces the secondary signature with the structural signature for Uploads.
 // For Queries still only the secondary (alternative) signature is used.
 // TODO(crbug.com/431737839): Clean up when roll out finishes successfully.
@@ -1244,6 +1268,11 @@ BASE_FEATURE(kAutofillUseStructuralSignatureInsteadOfSecondary,
 // `NameInfo::SetRawInfoWithVerificationStatus()` invalidates child nodes when
 // overwriting a non-empty full name with a non-token-equivalent value.
 BASE_FEATURE(kAutofillWipeInvalidNameStructure,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, stricter validation is applied to strings received from the
+// renderer.
+BASE_FEATURE(kBetterValidationForStringsFromRenderer,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // When enabled, the field classification model uses runtime caching to not run

@@ -54,9 +54,9 @@ namespace {
 // may be -1 if |array| is not a valid Java array), provide a safe wrapper
 // that always returns a valid, non-negative size.
 template <typename JavaArrayType>
-size_t SafeGetArrayLength(JNIEnv* env, JavaArrayType jarray) {
-  DCHECK(jarray);
-  jsize length = env->GetArrayLength(jarray);
+size_t SafeGetArrayLength(JNIEnv* env, JavaArrayType array) {
+  DCHECK(array);
+  jsize length = env->GetArrayLength(array);
   DCHECK_GE(length, 0) << "Invalid array length: " << length;
   return static_cast<size_t>(std::max(0, length));
 }
@@ -67,11 +67,11 @@ CronetMetrics::CronetMetrics() = default;
 CronetMetrics::CronetMetrics(const CronetMetrics& metrics) = default;
 CronetMetrics::~CronetMetrics() = default;
 
-PendingWriteData::PendingWriteData(JNIEnv* env,
-                                   JavaRef<jobjectArray> jwrite_buffer_list,
-                                   JavaRef<jintArray> jwrite_buffer_pos_list,
-                                   JavaRef<jintArray> jwrite_buffer_limit_list,
-                                   bool jwrite_end_of_stream) {
+PendingWriteData::PendingWriteData(
+    JavaRef<JArray<JByteBuffer>> jwrite_buffer_list,
+    JavaRef<JArray<int32_t>> jwrite_buffer_pos_list,
+    JavaRef<JArray<int32_t>> jwrite_buffer_limit_list,
+    bool jwrite_end_of_stream) {
   this->jwrite_buffer_list.Reset(jwrite_buffer_list);
   this->jwrite_buffer_pos_list.Reset(jwrite_buffer_pos_list);
   this->jwrite_buffer_limit_list.Reset(jwrite_buffer_limit_list);
@@ -86,8 +86,7 @@ PendingWriteData::~PendingWriteData() {
 }
 
 static int64_t JNI_CronetBidirectionalStream_CreateBidirectionalStream(
-    JNIEnv* env,
-    JavaRef<jobject> jbidi_stream,
+    JavaRef<JCronetBidirectionalStream> jbidi_stream,
     int64_t jurl_request_context_adapter,
     bool jsend_request_headers_automatically,
     bool jtraffic_stats_tag_set,
@@ -101,18 +100,16 @@ static int64_t JNI_CronetBidirectionalStream_CreateBidirectionalStream(
 
   CronetBidirectionalStreamAdapter* adapter =
       new CronetBidirectionalStreamAdapter(
-          context_adapter, env, jbidi_stream,
-          jsend_request_headers_automatically, jtraffic_stats_tag_set,
-          jtraffic_stats_tag, jtraffic_stats_uid_set, jtraffic_stats_uid,
-          jnetwork_handle);
+          context_adapter, jbidi_stream, jsend_request_headers_automatically,
+          jtraffic_stats_tag_set, jtraffic_stats_tag, jtraffic_stats_uid_set,
+          jtraffic_stats_uid, jnetwork_handle);
 
   return reinterpret_cast<int64_t>(adapter);
 }
 
 CronetBidirectionalStreamAdapter::CronetBidirectionalStreamAdapter(
     CronetContextAdapter* context,
-    JNIEnv* env,
-    JavaRef<jobject> jbidi_stream,
+    JavaRef<JCronetBidirectionalStream> jbidi_stream,
     bool send_request_headers_automatically,
     bool traffic_stats_tag_set,
     int32_t traffic_stats_tag,
@@ -120,7 +117,7 @@ CronetBidirectionalStreamAdapter::CronetBidirectionalStreamAdapter(
     int32_t traffic_stats_uid,
     net::handles::NetworkHandle network)
     : context_(context),
-      owner_(env, jbidi_stream),
+      owner_(jbidi_stream),
       send_request_headers_automatically_(send_request_headers_automatically),
       traffic_stats_tag_set_(traffic_stats_tag_set),
       traffic_stats_tag_(traffic_stats_tag),
@@ -133,7 +130,7 @@ CronetBidirectionalStreamAdapter::~CronetBidirectionalStreamAdapter() {
   DCHECK(context_->IsOnNetworkThread());
 }
 
-void CronetBidirectionalStreamAdapter::SendRequestHeaders(JNIEnv* env) {
+void CronetBidirectionalStreamAdapter::SendRequestHeaders() {
   context_->PostTaskToNetworkThread(
       FROM_HERE,
       base::BindOnce(
@@ -141,12 +138,13 @@ void CronetBidirectionalStreamAdapter::SendRequestHeaders(JNIEnv* env) {
           base::Unretained(this)));
 }
 
-int32_t CronetBidirectionalStreamAdapter::Start(JNIEnv* env,
-                                                JavaRef<jstring> jurl,
-                                                int32_t jpriority,
-                                                JavaRef<jstring> jmethod,
-                                                JavaRef<jobjectArray> jheaders,
-                                                bool jend_of_stream) {
+int32_t CronetBidirectionalStreamAdapter::Start(
+    JNIEnv* env,
+    JavaRef<jstring> jurl,
+    int32_t jpriority,
+    JavaRef<jstring> jmethod,
+    JavaRef<JArray<jstring>> jheaders,
+    bool jend_of_stream) {
   // Prepare request info here to be able to return the error.
   std::unique_ptr<net::BidirectionalStreamRequestInfo> request_info(
       new net::BidirectionalStreamRequestInfo());
@@ -183,10 +181,11 @@ int32_t CronetBidirectionalStreamAdapter::Start(JNIEnv* env,
   return 0;
 }
 
-bool CronetBidirectionalStreamAdapter::ReadData(JNIEnv* env,
-                                                JavaRef<jobject> jbyte_buffer,
-                                                int32_t jposition,
-                                                int32_t jlimit) {
+bool CronetBidirectionalStreamAdapter::ReadData(
+    JNIEnv* env,
+    JavaRef<JByteBuffer> jbyte_buffer,
+    int32_t jposition,
+    int32_t jlimit) {
   DCHECK_LT(jposition, jlimit);
 
   scoped_refptr<IOBufferWithByteBuffer> read_buffer(
@@ -203,13 +202,13 @@ bool CronetBidirectionalStreamAdapter::ReadData(JNIEnv* env,
 
 bool CronetBidirectionalStreamAdapter::WritevData(
     JNIEnv* env,
-    JavaRef<jobjectArray> jbyte_buffers,
-    JavaRef<jintArray> jbyte_buffers_pos,
-    JavaRef<jintArray> jbyte_buffers_limit,
+    JavaRef<JArray<JByteBuffer>> jbyte_buffers,
+    JavaRef<JArray<int32_t>> jbyte_buffers_pos,
+    JavaRef<JArray<int32_t>> jbyte_buffers_limit,
     bool jend_of_stream) {
   size_t buffers_array_size = SafeGetArrayLength(env, jbyte_buffers.obj());
-  size_t pos_array_size = SafeGetArrayLength(env, jbyte_buffers.obj());
-  size_t limit_array_size = SafeGetArrayLength(env, jbyte_buffers.obj());
+  size_t pos_array_size = SafeGetArrayLength(env, jbyte_buffers_pos.obj());
+  size_t limit_array_size = SafeGetArrayLength(env, jbyte_buffers_limit.obj());
   if (buffers_array_size != pos_array_size ||
       buffers_array_size != limit_array_size) {
     DLOG(ERROR) << "Illegal arguments.";
@@ -217,9 +216,8 @@ bool CronetBidirectionalStreamAdapter::WritevData(
   }
 
   std::unique_ptr<PendingWriteData> pending_write_data;
-  pending_write_data.reset(
-      new PendingWriteData(env, jbyte_buffers, jbyte_buffers_pos,
-                           jbyte_buffers_limit, jend_of_stream));
+  pending_write_data.reset(new PendingWriteData(
+      jbyte_buffers, jbyte_buffers_pos, jbyte_buffers_limit, jend_of_stream));
   for (size_t i = 0; i < buffers_array_size; ++i) {
     auto jbuffer = jni_zero::AdoptRef(
         env, env->GetObjectArrayElement(
@@ -249,7 +247,7 @@ bool CronetBidirectionalStreamAdapter::WritevData(
   return JNI_TRUE;
 }
 
-void CronetBidirectionalStreamAdapter::Destroy(JNIEnv* env) {
+void CronetBidirectionalStreamAdapter::Destroy() {
   // Destroy could be called from any thread, including network thread (if
   // posting task to executor throws an exception), but is posted, so |this|
   // is valid until calling task is complete. Destroy() is always called from
@@ -266,8 +264,7 @@ void CronetBidirectionalStreamAdapter::OnStreamReady(
     bool request_headers_sent) {
   DCHECK(context_->IsOnNetworkThread());
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  cronet::Java_CronetBidirectionalStream_onStreamReady(
-      env, owner_, request_headers_sent ? JNI_TRUE : JNI_FALSE);
+  owner_->onStreamReady(env, request_headers_sent ? JNI_TRUE : JNI_FALSE);
 }
 
 void CronetBidirectionalStreamAdapter::OnHeadersReceived(
@@ -298,21 +295,21 @@ void CronetBidirectionalStreamAdapter::OnHeadersReceived(
   const net::ProxyChain& proxy_chain = used_proxy_info.is_empty()
                                            ? invalid_proxy_chain
                                            : used_proxy_info.proxy_chain();
-  cronet::Java_CronetBidirectionalStream_onResponseHeadersReceived(
-      env, owner_, http_status_code, ConvertUTF8ToJavaString(env, protocol),
-      GetHeadersArray(env, response_headers),
-      bidi_stream_->GetTotalReceivedBytes(),
-      metrics_util::GetProxy(proxy_chain),
-      metrics_util::IsProxied(proxy_chain));
+  owner_->onResponseHeadersReceived(env, http_status_code,
+                                    ConvertUTF8ToJavaString(env, protocol),
+                                    GetHeadersArray(env, response_headers),
+                                    bidi_stream_->GetTotalReceivedBytes(),
+                                    metrics_util::GetProxy(proxy_chain),
+                                    metrics_util::IsProxied(proxy_chain));
 }
 
 void CronetBidirectionalStreamAdapter::OnDataRead(int bytes_read) {
   DCHECK(context_->IsOnNetworkThread());
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  cronet::Java_CronetBidirectionalStream_onReadCompleted(
-      env, owner_, read_buffer_->byte_buffer(), bytes_read,
-      read_buffer_->initial_position(), read_buffer_->initial_limit(),
-      bidi_stream_->GetTotalReceivedBytes());
+  owner_->onReadCompleted(env, read_buffer_->byte_buffer(), bytes_read,
+                          read_buffer_->initial_position(),
+                          read_buffer_->initial_limit(),
+                          bidi_stream_->GetTotalReceivedBytes());
   // Free the read buffer. This lets the Java ByteBuffer be freed, if the
   // embedder releases it, too.
   read_buffer_ = nullptr;
@@ -324,11 +321,10 @@ void CronetBidirectionalStreamAdapter::OnDataSent() {
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
   // Call into Java.
-  cronet::Java_CronetBidirectionalStream_onWritevCompleted(
-      env, owner_, pending_write_data_->jwrite_buffer_list,
-      pending_write_data_->jwrite_buffer_pos_list,
-      pending_write_data_->jwrite_buffer_limit_list,
-      pending_write_data_->jwrite_end_of_stream);
+  owner_->onWritevCompleted(env, pending_write_data_->jwrite_buffer_list,
+                            pending_write_data_->jwrite_buffer_pos_list,
+                            pending_write_data_->jwrite_buffer_limit_list,
+                            pending_write_data_->jwrite_end_of_stream);
   // Free the java objects. This lets the Java ByteBuffers be freed, if the
   // embedder releases it, too.
   pending_write_data_.reset();
@@ -338,8 +334,8 @@ void CronetBidirectionalStreamAdapter::OnTrailersReceived(
     const quiche::HttpHeaderBlock& response_trailers) {
   DCHECK(context_->IsOnNetworkThread());
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  cronet::Java_CronetBidirectionalStream_onResponseTrailersReceived(
-      env, owner_, GetHeadersArray(env, response_trailers));
+  owner_->onResponseTrailersReceived(env,
+                                     GetHeadersArray(env, response_trailers));
 }
 
 void CronetBidirectionalStreamAdapter::OnFailed(int error) {
@@ -348,12 +344,11 @@ void CronetBidirectionalStreamAdapter::OnFailed(int error) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   net::NetErrorDetails net_error_details;
   bidi_stream_->PopulateNetErrorDetails(&net_error_details);
-  cronet::Java_CronetBidirectionalStream_onError(
-      env, owner_, NetErrorToUrlRequestError(error), error,
-      net_error_details.quic_connection_error,
-      (int)NetSourceToJavaSource(net_error_details.source),
-      ConvertUTF8ToJavaString(env, net::ErrorToString(error)),
-      bidi_stream_->GetTotalReceivedBytes());
+  owner_->onError(env, NetErrorToUrlRequestError(error), error,
+                  net_error_details.quic_connection_error,
+                  (int)NetSourceToJavaSource(net_error_details.source),
+                  ConvertUTF8ToJavaString(env, net::ErrorToString(error)),
+                  bidi_stream_->GetTotalReceivedBytes());
 }
 
 void CronetBidirectionalStreamAdapter::StartOnNetworkThread(
@@ -446,8 +441,8 @@ void CronetBidirectionalStreamAdapter::DestroyOnNetworkThreadThenCallback() {
   DCHECK(context_->IsOnNetworkThread());
   JNIEnv* env = jni_zero::AttachCurrentThread();
   std::optional<CronetMetrics> metrics = GetMetrics();
-  cronet::Java_CronetBidirectionalStream_onNativeStreamAdapterDestroyed(
-      env, owner_, metrics.has_value() ? metrics->cronet_metrics : nullptr,
+  owner_->onNativeStreamAdapterDestroyed(
+      env, metrics.has_value() ? metrics->cronet_metrics : nullptr,
       /*quicConnectionMigrationAttempted= */
       metrics.has_value() ? metrics->quic_connection_migration_attempted
                           : false,
@@ -457,7 +452,7 @@ void CronetBidirectionalStreamAdapter::DestroyOnNetworkThreadThenCallback() {
   delete this;
 }
 
-ScopedJavaLocalRef<jobjectArray>
+ScopedJavaLocalRef<JArray<jstring>>
 CronetBidirectionalStreamAdapter::GetHeadersArray(
     JNIEnv* env,
     const quiche::HttpHeaderBlock& header_block) {
@@ -500,7 +495,7 @@ std::optional<CronetMetrics> CronetBidirectionalStreamAdapter::GetMetrics() {
   bidi_stream_->PopulateNetErrorDetails(&net_error_details);
   base::Time start_time = load_timing_info.request_start_time;
   base::TimeTicks start_ticks = load_timing_info.request_start;
-  metrics.cronet_metrics = cronet::Java_CronetMetrics_Constructor(
+  metrics.cronet_metrics = CronetMetricsJni::New(
       env, metrics_util::ConvertTime(start_ticks, start_ticks, start_time),
       metrics_util::ConvertTime(
           load_timing_info.connect_timing.domain_lookup_start, start_ticks,

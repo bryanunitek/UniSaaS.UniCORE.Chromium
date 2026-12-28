@@ -222,12 +222,6 @@ base::TimeDelta GetActorPageStabilityWindowDuration();
 // Based on the Desktop equivalent at
 // https://source.chromium.org/chromium/chromium/src/+/main:chrome/common/chrome_features.cc;l=422;drc=9c4f58fb857251ee67e9d98abcfcacef0500e51d.
 base::TimeDelta GetActorPageStabilityLcpDelay();
-// The amount of time to wait for Autofill to finish parsing and predicting form
-// fields on the page.
-//
-// Based on the Desktop equivalent at
-// https://source.chromium.org/chromium/chromium/src/+/main:chrome/common/chrome_features.cc;l=428;drc=9c4f58fb857251ee67e9d98abcfcacef0500e51d.
-base::TimeDelta GetActorPageStabilityAutofillPredictionsTimeout();
 
 // Returns true if the specified tool is disabled via the "DisabledTools"
 // feature parameter of the `kActorTools` feature.
@@ -294,6 +288,15 @@ bool IsActorOriginGatingForExplicitNavigationEnabled();
 // Returns true if origin gating is enabled for implicit navigations.
 bool IsActorOriginGatingForImplicitNavigationEnabled();
 
+// Feature flag controlling whether mid-task sensitive-site confirmation prompts
+// are auto-approved for domains the user already accepted on the Start Task
+// plan card.
+BASE_DECLARE_FEATURE(kActorSkipPreapprovedSensitiveSiteConfirmation);
+
+// Returns true if pre-approved sensitive sites from the Start Task plan card
+// should skip mid-task confirmation prompts.
+bool IsActorSkipPreapprovedSensitiveSiteConfirmationEnabled();
+
 // Feature flag for suppressing disruptive UI and auto-rejecting
 // permission-gated web API requests while an actor task is actuating the tab,
 // controlled via per-category feature parameters.
@@ -329,8 +332,28 @@ BASE_DECLARE_FEATURE_PARAM(bool, kActorSuppressDialogsJsDialogsFeatureParam);
 BASE_DECLARE_FEATURE(kActorSustainedPageMode);
 
 // Returns whether the sustained page mode is enabled for the
-// actor.
+// actor (requires `web::features::kSustainedPageMode`,
+// `kActorTools`, and `kActorSustainedPageMode`).
 bool IsActorSustainedPageModeEnabled();
+
+// Parameter name and values controlling when an already-open controlled tab
+// enters sustained page mode.
+inline constexpr char kActorSustainedPageModeEntryTimingParam[] =
+    "entry_timing";
+inline constexpr char kActorSustainedPageModeEntryTimingOnSceneBackground[] =
+    "on_scene_background";
+inline constexpr char kActorSustainedPageModeEntryTimingNever[] = "never";
+
+// When an already-open controlled tab in `kDefault` mode is reloaded into the
+// sustained page mode.
+enum class ActorSustainedPageModeEntryTiming {
+  kOnSceneBackground,
+  kNever,
+};
+
+// Returns when an already-open controlled tab is reloaded into the sustained
+// page mode, or `kNever` when the feature is disabled.
+ActorSustainedPageModeEntryTiming GetActorSustainedPageModeEntryTiming();
 
 // Feature flag for Model based page classification experiment.
 BASE_DECLARE_FEATURE(kModelBasedPageClassification);
@@ -479,6 +502,12 @@ BASE_DECLARE_FEATURE(kAppSwitcherAISummarization);
 
 // Returns true if App Switcher AI summarization is enabled.
 bool IsAppSwitcherAISummarizationEnabled();
+
+// Feature flag controlling App Switcher AI summarization v2.
+BASE_DECLARE_FEATURE(kAppSwitcherAISummarizationV2);
+
+// Returns true if App Switcher AI summarization v2 is enabled.
+bool IsAppSwitcherAISummarizationV2Enabled();
 
 #pragma mark - Debugging Features
 
@@ -730,5 +759,13 @@ BASE_DECLARE_FEATURE(kGeminiHideContainerOnDismiss);
 // Returns true if both `kGeminiHideContainerOnDismiss` and
 // `kIOSGeminiBottomSheetMigration` are enabled.
 bool IsGeminiHideContainerOnDismissEnabled();
+
+// Feature flag to display Gemini zero-state suggestion chips in an alternative
+// borderless style with a leading arrow icon.
+BASE_DECLARE_FEATURE(kGeminiZeroStateAlternativeChips);
+
+// Returns true if both `kGeminiZeroStateAlternativeChips` and
+// `kIOSGeminiBottomSheetMigration` are enabled.
+bool IsGeminiZeroStateAlternativeChipsEnabled();
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_FEATURES_FEATURES_H_

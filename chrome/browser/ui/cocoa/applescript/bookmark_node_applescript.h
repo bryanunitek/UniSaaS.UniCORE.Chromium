@@ -35,6 +35,10 @@ class BookmarkNode;
 // Returns the GUID of the bookmark node.
 @property(readonly) base::Uuid bookmarkGUID;
 
+// Initializes a bookmark node object with the given GUID.
+- (instancetype)initWithBookmarkGUID:(const base::Uuid&)bookmarkGUID
+    NS_DESIGNATED_INITIALIZER;
+
 // Does not actually create a folder/item but just sets its ID, the folder is
 // created in insertInBookmarksFolder: in the corresponding bookmarks folder.
 - (instancetype)init;
@@ -47,5 +51,14 @@ class BookmarkNode;
 - (void)didCreateBookmarkNode:(const bookmarks::BookmarkNode*)bookmarkNode;
 
 @end
+
+namespace AppleScript {
+
+// Returns the loaded BookmarkModel for the last active profile, or nullptr if
+// no profile is available or the bookmark model is missing or not yet loaded
+// (setting the corresponding AppleScript error on the current script command).
+bookmarks::BookmarkModel* GetLoadedBookmarkModel();
+
+}  // namespace AppleScript
 
 #endif  // CHROME_BROWSER_UI_COCOA_APPLESCRIPT_BOOKMARK_NODE_APPLESCRIPT_H_

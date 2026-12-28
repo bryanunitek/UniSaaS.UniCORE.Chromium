@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,12 +20,12 @@
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/form_import/addresses/address_form_data_importer.h"
+#include "components/autofill/core/browser/form_import/autofill_ai/autofill_ai_form_data_importer.h"
 #include "components/autofill/core/browser/form_import/form_data_importer_util.h"
 #include "components/autofill/core/browser/form_import/payments/payments_form_data_importer.h"
 #include "components/autofill/core/browser/form_structure.h"
 #include "components/autofill/core/browser/form_types.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
-#include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_manager.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
 #include "components/autofill/core/browser/metrics/payments/wallet_reminder_notice_metrics.h"
 #include "components/autofill/core/browser/payments/credit_card_save_manager.h"
@@ -53,6 +55,8 @@ FormDataImporter::FormDataImporter(AutofillClient* client,
                                    history::HistoryService* history_service)
     : client_(CHECK_DEREF(client)),
       address_form_data_importer_(client),
+      autofill_ai_form_data_importer_(
+          std::make_unique<AutofillAiFormDataImporter>(client)),
       payments_form_data_importer_(client) {
   if (history_service) {
     history_service_observation_.Observe(history_service);
@@ -61,7 +65,7 @@ FormDataImporter::FormDataImporter(AutofillClient* client,
 
 FormDataImporter::~FormDataImporter() = default;
 
-void FormDataImporter::ImportAndProcessFormData(
+bool FormDataImporter::ImportAndProcessFormData(
     const FormStructure& submitted_form,
     bool profile_autofill_enabled,
     bool payment_methods_autofill_enabled,
@@ -126,12 +130,9 @@ void FormDataImporter::ImportAndProcessFormData(
   const bool prioritize_payments_over_autofill_ai =
       base::FeatureList::IsEnabled(
           features::kAutofillPrioritizePaymentsSaveOverAutofillAi);
-  // TODO(crbug.com/592164165): Move Autofill AI import logic into an
-  // `AutofillAiFormDataImporter` under `form_import/autofill_ai/`.
-  AutofillAiManager* const ai_manager = client_->GetAutofillAiManager();
   const bool autofill_ai_prompt_potentially_shown =
-      prioritize_payments_over_autofill_ai && ai_manager &&
-      ai_manager->OnFormSubmitted(
+      prioritize_payments_over_autofill_ai &&
+      GetAutofillAiFormDataImporter().MaybeImportForm(
           submitted_form, ukm_source_id,
           /*allow_prompt=*/!payments_prompt_potentially_shown &&
               !iban_prompt_potentially_shown);
@@ -176,30 +177,41 @@ void FormDataImporter::ImportAndProcessFormData(
               !autofill_ai_prompt_potentially_shown,
           ukm_source_id);
 
-  // Trigger the Wallet reminder notice (Payments > Autofill AI). Autofill AI
-  // prompts suppress a `kChromeDownstream` notice, and Autofill AI notices are
-  // only shown when `kAutofillPrioritizePaymentsSaveOverAutofillAi` is enabled
-  // and no higher-priority prompt or Payments notice applies.
+  // When `kAutofillPrioritizePaymentsSaveOverAutofillAi` is enabled, trigger
+  // the Payments Wallet reminder notice only if no higher-priority
+  // save/update/migrate prompt was initiated for this submission.
+  using ShowResult = autofill_metrics::WalletReminderNoticeShowResult;
+  const auto get_wallet_reminder_notice_suppression_reason =
+      [&]() -> std::optional<ShowResult> {
+    if (iban_prompt_potentially_shown) {
+      return ShowResult::kNotShownDueToIbanSave;
+    }
+    if (autofill_ai_prompt_potentially_shown) {
+      return ShowResult::kNotShownDueToAutofillAi;
+    }
+    if (address_prompt_shown) {
+      return ShowResult::kNotShownDueToAddressSave;
+    }
+    return std::nullopt;
+  };
+
   if (credit_card_outcome ==
       CreditCardImportOutcome::kWalletReminderNoticeEligible) {
-    if (autofill_ai_prompt_potentially_shown) {
-      // `autofill_ai_prompt_potentially_shown` can only be true when
-      // `prioritize_payments_over_autofill_ai` is true.
-      autofill_metrics::LogWalletReminderNoticeShowResult(
-          autofill_metrics::WalletReminderNoticeShowResult::
-              kNotShownDueToAutofillAi,
-          payments::WalletReminderNoticeManager::FlowType::kChromeDownstream);
-    } else {
-      GetPaymentsFormDataImporter().ShowWalletReminderNotice();
+    if (prioritize_payments_over_autofill_ai) {
+      if (std::optional<ShowResult> suppression_reason =
+              get_wallet_reminder_notice_suppression_reason()) {
+        autofill_metrics::LogWalletReminderNoticeShowResult(
+            *suppression_reason,
+            payments::WalletReminderNoticeManager::FlowType::kChromeDownstream);
+        return true;
+      }
     }
-  } else if (prioritize_payments_over_autofill_ai && ai_manager &&
-             !payments_prompt_potentially_shown &&
-             !iban_prompt_potentially_shown &&
-             !autofill_ai_prompt_potentially_shown && !address_prompt_shown) {
-    // Only show a Wallet reminder if no other save or update prompts have
-    // triggered (and no Payments Wallet reminder was eligible).
-    ai_manager->MaybeShowWalletReminderNotice(submitted_form);
+    GetPaymentsFormDataImporter().ShowWalletReminderNotice();
+    return true;
   }
+
+  return payments_prompt_potentially_shown ||
+         get_wallet_reminder_notice_suppression_reason().has_value();
 }
 
 FormDataImporter::ExtractedFormData FormDataImporter::ExtractFormData(
@@ -269,6 +281,10 @@ void FormDataImporter::OnHistoryDeletions(
 
 AddressFormDataImporter& FormDataImporter::GetAddressFormDataImporter() {
   return address_form_data_importer_;
+}
+
+AutofillAiFormDataImporter& FormDataImporter::GetAutofillAiFormDataImporter() {
+  return CHECK_DEREF(autofill_ai_form_data_importer_.get());
 }
 
 payments::PaymentsFormDataImporter&

@@ -53,11 +53,11 @@ import org.chromium.chrome.browser.tabmodel.TabClosureParams;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
+import org.chromium.chrome.test.transit.page.FindToolbarFacility;
 import org.chromium.chrome.test.util.FullscreenTestUtils;
-import org.chromium.chrome.test.util.MenuUtils;
 import org.chromium.content_public.browser.test.util.TouchCommon;
-import org.chromium.content_public.browser.test.util.UiUtils;
 import org.chromium.ui.base.DeviceFormFactor;
 
 /** Find in page tests. */
@@ -71,6 +71,7 @@ public class FindTest {
             ChromeTransitTestRules.fastAutoResetCtaActivityRule();
 
     private CtaPageStation mPage;
+    private FindToolbarFacility mFindToolbar;
 
     @Before
     public void setUp() throws Exception {
@@ -110,14 +111,11 @@ public class FindTest {
         return findResults.getText().toString();
     }
 
-    /** Find in page by invoking the 'find in page' menu item. */
+    /** Find in page by invoking the 'find in page' menu action. */
     private void findInPageFromMenu() {
-        MenuUtils.invokeCustomMenuActionSync(
-                InstrumentationRegistry.getInstrumentation(),
-                mActivityTestRule.getActivity(),
-                R.id.find_in_page_id);
-
-        waitForFindInPageVisibility(true);
+        mFindToolbar =
+                ChromeTriggers.invokeCustomMenuActionTo(R.id.find_in_page_id, mPage)
+                        .enterFacility(new FindToolbarFacility());
     }
 
     private void waitForFindInPageVisibility(final boolean visible) {
@@ -163,6 +161,15 @@ public class FindTest {
         mPage =
                 mPage.loadWebPageProgrammatically(
                         mActivityTestRule.getTestServer().getURL(FILEPATH));
+    }
+
+    private void triggerFindShortcut() {
+        KeyUtils.singleKeyEventView(
+                InstrumentationRegistry.getInstrumentation(),
+                mActivityTestRule.getActivity().getWindow().getDecorView(),
+                KeyEvent.KEYCODE_F,
+                KeyEvent.META_CTRL_ON);
+        waitForFindInPageVisibility(true);
     }
 
     private void loadTestAndVerifyFindInPage(String query, String expectedResult) {
@@ -551,30 +558,29 @@ public class FindTest {
     @Test
     @MediumTest
     @Feature({"FindInPage"})
-    public void testFipTextNotRestoredIncognitoTab() throws InterruptedException {
+    public void testFipTextNotRestoredIncognitoTab() {
         mPage = mPage.openNewIncognitoTabOrWindowFast();
         var incognitoActivity = mPage.getActivity();
         var prevActivity = mActivityTestRule.getActivity();
         // TODO(crbug.com/439491767): Remove this workaround in favor of accessing the activity
         // through the page.
         mActivityTestRule.getActivityTestRule().setActivity(incognitoActivity);
-        loadTestAndVerifyFindInPage("pitts", "1/7");
-        // close the fip
-        final View v = mActivityTestRule.getActivity().findViewById(R.id.close_find_button);
-        TouchCommon.singleClickView(v);
-        waitForFindInPageVisibility(false);
+        try {
+            loadTestAndVerifyFindInPage("pitts", "1/7");
+            mFindToolbar.close();
 
-        // Reopen and check the text.
-        findInPageFromMenu();
-        UiUtils.settleDownUI(InstrumentationRegistry.getInstrumentation());
-        // Verify the text content.
-        final EditText e = getFindQueryText();
-        String myText = e.getText().toString();
-        Assert.assertTrue("expected empty string : " + myText, myText.isEmpty());
-
-        if (incognitoActivity != prevActivity) {
-            ApplicationTestUtils.finishActivity(incognitoActivity);
-            mActivityTestRule.getActivityTestRule().setActivity(prevActivity);
+            // Reopen and check the text.
+            findInPageFromMenu();
+            // Verify the text content.
+            String myText =
+                    ThreadUtils.runOnUiThreadBlocking(
+                            () -> getFindQueryText().getText().toString());
+            Assert.assertTrue("expected empty string : " + myText, myText.isEmpty());
+        } finally {
+            if (incognitoActivity != prevActivity) {
+                ApplicationTestUtils.finishActivity(incognitoActivity);
+                mActivityTestRule.getActivityTestRule().setActivity(prevActivity);
+            }
         }
     }
 
@@ -657,6 +663,34 @@ public class FindTest {
         waitForIME(false);
         Espresso.pressBack();
         waitForFindInPageVisibility(false);
+    }
+
+    /**
+     * Verifies that triggering the Find in Page shortcut when the toolbar is already shown selects
+     * the existing query text so typing overwrites it.
+     */
+    @Test
+    @MediumTest
+    @Feature({"FindInPage"})
+    public void testFindRepeatedShortcutOverwritesQuery() {
+        loadTestAndVerifyFindInPage("pitts", "1/7");
+        EditText findQueryText = getFindQueryText();
+
+        triggerFindShortcut();
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    Criteria.checkThat(findQueryText.hasFocus(), Matchers.is(true));
+                    Criteria.checkThat(findQueryText.getSelectionStart(), Matchers.is(0));
+                    Criteria.checkThat(findQueryText.getSelectionEnd(), Matchers.is(5));
+                });
+
+        KeyUtils.typeTextIntoView(
+                InstrumentationRegistry.getInstrumentation(), findQueryText, "it");
+        // Blink starts the replacement find from the active selection ("Pitts"), whose "it" is the
+        // 2nd of 101 matches in test.html.
+        waitForFindResults("2/101");
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> Assert.assertEquals("it", findQueryText.getText().toString()));
     }
 
     private void waitForIME(final boolean imePresent) {

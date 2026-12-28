@@ -11,6 +11,7 @@
 #include "chrome/browser/android/preferences/pref_names.h"
 #include "chrome/browser/android/preferences/shared_preferences_migrator_android.h"
 #include "chrome/browser/android/search_permissions/search_permissions_service.h"
+#include "chrome/browser/android/usage_stats/usage_stats_bridge.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
 #include "chrome/browser/notifications/notification_platform_bridge_android.h"
@@ -62,6 +63,7 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
 
 void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   NotificationPlatformBridgeAndroid::RegisterProfilePrefs(registry);
+  usage_stats::UsageStatsBridge::RegisterProfilePrefs(registry);
   // Keep sorted by pref name, so that CLs adding prefs rarely conflict.
   registry->RegisterBooleanPref(prefs::kAdaptiveToolbarCustomizationEnabled,
                                 true);
@@ -96,6 +98,14 @@ void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
                                 true);
   registry->RegisterBooleanPref(prefs::kCrossDeviceImportFinishedNonNtpSettings,
                                 false);
+  registry->RegisterStringPref(prefs::kCustomTabsLastClientPackage,
+                               std::string());
+  registry->RegisterBooleanPref(prefs::kCustomTabsLastCloseTabInteraction,
+                                false);
+  registry->RegisterInt64Pref(prefs::kCustomTabsLastCloseTimestamp, 0);
+  registry->RegisterStringPref(prefs::kCustomTabsLastReferrer, std::string());
+  registry->RegisterIntegerPref(prefs::kCustomTabsLastTaskId, 0);
+  registry->RegisterStringPref(prefs::kCustomTabsLastUrl, std::string());
   registry->RegisterStringPref(
       prefs::kDefaultSearchProviderOsChoiceAppliedToken, std::string());
   registry->RegisterBooleanPref(prefs::kDesktopSiteGlobalSettingDefaultEnabled,
@@ -116,6 +126,10 @@ void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterInt64Pref(
       ntp_prefs::kNtpCustomizationThemeTipBottomSheetShownTimestamp, 0);
   registry->RegisterIntegerPref(ntp_prefs::kNtpMvtAiModeTileIndex, 0);
+  registry->RegisterBooleanPref(prefs::kOsAdvancedProtectionSettingEnabled,
+                                false);
+  registry->RegisterInt64Pref(prefs::kOsAdvancedProtectionSettingUpdatedTime,
+                              0);
   registry->RegisterInt64Pref(
       commerce::kPriceTrackingAnnotationsEnabledMetricsTimestamp, 0);
   registry->RegisterStringPref(
@@ -206,6 +220,20 @@ base::span<const MigratedPref> GetMigratedPrefs() {
       {"Chrome.CrossDeviceImport.FinishedNonNtpSettings",
        prefs::kCrossDeviceImportFinishedNonNtpSettings, kBoolean},
       // Added 12/2026.
+      {"Chrome.CustomTabs.LastClientPackage",
+       prefs::kCustomTabsLastClientPackage, kString},
+      // Added 12/2026.
+      {"Chrome.CustomTabs.LastCloseTabInteraction",
+       prefs::kCustomTabsLastCloseTabInteraction, kBoolean},
+      // Added 12/2026.
+      {"Chrome.CustomTabs.LastCloseTimestamp",
+       prefs::kCustomTabsLastCloseTimestamp, kLong},
+      // Added 12/2026.
+      {"Chrome.CustomTabs.LastReferrer", prefs::kCustomTabsLastReferrer,
+       kString},
+      // Added 12/2026.
+      {"Chrome.CustomTabs.LastTaskId", prefs::kCustomTabsLastTaskId, kInt},
+      // Added 12/2026.
       {"Chrome.Feed.PreviousWidescreenState",
        feed::prefs::kFeedPreviousWidescreenState, kBoolean},
       // Added 12/2026.
@@ -259,6 +287,12 @@ base::span<const MigratedPref> GetMigratedPrefs() {
       // Added 12/2026.
       {"Chrome.NtpCustomization.ThemeTipBottomSheetShownTimestampMs",
        ntp_prefs::kNtpCustomizationThemeTipBottomSheetShownTimestamp, kLong},
+      // Added 12/2026.
+      {"Chrome.OsAdvancedProtection.DefaultEnabled",
+       prefs::kOsAdvancedProtectionSettingEnabled, kBoolean},
+      // Added 12/2026.
+      {"Chrome.OsAdvancedProtection.UpdatedTime",
+       prefs::kOsAdvancedProtectionSettingUpdatedTime, kLong},
       // Added 12/2026.
       {"Chrome.PriceTracking.AnnotationsEnabledMetricsTimestamp",
        commerce::kPriceTrackingAnnotationsEnabledMetricsTimestamp, kLong},
@@ -336,6 +370,8 @@ base::span<const MigratedPref> GetMigratedPrefs() {
       // Added 12/2026.
       {"payment_complete_once", payments::kPaymentsFirstTransactionCompleted,
        kBoolean},
+      // Added 12/2026.
+      {"pref_last_custom_tab_url", prefs::kCustomTabsLastUrl, kString},
       // Added 12/2026.
       {"sync_error_infobar_shown_shown_at_time",
        prefs::kSyncErrorMessageShownAtTime, kLong},

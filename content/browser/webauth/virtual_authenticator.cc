@@ -19,6 +19,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/numerics/clamped_math.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/uuid.h"
 #include "crypto/hash.h"
 #include "device/fido/large_blob_compression.h"
@@ -48,17 +49,17 @@ VirtualAuthenticator::VirtualAuthenticator(const Options& options)
       has_hmac_secret_(options.has_hmac_secret),
       has_hmac_secret_mc_(options.has_hmac_secret_mc),
       has_cmtg_key_(options.has_cmtg_key),
-      maximum_credential_count_per_rp_and_user_(
-          options.maximum_credential_count_per_rp_and_user),
       unique_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       state_(base::MakeRefCounted<device::VirtualFidoDevice::State>()) {
-  CHECK_GE(maximum_credential_count_per_rp_and_user_, 1u);
+  CHECK_GE(options.maximum_credential_count_per_rp_and_user, 1u);
   state_->transport = options.transport;
   // If the authenticator has user verification, simulate having set it up
   // already.
   state_->fingerprints_enrolled = has_user_verification_;
   state_->default_backup_eligibility = options.default_backup_eligibility;
   state_->default_backup_state = options.default_backup_state;
+  state_->maximum_credential_count_per_rp_and_user =
+      options.maximum_credential_count_per_rp_and_user;
   observation_.Observe(state_.get());
   SetUserPresence(true);
 }
@@ -292,10 +293,11 @@ VirtualAuthenticator::ConstructDevice() {
           break;
       }
       config.resident_key_support = has_resident_key_;
-      config.maximum_credential_count_per_rp_and_user =
-          maximum_credential_count_per_rp_and_user_;
-      config.resident_credential_storage = std::max<size_t>(
-          10, base::ClampMul(maximum_credential_count_per_rp_and_user_, 3u));
+      config.resident_credential_storage = std::max<uint32_t>(
+          10,
+          base::ClampMul(base::saturated_cast<uint32_t>(
+                             state_->maximum_credential_count_per_rp_and_user),
+                         3u));
       config.large_blob_support = has_large_blob_;
       config.cred_protect_support = config.cred_blob_support = has_cred_blob_;
       config.min_pin_length_extension_support = has_min_pin_length_;

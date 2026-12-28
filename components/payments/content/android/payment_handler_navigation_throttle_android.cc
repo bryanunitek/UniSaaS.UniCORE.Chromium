@@ -14,8 +14,7 @@ namespace payments {
 namespace android {
 // static
 static void JNI_PaymentHandlerNavigationThrottle_MarkPaymentHandlerWebContents(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents) {
+    jni_zero::JavaRef<JWebContents> jweb_contents) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
   if (!web_contents)

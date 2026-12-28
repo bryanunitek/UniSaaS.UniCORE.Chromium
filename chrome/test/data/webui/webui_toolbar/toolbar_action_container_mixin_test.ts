@@ -756,6 +756,7 @@ suite('ToolbarActionContainerMixinTest', function() {
         tooltip: 'Ext 1',
         isVisible: true,
         forceVisible: false,
+        reorderable: true,
         icon: {handleId: 0n},
         isPinnedByDefaultIphAnchor: false,
         isContextMenuVisible: false,
@@ -781,6 +782,7 @@ suite('ToolbarActionContainerMixinTest', function() {
           badgeNumber: null,
           iconSizeDelta: 0,
           isContextMenuVisible: false,
+          isShowingBubble: false,
         },
       ];
       await microtasksFinished();
@@ -802,6 +804,7 @@ suite('ToolbarActionContainerMixinTest', function() {
           badgeNumber: null,
           iconSizeDelta: 0,
           isContextMenuVisible: false,
+          isShowingBubble: false,
         },
       ];
       await microtasksFinished();

@@ -4,9 +4,14 @@
 
 #include "components/breadcrumbs/core/breadcrumb_manager.h"
 
-#include <string_view>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "base/containers/adapters.h"
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <vector>
+
 #include "base/containers/circular_deque.h"
 #include "base/format_macros.h"
 #include "base/observer_list.h"
@@ -69,10 +74,10 @@ void BreadcrumbManager::AddEvent(const std::string& event) {
 
 void BreadcrumbManager::SetPreviousSessionEvents(
     const std::vector<std::string>& events) {
-  // Insert `events` before the oldest events in the event log), skipping the
-  // oldest events (which are at the front) if needed to keep the event log
-  // below `kMaxBreadcrumbs`.
-  for (const std::string& event : base::Reversed(events)) {
+  // Insert `events` before the oldest event in the log, preserving their order.
+  // If adding all valid events would exceed `kMaxBreadcrumbs`, skip the
+  // oldest ones at the front of `events`.
+  for (const std::string& event : std::views::reverse(events)) {
     if (breadcrumbs_.size() >= kMaxBreadcrumbs) {
       break;
     }

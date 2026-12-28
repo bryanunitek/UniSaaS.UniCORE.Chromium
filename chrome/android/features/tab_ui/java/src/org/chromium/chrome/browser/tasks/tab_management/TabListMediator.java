@@ -1164,13 +1164,8 @@ public class TabListMediator implements TabListNotificationHandler {
      * or a default based on how many of its tabs aren't closing.
      */
     private String getDisplayableTabGroupTitle(Context context, TabGroupId tabGroupId) {
-        String title = getTabGroupTitle(tabGroupId);
-        if (!TabGroupTitleUtils.isTitleUnset(title)) return title;
-        int tabCount = 0;
-        for (Tab tab : getTabsInGroup(tabGroupId)) {
-            if (!tab.isClosing()) tabCount++;
-        }
-        return TabGroupTitleUtils.getDefaultTitle(context, tabCount);
+        return TabGroupTitleUtils.getDisplayableTitle(
+                context, getTabGroupTitle(tabGroupId), () -> getTabsInGroup(tabGroupId));
     }
 
     /**
@@ -1520,8 +1515,11 @@ public class TabListMediator implements TabListNotificationHandler {
     public void toggleTabGroupExpansion(TabGroupId tabGroupId) {
         TabModel tabModel = getTabModelForTabGroupId(tabGroupId);
         if (tabModel == null) return;
+        // The header card is updated in the same callback as the TabModel, on both paths.
+        int headerIndex = mModelList.indexFromTabGroupId(tabGroupId);
+        if (headerIndex == TabModel.INVALID_TAB_INDEX) return;
 
-        boolean isCollapsed = tabModel.getTabGroupCollapsed(tabGroupId);
+        boolean isCollapsed = TabProperties.isTabGroupCollapsed(mModelList.get(headerIndex).model);
         boolean newCollapsedState = !isCollapsed;
 
         tabModel.setTabGroupCollapsed(tabGroupId, newCollapsedState, /* animate= */ false);
@@ -2119,10 +2117,8 @@ public class TabListMediator implements TabListNotificationHandler {
         if (mTabListItemOnClickListenerProvider != null) {
             mTabListItemOnClickListenerProvider.onTabSelecting(tabId);
         } else {
-            TabModel tabModel = getTabModelForTabId(tabId);
-            if (tabModel == null) return;
-            tabModel.setIndex(
-                    TabModelUtils.getTabIndexById(tabModel, tabId), TabSelectionType.FROM_USER);
+            TabModelUtils.selectTabById(
+                    getTabModelForTabId(tabId), tabId, TabSelectionType.FROM_USER);
         }
     }
 

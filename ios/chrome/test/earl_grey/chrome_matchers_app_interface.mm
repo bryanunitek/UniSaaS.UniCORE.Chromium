@@ -251,6 +251,21 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
   return nil;
 }
 
+// Returns a matcher for the descendants of the navigation bar matched by
+// `navigation_bar_matcher`, or of a floating bar. When UIKit hosts the bar
+// buttons in a floating bar (iOS 27+), they are not descendants of the
+// navigation bar.
+id<GREYMatcher> NavigationBarOrFloatingBarAncestorMatcher(
+    id<GREYMatcher> navigation_bar_matcher) {
+  NSMutableArray<id<GREYMatcher>>* ancestors =
+      [NSMutableArray arrayWithObject:grey_ancestor(navigation_bar_matcher)];
+  Class floating_bar_class = NSClassFromString(@"_UIFloatingBarContainerView");
+  if (floating_bar_class) {
+    [ancestors addObject:grey_ancestor(grey_kindOfClass(floating_bar_class))];
+  }
+  return grey_anyOfMatchers(ancestors);
+}
+
 }  // namespace
 
 @implementation ChromeMatchersAppInterface
@@ -543,16 +558,10 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
 }
 
 + (id<GREYMatcher>)navigationBarCancelButton {
-  NSMutableArray<id<GREYMatcher>>* ancestors = [NSMutableArray
-      arrayWithObject:grey_ancestor(grey_kindOfClass([UINavigationBar class]))];
-  Class floatingBarClass = NSClassFromString(@"_UIFloatingBarContainerView");
-  if (floatingBarClass) {
-    [ancestors addObject:grey_ancestor(grey_kindOfClass(floatingBarClass))];
-  }
-
   return grey_allOf(
-      grey_anyOfMatchers(ancestors), [self cancelButton],
-      grey_userInteractionEnabled(),
+      NavigationBarOrFloatingBarAncestorMatcher(
+          grey_kindOfClass([UINavigationBar class])),
+      [self cancelButton], grey_userInteractionEnabled(),
       grey_not(grey_accessibilityTrait(UIAccessibilityTraitNotEnabled)), nil);
 }
 
@@ -561,16 +570,10 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
 }
 
 + (id<GREYMatcher>)navigationBarSaveButton {
-  NSMutableArray<id<GREYMatcher>>* ancestors = [NSMutableArray
-      arrayWithObject:grey_ancestor(grey_kindOfClass([UINavigationBar class]))];
-  Class floatingBarClass = NSClassFromString(@"_UIFloatingBarContainerView");
-  if (floatingBarClass) {
-    [ancestors addObject:grey_ancestor(grey_kindOfClass(floatingBarClass))];
-  }
-
   return grey_allOf(
-      grey_anyOfMatchers(ancestors), [self saveButton],
-      grey_userInteractionEnabled(),
+      NavigationBarOrFloatingBarAncestorMatcher(
+          grey_kindOfClass([UINavigationBar class])),
+      [self saveButton], grey_userInteractionEnabled(),
       grey_not(grey_accessibilityTrait(UIAccessibilityTraitNotEnabled)), nil);
 }
 
@@ -918,15 +921,11 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
       SubviewWithAccessibilityIdentifier(
           kManagedProfileCreationNavigationBarAccessibilityIdentifier,
           GetAnyKeyWindow()));
-  NSString* buttonTitle = navBar.backItem.title;
-  return grey_allOf(
-      grey_anyOf(grey_accessibilityLabel(buttonTitle),
-                 grey_accessibilityLabel(@"Back"), grey_buttonTitle(@"Back"),
-                 grey_descendant(grey_buttonTitle(buttonTitle)), nil),
-      grey_accessibilityID(@"BackButton"),
-      grey_kindOfClassName(@"_UIButtonBarButton"),
-      grey_accessibilityID(@"BackButton"),
-      grey_ancestor(grey_kindOfClass([UINavigationBar class])), nil);
+  // `settingsMenuBackButton:` also matches the back button when UIKit's
+  // floating vertical bar (iPhone Duo folded layout, 27.1+ SDK) hosts it
+  // outside of the UINavigationBar.
+  return
+      [ChromeMatchersAppInterface settingsMenuBackButton:navBar.backItem.title];
 }
 
 + (id<GREYMatcher>)addAccountButton {
@@ -958,15 +957,8 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
 }
 
 + (id<GREYMatcher>)settingsDoneButton {
-  NSMutableArray<id<GREYMatcher>>* ancestors = [NSMutableArray
-      arrayWithObject:grey_ancestor(
-                          [ChromeMatchersAppInterface settingsNavigationBar])];
-  Class floatingBarClass = NSClassFromString(@"_UIFloatingBarContainerView");
-  if (floatingBarClass) {
-    [ancestors addObject:grey_ancestor(grey_kindOfClass(floatingBarClass))];
-  }
-
-  return grey_allOf(grey_anyOfMatchers(ancestors),
+  return grey_allOf(NavigationBarOrFloatingBarAncestorMatcher(
+                        [ChromeMatchersAppInterface settingsNavigationBar]),
                     grey_accessibilityID(kSettingsDoneButtonId),
                     grey_sufficientlyVisible(), nil);
 }
@@ -1132,13 +1124,6 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
     buttonTitle = @"Back";
   }
 
-  NSMutableArray<id<GREYMatcher>>* ancestors = [NSMutableArray
-      arrayWithObject:grey_ancestor(grey_kindOfClass([UINavigationBar class]))];
-  Class floatingBarClass = NSClassFromString(@"_UIFloatingBarContainerView");
-  if (floatingBarClass) {
-    [ancestors addObject:grey_ancestor(grey_kindOfClass(floatingBarClass))];
-  }
-
   return grey_allOf(
       grey_anyOf(grey_accessibilityID(@"BackButton"),
                  grey_accessibilityLabel(buttonTitle),
@@ -1147,7 +1132,9 @@ UIWindow* WindowWithAccessibilityIdentifier(NSString* accessibility_id) {
                  grey_descendant(grey_accessibilityLabel(@"Back")),
                  grey_descendant(grey_accessibilityLabel(buttonTitle)), nil),
       grey_kindOfClassName(@"_UIButtonBarButton"),
-      grey_anyOfMatchers(ancestors), grey_interactable(), nil);
+      NavigationBarOrFloatingBarAncestorMatcher(
+          grey_kindOfClass([UINavigationBar class])),
+      grey_interactable(), nil);
 }
 
 + (id<GREYMatcher>)settingsMenuBackButton {

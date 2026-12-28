@@ -97,8 +97,7 @@ class InheritedPaintChecker
     return valid_color_ && parent_color == color_;
   }
 
-  const raw_ref<const CSSProperty, UnprotectedInRelease | DanglingUntriaged>
-      property_;
+  const raw_ref<const CSSProperty> property_;
   const bool valid_color_;
   const StyleColor color_;
 };

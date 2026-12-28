@@ -41,13 +41,6 @@ void PostTask(base::OnceClosure closure) {
                                                            std::move(closure));
 }
 
-void ResolveGatingDecision(GatingDecisionCallback callback,
-                           std::unique_ptr<GatingDecisionContext> context,
-                           GatingDecision decision) {
-  PostTask(base::BindOnce(std::move(callback), std::move(context),
-                          std::move(decision)));
-}
-
 Decision EvaluateAllowSameOrigin(const url::Origin& source,
                                  const url::Origin& destination) {
   return source.IsSameOriginWith(destination) ? Decision::kAllowed
@@ -55,14 +48,16 @@ Decision EvaluateAllowSameOrigin(const url::Origin& source,
 }
 
 Decision EvaluateAllowHttpLocalhost(const GURL& destination) {
-  return net::IsLocalhost(destination) && destination.SchemeIsHTTPOrHTTPS()
+  return destination.is_valid() && net::IsLocalhost(destination) &&
+                 destination.SchemeIsHTTPOrHTTPS()
              ? Decision::kAllowed
              : Decision::kNoDecision;
 }
 
 Decision EvaluateAllowAboutBlank(const GURL& destination) {
-  return destination.IsAboutBlank() ? Decision::kAllowed
-                                    : Decision::kNoDecision;
+  return destination.is_valid() && destination.IsAboutBlank()
+             ? Decision::kAllowed
+             : Decision::kNoDecision;
 }
 
 Decision EvaluateForbidNonLocalhostIpAddress(const GURL& destination) {
@@ -72,16 +67,21 @@ Decision EvaluateForbidNonLocalhostIpAddress(const GURL& destination) {
 }
 
 Decision EvaluateRequireHttpsOrLocalhost(const GURL& destination) {
-  return destination.SchemeIs(url::kHttpsScheme) ||
-                 (net::IsLocalhost(destination) &&
-                  destination.SchemeIs(url::kHttpScheme))
+  if (!destination.is_valid()) {
+    return Decision::kBlocked;
+  }
+  if (destination.SchemeIs(url::kHttpsScheme)) {
+    return Decision::kNoDecision;
+  }
+  return net::IsLocalhost(destination) && destination.SchemeIs(url::kHttpScheme)
              ? Decision::kNoDecision
              : Decision::kBlocked;
 }
 
 Decision EvaluateRequireHttpsOrHttp(const GURL& destination) {
-  return destination.SchemeIsHTTPOrHTTPS() ? Decision::kNoDecision
-                                           : Decision::kBlocked;
+  return destination.is_valid() && destination.SchemeIsHTTPOrHTTPS()
+             ? Decision::kNoDecision
+             : Decision::kBlocked;
 }
 
 // Returns true if the verdict was final and `context` and `callback` were
@@ -92,18 +92,18 @@ bool ProcessDecision(std::unique_ptr<GatingDecisionContext>& context,
                      GatingDecisionCallback& callback) {
   switch (decision) {
     case Decision::kAllowed:
-      ResolveGatingDecision(std::move(callback), std::move(context),
-                            GatingDecision{
-                                .is_allowed = true,
-                                .attribution = std::move(attribution),
-                            });
+      std::move(callback).Run(std::move(context),
+                              GatingDecision{
+                                  .is_allowed = true,
+                                  .attribution = std::move(attribution),
+                              });
       return true;
     case Decision::kBlocked:
-      ResolveGatingDecision(std::move(callback), std::move(context),
-                            GatingDecision{
-                                .is_allowed = false,
-                                .attribution = std::move(attribution),
-                            });
+      std::move(callback).Run(std::move(context),
+                              GatingDecision{
+                                  .is_allowed = false,
+                                  .attribution = std::move(attribution),
+                              });
       return true;
     case Decision::kNoDecision:
       return false;
@@ -182,14 +182,19 @@ void OriginGatingChecker::ComputeGatingDecision(
       event.source() ? std::make_optional(url::Origin::Create(*event.source()))
                      : std::nullopt;
   url::Origin destination_origin = url::Origin::Create(event.destination());
-  EvaluatePredicates(std::move(context), config_.predicates(),
-                     EvaluationState{
-                         .event = std::move(event),
-                         .source_origin = std::move(source_origin),
-                         .destination_origin = std::move(destination_origin),
-                         .requires_user_confirmation = std::nullopt,
-                     },
-                     std::move(callback));
+  // Bind a span explicitly rather than `config_.predicates()` directly, which
+  // would copy the vector into the callback's bind state and leave a dangling
+  // span once `EvaluatePredicates` returns across async hops.
+  PostTask(base::BindOnce(
+      &OriginGatingChecker::EvaluatePredicates, weak_ptr_factory_.GetWeakPtr(),
+      std::move(context), base::span(config_.predicates()),
+      EvaluationState{
+          .event = std::move(event),
+          .source_origin = std::move(source_origin),
+          .destination_origin = std::move(destination_origin),
+          .requires_user_confirmation = std::nullopt,
+      },
+      std::move(callback)));
 }
 
 void OriginGatingChecker::EvaluatePredicates(
@@ -408,8 +413,8 @@ void OriginGatingChecker::OnNoVerdictAnswer(
     AllowNavigationTo(state.destination_origin, result.did_prompt_user);
   }
 
-  ResolveGatingDecision(
-      std::move(callback), std::move(context),
+  std::move(callback).Run(
+      std::move(context),
       GatingDecision{
           .is_allowed = result.is_allowed,
           .attribution = DecisionAttribution(DecisionSource::kNoVerdict),

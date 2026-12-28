@@ -280,6 +280,7 @@ std::optional<CapturedBackdropSnapshot> CaptureBackdropSnapshot(
 class PrivacyOverlayWinTest : public testing::Test {
  protected:
   void SetUp() override {
+    ClearRemoteTouchInjectionActivity();
     auto input_monitor = std::make_unique<FakeLocalInputMonitor>(base::BindOnce(
         &PrivacyOverlayWinTest::OnStartMonitoring, base::Unretained(this)));
     overlay_ = HostWindow::CreatePrivacyOverlay(std::move(input_monitor));
@@ -289,6 +290,7 @@ class PrivacyOverlayWinTest : public testing::Test {
   void TearDown() override {
     DestroyOverlay();
     SetMessageExtraInfo(0);
+    ClearRemoteTouchInjectionActivity();
   }
 
   void DestroyOverlay() {
@@ -422,6 +424,15 @@ TEST_F(PrivacyOverlayWinTest,
   EXPECT_EQ(button_alpha, 0);
   EXPECT_NE(button_flags & LWA_ALPHA, 0u);
 
+  // The affinity is 0 only when
+  // `ScopedAllowCaptureExclusionFailureForTesting()` masked a
+  // `SetWindowDisplayAffinity()` failure on a headless bot.
+  DWORD button_affinity = 0;
+  if (GetWindowDisplayAffinity(windows.button_hwnd, &button_affinity) &&
+      button_affinity != 0) {
+    EXPECT_EQ(button_affinity, static_cast<DWORD>(WDA_EXCLUDEFROMCAPTURE));
+  }
+
   HWND disconnect_btn_hwnd = GetDlgItem(windows.button_hwnd, IDC_DISCONNECT);
   ASSERT_NE(disconnect_btn_hwnd, nullptr);
   EXPECT_FALSE(GetWindowTextOrEmpty(disconnect_btn_hwnd).empty());
@@ -457,6 +468,53 @@ TEST_F(PrivacyOverlayWinTest,
   EXPECT_EQ(button_rect.left, expected_left);
   EXPECT_GT(button_rect.top, center_y);
   EXPECT_LE(button_rect.bottom, monitor_info.rcMonitor.bottom);
+}
+
+TEST_F(PrivacyOverlayWinTest,
+       RestoresLayeredAttributesWhenCaptureExclusionRetriesUnlayered) {
+  base::AutoReset<bool> force_layered_retry =
+      ScopedForceLayeredCaptureExclusionRetryForTesting();
+  StartOverlay();
+
+  OverlayThreadWindows windows = FindOverlayThreadWindows();
+  ASSERT_NE(windows.button_hwnd, nullptr);
+  ASSERT_FALSE(windows.backdrop_hwnds.empty());
+
+  // The retry path temporarily clears `WS_EX_LAYERED`. Every window must come
+  // back layered with its original alpha: opaque backdrops and a fully
+  // transparent idle button.
+  for (HWND backdrop_hwnd : windows.backdrop_hwnds) {
+    EXPECT_TRUE(IsWindowVisible(backdrop_hwnd));
+    EXPECT_NE(GetWindowLongPtr(backdrop_hwnd, GWL_EXSTYLE) & WS_EX_LAYERED, 0);
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    ASSERT_TRUE(
+        GetLayeredWindowAttributes(backdrop_hwnd, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 255);
+    EXPECT_NE(flags & LWA_ALPHA, 0u);
+
+    DWORD affinity = 0;
+    if (GetWindowDisplayAffinity(backdrop_hwnd, &affinity) && affinity != 0) {
+      EXPECT_EQ(affinity, static_cast<DWORD>(WDA_EXCLUDEFROMCAPTURE));
+    }
+  }
+
+  EXPECT_FALSE(IsWindowVisible(windows.button_hwnd));
+  LONG_PTR button_ex_style = GetWindowLongPtr(windows.button_hwnd, GWL_EXSTYLE);
+  EXPECT_NE(button_ex_style & WS_EX_LAYERED, 0);
+  EXPECT_NE(button_ex_style & WS_EX_TRANSPARENT, 0);
+  BYTE button_alpha = 255;
+  DWORD button_flags = 0;
+  ASSERT_TRUE(GetLayeredWindowAttributes(windows.button_hwnd, nullptr,
+                                         &button_alpha, &button_flags));
+  EXPECT_EQ(button_alpha, 0);
+  EXPECT_NE(button_flags & LWA_ALPHA, 0u);
+
+  DWORD button_affinity = 0;
+  if (GetWindowDisplayAffinity(windows.button_hwnd, &button_affinity) &&
+      button_affinity != 0) {
+    EXPECT_EQ(button_affinity, static_cast<DWORD>(WDA_EXCLUDEFROMCAPTURE));
+  }
 }
 
 TEST_F(PrivacyOverlayWinTest,
@@ -644,6 +702,66 @@ TEST_F(PrivacyOverlayWinTest,
   EXPECT_FALSE(IsWindow(windows.button_hwnd));
   for (HWND backdrop_hwnd : windows.backdrop_hwnds) {
     EXPECT_FALSE(IsWindow(backdrop_hwnd));
+  }
+}
+
+TEST_F(PrivacyOverlayWinTest,
+       IgnoresRemoteTouchClickAndDisconnectsOnLocalTouchClick) {
+  StartOverlay();
+
+  OverlayThreadWindows windows = FindOverlayThreadWindows();
+  ASSERT_NE(windows.button_hwnd, nullptr);
+  ASSERT_FALSE(windows.backdrop_hwnds.empty());
+
+  // Reveal the Disconnect button so the test verifies that ignored remote
+  // clicks leave a visible button intact and a local touch click hides it.
+  key_pressed_callback_.Run(0x04);
+  ASSERT_TRUE(IsWindowVisible(windows.button_hwnd));
+
+  // A touch-promoted click (`MI_WP_SIGNATURE` with bit `0x80` set) while CRD
+  // remote touch injection is active must be ignored without disconnecting the
+  // session.
+  const uint32_t touch_extra_info =
+      kTouchOrPenSignature | kTouchMouseInputFlag | 0x01u;
+  RecordRemoteTouchInjectionActivity(/*has_active_touches=*/true);
+  EXPECT_CALL(client_session_control_, DisconnectSession(_, _, _)).Times(0);
+  SetMessageExtraInfo(static_cast<LPARAM>(touch_extra_info));
+  SendMessage(windows.button_hwnd, WM_COMMAND,
+              MAKEWPARAM(IDC_DISCONNECT, BN_CLICKED), 0);
+  testing::Mock::VerifyAndClearExpectations(&client_session_control_);
+  EXPECT_TRUE(IsWindow(windows.button_hwnd));
+  EXPECT_TRUE(IsWindowVisible(windows.button_hwnd));
+
+  // The same click within the tail window after the remote touch ends is still
+  // attributed to CRD.
+  RecordRemoteTouchInjectionActivity(/*has_active_touches=*/false);
+  EXPECT_CALL(client_session_control_, DisconnectSession(_, _, _)).Times(0);
+  SetMessageExtraInfo(static_cast<LPARAM>(touch_extra_info));
+  SendMessage(windows.button_hwnd, WM_COMMAND,
+              MAKEWPARAM(IDC_DISCONNECT, BN_CLICKED), 0);
+  testing::Mock::VerifyAndClearExpectations(&client_session_control_);
+  EXPECT_TRUE(IsWindow(windows.button_hwnd));
+  EXPECT_TRUE(IsWindowVisible(windows.button_hwnd));
+
+  // With no remote touch injection, a touch-promoted click comes from the local
+  // touchscreen and disconnects the session; the backdrops stay up until
+  // session teardown destroys the overlay.
+  ClearRemoteTouchInjectionActivity();
+  EXPECT_CALL(
+      client_session_control_,
+      DisconnectSession(ErrorCode::OK,
+                        Eq(DisconnectWindowBase::kDisconnectClickedReason), _))
+      .Times(1);
+  SetMessageExtraInfo(static_cast<LPARAM>(touch_extra_info));
+  SendMessage(windows.button_hwnd, WM_COMMAND,
+              MAKEWPARAM(IDC_DISCONNECT, BN_CLICKED), 0);
+  testing::Mock::VerifyAndClearExpectations(&client_session_control_);
+
+  EXPECT_TRUE(IsWindow(windows.button_hwnd));
+  EXPECT_FALSE(IsWindowVisible(windows.button_hwnd));
+  for (HWND backdrop_hwnd : windows.backdrop_hwnds) {
+    EXPECT_TRUE(IsWindow(backdrop_hwnd));
+    EXPECT_TRUE(IsWindowVisible(backdrop_hwnd));
   }
 }
 

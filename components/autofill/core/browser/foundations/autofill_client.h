@@ -158,7 +158,6 @@ class OtpCoordinator;
 class OtpFieldDetector;
 class OtpMetricsTracker;
 class OtpPhishGuardDelegate;
-class FormPredictionsTracker;
 struct PasswordFormClassification;
 class PasswordManagerDelegate;
 class PersonalDataManager;
@@ -748,6 +747,11 @@ class AutofillClient {
   // one exists).
   virtual bool IsTabInActorMode() const;
 
+  // Returns true if an actor task is actively actuating on the tab. Unlike
+  // `IsTabInActorMode()`, returns false when the task is paused or under user
+  // control.
+  virtual bool IsActorTaskActive() const;
+
   // Returns the `ActorAutofillManager` for the current tab (if one exists).
   virtual ActorAutofillManager* GetActorAutofillManager();
 
@@ -1053,8 +1057,11 @@ class AutofillClient {
 
   // Shows the bubble asking the user to opt in to fetching one-time
   // verification codes from Gmail for `account_email`, invoking `callback` with
-  // the user's decision.
-  virtual void ShowGmailOtpOptInBubble(
+  // the user's decision. Returns a closure that cancels the active or queued
+  // bubble (running `callback` with `GmailOtpOptInResult::kDiscarded` if it has
+  // not yet completed; otherwise a no-op), or a null closure if the bubble
+  // could not be shown or queued.
+  virtual base::OnceClosure ShowGmailOtpOptInBubble(
       const std::u16string& account_email,
       base::OnceCallback<void(GmailOtpOptInResult)> callback);
 
@@ -1072,10 +1079,6 @@ class AutofillClient {
   // Returns the delegate for OTP phish guard, which can be used to perform
   // security checks before offering an OTP. May return nullptr.
   virtual OtpPhishGuardDelegate* GetOtpPhishGuardDelegate();
-
-  // Returns the `FormPredictionsTracker` for the current tab. May return null
-  // on platforms where it is not supported.
-  virtual FormPredictionsTracker* GetFormPredictionsTracker();
 
   // May return null on platforms where no SmsOtpService is supported.
   virtual one_time_tokens::SmsOtpService* GetSmsOtpService() const;

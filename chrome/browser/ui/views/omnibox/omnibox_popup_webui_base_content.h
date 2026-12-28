@@ -45,6 +45,10 @@ namespace ui {
 class MenuModel;
 }  // namespace ui
 
+namespace views {
+class FocusTraversable;
+}  // namespace views
+
 // The content WebView for the popup of a WebUI Omnibox.
 class OmniboxPopupWebUIBaseContent : public views::WebView,
                                      public LocationBar::Observer,
@@ -103,6 +107,7 @@ class OmniboxPopupWebUIBaseContent : public views::WebView,
 
   // views::View:
   void AddedToWidget() override;
+  views::FocusTraversable* GetPaneFocusTraversable() override;
 
   // LocationBar::Observer:
   void OnLocationBarBoundsChanged() override;
@@ -177,6 +182,8 @@ class OmniboxPopupWebUIBaseContent : public views::WebView,
   void ExecuteContextMenuAction(
       omnibox_popup::mojom::ContextMenuActionPtr action);
 
+  virtual std::string_view GetMetricPrefix() const = 0;
+
  protected:
   // Callback for cleaning up the `context_menu_` field.
   void OnMenuClosed();
@@ -190,8 +197,6 @@ class OmniboxPopupWebUIBaseContent : public views::WebView,
   // Set up the WebUI content page and hook up the Omnibox handlers. Adopts the
   // WebContents passed to the constructor, if any, instead of loading `url`.
   void SetContentURL(std::string_view url);
-
-  virtual std::string_view GetMetricPrefix() const = 0;
 
   OmniboxController* controller() {
     return const_cast<OmniboxController*>(std::as_const(*this).controller());
@@ -314,6 +319,11 @@ class OmniboxPopupWebUIBaseContent : public views::WebView,
   // `file_chooser_deactivation_blocker_`, set even when
   // `omnibox::kOmniboxKeepOpenOnFileSelection` is disabled.
   bool file_chooser_open_ = false;
+
+  // Non-null only while `AdvanceFocus()` delegates to `FocusManager`, so other
+  // callers (e.g. `ToolbarView` pane focus, AI Mode `TakeFocus()`) use default
+  // traversal.
+  raw_ptr<views::FocusTraversable> exit_focus_traversable_ = nullptr;
 
   base::WeakPtrFactory<OmniboxPopupWebUIBaseContent> weak_factory_{this};
 };

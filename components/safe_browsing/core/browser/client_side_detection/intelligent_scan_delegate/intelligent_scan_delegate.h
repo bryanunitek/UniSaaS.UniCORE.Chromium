@@ -72,6 +72,11 @@ class IntelligentScanDelegate : public KeyedService {
   // |log_failed_eligibility_reason| is true.
   virtual ModelType GetIntelligentScanModelType(
       bool log_failed_eligibility_reason) = 0;
+  // Returns whether the daily quota for server-side intelligent scans has been
+  // reached. Implementations that do not enforce a daily quota return false.
+  // May prune expired quota timestamps (hence non-const), and must not emit
+  // inquiry-time UMA histograms.
+  virtual bool IsAtIntelligentScanQuota();
   // Gets the intelligent scan result. The callback
   // will return an empty optional if intelligent scan is not available.
   // Returns a token that can be used to cancel the request. The token will be
@@ -89,8 +94,13 @@ class IntelligentScanDelegate : public KeyedService {
   virtual bool ShouldShowScamWarning(
       std::optional<IntelligentScanVerdict> verdict) = 0;
   // Called when a CSD scam warning is shown based on an intelligent scan
-  // verdict.
+  // verdict. Records warning-shown quota metrics and refunds the consumed scan
+  // quota.
   virtual void OnScamWarningShown() {}
+  // Refunds the most recent consumed intelligent scan quota entry without
+  // recording scam-warning-shown metrics (for example, when a scam verdict
+  // warning is suppressed because the origin was already bypassed).
+  virtual void RefundIntelligentScanQuota() {}
 };
 
 }  // namespace safe_browsing

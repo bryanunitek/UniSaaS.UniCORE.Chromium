@@ -21,10 +21,10 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/services/app_service/public/cpp/app_launch_util.h"
@@ -97,8 +97,9 @@ std::vector<base::FilePath> GetLaunchFilesFromCommandLine(
 BrowserWindowInterface* CreateBrowserWithNewTabPage(Profile* profile) {
   BrowserWindowCreateParams create_params(profile, /*from_user_gesture=*/false);
   BrowserWindowInterface* browser =
-      waap::CreateBrowserWindowAndRecordCreationSource(
-          std::move(create_params), waap::NewWindowCreationSource::kLaunch);
+      initial_webui::CreateBrowserWindowAndRecordCreationSource(
+          std::move(create_params),
+          initial_webui::NewWindowCreationSource::kLaunch);
 
   NavigateParams params(browser, chrome::ChromeUINewTabURLAsGURL(),
                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL);

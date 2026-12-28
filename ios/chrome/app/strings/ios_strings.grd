@@ -776,6 +776,15 @@
       <message name="IDS_IOS_APP_BAR_GEMINI_NOT_AVAILABLE_INCOGNITO" desc="Snackbar message informing the user that Gemini is not available in Incognito mode.">
         Gemini isn't available in Incognito mode
       </message>
+      <message name="IDS_IOS_APP_BAR_GEMINI_TASK_DONE" is_accessibility_with_no_ui="true" desc="Accessibility label for the assistant button when a task that Gemini was performing in the browser finished and the user didn't see the result yet. Tapping this button opens Gemini. [iOS only]">
+        Gemini, task done
+      </message>
+      <message name="IDS_IOS_APP_BAR_GEMINI_TASK_INPUT_NEEDED" is_accessibility_with_no_ui="true" desc="Accessibility label for the assistant button when a task that Gemini is performing in the browser needs the user's input. Tapping this button opens Gemini. [iOS only]">
+        Gemini, input needed
+      </message>
+      <message name="IDS_IOS_APP_BAR_GEMINI_TASK_RUNNING" is_accessibility_with_no_ui="true" desc="Accessibility label for the assistant button while Gemini is performing a task in the browser. Tapping this button opens Gemini. [iOS only]">
+        Gemini, task running
+      </message>
       <message name="IDS_IOS_APP_BAR_SIGN_IN" desc="Title of the button opening the sign-in flow. [CHAR_LIMIT=14]" meaning="Tap this button to sign in.">
         Sign in
       </message>
@@ -2613,9 +2622,6 @@ To continue from your computer, switch to <ph name="OTHER_EMAIL">$2<ex>john.doe@
       <message name="IDS_IOS_DEFAULT_BROWSER_PROMO_SECONDARY_BUTTON_TEXT" desc="Text of secondary button that will dismiss the default browser modal promo UI [iOS only]">
         No thanks
       </message>
-      <message name="IDS_IOS_DEFAULT_BROWSER_PROMO_TERTIARY_BUTTON_TEXT" desc="Text of button that will snooze/remind the user later about the default browser promo [iOS only]">
-        Remind me later
-      </message>
       <message name="IDS_IOS_DEFAULT_BROWSER_TAILORED_ALL_TABS_TITLE" desc="Text of title for 'All your tabs' tailored default browser promo [iOS only]">
         All your tabs in one browser
       </message>
@@ -2820,12 +2826,6 @@ To continue from your computer, switch to <ph name="OTHER_EMAIL">$2<ex>john.doe@
       </message>
       <message name="IDS_IOS_DOCKING_PROMO_PRIMARY_BUTTON_TITLE" desc="Title of the primary button in the Docking Promo, which confirms the promo has been seen by the user.">
         Got it
-      </message>
-      <message name="IDS_IOS_DOCKING_PROMO_SECONDARY_BUTTON_TITLE" desc="Title of the secondary button in the Docking Promo, which schedules the Docking Promo for display at a later time, i.e. Remind Me Later functionality.">
-        Remind me later
-      </message>
-      <message name="IDS_IOS_DOCKING_PROMO_SECOND_INSTRUCTION" desc="Title of the second step instruction shown in the Docking Promo, which tells users to drag the app icon to their iOS dock.">
-        Drag it to the dock at the bottom of your Home Screen
       </message>
       <message name="IDS_IOS_DOWNLOAD_CALENDAR_FILE_WARNING_MESSAGE" desc="Warning message displayed inside an alert before downloading a calendar file. WEBSITE is the website origin (e.g., example.com) requesting the download. [iOS only]">
           <ph name="WEBSITE">$1<ex>example.com</ex></ph> wants to download a file and add it to your calendar.
@@ -3766,6 +3766,9 @@ To continue from your computer, switch to <ph name="OTHER_EMAIL">$2<ex>john.doe@
       <message name="IDS_IOS_GEMINI_LIVE_SHARING_LABEL" desc="Label describing the current page context shown in Gemini Live mode, indicating that the current page is being shared. [iOS only]">
         Sharing <ph name="PAGE_TITLE">$1<ex>Example Page</ex></ph>
       </message>
+      <message name="IDS_IOS_GEMINI_PAGE_LOADING_SNACKBAR" desc="Snackbar message shown when Gemini is opened while the current page is still loading.">
+        Page is loading
+      </message>
       <message name="IDS_IOS_GEMINI_PERMISSION_CAMERA_DISABLED_PROMPT_BODY" desc="Text body of the Gemini-specific camera permission prompt when camera is already disabled.">
         To let Gemini use your camera, turn on Camera in iOS settings
       </message>
@@ -3978,6 +3981,9 @@ To continue from your computer, switch to <ph name="OTHER_EMAIL">$2<ex>john.doe@
       </message>
       <message name="IDS_IOS_HELP_ACCESSIBILITY_LABEL" desc="Used as the accessibility label read by screen readers for a Help button. [iOS only]">
         Help
+      </message>
+      <message name="IDS_IOS_HISTORY_ACTOR_VISIT_LABEL" desc="Subtitle label displayed on a History entry to indicate that the page was visited by Gemini during an automated action. [iOS only]">
+        Gemini action
       </message>
       <message name="IDS_IOS_HISTORY_EMPTY_MESSAGE" desc="Message shown on the History screen when there are no History entries, explaining the purpose of the History screen.">
         You can see the pages you've visited or delete them from your history
@@ -6210,6 +6216,15 @@ Handoff must also be enabled in the General section of Settings, and your device
       <message name="IDS_IOS_PASSWORD_MANAGER_SAVE_PASSWORD_TITLE" desc="Infobar title to save a password. [Length: 70em]">
         Save password
       </message>
+      <message name="IDS_IOS_PASSWORD_MANAGER_SORT_BY_MENU_TITLE" desc="Title header of the context menu opened from the sort button on the trailing side of the bottom toolbar in Password Manager, and accessibility label for that sort button. [iOS only]">
+        Sort by
+      </message>
+      <message name="IDS_IOS_PASSWORD_MANAGER_SORT_BY_NAME_ASCENDING" desc="Menu option in the Password Manager sort menu to sort saved credentials alphabetically by website or app name (inanimate object, not a person's name or username). 'A' and 'Z' may be adapted to the first and last letters of the target script where appropriate. [iOS only]">
+        Name (A - Z)
+      </message>
+      <message name="IDS_IOS_PASSWORD_MANAGER_SORT_BY_NAME_DESCENDING" desc="Menu option in the Password Manager sort menu to sort saved credentials in reverse alphabetical order by website or app name (inanimate object, not a person's name or username). 'Z' and 'A' may be adapted to the last and first letters of the target script where appropriate. [iOS only]">
+        Name (Z - A)
+      </message>
       <message name="IDS_IOS_PASSWORD_MANAGER_TITLE_VIEW_ACCESSIBILITY_LABEL" desc="The accessibility announcement read by Voice Over for the navigation bar title of the Password Manager.">
           Google Password Manager
         </message>
@@ -6536,12 +6551,6 @@ Handoff must also be enabled in the General section of Settings, and your device
       <message name="IDS_IOS_PERSONALIZE_GOOGLE_SERVICES_WAA_TITLE" desc="This string is found on a link in Chrome’s Advanced Sync settings. When the user taps it, the link takes the user to “Web &amp; App Activity” in the Google Account’s Activity Controls. The link is on a subpage from Chrome’s Advanced Sync settings. This text should match the branded term “Web &amp; App Activity” in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&amp;tsid=77d3b75.">
         Web &amp; App activity
       </message>
-      <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_HELPING_IMPROVE_NOTICE_TITLE" desc="Title of the subpage explaining how users can help improve enhanced autofill settings. [iOS only]">
-        Help improve enhanced autofill
-      </message>
-      <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_HELPING_IMPROVE_TITLE" desc="Title of the section in the subpage explaining how users can help improve enhanced autofill settings. [iOS only]">
-        You're helping improve enhanced autofill
-      </message>
       <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_MANAGE_CONNECTED_APPS_SUMMARY" desc="Subtext or description beneath the 'Manage Connected Apps' entry point, explaining its purpose. 'Gemini' is a proper product name and must remain unlocalized. [iOS only]">
         Choose which apps Gemini connects to
       </message>
@@ -6557,14 +6566,8 @@ Handoff must also be enabled in the General section of Settings, and your device
       <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_SWITCH_TITLE" desc="Section header or toggle label in Chrome settings for enabling AI-driven autofill suggestions. 'Gemini' is a proper Google product name and must remain unlocalized.">
         Find and fill with Gemini
       </message>
-      <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_THINGS_TO_CONSIDER_TITLE" desc="Subheading in the settings page describing the data logging behavior when the enhanced autofill feature is triggered by the user. [iOS only]">
-        Things to consider
-      </message>
       <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_TITLE" desc="Page title in Chrome settings for the advanced, AI-powered form-filling features. 'Autofill' refers to the browser's ability to automatically populate form fields. [iOS only]">
         Enhanced autofill
-      </message>
-      <message name="IDS_IOS_PERSONAL_CONTEXT_AUTOFILL_SETTINGS_WHEN_USED_TITLE" desc="Subheading in the settings page describing the data logging behavior when the enhanced autofill feature is triggered by the user. [iOS only]">
-        When used
       </message>
       <message name="IDS_IOS_PHONE_CALL_BUTTON" desc="Text in the confirmation dialog button that will initiate a phone call for the presented number. [Length: 10em] [iOS only]">
         Call

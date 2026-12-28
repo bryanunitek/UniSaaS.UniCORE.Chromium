@@ -46,38 +46,6 @@ namespace media {
 
 namespace {
 
-// Helper to apply padding to the region outside visible rect up to the coded
-// size with the repeated last column / row of the visible rect.
-void FillRegionOutsideVisibleRect(uint8_t* data,
-                                  size_t stride,
-                                  const gfx::Size& coded_size,
-                                  const gfx::Size& visible_size) {
-  if (visible_size.IsEmpty()) {
-    if (!coded_size.IsEmpty())
-      UNSAFE_TODO(memset(data, 0, coded_size.height() * stride));
-    return;
-  }
-
-  const int coded_width = coded_size.width();
-  if (visible_size.width() < coded_width) {
-    const int pad_length = coded_width - visible_size.width();
-    uint8_t* dst = UNSAFE_TODO(data + visible_size.width());
-    for (int i = 0; i < visible_size.height();
-         ++i, UNSAFE_TODO(dst += stride)) {
-      UNSAFE_TODO(memset(dst, *(dst - 1), pad_length));
-    }
-  }
-
-  if (visible_size.height() < coded_size.height()) {
-    uint8_t* dst = UNSAFE_TODO(data + visible_size.height() * stride);
-    uint8_t* src = UNSAFE_TODO(dst - stride);
-    for (int i = visible_size.height(); i < coded_size.height();
-         ++i, UNSAFE_TODO(dst += stride)) {
-      UNSAFE_TODO(memcpy(dst, src, coded_width));
-    }
-  }
-}
-
 VideoPixelFormat ReadbackFormat(const VideoFrame& frame) {
   // The |frame|.BitDepth() restriction is to avoid treating a P010LE frame as a
   // low-bit depth frame.
@@ -359,106 +327,6 @@ void LetterboxVideoFrame(VideoFrame* frame, const gfx::Rect& view_area) {
   }
 }
 
-void RotatePlaneByPixels(const uint8_t* src,
-                         uint8_t* dest,
-                         int width,
-                         int height,
-                         int rotation,  // Clockwise.
-                         bool flip_vert,
-                         bool flip_horiz) {
-  DCHECK((width > 0) && (height > 0) &&
-         ((width & 1) == 0) && ((height & 1) == 0) &&
-         (rotation >= 0) && (rotation < 360) && (rotation % 90 == 0));
-
-  // Consolidate cases. Only 0 and 90 are left.
-  if (rotation == 180 || rotation == 270) {
-    rotation -= 180;
-    flip_vert = !flip_vert;
-    flip_horiz = !flip_horiz;
-  }
-
-  int num_rows = height;
-  int num_cols = width;
-  int src_stride = width;
-  // During pixel copying, the corresponding incremental of dest pointer
-  // when src pointer moves to next row.
-  int dest_row_step = width;
-  // During pixel copying, the corresponding incremental of dest pointer
-  // when src pointer moves to next column.
-  int dest_col_step = 1;
-
-  if (rotation == 0) {
-    if (flip_horiz) {
-      // Use pixel copying.
-      dest_col_step = -1;
-      if (flip_vert) {
-        // Rotation 180.
-        dest_row_step = -width;
-        UNSAFE_TODO(dest += height * width - 1);
-      } else {
-        UNSAFE_TODO(dest += width - 1);
-      }
-    } else {
-      if (flip_vert) {
-        // Fast copy by rows.
-        UNSAFE_TODO(dest += width * (height - 1));
-        for (int row = 0; row < height; ++row) {
-          UNSAFE_TODO(memcpy(dest, src, width));
-          UNSAFE_TODO(src += width);
-          UNSAFE_TODO(dest -= width);
-        }
-      } else {
-        UNSAFE_TODO(memcpy(dest, src, width * height));
-      }
-      return;
-    }
-  } else if (rotation == 90) {
-    int offset;
-    if (width > height) {
-      offset = (width - height) / 2;
-      UNSAFE_TODO(src += offset);
-      num_rows = num_cols = height;
-    } else {
-      offset = (height - width) / 2;
-      UNSAFE_TODO(src += width * offset);
-      num_rows = num_cols = width;
-    }
-
-    dest_col_step = (flip_vert ? -width : width);
-    dest_row_step = (flip_horiz ? 1 : -1);
-    if (flip_horiz) {
-      if (flip_vert) {
-        UNSAFE_TODO(dest += (width > height ? width * (height - 1) + offset
-                                            : width * (height - offset - 1)));
-      } else {
-        UNSAFE_TODO(dest += (width > height ? offset : width * offset));
-      }
-    } else {
-      if (flip_vert) {
-        UNSAFE_TODO(dest += (width > height ? width * height - offset - 1
-                                            : width * (height - offset) - 1));
-      } else {
-        UNSAFE_TODO(dest += (width > height ? width - offset - 1
-                                            : width * (offset + 1) - 1));
-      }
-    }
-  } else {
-    NOTREACHED();
-  }
-
-  // Copy pixels.
-  for (int row = 0; row < num_rows; ++row) {
-    const uint8_t* src_ptr = src;
-    uint8_t* dest_ptr = dest;
-    for (int col = 0; col < num_cols; ++col) {
-      *dest_ptr = *UNSAFE_TODO(src_ptr++);
-      UNSAFE_TODO(dest_ptr += dest_col_step);
-    }
-    UNSAFE_TODO(src += src_stride);
-    UNSAFE_TODO(dest += dest_row_step);
-  }
-}
-
 EncoderStatus RotateVideoFrameToI420(const VideoFrame& src_frame,
                                      VideoRotation rotation,
                                      VideoFrame& dest_frame) {
@@ -680,57 +548,6 @@ scoped_refptr<VideoFrame> WrapAsI420VideoFrame(
   scoped_refptr<VideoFrame> wrapped_frame = VideoFrame::WrapVideoFrame(
       frame, PIXEL_FORMAT_I420, frame->visible_rect(), frame->natural_size());
   return wrapped_frame;
-}
-
-bool I420CopyWithPadding(const VideoFrame& src_frame, VideoFrame* dst_frame) {
-  if (!dst_frame || !dst_frame->HasDirectCpuAccess()) {
-    return false;
-  }
-
-  DCHECK_GE(dst_frame->coded_size().width(), src_frame.visible_rect().width());
-  DCHECK_GE(dst_frame->coded_size().height(),
-            src_frame.visible_rect().height());
-  DCHECK(dst_frame->visible_rect().origin().IsOrigin());
-
-  if (libyuv::I420Copy(src_frame.visible_data(VideoFrame::Plane::kY),
-                       src_frame.stride(VideoFrame::Plane::kY),
-                       src_frame.visible_data(VideoFrame::Plane::kU),
-                       src_frame.stride(VideoFrame::Plane::kU),
-                       src_frame.visible_data(VideoFrame::Plane::kV),
-                       src_frame.stride(VideoFrame::Plane::kV),
-                       dst_frame->writable_data(VideoFrame::Plane::kY),
-                       dst_frame->stride(VideoFrame::Plane::kY),
-                       dst_frame->writable_data(VideoFrame::Plane::kU),
-                       dst_frame->stride(VideoFrame::Plane::kU),
-                       dst_frame->writable_data(VideoFrame::Plane::kV),
-                       dst_frame->stride(VideoFrame::Plane::kV),
-                       src_frame.visible_rect().width(),
-                       src_frame.visible_rect().height())) {
-    return false;
-  }
-
-  // Padding the region outside the visible rect with the repeated last
-  // column / row of the visible rect. This can improve the coding efficiency.
-  FillRegionOutsideVisibleRect(dst_frame->writable_data(VideoFrame::Plane::kY),
-                               dst_frame->stride(VideoFrame::Plane::kY),
-                               dst_frame->coded_size(),
-                               src_frame.visible_rect().size());
-  FillRegionOutsideVisibleRect(
-      dst_frame->writable_data(VideoFrame::Plane::kU),
-      dst_frame->stride(VideoFrame::Plane::kU),
-      VideoFrame::PlaneSize(PIXEL_FORMAT_I420, VideoFrame::Plane::kU,
-                            dst_frame->coded_size()),
-      VideoFrame::PlaneSize(PIXEL_FORMAT_I420, VideoFrame::Plane::kU,
-                            src_frame.visible_rect().size()));
-  FillRegionOutsideVisibleRect(
-      dst_frame->writable_data(VideoFrame::Plane::kV),
-      dst_frame->stride(VideoFrame::Plane::kV),
-      VideoFrame::PlaneSize(PIXEL_FORMAT_I420, VideoFrame::Plane::kV,
-                            dst_frame->coded_size()),
-      VideoFrame::PlaneSize(PIXEL_FORMAT_I420, VideoFrame::Plane::kV,
-                            src_frame.visible_rect().size()));
-
-  return true;
 }
 
 scoped_refptr<VideoFrame> ReadbackTextureBackedFrameToMemorySync(

@@ -13,7 +13,8 @@
 namespace on_device_model {
 
 // static
-jni_zero::ScopedJavaLocalRef<jobject> OnDeviceModelBridge::CreateSession(
+jni_zero::ScopedJavaLocalRef<JAiCoreSessionWrapper>
+OnDeviceModelBridge::CreateSession(
     optimization_guide::proto::ModelExecutionFeature feature,
     on_device_model::mojom::SessionParamsPtr params) {
   CHECK_NE(feature, optimization_guide::proto::ModelExecutionFeature::
@@ -24,12 +25,12 @@ jni_zero::ScopedJavaLocalRef<jobject> OnDeviceModelBridge::CreateSession(
   // There isn't a generic mojo utility for converting c++ mojo struct to java,
   // so disassemble the struct here and reassemble it in java.
   // Only passing the parameters that are supported on Android.
-  return Java_OnDeviceModelBridge_createSession(env, feature, params->top_k,
-                                                params->temperature);
+  return OnDeviceModelBridgeJni::createSession(env, feature, params->top_k,
+                                               params->temperature);
 }
 
 // static
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JAiCoreModelDownloaderWrapper>
 OnDeviceModelBridge::CreateModelDownloader(
     optimization_guide::proto::ModelExecutionFeature feature,
     on_device_model::mojom::DownloaderParamsPtr params) {
@@ -41,7 +42,7 @@ OnDeviceModelBridge::CreateModelDownloader(
   // There isn't a generic mojo utility for converting c++ mojo struct to java,
   // so disassemble the struct here and reassemble it in java.
   // Only passing the parameters that are supported on Android.
-  return Java_OnDeviceModelBridge_createModelDownloader(
+  return OnDeviceModelBridgeJni::createModelDownloader(
       env, feature, params->require_persistent_mode);
 }
 

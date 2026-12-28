@@ -482,6 +482,16 @@ void SkiaOutputSurfaceImpl::SetVSyncDisplayID(int64_t display_id,
   gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(task), {});
 }
 
+void SkiaOutputSurfaceImpl::UpdateVSyncSubsamplingFactor(
+    int vsync_subsampling_factor) {
+#if BUILDFLAG(IS_MAC)
+  auto task = base::BindOnce(
+      &SkiaOutputSurfaceImplOnGpu::UpdateVSyncSubsamplingFactor,
+      base::Unretained(impl_on_gpu_.get()), vsync_subsampling_factor);
+  gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(task), {});
+#endif
+}
+
 void SkiaOutputSurfaceImpl::SetDisplayTransformHint(
     gfx::OverlayTransform transform) {
   display_transform_ = transform;
@@ -540,7 +550,7 @@ void SkiaOutputSurfaceImpl::MakePromiseSkImage(
   }
 
   auto format = image_context->format();
-  if (format == SinglePlaneFormat::kY210) {
+  if (format.IsPackedYUV()) {
     DCHECK(!force_rgbx);
     MakePromiseSkImagePackedYuv(image_context_impl);
   } else if (format.is_single_plane() || format.PrefersExternalSampler()) {
@@ -697,7 +707,7 @@ void SkiaOutputSurfaceImpl::MakePromiseSkImagePackedYuv(
     ImageContextImpl* image_context) {
   CHECK(!image_context->has_image());
   auto format = image_context->format();
-  CHECK(format == SinglePlaneFormat::kY210);
+  CHECK(format.IsPackedYUV());
   if (graphite_recorder_) {
     // TODO(crbug.com/537818862): Add a Graphite path once Dawn can import
     // packed YUV textures and Graphite can sample kYUYV. Until then, leave
@@ -1141,8 +1151,6 @@ void SkiaOutputSurfaceImpl::InitializeOnGpuThread(
       base::BindRepeating(&SkiaOutputSurfaceImpl::BufferPresented, weak_ptr_);
   auto context_lost_callback =
       base::BindOnce(&SkiaOutputSurfaceImpl::ContextLost, weak_ptr_);
-  auto schedule_gpu_task = base::BindRepeating(
-      &SkiaOutputSurfaceImpl::ScheduleOrRetainGpuTask, weak_ptr_);
   auto add_child_window_to_browser_callback = base::BindRepeating(
       &SkiaOutputSurfaceImpl::AddChildWindowToBrowser, weak_ptr_);
   auto release_overlays_callback =
@@ -1157,7 +1165,6 @@ void SkiaOutputSurfaceImpl::InitializeOnGpuThread(
       display_compositor_controller_->controller_on_gpu(),
       std::move(did_swap_buffer_complete_callback),
       std::move(buffer_presented_callback), std::move(context_lost_callback),
-      std::move(schedule_gpu_task),
       std::move(add_child_window_to_browser_callback),
       std::move(release_overlays_callback));
   if (!impl_on_gpu_) {
@@ -1576,13 +1583,6 @@ void SkiaOutputSurfaceImpl::ContextLost() {
   gr_context_thread_safe_.reset();
   for (auto& observer : observers_)
     observer.OnContextLost();
-}
-
-void SkiaOutputSurfaceImpl::ScheduleOrRetainGpuTask(
-    base::OnceClosure callback,
-    std::vector<gpu::SyncToken> tokens) {
-  gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(callback),
-                                               std::move(tokens));
 }
 
 gfx::Rect SkiaOutputSurfaceImpl::GetCurrentFramebufferDamage() const {

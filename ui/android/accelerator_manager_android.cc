@@ -28,13 +28,13 @@ AcceleratorManagerAndroid* AcceleratorManagerAndroid::FromWindow(
     return nullptr;
   }
   JNIEnv* env = AttachCurrentThread();
-  return Java_AcceleratorManager_getNativePointerFromWindow(
+  return AcceleratorManagerJni::getNativePointerFromWindow(
       env, window->GetJavaObject());
 }
 
 // static
 std::optional<Accelerator> AcceleratorManagerAndroid::AcceleratorFromKeyEvent(
-    jni_zero::JavaRef<jobject> j_key_event) {
+    jni_zero::JavaRef<JKeyEvent> j_key_event) {
   KeyEventAndroid key_event_android(j_key_event);
   // ui::KeyEvent will CHECK fail if the type is not one of these.
   if (key_event_android.Action() != AKEY_EVENT_ACTION_DOWN &&
@@ -47,7 +47,7 @@ std::optional<Accelerator> AcceleratorManagerAndroid::AcceleratorFromKeyEvent(
 }
 
 AcceleratorManagerAndroid::AcceleratorManagerAndroid(
-    jni_zero::ScopedJavaGlobalRef<jobject> obj)
+    jni_zero::ScopedJavaGlobalRef<JAcceleratorManager> obj)
     : java_ref_(std::move(obj)) {}
 
 AcceleratorManagerAndroid::~AcceleratorManagerAndroid() = default;
@@ -60,7 +60,7 @@ void AcceleratorManagerAndroid::RegisterAccelerator(
   accelerator_manager_.RegisterAccelerator(accelerator, priority, target);
   if (first) {
     auto* env = AttachCurrentThread();
-    Java_AcceleratorManager_acceleratorsAreRegistered(env, java_ref_, true);
+    java_ref_->acceleratorsAreRegistered(env, true);
   }
 }
 
@@ -70,7 +70,7 @@ void AcceleratorManagerAndroid::UnregisterAccelerator(
   accelerator_manager_.Unregister(accelerator, target);
   if (accelerator_manager_.IsEmpty()) {
     auto* env = AttachCurrentThread();
-    Java_AcceleratorManager_acceleratorsAreRegistered(env, java_ref_, false);
+    java_ref_->acceleratorsAreRegistered(env, false);
   }
 }
 
@@ -81,8 +81,7 @@ bool AcceleratorManagerAndroid::ProcessAccelerator(
 }
 
 bool AcceleratorManagerAndroid::ProcessKeyEvent(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_key_event) {
+    jni_zero::JavaRef<JKeyEvent> j_key_event) {
   std::optional<Accelerator> accelerator = AcceleratorFromKeyEvent(j_key_event);
   if (!accelerator.has_value()) {
     return false;
@@ -91,9 +90,9 @@ bool AcceleratorManagerAndroid::ProcessKeyEvent(
 }
 
 static jni_zero::JniUniquePtr<AcceleratorManagerAndroid>
-JNI_AcceleratorManager_Init(jni_zero::JavaRef<jobject> obj) {
+JNI_AcceleratorManager_Init(jni_zero::JavaRef<JAcceleratorManager> obj) {
   return jni_zero::MakeUnique<AcceleratorManagerAndroid>(
-      jni_zero::ScopedJavaGlobalRef<jobject>(obj));
+      jni_zero::ScopedJavaGlobalRef<JAcceleratorManager>(obj));
 }
 
 }  // namespace ui

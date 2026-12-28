@@ -11,7 +11,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
+#import "chrome/browser/ui/cocoa/applescript/applescript_test_utils.h"
 #import "chrome/browser/ui/cocoa/applescript/bookmark_applescript_test_utils.h"
 #import "chrome/browser/ui/cocoa/applescript/bookmark_item_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/constants_applescript.h"
@@ -141,12 +141,10 @@ IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest, InsertBookmarkItem) {
   EXPECT_NSEQ(unique_id, bi.uniqueID);
 
   // Test to see no bookmark item is created when no/invalid URL is entered.
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
   bookmark_item = [[BookmarkItemAppleScript alloc] init];
-  [bookmark_bar_ insertInBookmarkItems:bookmark_item];
-  EXPECT_EQ(std::to_underlying(Error::kInvalidURL),
-            fake_script_command.scriptErrorNumber);
+  EXPECT_EQ(std::to_underlying(Error::kInvalidURL), RunWithScriptCommand([&] {
+              [bookmark_bar_ insertInBookmarkItems:bookmark_item];
+            }));
 }
 
 // Insert a new bookmark item at a particular position.
@@ -174,12 +172,10 @@ IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest,
   EXPECT_NSEQ(unique_id, bi.uniqueID);
 
   // Test to see no bookmark item is created when no/invalid URL is entered.
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
   bookmark_item = [[BookmarkItemAppleScript alloc] init];
-  [bookmark_bar_ insertInBookmarkItems:bookmark_item atIndex:1];
-  EXPECT_EQ(std::to_underlying(Error::kInvalidURL),
-            fake_script_command.scriptErrorNumber);
+  EXPECT_EQ(std::to_underlying(Error::kInvalidURL), RunWithScriptCommand([&] {
+              [bookmark_bar_ insertInBookmarkItems:bookmark_item atIndex:1];
+            }));
 }
 
 // Delete bookmark items.
@@ -214,16 +210,12 @@ IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest,
   // Inserting at end must fail with Error::kJavaScriptUnsupported without
   // leaving a bookmark behind in BookmarkModel.
   {
-    NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-    ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-
     BookmarkItemAppleScript* item = [[BookmarkItemAppleScript alloc] init];
     item.title = @"Evil";
     item.URL = @"javascript:alert('hi');";
-    [bookmark_bar_ insertInBookmarkItems:item];
-
     EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
-              fake_script_command.scriptErrorNumber);
+              RunWithScriptCommand(
+                  [&] { [bookmark_bar_ insertInBookmarkItems:item]; }));
     EXPECT_EQ(3U, bookmark_bar_.bookmarkItems.count);
     EXPECT_EQ(nullptr, model->GetNodeByUuid(
                            item.bookmarkGUID,
@@ -234,16 +226,13 @@ IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest,
   // Inserting at an explicit index must also reject javascript: URLs before
   // adding to BookmarkModel.
   {
-    NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-    ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-
     BookmarkItemAppleScript* item = [[BookmarkItemAppleScript alloc] init];
     item.title = @"EvilAtIndex";
     item.URL = @"javascript:alert('hi');";
-    [bookmark_bar_ insertInBookmarkItems:item atIndex:1];
-
     EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
-              fake_script_command.scriptErrorNumber);
+              RunWithScriptCommand([&] {
+                [bookmark_bar_ insertInBookmarkItems:item atIndex:1];
+              }));
     EXPECT_EQ(3U, bookmark_bar_.bookmarkItems.count);
     EXPECT_EQ(nullptr, model->GetNodeByUuid(
                            item.bookmarkGUID,
@@ -254,15 +243,11 @@ IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest,
   // When enabled, creating a javascript: bookmark succeeds.
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, true);
   {
-    NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-    ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-
     BookmarkItemAppleScript* item = [[BookmarkItemAppleScript alloc] init];
     item.title = @"Bookmarklet";
     item.URL = @"javascript:alert('hi');";
-    [bookmark_bar_ insertInBookmarkItems:item];
-
-    EXPECT_EQ(0, fake_script_command.scriptErrorNumber);
+    EXPECT_EQ(0, RunWithScriptCommand(
+                     [&] { [bookmark_bar_ insertInBookmarkItems:item]; }));
     ASSERT_EQ(4U, bookmark_bar_.bookmarkItems.count);
     BookmarkItemAppleScript* added = bookmark_bar_.bookmarkItems[3];
     EXPECT_NSEQ(@"Bookmarklet", added.title);
@@ -271,6 +256,79 @@ IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest,
   }
 }
 
+// Inserting at `index == count` appends cleanly without reading out of bounds.
+IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest, InsertAtEndIndex) {
+  BookmarkFolderAppleScript* folder = [[BookmarkFolderAppleScript alloc] init];
+  folder.title = @"EndFolder";
+  [bookmark_bar_ insertInBookmarkFolders:folder atIndex:2];
+  ASSERT_EQ(3U, bookmark_bar_.bookmarkFolders.count);
+  EXPECT_NSEQ(@"EndFolder", bookmark_bar_.bookmarkFolders[2].title);
+
+  BookmarkItemAppleScript* item = [[BookmarkItemAppleScript alloc] init];
+  item.title = @"EndItem";
+  item.URL = @"https://example.com/";
+  [bookmark_bar_ insertInBookmarkItems:item atIndex:3];
+  ASSERT_EQ(4U, bookmark_bar_.bookmarkItems.count);
+  EXPECT_NSEQ(@"EndItem", bookmark_bar_.bookmarkItems[3].title);
+}
+
+// Out-of-bounds indices set Error::kWrongIndex instead of reading out of
+// bounds.
+IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest, OutOfBoundsIndex) {
+  BookmarkFolderAppleScript* folder = [[BookmarkFolderAppleScript alloc] init];
+  folder.title = @"OOBFolder";
+  EXPECT_EQ(std::to_underlying(Error::kWrongIndex), RunWithScriptCommand([&] {
+              [bookmark_bar_ insertInBookmarkFolders:folder atIndex:3];
+            }));
+  EXPECT_EQ(2U, bookmark_bar_.bookmarkFolders.count);
+
+  EXPECT_EQ(std::to_underlying(Error::kWrongIndex), RunWithScriptCommand([&] {
+              [bookmark_bar_ removeFromBookmarkFoldersAtIndex:2];
+            }));
+  EXPECT_EQ(2U, bookmark_bar_.bookmarkFolders.count);
+
+  BookmarkItemAppleScript* item = [[BookmarkItemAppleScript alloc] init];
+  item.title = @"OOBItem";
+  item.URL = @"https://example.com/";
+  EXPECT_EQ(std::to_underlying(Error::kWrongIndex), RunWithScriptCommand([&] {
+              [bookmark_bar_ insertInBookmarkItems:item atIndex:4];
+            }));
+  EXPECT_EQ(3U, bookmark_bar_.bookmarkItems.count);
+
+  EXPECT_EQ(std::to_underlying(Error::kWrongIndex), RunWithScriptCommand([&] {
+              [bookmark_bar_ removeFromBookmarkItemsAtIndex:3];
+            }));
+  EXPECT_EQ(3U, bookmark_bar_.bookmarkItems.count);
+}
+
+// Operating on a stale/deleted BookmarkFolderAppleScript (whose bookmarkNode
+// is null) must not crash.
+IN_PROC_BROWSER_TEST_F(BookmarkFolderAppleScriptTest,
+                       DeletedFolderDoesNotCrash) {
+  BookmarkFolderAppleScript* deleted_folder = bookmark_bar_.bookmarkFolders[0];
+  [bookmark_bar_ removeFromBookmarkFoldersAtIndex:0];
+  ASSERT_EQ(nullptr, deleted_folder.bookmarkNode);
+
+  EXPECT_EQ(0U, deleted_folder.bookmarkFolders.count);
+  EXPECT_EQ(0U, deleted_folder.bookmarkItems.count);
+
+  BookmarkFolderAppleScript* sub_folder =
+      [[BookmarkFolderAppleScript alloc] init];
+  sub_folder.title = @"Sub";
+  [deleted_folder insertInBookmarkFolders:sub_folder];
+  [deleted_folder insertInBookmarkFolders:sub_folder atIndex:0];
+  [deleted_folder removeFromBookmarkFoldersAtIndex:0];
+
+  BookmarkItemAppleScript* sub_item = [[BookmarkItemAppleScript alloc] init];
+  sub_item.title = @"Item";
+  sub_item.URL = @"https://example.com/";
+  [deleted_folder insertInBookmarkItems:sub_item];
+  [deleted_folder insertInBookmarkItems:sub_item atIndex:0];
+  [deleted_folder removeFromBookmarkItemsAtIndex:0];
+
+  EXPECT_EQ(1U, bookmark_bar_.bookmarkFolders.count);
+  EXPECT_EQ(3U, bookmark_bar_.bookmarkItems.count);
+}
 }  // namespace
 
 }  // namespace AppleScript

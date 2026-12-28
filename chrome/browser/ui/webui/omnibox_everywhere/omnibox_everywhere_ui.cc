@@ -425,7 +425,8 @@ OmniboxEverywhereUI::OmniboxEverywhereUI(content::WebUI* web_ui)
       "tabFaviconChipsToCoinsEnabled",
       base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox) &&
           base::FeatureList::IsEnabled(omnibox::kContextManagementInOmnibox) &&
-          base::FeatureList::IsEnabled(omnibox::kTabFaviconChipsToCoins));
+          base::FeatureList::IsEnabled(omnibox::kTabFaviconChipsToCoins) &&
+          !omnibox::IsTabChipsInComposeboxEnabled());
   source->AddBoolean("composeboxSkillsEnabled",
                      base::FeatureList::IsEnabled(
                          omnibox::kComposeboxSkillsOmniboxEverywhere));
@@ -488,6 +489,15 @@ bool OmniboxEverywhereUI::IsFuseboxEnabled(Profile* profile) {
   return IsFuseboxEligible(profile) && profile->GetPrefs() &&
          profile->GetPrefs()->GetBoolean(
              omnibox_everywhere::prefs::kOmniboxEverywhereShowAiMode);
+}
+
+// static
+bool OmniboxEverywhereUI::AreSmartChipsEligible(Profile* profile) {
+  return base::FeatureList::IsEnabled(omnibox::kOmniboxEverywhereSmartChips) &&
+         IsFuseboxEnabled(profile) &&
+         ContextualSearchServiceFactory::GetForProfile(profile) &&
+         contextual_search::ContextualSearchService::IsContextSharingEnabled(
+             profile->GetPrefs());
 }
 
 void OmniboxEverywhereUI::BindInterface(
@@ -768,11 +778,10 @@ void OmniboxEverywhereUI::SetIsComposebox(bool is_composebox) {
 }
 
 void OmniboxEverywhereUI::OnDismissMostVisited() {
-  if (profile_ && profile_->GetPrefs()) {
-    profile_->GetPrefs()->SetInteger(
-        omnibox_everywhere::prefs::kOmniboxEverywhereShowShortcuts,
-        static_cast<int>(
-            omnibox_everywhere::prefs::ShowShortcutsPrefValue::kDisabled));
+  if (omnibox_everywhere::prefs::IsOmniboxEverywhereShortcutsVisible(
+          profile_)) {
+    omnibox_everywhere::prefs::SetShowShortcutsPrefValue(
+        profile_, omnibox_everywhere::prefs::ShowShortcutsPrefValue::kNone);
   }
 }
 
@@ -1027,7 +1036,7 @@ void OmniboxEverywhereUI::ExecuteScreenshotCommand(
 
 void OmniboxEverywhereUI::GetWindowChips(
     omnibox_everywhere::WindowChips::GetChipsCallback callback) {
-  if (!window_chips_ || !CanUseWindowChips()) {
+  if (!window_chips_ || !CanAccessWindowChips()) {
     std::move(callback).Run({});
     return;
   }
@@ -1110,7 +1119,7 @@ bool OmniboxEverywhereUI::OpenPendingComposebox() {
   return true;
 }
 
-bool OmniboxEverywhereUI::CanUseWindowChips() const {
+bool OmniboxEverywhereUI::CanAccessWindowChips() const {
   // Window titles and screenshots are shared with AI Mode, and the page should
   // only ask while the popup is showing (not demoted to the background).
   content::WebContents* web_contents = web_ui()->GetWebContents();
@@ -1118,15 +1127,13 @@ bool OmniboxEverywhereUI::CanUseWindowChips() const {
   return web_contents &&
          web_contents->GetVisibility() == content::Visibility::VISIBLE &&
          service && service->IsPopupVisibleForProfile() &&
-         IsFuseboxEnabled(profile_) &&
-         ContextualSearchServiceFactory::GetForProfile(profile_) &&
-         contextual_search::ContextualSearchService::IsContextSharingEnabled(
-             profile_->GetPrefs());
+         omnibox_everywhere::prefs::IsOmniboxEverywhereSmartChipsVisible(
+             profile_, AreSmartChipsEligible(profile_));
 }
 
 bool OmniboxEverywhereUI::CanCaptureWindowChip() const {
   return window_chips_ && GetContextualSearchboxHandler() &&
-         CanUseWindowChips() && IsCommandIdEnabled(kScreenshotWindow);
+         CanAccessWindowChips() && IsCommandIdEnabled(kScreenshotWindow);
 }
 
 bool OmniboxEverywhereUI::CanStartWindowChipCaptureOrRecordBusy() {

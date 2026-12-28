@@ -33,12 +33,14 @@
 #include "services/network/public/cpp/connection_allowlist.h"
 #include "services/network/public/cpp/cross_origin_embedder_policy.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
+#include "services/network/public/mojom/client_security_state.mojom-forward.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-forward.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-forward.h"
 #include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/common/frame/frame_owner_element_type.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/browser_interface_broker.mojom-forward.h"
+#include "third_party/blink/public/mojom/content_extraction/script_tools.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom-forward.h"
@@ -215,7 +217,7 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // instead of this method. This enables the use of @JniType for automatic
   // conversion in Java.
   static RenderFrameHost* FromJavaRenderFrameHost(
-      jni_zero::JavaRef<jobject> jrender_frame_host_android);
+      jni_zero::JavaRef<JRenderFrameHost> jrender_frame_host_android);
 #endif
 
   // Logs UMA metrics related to isolatable sandboxed iframes.
@@ -437,6 +439,12 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // Returns true if `this` was loaded in a <fencedframe> element directly or if
   // one of `this` ancestors was loaded in a <fencedframe> element.
   virtual bool IsNestedWithinFencedFrame() const = 0;
+
+  // Returns true if this document is the main frame of the inner frame tree
+  // of a <persistentwidget> element. Such a document has no parent, but its
+  // embedding document is returned by GetParentOrOuterDocument(). This always
+  // returns false for frames nested inside the persistent widget's main frame.
+  virtual bool IsPersistentWidgetRoot() const = 0;
 
   // |ForEachRenderFrameHost| traverses this RenderFrameHost and all of its
   // descendants, including frames in any inner frame trees (such as guest
@@ -926,7 +934,8 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // Returns the Java object of this instance.
   // Note: It is recommended to use jni_zero::ToJniType<JRenderFrameHost>()
   // instead. This enables the use of @JniType for automatic conversion in Java.
-  virtual jni_zero::ScopedJavaLocalRef<jobject> GetJavaRenderFrameHost() = 0;
+  virtual jni_zero::ScopedJavaLocalRef<JRenderFrameHost>
+  GetJavaRenderFrameHost() = 0;
 
   // Returns an InterfaceProvider for Java-implemented interfaces that are
   // scoped to this RenderFrameHost. This provides access to interfaces
@@ -1114,6 +1123,21 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // `RenderFrameCreated()`.
   virtual ScriptToolsReadyState GetScriptToolsReadyState() = 0;
 
+  // WebMCP provides security policies that limit whether a browser-hosted
+  // agent can use a frame's tools together with the tools and content of other
+  // origins in the frame tree. Returns the current document's tools based on
+  // these security policies that browser-hosted agents can use:
+  // - Only tools with natural language properties are returned.
+  // - Tools are only returned if the frame has the `tool-composition`
+  //   permissions policy.
+  // - Tools annotated with `debugging: true` are returned. Callers decide
+  //   whether to use them.
+  // - The result is a snapshot of the tools that the browser has registered,
+  //   which can lag behind the renderer. It's returned whatever the document's
+  //   lifecycle state (e.g., in the back-forward cache or prerendering).
+  virtual std::vector<blink::mojom::ScriptToolPtr>
+  GetScriptToolsForHostedAgents() = 0;
+
   // Marks the frame as an ad frame.
   //
   // Note: This ad status is currently maintained and updated *outside* content.
@@ -1287,6 +1311,14 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // (e.g. NoStatePrefetch) can use this to opt out. See
   // https://github.com/WICG/connection-allowlists.
   virtual const network::ConnectionAllowlists& GetConnectionAllowlists()
+      const = 0;
+
+  // Builds and returns a ClientSecurityState from this RenderFrameHost's
+  // PolicyContainerHost policies and LocalNetworkAccessRequestPolicy. Never
+  // returns null. Must have a non-null PolicyContainerHost, otherwise a crash
+  // will occur; `HasPolicyContainerHost()` can be used to check if it is
+  // non-null.
+  virtual network::mojom::ClientSecurityStatePtr BuildClientSecurityState()
       const = 0;
 
   // Returns true if this RenderFrameHost has access to cookies.

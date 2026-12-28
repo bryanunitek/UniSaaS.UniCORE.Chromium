@@ -58,25 +58,6 @@ MEDIA_EXPORT void FillYUVA(VideoFrame* frame,
 MEDIA_EXPORT void LetterboxVideoFrame(VideoFrame* frame,
                                       const gfx::Rect& view_area);
 
-// Rotates |src| plane by |rotation| degree with possible flipping vertically
-// and horizontally.
-// |rotation| is limited to {0, 90, 180, 270}.
-// |width| and |height| are expected to be even numbers.
-// Both |src| and |dest| planes are packed and have same |width| and |height|.
-// When |width| != |height| and rotated by 90/270, only the maximum square
-// portion located in the center is rotated. For example, for width=640 and
-// height=480, the rotated area is 480x480 located from row 0 through 479 and
-// from column 80 through 559. The leftmost and rightmost 80 columns are
-// ignored for both |src| and |dest|.
-// The caller is responsible for blanking out the margin area.
-MEDIA_EXPORT void RotatePlaneByPixels(const uint8_t* src,
-                                      uint8_t* dest,
-                                      int width,
-                                      int height,
-                                      int rotation,  // Clockwise.
-                                      bool flip_vert,
-                                      bool flip_horiz);
-
 // Copies the visible pixels of `src_frame` into `dest_frame`, rotated
 // clockwise by `rotation`. No scaling is applied, so the visible size of
 // `dest_frame` must be the rotated visible size of `src_frame`.
@@ -203,25 +184,6 @@ MEDIA_EXPORT bool ReadbackTexturePlaneToMemorySync(
 // Converts a frame with I420A format into I420 by dropping alpha channel.
 MEDIA_EXPORT scoped_refptr<VideoFrame> WrapAsI420VideoFrame(
     scoped_refptr<VideoFrame> frame);
-
-// Copy I420 video frame to match the required coded size and pad the region
-// outside the visible rect repeatedly with the last column / row up to the
-// coded size of |dst_frame|. Return false when |dst_frame| is empty or visible
-// rect is empty.
-// One application is content mirroring using HW encoder. As the required coded
-// size for encoder is unknown before capturing, memory copy is needed when the
-// coded size does not match the requirement. Padding can improve the encoding
-// efficiency in this case, as the encoder will encode the whole coded region.
-// Performance-wise, this function could be expensive as it does memory copy of
-// the whole visible rect.
-// Note:
-// 1. |src_frame| and |dst_frame| should have same size of visible rect.
-// 2. The visible rect's origin of |dst_frame| should be (0,0).
-// 3. |dst_frame|'s coded size (both width and height) should be larger than or
-// equal to the visible size, since the visible region in both frames should be
-// identical.
-[[nodiscard]] MEDIA_EXPORT bool I420CopyWithPadding(const VideoFrame& src_frame,
-                                                    VideoFrame* dst_frame);
 
 // Converts kRGBA_8888_SkColorType and kBGRA_8888_SkColorType to the appropriate
 // ARGB, XRGB, ABGR, or XBGR format. Converts kRGB_888x_SkColorType and

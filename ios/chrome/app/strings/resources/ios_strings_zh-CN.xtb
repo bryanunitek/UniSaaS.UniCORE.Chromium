@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">无痕模式</translation>
 <translation id="1053651653201045802">已退出账号。重新登录即可使用账号中的书签、密码等信息。</translation>
 <translation id="1054745118061919935">继续操作即表示您同意遵守<ph name="BEGIN_LINK" />《服务条款》<ph name="END_LINK" />。</translation>
+<translation id="1058710515475358002">将 <ph name="USER_EMAIL" /> 从该设备中移除</translation>
 <translation id="10614374240317010">一律不保存</translation>
 <translation id="1062138828266376352">PIN 码未更改。请检查网络连接，然后重试</translation>
 <translation id="1063070031224282617">选择保存“<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />”(<ph name="FILE_SIZE" />) 的位置</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">在屏幕上圈出、选中或点按任何内容，即可开始搜索</translation>
 <translation id="1678855624321223424">根据您所在组织的政策，此文件可能包含敏感信息</translation>
 <translation id="1689333818294560261">别名</translation>
+<translation id="1689639016934054624">交回控制权</translation>
 <translation id="169048873465870056">要移除该标签页并删除该分组吗？</translation>
 <translation id="1692115862433274081">使用其他账号</translation>
 <translation id="1692775886887472370">查看自动浏览方案</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{这个地址将被从此设备中删除。}other{这些地址将被从此设备中删除。}}</translation>
 <translation id="2297989278479054870">当您退出 Google 账号后，该账号中的书签、密码等信息都将从此设备中移除。</translation>
 <translation id="2299218006564889602">系统会先在设备上对您的密码进行加密，然后再将其保存到 Google 密码管理工具中。</translation>
+<translation id="2306203494839222173">交回任务</translation>
 <translation id="2306265833370324042">显示<ph name="SEARCH_ENGINE_NAME" />详细信息</translation>
 <translation id="2309265394777270359">关闭标签页</translation>
 <translation id="2310789833878085574">保存并自动填充</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">我可以使用 Chrome 中的 Gemini 做些什么？</translation>
 <translation id="2473876017985765807">您已经保存了在 <ph name="WEBSITE" /> 上使用的密码</translation>
 <translation id="247430852844518481">您可以设置提醒，以便日后再次访问此页面</translation>
-<translation id="2476554421818031422">您正在帮助改进增强型自动填充功能</translation>
 <translation id="2479148705183875116">前往“设置”</translation>
 <translation id="2482878487686419369">通知</translation>
 <translation id="2484459871750294497">如何启用此功能？</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">您的对话会保存在 Gemini 历史记录中。历史记录包括您的音频、Gemini Live 视频和屏幕共享内容、您与 Gemini 共享的内容（例如提示词、<ph name="BEGIN_LINK" />附件<ph name="END_LINK" />和<ph name="BEGIN_LINK" />屏幕内容<ph name="END_LINK" />）、Gemini 的回答、任务和工具调用、反馈、您通过 Gemini 访问的网站中的信息、产品使用情况数据、设备的大致位置、IP 地址，以及 Google 账号中的住址或工作地址。其中还可能包括您关联到 Gemini 的应用中的数据。</translation>
 <translation id="2962516096219646456">查看所有自动填充数据</translation>
 <translation id="2965594942405840553">此操作无法撤销</translation>
+<translation id="2966390291095181124">{count,plural, =1{标签页组“{title}”，1 个标签页。Gemini 正在此分组中工作。}other{标签页组“{title}”，{count} 个标签页。Gemini 正在此分组中工作。}}</translation>
 <translation id="2969979262385602596">登录失败，请稍后重试。</translation>
 <translation id="2975761176769946178">必须提供网址</translation>
 <translation id="2976021065742004496">购物、规划，以及就网页内容提问</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">Gemini 可以使用 Google 密码管理工具为您登录账号</translation>
 <translation id="3409785640040772790">地图</translation>
 <translation id="3416023309465857378">2023 年 10 月 25 日</translation>
-<translation id="3419787211763835342">帮助改进增强型自动填充功能</translation>
 <translation id="3422958112451181446">按住即可将常用工具固定在此处</translation>
 <translation id="3430407169377889553">请谨慎使用 Gemini，在必要时进行接管。您需要为 Gemini 在执行任务期间的操作负责。</translation>
 <translation id="3432601291244612633">关闭页面</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">拍摄照片并与 Gemini 分享，即可创作图片和改换图片风格。</translation>
 <translation id="3622175633937495219">在历史记录中搜索（找到 <ph name="COUNT" /> 项结果）</translation>
 <translation id="3622367523017909177">Gemini 需要您协助完成此步骤</translation>
+<translation id="3623571857570510177">添加</translation>
 <translation id="3625008969091706597">滑动边缘即可返回。</translation>
 <translation id="362709345066740529">在此处自定义卡片、信息流等</translation>
 <translation id="3630104167004786843">不接收动态资讯</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">完成</translation>
 <translation id="3955822496205734389">您有些密码的安全系数较低。</translation>
 <translation id="3957737662589242353"><ph name="NAME" />，<ph name="EMAIL" />，Google 会员。</translation>
-<translation id="3958312024468322930">将图标拖动到主屏幕底部的程序坞中</translation>
 <translation id="3962326069546168954">保存</translation>
 <translation id="3967327056943561740">书签</translation>
 <translation id="3967822245660637423">下载完毕</translation>
@@ -1495,6 +1497,7 @@
 <translation id="565364728543769472">拍摄视频</translation>
 <translation id="5656431592348714536">增强型日历</translation>
 <translation id="5659593005791499971">邮箱</translation>
+<translation id="5662313186118174711">您已接管</translation>
 <translation id="5666313630530585305">登录相应网站。</translation>
 <translation id="5669335982068190158">您在 iPhone 重置过程中退出了账号。点按下方的“继续”即可登录。</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@
 <translation id="6406506848690869874">同步</translation>
 <translation id="6410390304316730527">“安全浏览”功能可保护您免受攻击者诱骗，以防做出一些危险操作，例如安装恶意软件或泄露个人信息（如密码、电话号码或信用卡信息）。如果关闭此功能，当浏览不熟悉或信誉不佳的网站时，请一定多加小心。</translation>
 <translation id="6410883413783534063">打开多个标签页即可同时访问不同网页</translation>
+<translation id="6411025555607159333">继续执行任务</translation>
 <translation id="6412195388778525440">移除标签页</translation>
 <translation id="6417468503703810114">默认行为</translation>
 <translation id="6418346271604475326">正在准备 PDF 文件</translation>
@@ -2517,6 +2521,7 @@
 <translation id="8739546376441802490">已经固定过该网站</translation>
 <translation id="8741627442233023406">{count,plural, =1{查看标签页…}other{查看所有标签页…}}</translation>
 <translation id="8741995161408053644">您的 Google 账号在 <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /> 上可能有其他形式的浏览记录。</translation>
+<translation id="8745049112258139560">回答</translation>
 <translation id="8748678031495824833">打开网页上的 AI 工具</translation>
 <translation id="8750037785291841318">您打开的标签页会显示在此处</translation>
 <translation id="8751126814549746156">您的历史记录会在保留 18 个月后自动删除。您可以在“设置”中更改此期限。由服务提供商审核的对话会与您的账号解除关联，且最多会保留 3 年。您可以随时<ph name="BEGIN_LINK" />关闭<ph name="END_LINK" />历史记录设置。</translation>

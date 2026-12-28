@@ -80,6 +80,7 @@
 #include "services/network/public/mojom/web_sandbox_flags.mojom-forward.h"
 #include "services/network/public/mojom/web_transport.mojom-forward.h"
 #include "services/network/public/mojom/websocket.mojom-forward.h"
+#include "services/shape_detection/public/mojom/textdetection.mojom-forward.h"
 #include "storage/browser/file_system/file_system_context.h"
 #include "third_party/blink/public/common/mediastream/media_devices.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
@@ -258,6 +259,7 @@ class ControllerPresentationServiceDelegate;
 class DevToolsManagerDelegate;
 class BtmService;
 class DirectSocketsDelegate;
+class ExecutionContextData;
 class FeatureObserverClient;
 class FontAccessDelegate;
 class GuestPageHolder;
@@ -3398,6 +3400,17 @@ class CONTENT_EXPORT ContentBrowserClient {
       mojo::PendingReceiver<
           language_detection::mojom::ContentLanguageDetectionDriver> receiver);
 
+  // Binds `shape_detection::mojom::TextDetection` for a given non-null
+  // `browser_context` and the requesting execution context (`context_data`).
+  // Embedders may attach bound state to `context_data` to tie its lifetime to
+  // the execution context, and should not retain `browser_context` beyond the
+  // call. The default implementation forwards to the platform
+  // `ShapeDetectionService`.
+  virtual void BindTextDetection(
+      BrowserContext* browser_context,
+      ExecutionContextData& context_data,
+      mojo::PendingReceiver<shape_detection::mojom::TextDetection> receiver);
+
 #if !BUILDFLAG(IS_ANDROID)
   // Given the last committed URL of the RenderFrameHost, |frame_url|, and the
   // |manifest_id| of an app, the embedder should call |callback| with the
@@ -3535,10 +3548,11 @@ class CONTENT_EXPORT ContentBrowserClient {
       const std::string& embedder_histogram_suffix);
 
 #if BUILDFLAG(IS_ANDROID)
-  // Gives the content embedder a chance to allow a system UI popup request.
-  // System UI popups have the ability to extend beyond the bounds of the web
-  // contents, e.g. date/time pickers, select dropdowns, file choosers, and
-  // color pickers.
+  // Gives the content embedder a chance to allow a system UI popup that
+  // content opens directly, e.g. date/time pickers and select dropdowns. These
+  // popups can extend beyond the bounds of the web contents. Popups that
+  // content delegates to the embedder through WebContentsDelegate, such as
+  // file choosers and color pickers, are controlled by the embedder directly.
   virtual bool ShouldAllowSystemUiPopups(WebContents* web_contents);
 #endif
 

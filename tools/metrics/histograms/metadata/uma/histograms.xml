@@ -127,7 +127,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="UMA.AntiVirusMetricsProvider.Latency" units="ms"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>yawfrempong@google.com</owner>
   <owner>src/base/metrics/OWNERS</owner>
   <summary>
@@ -938,16 +938,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="UMA.StructuredMetrics.EventSerializedSize" units="bytes"
-    expires_after="2024-04-28">
-  <owner>andrewbregger@google.com</owner>
-  <owner>troywang@google.com</owner>
-  <summary>
-    The serialized size in bytes of a Structured Metrics event. This is the size
-    the event uses when serialized to be uploaded.
-  </summary>
-</histogram>
-
 <histogram name="UMA.StructuredMetrics.ExternalMetricScansPerUpload"
     units="count" expires_after="2024-04-28">
   <owner>andrewbregger@google.com</owner>
@@ -1034,7 +1024,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="UMA.TruncatedEvents.UserAction" units="events"
-    expires_after="2027-06-13">
+    expires_after="2027-06-20">
   <owner>rkaplow@chromium.org</owner>
   <owner>src/base/metrics/OWNERS</owner>
   <summary>

@@ -15,7 +15,7 @@
 #include "base/time/time.h"
 #include "base/types/expected_macros.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/waap/waap_ui_metrics_service.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_metrics_service.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
 #include "components/browser_apis/browser_controls/browser_controls_api.mojom.h"
 #include "content/public/browser/render_frame_host.h"
@@ -252,19 +252,20 @@ void BrowserControlsService::MaybeRecordInteractionToReloadMetric(
     mojom::ReloadInputType input_type) const {
   auto* profile = webui::GetUserProfile(
       content::WebContents::FromRenderFrameHost(toolbar_rfh_));
-  auto* metrics_service = WaapUIMetricsService::Get(profile);
+  auto* metrics_service = InitialWebUIMetricsService::Get(profile);
   CHECK(metrics_service);
-  std::optional<WaapUIMetricsRecorder::ReloadButtonInputType> target_input_type;
+  std::optional<InitialWebUIMetricsRecorder::ReloadButtonInputType>
+      target_input_type;
   switch (input_type) {
     case mojom::ReloadInputType::kUnspecified:
       break;
     case mojom::ReloadInputType::kMouseRelease:
       target_input_type =
-          WaapUIMetricsRecorder::ReloadButtonInputType::kMouseRelease;
+          InitialWebUIMetricsRecorder::ReloadButtonInputType::kMouseRelease;
       break;
     case mojom::ReloadInputType::kKeyPress:
       target_input_type =
-          WaapUIMetricsRecorder::ReloadButtonInputType::kKeyPress;
+          InitialWebUIMetricsRecorder::ReloadButtonInputType::kKeyPress;
       break;
   }
 

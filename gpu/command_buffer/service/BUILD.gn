@@ -244,6 +244,8 @@ target(link_target_type, "gles2_sources") {
     "shader_translator_cache.h",
     "shared_context_state.cc",
     "shared_context_state.h",
+    "shared_image/backing_access_tracker.cc",
+    "shared_image/backing_access_tracker.h",
     "shared_image/compound_image_backing.cc",
     "shared_image/compound_image_backing.h",
     "shared_image/copy_image_plane.cc",
@@ -327,7 +329,10 @@ target(link_target_type, "gles2_sources") {
   ]
 
   if (use_dawn) {
-    deps += [ "//gpu/webgpu:common" ]
+    deps += [
+      "//gpu/vulkan:vulkan_allocator",
+      "//gpu/webgpu:common",
+    ]
     sources += [
       "dawn_caching_interface.cc",
       "dawn_caching_interface.h",

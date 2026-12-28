@@ -6,10 +6,14 @@
 
 #include <windows.h>
 
+#include <accctrl.h>
+
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/base_paths_win.h"
 #include "base/files/file_path.h"
@@ -23,8 +27,11 @@
 #include "base/test/test_reg_util_win.h"
 #include "base/unguessable_token.h"
 #include "base/win/scoped_handle.h"
+#include "base/win/security_util.h"
+#include "base/win/sid.h"
 #include "chrome/installer/util/work_item_list.h"
 #include "remoting/host/installer/win/setup/file_util.h"
+#include "remoting/host/installer/win/setup/firewall_work_items.h"
 #include "remoting/host/installer/win/setup/installer_constants.h"
 #include "remoting/host/installer/win/setup/service_util.h"
 #include "remoting/host/installer/win/setup/service_work_items.h"
@@ -111,6 +118,32 @@ class FakeServiceManager : public ServiceManager {
   bool uninstall_called_ = false;
 };
 
+class FakeFirewallManager : public FirewallManager {
+ public:
+  // FirewallManager:
+  AddFirewallRuleResult AddAllowRule(const std::wstring& rule_name,
+                                     const base::FilePath& app_path) override {
+    const bool existed = rules_.contains({rule_name, app_path.value()});
+    rules_.emplace(rule_name, app_path.value());
+    return existed ? AddFirewallRuleResult::kReplacedExisting
+                   : AddFirewallRuleResult::kAddedNew;
+  }
+
+  bool RemoveRules(const std::wstring& rule_name,
+                   const base::FilePath& app_path) override {
+    rules_.erase({rule_name, app_path.value()});
+    return true;
+  }
+
+  bool HasRule(const std::wstring& rule_name,
+               const base::FilePath& app_path) const {
+    return rules_.contains({rule_name, app_path.value()});
+  }
+
+ private:
+  std::set<std::pair<std::wstring, std::wstring>> rules_;
+};
+
 }  // namespace
 
 class SetupWorkItemsTest : public testing::Test {
@@ -142,6 +175,7 @@ class SetupWorkItemsTest : public testing::Test {
     }
 
     SetServiceManagerForTesting(&fake_service_manager_);
+    SetFirewallManagerForTesting(&fake_firewall_manager_);
     auto move_cb = base::BindRepeating(
         [](const wchar_t* existing, const wchar_t* new_name, DWORD flags) {
           if (flags & MOVEFILE_DELAY_UNTIL_REBOOT) {
@@ -155,6 +189,7 @@ class SetupWorkItemsTest : public testing::Test {
 
   void TearDown() override {
     SetServiceManagerForTesting(nullptr);
+    SetFirewallManagerForTesting(nullptr);
     SetMoveFileExCallbackForTesting(MoveFileExCallback());
     SetConfigDirMoveFileExCallbackForTesting({});
   }
@@ -166,6 +201,7 @@ class SetupWorkItemsTest : public testing::Test {
   base::FilePath install_dir_;
   base::FilePath config_dir_;
   FakeServiceManager fake_service_manager_;
+  FakeFirewallManager fake_firewall_manager_;
 };
 
 TEST_F(SetupWorkItemsTest, CreateInstallWorkItemList_Success) {
@@ -179,7 +215,21 @@ TEST_F(SetupWorkItemsTest, CreateInstallWorkItemList_Success) {
   EXPECT_TRUE(fake_service_manager_.stop_called());
   EXPECT_TRUE(fake_service_manager_.install_called());
   EXPECT_TRUE(fake_service_manager_.start_called());
-  EXPECT_TRUE(base::PathExists(install_dir_.Append(kHostBinaryName)));
+  base::FilePath host_binary = install_dir_.Append(kHostBinaryName);
+  EXPECT_TRUE(base::PathExists(host_binary));
+  EXPECT_TRUE(base::PathExists(install_dir_.Append(kSetupBinaryName)));
+  std::vector<base::win::Sid> ac_sids;
+  ac_sids.emplace_back(base::win::WellKnownSid::kAllApplicationPackages);
+  EXPECT_TRUE(base::win::HasAccessToPath(
+      install_dir_, ac_sids, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+      OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE));
+  EXPECT_TRUE(base::win::HasAccessToPath(
+      host_binary, ac_sids, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+      NO_INHERITANCE));
+  EXPECT_TRUE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kNetworkBinaryName)));
+  EXPECT_TRUE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kPeerConnectionBinaryName)));
 }
 
 TEST_F(SetupWorkItemsTest, CreateInstallWorkItemList_FailureRollback) {
@@ -193,6 +243,10 @@ TEST_F(SetupWorkItemsTest, CreateInstallWorkItemList_FailureRollback) {
   list->Rollback();
 
   EXPECT_TRUE(fake_service_manager_.uninstall_called());
+  EXPECT_FALSE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kNetworkBinaryName)));
+  EXPECT_FALSE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kPeerConnectionBinaryName)));
   EXPECT_FALSE(base::PathExists(install_dir_.Append(kHostBinaryName)));
   EXPECT_FALSE(base::DirectoryExists(install_dir_));
 }
@@ -216,7 +270,21 @@ TEST_F(SetupWorkItemsTest, CreateUpdatePendingWorkItemList_Success) {
   EXPECT_FALSE(fake_service_manager_.start_called());
   EXPECT_EQ(::WaitForSingleObject(event.Get(), 0),
             static_cast<DWORD>(WAIT_OBJECT_0));
-  EXPECT_TRUE(base::PathExists(install_dir_.Append(kHostBinaryName)));
+  base::FilePath host_binary = install_dir_.Append(kHostBinaryName);
+  EXPECT_TRUE(base::PathExists(host_binary));
+  EXPECT_TRUE(base::PathExists(install_dir_.Append(kSetupBinaryName)));
+  std::vector<base::win::Sid> ac_sids;
+  ac_sids.emplace_back(base::win::WellKnownSid::kAllApplicationPackages);
+  EXPECT_TRUE(base::win::HasAccessToPath(
+      install_dir_, ac_sids, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+      OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE));
+  EXPECT_TRUE(base::win::HasAccessToPath(
+      host_binary, ac_sids, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+      NO_INHERITANCE));
+  EXPECT_TRUE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kNetworkBinaryName)));
+  EXPECT_TRUE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kPeerConnectionBinaryName)));
 }
 
 TEST_F(
@@ -243,6 +311,12 @@ TEST_F(
 
 TEST_F(SetupWorkItemsTest, CreateUninstallWorkItemList_Success) {
   fake_service_manager_.set_state(ServiceStateQueryResult::kRunning);
+  ASSERT_EQ(fake_firewall_manager_.AddAllowRule(
+                kProductName, install_dir_.Append(kNetworkBinaryName)),
+            AddFirewallRuleResult::kAddedNew);
+  ASSERT_EQ(fake_firewall_manager_.AddAllowRule(
+                kProductName, install_dir_.Append(kPeerConnectionBinaryName)),
+            AddFirewallRuleResult::kAddedNew);
 
   ASSERT_TRUE(base::CreateDirectory(install_dir_));
   ASSERT_TRUE(
@@ -255,6 +329,10 @@ TEST_F(SetupWorkItemsTest, CreateUninstallWorkItemList_Success) {
   EXPECT_TRUE(list->Do());
   EXPECT_TRUE(fake_service_manager_.stop_called());
   EXPECT_TRUE(fake_service_manager_.uninstall_called());
+  EXPECT_FALSE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kNetworkBinaryName)));
+  EXPECT_FALSE(fake_firewall_manager_.HasRule(
+      kProductName, install_dir_.Append(kPeerConnectionBinaryName)));
   EXPECT_FALSE(base::PathExists(install_dir_.Append(kHostBinaryName)));
 }
 

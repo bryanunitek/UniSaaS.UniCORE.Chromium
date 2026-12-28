@@ -20,6 +20,7 @@
 #include "chrome/browser/finds/core/finds_features.h"
 #include "chrome/browser/flags/android/chrome_session_state.h"
 #include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/notifications/chime/android/features.h"
 #include "chrome/browser/predictors/predictors_features.h"
 #include "chrome/browser/task_manager/common/task_manager_features.h"
@@ -150,6 +151,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &autofill::features::kAutofillEnableGradientGoogleLogos,
     &autofill::features::kAutofillEnableNewCardBenefitsToggleText,
     &autofill::features::kAutofillEnablePayNowPayLaterTabs,
+    &autofill::features::kAutofillEnableRemoveBillingAddressEditFromPaymentsSettings,
     &autofill::features::kAutofillEnableScanCardOptionWhenNoCardsSaved,
     &autofill::features::kAutofillEnableSecurityTouchEventFilteringAndroid,
     &autofill::features::kAutofillEnableWalletBrandingV2,
@@ -335,7 +337,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kAutomotiveBackButtonBarStreamline,
     &kAuxiliarySearchHistoryDonation,
     &kAvoidRecreateOnTouchscreenOrColorModeChange,
-    &kAvoidTaskTrampolines,
     &kBackGestureReflectsDesktopBehavior,
     &kBlockIntentsWhileLocked,
     &kBookmarkHtmlImportExport,
@@ -350,7 +351,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kBrowserControlsEarlyResize,
     &kBrowserControlsHidingToken,
     &kBrowserControlsLockoutDuration,
-    &kBrowserControlsPersistsOnCvh,
     &kBrowserControlsSnapOnHeightChange,
     &kCCTAlwaysOpenInBrowser,
     &kCCTBlockTouchesDuringEnterAnimation,
@@ -421,10 +421,10 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kDisableScrollbarOfFadingEdgeScrollView,
     &kDownloadToolbarButtonForDesktop,
     &kEdgeToEdgeAutomotive,
+    &kEdgeToEdgeCustomTabs,
     &kEdgeToEdgeEverywhereFullRollout,
     &kEdgeToEdgeExtraLogs,
     &kEdgeToEdgeMonitorConfigurations,
-    &kEdgeToEdgeTablet,
     &kEdgeToEdgeTopInset,
     &kEdgeToEdgeTopPageColorSampling,
     &kEdgeToEdgeUseBackupNavbarInsets,
@@ -468,6 +468,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kLongScreenshotsLenientMemoryCheck,
     &kLongScreenshotsNoMemoryCheck,
     &kLongScreenshotsNumViewports,
+    &kMatchSideNavbarToBrowserControls,
     &kMayLaunchUrlUsesSeparateStoragePartition,
     &kMediaCaptureDeferBringTabToFront,
     &kMediaCaptureNotificationRefreshMediaTypes,
@@ -517,6 +518,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kSettingsInTab,
     &kSettingsInTabDesktop,
     &kSettingsInTabUrlNav,
+    &kSettingsNavRail,
     &kSettingsSearchCollapsibleSearchBox,
     &kShareCustomActionsInCCT,
     &kShowBottomChinOnSmallTablets,
@@ -541,7 +543,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kTabSharingToolbarAndroid,
     &kTabStateAttributesMarkDirtyEagerly,
     &kTabStorageSqlitePrototype,
-    &kTabStripLayoutTransitionDebounceFix,
     &kTabStripLinkDragDrop,
     &kTabStripStopSpinnerOnLoadStop,
     &kTabStripSwitchTabOnMouseDown,
@@ -583,7 +584,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kUserEducationInterruptiveCooldownGroup,
     &kVerifyStartupSigninState,
     &kVirtualKeyboardLiveHeightOnceSettled,
-    &kVirtualKeyboardResizesContentTransientOvershootFix,
     &kVirtualKeyboardTransientInnerHeightFix,
     &kWebApkMinShellVersion,
     &kWebAppNavigationBarThemeColor,
@@ -597,9 +597,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &lens::features::kLensOverlayAndroid,
     &lens::features::kLensSendRawFileMediaTypes,
     &media::kAutoPictureInPictureAndroid,
-    &media::kContextMenuCopyVideoFrame,
     &media::kContextMenuPictureInPictureAndroid,
-    &media::kContextMenuSaveVideoFrameAs,
     &media::kFullscreenVideoPictureInPicture,
     &network::features::kLocalNetworkAccessChecks,
     &notifications::features::kUseChimeAndroidSdk,
@@ -676,6 +674,7 @@ const base::FeatureParam<bool>* const kBooleanParamsExposedToJava[] = {
     &features::kGlicNativeFreAndroidUseTrainEnterpriseCopy,
     &kAndroidDeviceSignalsDisclaimerClearConsent,
     &kAndroidThemeResourceProviderForceLight,
+    &kCCTGoogleBottomBarVariantLayoutsGoogleDseCheckEnabled,
     &kFREStringChangesPersonalized,
     &kFREStringChangesSafety,
     &kFREStringChangesSeamlessness,
@@ -696,6 +695,8 @@ const base::FeatureParam<int>* const kIntParamsExposedToJava[] = {
 // go/keep-sorted start
     &features::kGlicNativeFreAndroidSkeletonTimeoutMs,
     &kCCTGoogleBottomBarNoVariantHeightDp,
+    &kCCTGoogleBottomBarVariantLayoutsSingleDeckerHeightDp,
+    &kCCTGoogleBottomBarVariantLayoutsVariantLayout,
     &kClampAutomotiveScalingMaxScalingPercentage,
     &kClankStartupLatencyInjectionAmountMs,
     &kNotificationTrampolineImmediateJobDurationMs,
@@ -737,7 +738,7 @@ base::android::FeatureMap* GetFeatureMap() {
 
 }  // namespace
 
-static int64_t JNI_ChromeFeatureMap_GetNativeMap(JNIEnv* env) {
+static int64_t JNI_ChromeFeatureMap_GetNativeMap() {
   return reinterpret_cast<int64_t>(GetFeatureMap());
 }
 
@@ -861,7 +862,6 @@ BASE_FEATURE(kBottomSheetOnDesktopWindowing, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kBrowserControlsEarlyResize, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kBrowserControlsHidingToken, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kBrowserControlsLockoutDuration, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kBrowserControlsPersistsOnCvh, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kBrowserControlsSnapOnHeightChange, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kCCTAlwaysOpenInBrowser, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kCCTBlockTouchesDuringEnterAnimation, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -939,10 +939,10 @@ BASE_FEATURE(kDisableScrollbarOfFadingEdgeScrollView, base::FEATURE_ENABLED_BY_D
 BASE_FEATURE(kDiscardPageWithCrashedSubframePolicy, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDownloadToolbarButtonForDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeAutomotive, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kEdgeToEdgeCustomTabs, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeEverywhereFullRollout, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeExtraLogs, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeMonitorConfigurations, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kEdgeToEdgeTablet, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeTopInset, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeTopPageColorSampling, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeUseBackupNavbarInsets, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -986,6 +986,7 @@ BASE_FEATURE(kLockTopControlsOnLargeTabletsV2, base::FEATURE_ENABLED_BY_DEFAULT)
 BASE_FEATURE(kLongScreenshotsLenientMemoryCheck, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kLongScreenshotsNoMemoryCheck, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kLongScreenshotsNumViewports, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMatchSideNavbarToBrowserControls, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enables an experimental feature which forces mayLaunchUrl to use a different
 // storage partition. This may reduce performance. This should not be enabled by
 // default.
@@ -1047,6 +1048,7 @@ BASE_FEATURE(kSettingsInTab, base::FEATURE_ENABLED_BY_DEFAULT);
 // SettingsInTab kill switch for desktop Android. https://crbug.com/556881398
 BASE_FEATURE(kSettingsInTabDesktop, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSettingsInTabUrlNav, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kSettingsNavRail, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSettingsSearchCollapsibleSearchBox, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kShareCustomActionsInCCT, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kShowBottomChinOnSmallTablets, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1059,7 +1061,7 @@ BASE_FEATURE(kSubmenusInAppMenu, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSubmenusInAppMenuLff, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSuppressAccessibilityOnDeferredContentView, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabBottomSheet, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kTabBottomSheetEdgeToEdge, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kTabBottomSheetEdgeToEdge, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabBottomSheetFullHeight, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabBottomSheetHalfHeight, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabBottomSheetResizeWebview, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1071,7 +1073,6 @@ BASE_FEATURE(kTabSearchForDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabSharingToolbarAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStateAttributesMarkDirtyEagerly, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStorageSqlitePrototype, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kTabStripLayoutTransitionDebounceFix, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripLinkDragDrop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripStopSpinnerOnLoadStop, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripSwitchTabOnMouseDown, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1118,7 +1119,6 @@ BASE_FEATURE(kUserEducationInterruptiveCooldownGroup, base::FEATURE_DISABLED_BY_
 // Verify sign-in state on startup.
 BASE_FEATURE(kVerifyStartupSigninState, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kVirtualKeyboardLiveHeightOnceSettled, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kVirtualKeyboardResizesContentTransientOvershootFix, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kVirtualKeyboardTransientInnerHeightFix, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kWebAppNavigationBarThemeColor, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kWebAppShortEdgesCutoutMode, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1126,7 +1126,6 @@ BASE_FEATURE(kWebAppShortEdgesCutoutMode, base::FEATURE_DISABLED_BY_DEFAULT);
 // a descriptive text.
 BASE_FEATURE(kWebOtpCrossDeviceSimpleString, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kXplatSyncedSetupThemes, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_RUNTIME_MUTABLE_FEATURE(kAvoidTaskTrampolines, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_RUNTIME_MUTABLE_FEATURE(kIgnoreNewIntentsDuringStartup, base::FEATURE_ENABLED_BY_DEFAULT);
 // go/keep-sorted end
 // BASE_FEATURE_END
@@ -1143,6 +1142,13 @@ BASE_FEATURE_PARAM(bool,
                    kAndroidThemeResourceProviderForceLight,
                    &kAndroidThemeResourceProvider,
                    "force_light_theme",
+                   false);
+// Whether to check that Google is Chrome's default search engine before
+// showing a Google Bottom Bar variant layout.
+BASE_FEATURE_PARAM(bool,
+                   kCCTGoogleBottomBarVariantLayoutsGoogleDseCheckEnabled,
+                   &kCCTGoogleBottomBarVariantLayouts,
+                   "google_bottom_bar_variant_is_google_default_search_engine_check_enabled",
                    false);
 BASE_FEATURE_PARAM(bool,
                    kFREStringChangesPersonalized,
@@ -1200,6 +1206,19 @@ BASE_FEATURE_PARAM(int,
                    &kCCTGoogleBottomBar,
                    "google_bottom_bar_no_variant_height_dp",
                    64);
+// The height of the Google Bottom Bar in DP, when its variant is SINGLE_DECKER.
+BASE_FEATURE_PARAM(int,
+                   kCCTGoogleBottomBarVariantLayoutsSingleDeckerHeightDp,
+                   &kCCTGoogleBottomBarVariantLayouts,
+                   "google_bottom_bar_single_decker_height_dp",
+                   62);
+// The variant layout of the Google Bottom Bar, as a
+// GoogleBottomBarVariantLayoutType. Defaults to DOUBLE_DECKER.
+BASE_FEATURE_PARAM(int,
+                   kCCTGoogleBottomBarVariantLayoutsVariantLayout,
+                   &kCCTGoogleBottomBarVariantLayouts,
+                   "google_bottom_bar_variant_layout",
+                   1);
 BASE_FEATURE_PARAM(int,
                    kClampAutomotiveScalingMaxScalingPercentage,
                    &kClampAutomotiveScaling,

@@ -13,6 +13,7 @@
 #include "base/memory/raw_ref.h"
 #include "components/webapps/browser/android/add_to_homescreen_installer.h"
 #include "components/webapps/browser/android/add_to_homescreen_params.h"
+#include "components/webapps/browser/android/webapps_jni_headers/PwaBottomSheetController_shared_jni.h"
 #include "components/webapps/browser/banners/web_app_banner_data.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -52,16 +53,16 @@ class PwaBottomSheetController {
   // the bottom sheet is created as an ambient badge, but then the user uses the
   // menu item to expand it, we will need to update the source from
   // AMBIENT_BADGE to MENU).
-  void UpdateInstallSource(JNIEnv* env, int install_source);
+  void UpdateInstallSource(int install_source);
 
   // Called from the Java side when bottom sheet got closed with swipe.
-  void OnSheetClosedWithSwipe(JNIEnv* env);
+  void OnSheetClosedWithSwipe();
 
   // Called from the Java side when bottom sheet got expanded.
-  void OnSheetExpanded(JNIEnv* env);
+  void OnSheetExpanded();
 
   // Called from the Java side when the user opts to install.
-  void OnAddToHomescreen(JNIEnv* env, jni_zero::JavaRef<jobject> jweb_contents);
+  void OnAddToHomescreen(jni_zero::JavaRef<JWebContents> jweb_contents);
 
  private:
   // Shows the Bottom Sheet installer UI for a given |web_contents|.

@@ -288,6 +288,7 @@ bundle_data("drag_html_bundle_data") {
     "//components/test/data/actor/oov_elements.html",
     "//components/test/data/actor/page_with_clickable_element.html",
     "//components/test/data/actor/positioned_iframe.html",
+    "//components/test/data/actor/shadow_dom.html",
   ]
   outputs = [
     "{{bundle_resources_dir}}/components/test/data/actor/{{source_file_part}}",
@@ -556,9 +557,6 @@ source_set("page_stability") {
     ":java_script_features",
     "//components/actor/core",
     "//components/actor/core:journal",
-    "//components/autofill/core/browser",
-    "//components/autofill/core/common",
-    "//components/autofill/ios/browser",
     "//components/page_content_annotations/core",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/utils:actor_tool_utils",
@@ -730,7 +728,6 @@ source_set("unit_tests") {
     "//ios/chrome/common/ui/favicon:favicon_constants",
     "//ios/chrome/test:ios_chrome_test_with_web_state",
     "//ios/web/common:features",
-    "//ios/web/js_messaging:java_script_feature_manager_header",
     "//ios/web/public/js_messaging",
     "//ios/web/public/test",
     "//ios/web/public/test:javascript_test",

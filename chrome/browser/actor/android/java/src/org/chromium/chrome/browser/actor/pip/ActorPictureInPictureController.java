@@ -39,6 +39,7 @@ import org.chromium.chrome.browser.actor.ActorTaskId;
 import org.chromium.chrome.browser.actor.ActorTaskState;
 import org.chromium.chrome.browser.actor.ActorUtils;
 import org.chromium.chrome.browser.actor.StoppedReason;
+import org.chromium.chrome.browser.actor.background_tabs.ActorTabStateHelper;
 import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServiceManager;
 import org.chromium.chrome.browser.actor.notifications.ActorBroadcastReceiver;
 import org.chromium.chrome.browser.actor.notifications.ActorNotificationFactory;
@@ -46,7 +47,6 @@ import org.chromium.chrome.browser.actor.ui.R;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
 import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
 import org.chromium.chrome.browser.notifications.permissions.NotificationPermissionChangeNotifier;
-import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
@@ -315,14 +315,10 @@ public class ActorPictureInPictureController
                     mExitPipRunnable = null;
                     if (mInActorPiP && !shouldEnterPip()) {
                         Log.i(TAG, "Exiting PiP after 1 min delay.");
-                        ActorMetrics.getInstance().setIsInPip(false);
-                        mInActorPiP = false;
+                        finishPipSession();
                         hideOverlay();
                         mActivity.moveTaskToBack(true);
-                        ActorMetrics.recordPipStatus(ActorMetrics.ActorPipStatus.EXITED);
                         ActorMetrics.recordPipExitReason(ActorMetrics.ActorPipExitReason.COMPLETED);
-                        long duration = SystemClock.elapsedRealtime() - mPipStartTime;
-                        ActorMetrics.recordPipDuration(duration);
                     }
                 };
         mHandler.postDelayed(mExitPipRunnable, PIP_EXIT_DELAY_MS);
@@ -419,9 +415,13 @@ public class ActorPictureInPictureController
         mInActorPiP = true;
         mPipStartTime = SystemClock.elapsedRealtime();
         mReceivedNewIntent = false;
+        Tab previousActingTab = mActingTab;
         mActingTab = getCurrentActingTab();
         ActorMetrics.recordPipStatus(ActorMetrics.ActorPipStatus.ENTERED);
         startOffscreenRendering();
+        if (previousActingTab != null && previousActingTab != mActingTab) {
+            ActorTabStateHelper.releasePipOffscreenHold(previousActingTab);
+        }
         showOverlay();
         checkAndExitPipIfFinished();
 
@@ -434,13 +434,7 @@ public class ActorPictureInPictureController
     private void exitPictureInPicture() {
         if (!mInActorPiP) return;
 
-        ActorMetrics.getInstance().setIsInPip(false);
-
-        mInActorPiP = false;
-        ActorMetrics.recordPipStatus(ActorMetrics.ActorPipStatus.EXITED);
-
-        long duration = SystemClock.elapsedRealtime() - mPipStartTime;
-        ActorMetrics.recordPipDuration(duration);
+        finishPipSession();
 
         // Delay the tab selection to ensure it runs after onNewIntent has been processed.
         // This allows us to detect if the expansion was caused by a new intent (e.g. launcher icon
@@ -459,11 +453,18 @@ public class ActorPictureInPictureController
                 };
         mHandler.post(mTabSelectRunnable);
 
-        // TODO(crbug.com/595223129): Skip this when a BackgroundSession owns mActingTab.
         stopOffscreenRendering();
         hideOverlay();
         updatePipState();
         cancelPendingExit();
+    }
+
+    /** Clears the PiP state and records the exit status and session duration. */
+    private void finishPipSession() {
+        ActorMetrics.getInstance().setIsInPip(false);
+        mInActorPiP = false;
+        ActorMetrics.recordPipStatus(ActorMetrics.ActorPipStatus.EXITED);
+        ActorMetrics.recordPipDuration(SystemClock.elapsedRealtime() - mPipStartTime);
     }
 
     private void maybeSelectActingTabOnExpand() {
@@ -497,20 +498,21 @@ public class ActorPictureInPictureController
         if (mActingTab == null || mActingTab.getWebContents() == null) return;
 
         if (mOnPipChangedCallback != null) mOnPipChangedCallback.onResult(true);
-        OffscreenRenderingManager.getInstance()
-                .startOffscreenRendering(
-                        mActingTab,
-                        mLastNormalSizeBeforePip.getWidth(),
-                        mLastNormalSizeBeforePip.getHeight());
+        ActorTabStateHelper.acquirePipOffscreenHold(
+                mActingTab,
+                mLastNormalSizeBeforePip.getWidth(),
+                mLastNormalSizeBeforePip.getHeight());
     }
 
     private void stopOffscreenRendering() {
-        if (mActingTab == null || mActingTab.getWebContents() == null) return;
-
-        OffscreenRenderingManager.getInstance().stopOffscreenRendering(mActingTab);
-        if (mOnPipChangedCallback != null) mOnPipChangedCallback.onResult(false);
-
+        Tab actingTab = mActingTab;
+        if (actingTab == null) return;
         mActingTab = null;
+        ActorTabStateHelper.releasePipOffscreenHold(actingTab);
+        boolean hasWebContents = actingTab.getWebContents() != null;
+        if (hasWebContents && mOnPipChangedCallback != null) {
+            mOnPipChangedCallback.onResult(false);
+        }
     }
 
     /** Called when the Activity is destroyed. */
@@ -550,13 +552,11 @@ public class ActorPictureInPictureController
             mPipDelegate.setEnabled(false).setActions(Collections.emptyList()).commit();
         }
         mIsPipEnabled = false;
-        // Only release the acting tab; other tabs may still be rendering offscreen for background
-        // actuation.
-        if (mActingTab != null && mActingTab.getWebContents() != null) {
-            // TODO(crbug.com/595223129): Skip this when a BackgroundSession owns mActingTab.
-            OffscreenRenderingManager.getInstance().stopOffscreenRendering(mActingTab);
-        }
+        Tab actingTab = mActingTab;
         mActingTab = null;
+        if (actingTab != null) {
+            ActorTabStateHelper.releasePipOffscreenHold(actingTab);
+        }
     }
 
     @VisibleForTesting

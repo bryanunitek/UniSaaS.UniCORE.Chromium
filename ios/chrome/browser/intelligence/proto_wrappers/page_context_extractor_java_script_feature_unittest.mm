@@ -29,6 +29,8 @@
 #import "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #import "components/variations/variations_crash_keys.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/test/providers/intelligence/proto_wrappers/test_page_context_wrapper_api.h"
+#import "ios/public/provider/chrome/browser/intelligence/proto_wrappers/page_context_wrapper_api.h"
 #import "ios/testing/embedded_test_server_handlers.h"
 #import "ios/web/common/features.h"
 #import "ios/web/public/js_messaging/java_script_feature_util.h"
@@ -137,6 +139,11 @@ class PageContextExtractorJavaScriptFeatureTest : public PlatformTest {
     ASSERT_TRUE(xorigin_test_server_.Start());
   }
 
+  void TearDown() override {
+    ios::provider::test::ResetPageContextWrapperApiForTesting();
+    PlatformTest::TearDown();
+  }
+
   web::FakeWebClient* GetWebClient() {
     return static_cast<web::FakeWebClient*>(web_client_.Get());
   }
@@ -185,7 +192,8 @@ class PageContextExtractorJavaScriptFeatureTest : public PlatformTest {
   }
 
   // Runs `CheckShouldDetach` on `frame` (defaulting to the main frame).
-  std::optional<bool> RunCheckShouldDetach(web::WebFrame* frame) {
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+  RunCheckShouldDetach(web::WebFrame* frame) {
     EXPECT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
         base::test::ios::kWaitForJSCompletionTimeout, ^bool {
           return feature()
@@ -195,7 +203,9 @@ class PageContextExtractorJavaScriptFeatureTest : public PlatformTest {
     if (!frame) {
       frame = feature()->GetWebFramesManager(web_state())->GetMainWebFrame();
     }
-    base::test::TestFuture<std::optional<bool>> future;
+    base::test::TestFuture<
+        std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>>
+        future;
     feature()->CheckShouldDetach(frame,
                                  base::test::ios::kWaitForJSCompletionTimeout,
                                  future.GetCallback());
@@ -241,6 +251,24 @@ class PageContextExtractorJavaScriptFeatureTest : public PlatformTest {
     return false;
   }
 
+  // Waits for a single non-main child `WebFrame` to register and returns it.
+  web::WebFrame* WaitForChildWebFrame() {
+    web::WebFramesManager* frames_manager =
+        feature()->GetWebFramesManager(web_state());
+    if (!base::test::ios::WaitUntilConditionOrTimeout(
+            base::test::ios::kWaitForJSCompletionTimeout, ^bool {
+              return frames_manager->GetAllWebFrames().size() == 2;
+            })) {
+      return nullptr;
+    }
+    for (web::WebFrame* frame : frames_manager->GetAllWebFrames()) {
+      if (frame && !frame->IsMainFrame()) {
+        return frame;
+      }
+    }
+    return nullptr;
+  }
+
   // `scoped_feature_list_` is declared first so `FeatureList` initializes
   // before `task_environment_` starts background threads. Subclasses populate
   // `scoped_variations_crash_keys_` after `task_environment_` exists, and
@@ -255,6 +283,26 @@ class PageContextExtractorJavaScriptFeatureTest : public PlatformTest {
   std::unique_ptr<web::WebState> web_state_;
   net::EmbeddedTestServer test_server_;
   net::EmbeddedTestServer xorigin_test_server_;
+};
+
+// Fixture that disables `kIsolatedWorldDisableLegacyBuiltinOverrides` so
+// DOM-clobbering regression tests execute against legacy WebKit behavior
+// (`WKContentWorld.defaultClientWorld`) on iOS 27 simulators as well as older
+// iOS versions.
+class PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest
+    : public PageContextExtractorJavaScriptFeatureTest {
+ protected:
+  PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest()
+      : PageContextExtractorJavaScriptFeatureTest(
+            {},
+            {web::features::kIsolatedWorldDisableLegacyBuiltinOverrides}) {}
+
+  // Loads a page with an `<iframe name="...">` for each name in `prop_names`
+  // pointing at `iframe_url`, and verifies both rich APC and innerText
+  // extraction still read the real `Document` properties.
+  void VerifyIframeDocumentClobbering(
+      const std::string& iframe_url,
+      const std::vector<const char*>& prop_names);
 };
 
 // TODO(crbug.com/504266564): Make sure all the test pages are formatted nicely
@@ -404,7 +452,7 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
 
 // Validate that <form> elements with nested <input name="name"> or <input
 // name="action"> don't clobber the values in the APC.
-TEST_F(PageContextExtractorJavaScriptFeatureTest,
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
        ExtractPageContextHandlesFormNamedElementPollution) {
   // Create HTML containing a form with children named "name" and "action".
   // Direct properties form.name and form.action will be overridden by DOM
@@ -453,7 +501,7 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
 
 // Validate that <form> elements with nested <input name="contains"> don't crash
 // the script or prevent extraction.
-TEST_F(PageContextExtractorJavaScriptFeatureTest,
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
        ExtractPageContextHandlesFormNamedContainsPollution) {
   // Create HTML containing a form with a child input named "contains".
   // Direct property form.contains will be overridden by DOM Element.
@@ -493,7 +541,7 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
 // Validate that <form> elements with nested standard prototype properties like
 // tagName, nodeType, ownerDocument don't crash the script or prevent
 // extraction.
-TEST_F(PageContextExtractorJavaScriptFeatureTest,
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
        ExtractPageContextHandlesFormNamedPrototypePropertiesPollution) {
   // Create HTML containing a form with children named after prototype getters.
   // Direct properties form.tagName, form.nodeType, etc. will be overridden by
@@ -2537,7 +2585,7 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
             4.0);
 }
 
-TEST_F(PageContextExtractorJavaScriptFeatureTest,
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
        ExtractPageContext_FormDisabledWithPollution) {
   // A form element containing an input with name="disabled".
   // Since HTMLFormElement has [LegacyOverrideBuiltIns], accessing form.disabled
@@ -4407,8 +4455,7 @@ TEST_F(PageContextExtractorJavaScriptFeatureCrashKeysTest,
   web::test::ExecuteJavaScriptForFeature(
       web_state(),
       @"const origGetComputedStyle = window.getComputedStyle.bind(window);"
-       "const origTitleDesc ="
-       "    Object.getOwnPropertyDescriptor(Document.prototype, 'title');"
+       "const origHasFocus = Document.prototype.hasFocus;"
        "const throwTypeError ="
        "    new Function('msg', 'throw new TypeError(msg);');"
        "window.__throwPhase = 'tree_walk';"
@@ -4419,15 +4466,12 @@ TEST_F(PageContextExtractorJavaScriptFeatureCrashKeysTest,
        "  }"
        "  return origGetComputedStyle(el, pseudo);"
        "};"
-       "Object.defineProperty(document, 'title', {"
-       "  configurable: true,"
-       "  get() {"
-       "    if (window.__throwPhase === 'frame_data') {"
-       "      throwTypeError('fail_frame_data');"
-       "    }"
-       "    return origTitleDesc.get.call(this);"
+       "Document.prototype.hasFocus = function() {"
+       "  if (window.__throwPhase === 'frame_data') {"
+       "    throwTypeError('fail_frame_data');"
        "  }"
-       "});"
+       "  return origHasFocus.call(this);"
+       "};"
        "undefined;",
       feature());
 
@@ -4759,10 +4803,6 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
         <div id="idl-empty-overrides-labeledby" aria-labeledby="ext-label">
           <p>IdlEmptyOverridesLabeledByText</p>
         </div>
-        <form id="clobbered-form" aria-label="Clobbered Form">
-          <input name="ariaLabelledByElements">
-          <p>ClobberedFormText</p>
-        </form>
         <div id="title-only" title="Tooltip"><p>TitleOnlyText</p></div>
         <iframe style="width: 200px; height: 100px;" srcdoc="
           <html><body>
@@ -4886,16 +4926,6 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
               nullptr);
   }
 
-  // Verify DOM clobbering (`<input name="ariaLabelledByElements">` inside a
-  // `<form>`) does not break `safeAriaLabelledByElements()` or drop
-  // `aria-label`.
-  const base::DictValue* clobbered_form = FindDeepestNodeForText(
-      *actionable_root, optimization_guide::proto::CONTENT_ATTRIBUTE_FORM,
-      "ClobberedFormText");
-  ASSERT_TRUE(clobbered_form);
-  EXPECT_EQ(clobbered_form->FindStrByDottedPath("contentAttributes.label"),
-            "Clobbered Form");
-
   // Verify cross-realm `aria-labelledby` resolution inside a same-origin
   // iframe (where subframe elements come from a different JS realm).
   const base::DictValue* iframe_container =
@@ -4930,9 +4960,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
   web::test::LoadHtml(@"<html><body><p>Hello</p></body></html>",
                       test_server_.GetURL(kMainPagePath), web_state());
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_FALSE(*result);
+  EXPECT_FALSE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` returns true when the main frame signals
@@ -4949,9 +4980,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
   ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
       web_state(), kForceDetachScript, feature()));
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` returns true when a same-origin `about:blank`
@@ -4970,9 +5002,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
   ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
       web_state(), kAboutBlankIframeDetachScript, feature()));
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` traverses nested same-origin `about:blank`
@@ -4994,9 +5027,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
   ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
       web_state(), kNestedAboutBlankScript, feature()));
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` pierces open shadow roots and traverses hidden
@@ -5009,9 +5043,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
   ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
       web_state(), kShadowDomIframeDetachScript, feature()));
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` returns false when same-origin subframes (in
@@ -5037,9 +5072,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
   ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
       web_state(), kNonDetachingSubframesScript, feature()));
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_FALSE(*result);
+  EXPECT_FALSE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` continues inspecting subsequent same-origin
@@ -5065,9 +5101,10 @@ TEST_F(
   ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
       web_state(), kAppendDetachingSameOriginScript, feature()));
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` inspects same-origin `<frame>` elements.
@@ -5080,9 +5117,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
 
   ASSERT_TRUE(SetTargetSubframeShouldDetach());
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` inspects same-origin `<object>` elements.
@@ -5096,9 +5134,10 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
 
   ASSERT_TRUE(SetTargetSubframeShouldDetach());
 
-  std::optional<bool> result = RunCheckShouldDetach(/*frame=*/nullptr);
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = RunCheckShouldDetach(/*frame=*/nullptr);
   ASSERT_TRUE(result.has_value());
-  EXPECT_TRUE(*result);
+  EXPECT_TRUE(result->should_detach);
 }
 
 // Tests that `CheckShouldDetach` invokes its callback with `std::nullopt` when
@@ -5121,10 +5160,13 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
       }));
   web::WebFrame* main_frame =
       feature()->GetWebFramesManager(web_state())->GetMainWebFrame();
-  base::test::TestFuture<std::optional<bool>> future;
+  base::test::TestFuture<
+      std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>>
+      future;
   feature()->CheckShouldDetach(main_frame, base::Milliseconds(10),
                                future.GetCallback());
-  std::optional<bool> result = future.Take();
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = future.Take();
   EXPECT_FALSE(result.has_value());
 }
 
@@ -5132,10 +5174,13 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
 // callback with `std::nullopt`.
 TEST_F(PageContextExtractorJavaScriptFeatureTest,
        CheckShouldDetach_NullFrameReturnsNullopt) {
-  base::test::TestFuture<std::optional<bool>> future;
+  base::test::TestFuture<
+      std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>>
+      future;
   feature()->CheckShouldDetach(/*frame=*/nullptr, base::Milliseconds(100),
                                future.GetCallback());
-  std::optional<bool> result = future.Take();
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      result = future.Take();
   EXPECT_FALSE(result.has_value());
 }
 
@@ -5156,11 +5201,627 @@ TEST_F(PageContextExtractorJavaScriptFeatureTest,
         /*include_cross_origin_frame_content=*/false, use_rich_extraction,
         /*use_rich_extraction_with_actionable=*/false,
         /*extract_paid_content=*/false,
-        /*attempt_paid_content_json_fixing=*/false, "nonce",
+        /*attempt_paid_content_json_fixing=*/false,
+        use_rich_extraction ? "nonce-rich" : "nonce-light",
         base::Milliseconds(100));
     ASSERT_TRUE(result_value.has_value());
     ASSERT_TRUE(result_value->is_dict());
     EXPECT_EQ(result_value->GetDict().FindBool("shouldDetachPageContext"),
               true);
   }
+}
+
+// Tests that `CheckShouldDetach` and `ExtractPageContext` collect requested
+// meta tags case-insensitively and clobber-safely across light DOM and open
+// Shadow DOM `about:blank` subframes while ignoring unrequested tags.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       CollectsRequestedEligibilityMetaTagsAcrossDomAndSubframes) {
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesForTesting(
+      {"test-acct"});
+
+  web::test::LoadHtml(
+      @"<html><head>"
+      @"<meta name=\"TEST-ACCT\" content=\"alice@gmail.com\">"
+      @"<meta name=\"TEST-ACCT\" content=\"alice@gmail.com\">"
+      @"<meta name=\"viewport\" content=\"width=device-width\">"
+      @"</head><body>"
+      @"<form name=\"querySelectorAll\"><input name=\"getAttribute\"></form>"
+      @"<p>Main</p></body></html>",
+      test_server_.GetURL(kMainPagePath), web_state());
+
+  NSString* const kInjectShadowSubframeMetaScript =
+      @"const host = document.createElement('div');"
+      @"document.body.appendChild(host);"
+      @"const shadow = host.attachShadow({mode: 'open'});"
+      @"const iframe = document.createElement('iframe');"
+      @"iframe.src = 'about:blank';"
+      @"shadow.appendChild(iframe);"
+      @"const meta = iframe.contentDocument.createElement('meta');"
+      @"meta.setAttribute('name', 'test-acct');"
+      @"meta.setAttribute('content', 'alice@enterprise.example');"
+      @"iframe.contentDocument.head.appendChild(meta);"
+      @"true;";
+  ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
+      web_state(), kInjectShadowSubframeMetaScript, feature()));
+
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      detach_result = RunCheckShouldDetach(/*frame=*/nullptr);
+  ASSERT_TRUE(detach_result.has_value());
+  EXPECT_FALSE(detach_result->should_detach);
+  ASSERT_EQ(detach_result->meta_tags.size(), 2u);
+  EXPECT_EQ(detach_result->meta_tags[0].name, "test-acct");
+  EXPECT_EQ(detach_result->meta_tags[0].content, "alice@gmail.com");
+  EXPECT_EQ(detach_result->meta_tags[1].name, "test-acct");
+  EXPECT_EQ(detach_result->meta_tags[1].content, "alice@enterprise.example");
+
+  for (bool use_rich_extraction : {false, true}) {
+    SCOPED_TRACE(use_rich_extraction);
+    std::optional<base::Value> result_value = RunExtraction(
+        /*frame=*/nullptr,
+        /*include_cross_origin_frame_content=*/false, use_rich_extraction,
+        /*use_rich_extraction_with_actionable=*/false,
+        /*extract_paid_content=*/false,
+        /*attempt_paid_content_json_fixing=*/false,
+        use_rich_extraction ? "nonce-rich" : "nonce-light",
+        base::Milliseconds(100));
+    ASSERT_TRUE(result_value.has_value());
+    ASSERT_TRUE(result_value->is_dict());
+    std::vector<ios::provider::PageContextMetaTag> extracted_tags =
+        PageContextExtractorJavaScriptFeature::ParseEligibilityMetaTags(
+            result_value->GetDict());
+    ASSERT_EQ(extracted_tags.size(), 2u);
+    EXPECT_EQ(extracted_tags[0].name, "test-acct");
+    EXPECT_EQ(extracted_tags[0].content, "alice@gmail.com");
+    EXPECT_EQ(extracted_tags[1].name, "test-acct");
+    EXPECT_EQ(extracted_tags[1].content, "alice@enterprise.example");
+  }
+}
+
+// Tests that `ExtractPageContext` on a non-top-most same-origin iframe
+// traverses nested `about:blank` subframes and returns
+// `eligibilityMetaTagsOnly` with its meta tags.
+TEST_F(PageContextExtractorJavaScriptFeatureTest,
+       ExtractPageContext_NonTopMostSameOriginFrameReturnsMetaTagsOnly) {
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesForTesting(
+      {"test-acct"});
+
+  const std::string main_html = base::StrCat(
+      {"<html><head><title>Main</title></head><body>"
+       "<iframe id=\"child\" src=\"",
+       test_server_.GetURL(kIframe1Path).spec(), "\"></iframe></body></html>"});
+  web::test::LoadHtml(base::SysUTF8ToNSString(main_html),
+                      test_server_.GetURL(kMainPagePath), web_state());
+
+  web::WebFrame* child_frame = WaitForChildWebFrame();
+  ASSERT_TRUE(child_frame);
+
+  base::test::TestFuture<const base::Value*> inject_future;
+  ASSERT_TRUE(child_frame->ExecuteJavaScript(
+      u"(() => {"
+      u"  const m = document.createElement('meta');"
+      u"  m.name = 'test-acct';"
+      u"  m.content = 'child@enterprise.example';"
+      u"  document.head.appendChild(m);"
+      u"  const nested = document.createElement('iframe');"
+      u"  nested.src = 'about:blank';"
+      u"  document.body.appendChild(nested);"
+      u"  const nestedMeta = nested.contentDocument.createElement('meta');"
+      u"  nestedMeta.setAttribute('name', 'test-acct');"
+      u"  nestedMeta.setAttribute('content', 'grandchild@enterprise.example');"
+      u"  nested.contentDocument.head.appendChild(nestedMeta);"
+      u"  return true;"
+      u"})();",
+      inject_future.GetCallback()));
+  ASSERT_TRUE(inject_future.Wait());
+
+  std::optional<base::Value> result_value =
+      RunExtraction(child_frame,
+                    /*include_cross_origin_frame_content=*/false,
+                    /*use_rich_extraction=*/true,
+                    /*use_rich_extraction_with_actionable=*/false,
+                    /*extract_paid_content=*/false,
+                    /*attempt_paid_content_json_fixing=*/false, "nonce",
+                    base::Milliseconds(100));
+  ASSERT_TRUE(result_value.has_value());
+  ASSERT_TRUE(result_value->is_dict());
+  EXPECT_EQ(result_value->GetDict().FindBool("eligibilityMetaTagsOnly"), true);
+  std::vector<ios::provider::PageContextMetaTag> tags =
+      PageContextExtractorJavaScriptFeature::ParseEligibilityMetaTags(
+          result_value->GetDict());
+  ASSERT_EQ(tags.size(), 2u);
+  EXPECT_EQ(tags[0].name, "test-acct");
+  EXPECT_EQ(tags[0].content, "child@enterprise.example");
+  EXPECT_EQ(tags[1].name, "test-acct");
+  EXPECT_EQ(tags[1].content, "grandchild@enterprise.example");
+}
+
+// Tests that exceeding `MAX_ELIGIBILITY_META_TAGS` (64) distinct requested
+// meta tags fails closed with `shouldDetachPageContext: true` in both
+// `CheckShouldDetach` and `ExtractPageContext`.
+TEST_F(PageContextExtractorJavaScriptFeatureTest,
+       DetachesWhenEligibilityMetaTagsExceedLimit) {
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesForTesting(
+      {"test-acct"});
+
+  web::test::LoadHtml(@"<html><head><title>Overflow</title></head>"
+                      @"<body><p>Content</p></body></html>",
+                      test_server_.GetURL(kMainPagePath), web_state());
+
+  NSString* const kInjectManyTagsScript =
+      @"for (let i = 0; i < 65; ++i) {"
+      @"  const meta = document.createElement('meta');"
+      @"  meta.setAttribute('name', 'test-acct');"
+      @"  meta.setAttribute('content', 'user' + i + '@example.com');"
+      @"  document.head.appendChild(meta);"
+      @"}"
+      @"true;";
+  ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
+      web_state(), kInjectManyTagsScript, feature()));
+
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      detach_result = RunCheckShouldDetach(/*frame=*/nullptr);
+  ASSERT_TRUE(detach_result.has_value());
+  EXPECT_TRUE(detach_result->should_detach);
+
+  for (bool use_rich_extraction : {false, true}) {
+    SCOPED_TRACE(use_rich_extraction);
+    std::optional<base::Value> result_value = RunExtraction(
+        /*frame=*/nullptr,
+        /*include_cross_origin_frame_content=*/false, use_rich_extraction,
+        /*use_rich_extraction_with_actionable=*/false,
+        /*extract_paid_content=*/false,
+        /*attempt_paid_content_json_fixing=*/false,
+        use_rich_extraction ? "nonce-rich" : "nonce-light",
+        base::Milliseconds(100));
+    ASSERT_TRUE(result_value.has_value());
+    ASSERT_TRUE(result_value->is_dict());
+    EXPECT_EQ(result_value->GetDict().FindBool("shouldDetachPageContext"),
+              true);
+  }
+}
+
+// Tests that `GetPageContextEligibilityMetaTagNames()` receives the frame's
+// HTTP(S) URL (or inherited security origin URL for `about:srcdoc`) and skips
+// meta tag collection when the provider returns an empty list for that URL.
+TEST_F(PageContextExtractorJavaScriptFeatureTest,
+       UsesFrameEligibilityUrlToScopeMetaTagExtraction) {
+  std::vector<GURL> queried_urls;
+  base::ScopedClosureRunner reset_provider(base::BindOnce(
+      &ios::provider::test::ResetPageContextWrapperApiForTesting));
+  const GURL iframe1_url = test_server_.GetURL(kIframe1Path);
+  const GURL main_url = test_server_.GetURL(kMainPagePath);
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesCallbackForTesting(
+      base::BindRepeating(
+          [](std::vector<GURL>* urls, const GURL& target_url, const GURL& url) {
+            urls->push_back(url);
+            if (url == target_url) {
+              return std::vector<std::string>{"test-acct"};
+            }
+            return std::vector<std::string>{};
+          },
+          &queried_urls, iframe1_url));
+
+  // Unrelated URL returns no requested tags, so `<meta name="test-acct">` is
+  // ignored in both `CheckShouldDetach` and `ExtractPageContext`.
+  web::test::LoadHtml(
+      @"<html><head><meta name=\"test-acct\" content=\"ignored@example.com\">"
+      @"</head><body><p>Main</p></body></html>",
+      main_url, web_state());
+
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      main_detach = RunCheckShouldDetach(/*frame=*/nullptr);
+  ASSERT_TRUE(main_detach.has_value());
+  EXPECT_TRUE(main_detach->meta_tags.empty());
+
+  std::optional<base::Value> main_extract =
+      RunExtraction(/*frame=*/nullptr,
+                    /*include_cross_origin_frame_content=*/false,
+                    /*use_rich_extraction=*/true,
+                    /*use_rich_extraction_with_actionable=*/false,
+                    /*extract_paid_content=*/false,
+                    /*attempt_paid_content_json_fixing=*/false, "nonce-main",
+                    base::Milliseconds(100));
+  ASSERT_TRUE(main_extract.has_value());
+  ASSERT_TRUE(main_extract->is_dict());
+  EXPECT_TRUE(PageContextExtractorJavaScriptFeature::ParseEligibilityMetaTags(
+                  main_extract->GetDict())
+                  .empty());
+  EXPECT_EQ(queried_urls, (std::vector<GURL>{main_url, main_url}));
+
+  // Matching URL collects the requested meta tag.
+  queried_urls.clear();
+  web::test::LoadHtml(
+      @"<html><head><meta name=\"test-acct\" content=\"scoped@example.com\">"
+      @"</head><body><p>Iframe1</p></body></html>",
+      iframe1_url, web_state());
+
+  std::optional<PageContextExtractorJavaScriptFeature::DetachCheckResult>
+      iframe_detach = RunCheckShouldDetach(/*frame=*/nullptr);
+  ASSERT_TRUE(iframe_detach.has_value());
+  ASSERT_EQ(iframe_detach->meta_tags.size(), 1u);
+  EXPECT_EQ(iframe_detach->meta_tags[0].content, "scoped@example.com");
+  EXPECT_EQ(queried_urls, (std::vector<GURL>{iframe1_url}));
+
+  // `about:srcdoc` child frame falls back to the inherited security origin URL.
+  queried_urls.clear();
+  web::test::LoadHtml(
+      @"<html><body><iframe srcdoc=\"<p>Srcdoc</p>\"></iframe></body></html>",
+      main_url, web_state());
+  web::WebFrame* srcdoc_frame = WaitForChildWebFrame();
+  ASSERT_TRUE(srcdoc_frame);
+  RunCheckShouldDetach(srcdoc_frame);
+  ASSERT_EQ(queried_urls.size(), 1u);
+  EXPECT_EQ(queried_urls[0], test_server_.base_url());
+}
+
+// Tests that `ExtractPageContext` on a non-top-most same-origin iframe returns
+// `eligibilityMetaTagsOnly` when requested (even with 0 matching tags), and
+// returns null when no eligibility meta tags were requested.
+TEST_F(PageContextExtractorJavaScriptFeatureTest,
+       ExtractPageContext_NonTopMostSameOriginFrameEmptyTagsVsUnrequested) {
+  const std::string main_html = base::StrCat(
+      {"<html><head><title>Main</title></head><body>"
+       "<iframe id=\"child\" src=\"",
+       test_server_.GetURL(kIframe1Path).spec(), "\"></iframe></body></html>"});
+  web::test::LoadHtml(base::SysUTF8ToNSString(main_html),
+                      test_server_.GetURL(kMainPagePath), web_state());
+
+  web::WebFrame* child_frame = WaitForChildWebFrame();
+  ASSERT_TRUE(child_frame);
+
+  // When no meta tags are requested, non-top-most same-origin frame returns
+  // null.
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesForTesting({});
+  std::optional<base::Value> unrequested_result =
+      RunExtraction(child_frame,
+                    /*include_cross_origin_frame_content=*/false,
+                    /*use_rich_extraction=*/true,
+                    /*use_rich_extraction_with_actionable=*/false,
+                    /*extract_paid_content=*/false,
+                    /*attempt_paid_content_json_fixing=*/false, "nonce-unreq",
+                    base::Milliseconds(100));
+  ASSERT_TRUE(unrequested_result.has_value());
+  EXPECT_TRUE(unrequested_result->is_none());
+
+  // When meta tags are requested and none match in DOM, return
+  // `eligibilityMetaTagsOnly: true` with an empty list.
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesForTesting(
+      {"test-acct"});
+  std::optional<base::Value> empty_requested_result =
+      RunExtraction(child_frame,
+                    /*include_cross_origin_frame_content=*/false,
+                    /*use_rich_extraction=*/true,
+                    /*use_rich_extraction_with_actionable=*/false,
+                    /*extract_paid_content=*/false,
+                    /*attempt_paid_content_json_fixing=*/false, "nonce-empty",
+                    base::Milliseconds(100));
+  ASSERT_TRUE(empty_requested_result.has_value());
+  ASSERT_TRUE(empty_requested_result->is_dict());
+  EXPECT_EQ(
+      empty_requested_result->GetDict().FindBool("eligibilityMetaTagsOnly"),
+      true);
+  EXPECT_TRUE(PageContextExtractorJavaScriptFeature::ParseEligibilityMetaTags(
+                  empty_requested_result->GetDict())
+                  .empty());
+}
+
+// Tests that `ExtractPageContext` on a body-less frame still returns
+// `eligibilityMetaTagsOnly: true` with collected meta tags in both Light and
+// Rich extraction modes.
+TEST_F(PageContextExtractorJavaScriptFeatureTest,
+       ExtractPageContext_BodylessFrameReturnsMetaTagsOnly) {
+  ios::provider::test::SetPageContextEligibilityMetaTagNamesForTesting(
+      {"test-acct"});
+  web::test::LoadHtml(
+      @"<html><head><meta name=\"test-acct\" content=\"a@example.com\">"
+      @"</head><body></body></html>",
+      test_server_.GetURL(kMainPagePath), web_state());
+  ASSERT_TRUE(web::test::ExecuteJavaScriptForFeatureAndReturnResult(
+      web_state(), @"document.body.remove(); true;", feature()));
+
+  for (bool use_rich_extraction : {false, true}) {
+    SCOPED_TRACE(use_rich_extraction);
+    std::optional<base::Value> result_value = RunExtraction(
+        /*frame=*/nullptr,
+        /*include_cross_origin_frame_content=*/false, use_rich_extraction,
+        /*use_rich_extraction_with_actionable=*/false,
+        /*extract_paid_content=*/false,
+        /*attempt_paid_content_json_fixing=*/false,
+        use_rich_extraction ? "nonce-rich" : "nonce-light",
+        base::Milliseconds(100));
+    ASSERT_TRUE(result_value.has_value());
+    ASSERT_TRUE(result_value->is_dict());
+    EXPECT_EQ(result_value->GetDict().FindBool("eligibilityMetaTagsOnly"),
+              true);
+    std::vector<ios::provider::PageContextMetaTag> tags =
+        PageContextExtractorJavaScriptFeature::ParseEligibilityMetaTags(
+            result_value->GetDict());
+    ASSERT_EQ(tags.size(), 1u);
+    EXPECT_EQ(tags[0].name, "test-acct");
+    EXPECT_EQ(tags[0].content, "a@example.com");
+  }
+}
+
+void PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest::
+    VerifyIframeDocumentClobbering(const std::string& iframe_url,
+                                   const std::vector<const char*>& prop_names) {
+  const GURL page_url = test_server_.GetURL(kMainPagePath);
+  web::WebFramesManager* frames_manager =
+      feature()->GetWebFramesManager(web_state());
+  for (const char* prop_name : prop_names) {
+    SCOPED_TRACE(prop_name);
+    const std::string html = base::StrCat({
+        "<html><head><title>Real Title</title>"
+        "<script type=\"application/ld+json\">"
+        "{\"@context\":\"https://schema.org\",\"isAccessibleForFree\":false}"
+        "</script></head><body>"
+        "<iframe name=\"",
+        prop_name,
+        "\" src=\"",
+        iframe_url,
+        "\"></iframe>"
+        "<p>RealBodyText</p></body></html>",
+    });
+    web::test::LoadHtml(base::SysUTF8ToNSString(html), page_url, web_state());
+    ASSERT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+        base::test::ios::kWaitForJSCompletionTimeout, ^bool {
+          return frames_manager->GetAllWebFrames().size() >= 2u;
+        }));
+
+    std::optional<base::Value> rich = RunExtraction(
+        /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+        /*use_rich_extraction=*/true,
+        /*use_rich_extraction_with_actionable=*/false,
+        /*extract_paid_content=*/true,
+        /*attempt_paid_content_json_fixing=*/false, "nonce_rich",
+        base::Seconds(1));
+    ASSERT_TRUE(rich.has_value());
+    ASSERT_TRUE(rich->is_dict());
+    const base::DictValue* frame_data = rich->GetDict().FindDict("frameData");
+    ASSERT_TRUE(frame_data);
+    EXPECT_EQ(frame_data->FindBool("containsPaidContent"), true);
+    EXPECT_EQ(frame_data->FindStr("title"), "Real Title");
+    EXPECT_EQ(frame_data->FindStr("sourceUrl"), page_url.spec());
+    const base::DictValue* root_node = rich->GetDict().FindDict("rootNode");
+    ASSERT_TRUE(root_node);
+    EXPECT_TRUE(FindTextNodeByContent(*root_node, "RealBodyText"));
+
+    std::optional<base::Value> light = RunExtraction(
+        /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+        /*use_rich_extraction=*/false,
+        /*use_rich_extraction_with_actionable=*/false,
+        /*extract_paid_content=*/false,
+        /*attempt_paid_content_json_fixing=*/false, "nonce_light",
+        base::Seconds(1));
+    ASSERT_TRUE(light.has_value());
+    ASSERT_TRUE(light->is_dict());
+    EXPECT_EQ(light->GetDict().FindStr("title"), "Real Title");
+    std::optional<std::string_view> inner_text =
+        light->GetDict().FindStr("currentNodeInnerText");
+    ASSERT_TRUE(inner_text.has_value());
+    EXPECT_NE(inner_text->find("RealBodyText"), std::string_view::npos);
+  }
+}
+
+// Verifies that multiple elements named `head` or `body` (which resolve to
+// `HTMLCollection` under legacy WebKit `Document` named-property overrides) do
+// not break rich APC or innerText extraction.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       ExtractPageContext_HandlesMultiElementHeadAndBodyClobbering) {
+  const GURL page_url = test_server_.GetURL(kMainPagePath);
+  web::test::LoadHtml(
+      @"<html><head><title>Real Title</title>"
+       "<script type=\"application/ld+json\">"
+       "{\"@context\":\"https://schema.org\",\"isAccessibleForFree\":false}"
+       "</script></head><body>"
+       "<img name=\"head\"><img name=\"head\">"
+       "<img name=\"body\"><img name=\"body\">"
+       "<p>RealBodyText</p></body></html>",
+      page_url, web_state());
+
+  std::optional<base::Value> rich = RunExtraction(
+      /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+      /*use_rich_extraction=*/true,
+      /*use_rich_extraction_with_actionable=*/false,
+      /*extract_paid_content=*/true,
+      /*attempt_paid_content_json_fixing=*/false, "nonce_rich",
+      base::Seconds(1));
+  ASSERT_TRUE(rich.has_value());
+  ASSERT_TRUE(rich->is_dict());
+  const base::DictValue* frame_data = rich->GetDict().FindDict("frameData");
+  ASSERT_TRUE(frame_data);
+  EXPECT_EQ(frame_data->FindBool("containsPaidContent"), true);
+  EXPECT_EQ(frame_data->FindStr("title"), "Real Title");
+  const base::DictValue* root_node = rich->GetDict().FindDict("rootNode");
+  ASSERT_TRUE(root_node);
+  EXPECT_TRUE(FindTextNodeByContent(*root_node, "RealBodyText"));
+
+  std::optional<base::Value> light = RunExtraction(
+      /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+      /*use_rich_extraction=*/false,
+      /*use_rich_extraction_with_actionable=*/false,
+      /*extract_paid_content=*/false,
+      /*attempt_paid_content_json_fixing=*/false, "nonce_light",
+      base::Seconds(1));
+  ASSERT_TRUE(light.has_value());
+  ASSERT_TRUE(light->is_dict());
+  EXPECT_EQ(light->GetDict().FindStr("title"), "Real Title");
+  std::optional<std::string_view> inner_text =
+      light->GetDict().FindStr("currentNodeInnerText");
+  ASSERT_TRUE(inner_text.has_value());
+  EXPECT_NE(inner_text->find("RealBodyText"), std::string_view::npos);
+}
+
+// Verifies that single same-origin iframes named `head`, `body`, `title`, or
+// `URL` (which resolve to cyclic `WindowProxy` objects) do not break extraction
+// in rich APC or innerText mode.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       ExtractPageContext_HandlesSameOriginIframeDocumentClobbering) {
+  VerifyIframeDocumentClobbering(test_server_.GetURL(kIframe1Path).spec(),
+                                 {"head", "body", "title", "URL"});
+}
+
+// Verifies that clobbered `body` and `title` inside a same-origin child
+// iframe's own document do not break rich APC or innerText extraction.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       ExtractPageContext_HandlesSameOriginChildDocumentClobbering) {
+  const GURL page_url = test_server_.GetURL(kMainPagePath);
+  web::test::LoadHtml(
+      @"<html><head><title>Parent Title</title></head><body>"
+       "<p>ParentText</p>"
+       "<iframe srcdoc=\"<html><head><title>Child Title</title></head><body>"
+       "<img name='body'><img name='body'><iframe name='title'></iframe>"
+       "<p>ChildBodyText</p></body></html>\"></iframe>"
+       "</body></html>",
+      page_url, web_state());
+
+  std::optional<base::Value> rich = RunExtraction(
+      /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+      /*use_rich_extraction=*/true,
+      /*use_rich_extraction_with_actionable=*/false,
+      /*extract_paid_content=*/false,
+      /*attempt_paid_content_json_fixing=*/false, "nonce_child_rich",
+      base::Seconds(1));
+  ASSERT_TRUE(rich.has_value());
+  ASSERT_TRUE(rich->is_dict());
+  const base::DictValue* root_node = rich->GetDict().FindDict("rootNode");
+  ASSERT_TRUE(root_node);
+  EXPECT_TRUE(FindTextNodeByContent(*root_node, "ParentText"));
+  EXPECT_TRUE(FindTextNodeByContent(*root_node, "ChildBodyText"));
+  const base::DictValue* iframe_node = FindDeepestNodeForText(
+      *root_node, optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME,
+      "ChildBodyText");
+  ASSERT_TRUE(iframe_node);
+  EXPECT_EQ(iframe_node->FindStrByDottedPath(
+                "contentAttributes.iframeData.content.localFrameData.title"),
+            "Child Title");
+
+  std::optional<base::Value> light = RunExtraction(
+      /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+      /*use_rich_extraction=*/false,
+      /*use_rich_extraction_with_actionable=*/false,
+      /*extract_paid_content=*/false,
+      /*attempt_paid_content_json_fixing=*/false, "nonce_child_light",
+      base::Seconds(1));
+  ASSERT_TRUE(light.has_value());
+  ASSERT_TRUE(light->is_dict());
+  const base::ListValue* children = light->GetDict().FindList("children");
+  ASSERT_TRUE(children);
+  ASSERT_EQ(children->size(), 1u);
+  const base::DictValue& child_dict = (*children)[0].GetDict();
+  EXPECT_EQ(child_dict.FindStr("title"), "Child Title");
+  std::optional<std::string_view> child_text =
+      child_dict.FindStr("currentNodeInnerText");
+  ASSERT_TRUE(child_text.has_value());
+  EXPECT_NE(child_text->find("ChildBodyText"), std::string_view::npos);
+}
+
+// Verifies that single cross-origin iframes named `head`, `body`, `title`,
+// `URL`, or `defaultView` do not throw `SecurityError` in rich APC or innerText
+// mode.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       ExtractPageContext_HandlesCrossOriginIframeDocumentClobbering) {
+  VerifyIframeDocumentClobbering(
+      xorigin_test_server_.GetURL(kIframe2Path).spec(),
+      {"head", "body", "title", "URL", "defaultView"});
+}
+
+// Verifies that clobbering additional `Document` getters and methods (such as
+// `defaultView`, `documentElement`, `querySelector*`, `createTreeWalker`,
+// `getSelection`, `hasFocus`, `elementsFromPoint`, `getElementById`,
+// `activeElement`, `compatMode`, `fullscreenElement`,
+// `webkitFullscreenElement`, and `createRange`), including `aria-labeledby`
+// inside both the document and an open shadow root, does not break rich
+// actionable APC extraction.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       ExtractPageContext_HandlesAdditionalDocumentPropertyClobbering) {
+  web_state()->GetView().frame = CGRectMake(0, 0, 400, 800);
+  const GURL page_url = test_server_.GetURL(kMainPagePath);
+  web::test::LoadHtml(
+      @"<!DOCTYPE html><html><head><title>Real Title</title></head><body>"
+       "<img name=\"defaultView\"><img name=\"documentElement\">"
+       "<img name=\"querySelector\"><img name=\"querySelectorAll\">"
+       "<img name=\"createTreeWalker\"><img name=\"getSelection\">"
+       "<img name=\"hasFocus\"><img name=\"elementsFromPoint\">"
+       "<img name=\"getElementById\"><img name=\"activeElement\">"
+       "<img name=\"activeElement\">"
+       "<img name=\"compatMode\"><img name=\"fullscreenElement\">"
+       "<img name=\"webkitFullscreenElement\"><img name=\"createRange\">"
+       "<button style=\"position:absolute;top:0;left:0;width:100px;"
+       "height:40px;\">First</button>"
+       "<button style=\"position:absolute;top:0;left:0;width:100px;"
+       "height:40px;\">Second</button>"
+       "<span id=\"ext-label\" hidden>External Label</span>"
+       "<div aria-labeledby=\"ext-label\"><p>LabelledText</p></div>"
+       "<div id=\"shadow-host\"></div>"
+       "<script>"
+       "const sr = Document.prototype.getElementById"
+       "    .call(document, 'shadow-host').attachShadow({mode: 'open'});"
+       "sr.innerHTML = '<span id=\"s-lbl\" hidden>Shadow Label</span>'"
+       "    + '<div aria-labeledby=\"s-lbl\"><p>ShadowText</p></div>';"
+       "</script>"
+       "</body></html>",
+      page_url, web_state());
+
+  std::optional<base::Value> rich = RunExtraction(
+      /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+      /*use_rich_extraction=*/true,
+      /*use_rich_extraction_with_actionable=*/true,
+      /*extract_paid_content=*/true,
+      /*attempt_paid_content_json_fixing=*/false, "nonce_actionable",
+      base::Seconds(1));
+  ASSERT_TRUE(rich.has_value());
+  ASSERT_TRUE(rich->is_dict());
+  // With two `<img name="activeElement">` elements, unguarded
+  // `document.activeElement` resolves to an `HTMLCollection` instead of
+  // `document.body`, so `focusedDomNodeId` is only populated when
+  // `safeDocumentActiveElement` runs.
+  EXPECT_TRUE(rich->GetDict().FindByDottedPath(
+      "frameData.frameInteractionInfo.focusedDomNodeId"));
+  const base::DictValue* root_node = rich->GetDict().FindDict("rootNode");
+  ASSERT_TRUE(root_node);
+  const base::DictValue* container =
+      FindDeepestContainerForText(*root_node, "LabelledText");
+  ASSERT_TRUE(container);
+  EXPECT_EQ(container->FindStrByDottedPath("contentAttributes.label"),
+            "External Label");
+  const base::DictValue* shadow_container =
+      FindDeepestContainerForText(*root_node, "ShadowText");
+  ASSERT_TRUE(shadow_container);
+  EXPECT_EQ(shadow_container->FindStrByDottedPath("contentAttributes.label"),
+            "Shadow Label");
+}
+
+// Verifies DOM clobbering (`<input name="ariaLabelledByElements">` inside a
+// `<form>`) does not break `safeAriaLabelledByElements()` or drop `aria-label`
+// under legacy WebKit named-property overrides.
+TEST_F(PageContextExtractorJavaScriptFeatureLegacyBuiltinOverridesTest,
+       ExtractPageContext_ActionableModeHandlesFormAriaLabelledByClobbering) {
+  web_state()->GetView().frame = CGRectMake(0, 0, 400, 800);
+  web::test::LoadHtml(
+      @"<!DOCTYPE html><html><body>"
+       "<form id=\"clobbered-form\" aria-label=\"Clobbered Form\">"
+       "  <input name=\"ariaLabelledByElements\">"
+       "  <p>ClobberedFormText</p>"
+       "</form>"
+       "</body></html>",
+      test_server_.GetURL(kMainPagePath), web_state());
+
+  std::optional<base::Value> result = RunExtraction(
+      /*frame=*/nullptr, /*include_cross_origin_frame_content=*/false,
+      /*use_rich_extraction=*/true,
+      /*use_rich_extraction_with_actionable=*/true,
+      /*extract_paid_content=*/false,
+      /*attempt_paid_content_json_fixing=*/false, "nonce_clobbered_form",
+      base::Seconds(1));
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->is_dict());
+  const base::DictValue* root = result->GetDict().FindDict("rootNode");
+  ASSERT_TRUE(root);
+  const base::DictValue* clobbered_form = FindDeepestNodeForText(
+      *root, optimization_guide::proto::CONTENT_ATTRIBUTE_FORM,
+      "ClobberedFormText");
+  ASSERT_TRUE(clobbered_form);
+  EXPECT_EQ(clobbered_form->FindStrByDottedPath("contentAttributes.label"),
+            "Clobbered Form");
 }

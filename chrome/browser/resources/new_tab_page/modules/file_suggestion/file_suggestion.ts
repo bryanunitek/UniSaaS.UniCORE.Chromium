@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
+import '../icons.html.js';
 import '../widget_platform/widget_sign_in_prompt.js';
 
 import {assert, assertNotReachedCase} from 'chrome://resources/js/assert.js';
@@ -12,6 +14,7 @@ import type {File} from '../../file_suggestion.mojom-webui.js';
 import {RecommendationType, TimeBucket} from '../../file_suggestion.mojom-webui.js';
 import {I18nMixinLit, loadTimeData} from '../../i18n_setup.js';
 import {recordEnumeration, recordSmallCount} from '../../metrics_utils.js';
+import {hideOverflowingRows, WidgetOverflowObserver} from '../widget_platform/widget_overflow_helper.js';
 
 import {getCss} from './file_suggestion.css.js';
 import {getHtml} from './file_suggestion.html.js';
@@ -76,7 +79,6 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
       seeMoreText: {type: String},
       seeMoreAriaLabel: {type: String},
       showSignInPrompt: {type: Boolean},
-      zeroStateIconUrl: {type: String},
       widgetPlatformEnabled_: {
         type: Boolean,
         reflect: true,
@@ -92,11 +94,11 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
   accessor seeMoreText: string = '';
   accessor seeMoreAriaLabel: string = '';
   accessor showSignInPrompt: boolean = false;
-  accessor zeroStateIconUrl: string = '';
   protected accessor widgetPlatformEnabled_: boolean =
       loadTimeData.getBoolean('widgetPlatformEnabled');
   protected accessor visibleSections_: WidgetSection[] = [];
-  private resizeObserver_: ResizeObserver|null = null;
+  private readonly overflowObserver_: WidgetOverflowObserver =
+      new WidgetOverflowObserver(() => this.updateVisibleItems_());
 
   override connectedCallback() {
     super.connectedCallback();
@@ -105,10 +107,7 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    if (this.resizeObserver_) {
-      this.resizeObserver_.disconnect();
-      this.resizeObserver_ = null;
-    }
+    this.overflowObserver_.disconnect();
   }
 
   override willUpdate(changedProperties: PropertyValues<this>) {
@@ -118,13 +117,9 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
     }
   }
 
-  override firstUpdated(changedProperties: PropertyValues<this>) {
-    super.firstUpdated(changedProperties);
-    this.observeContainer_();
-  }
-
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
+    this.observeContainer_();
     if (this.widgetPlatformEnabled_ &&
         (changedProperties.has('files') ||
          changedProperties.has('showSignInPrompt'))) {
@@ -133,17 +128,11 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
   }
 
   private observeContainer_() {
-    if (!this.isConnected || !this.widgetPlatformEnabled_ ||
-        this.resizeObserver_) {
+    if (!this.isConnected || !this.widgetPlatformEnabled_) {
       return;
     }
-    const container = this.shadowRoot.querySelector<HTMLElement>('#filesList');
-    if (container) {
-      this.resizeObserver_ = new ResizeObserver(() => {
-        this.updateVisibleItems_();
-      });
-      this.resizeObserver_.observe(container);
-    }
+    this.overflowObserver_.observe(
+        this.shadowRoot.querySelector<HTMLElement>('#filesList'));
   }
 
   private updateVisibleItems_() {
@@ -158,13 +147,16 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
       return;
     }
 
-    // Unhide all candidate sections and rows before measuring so growing the
-    // widget reveals previously hidden items.
+    // Unhide all candidate sections and rows before measuring `firstRow` for
+    // the compact-hero fallback below (`hideOverflowingRows` also unhides rows
+    // before its own measurement pass).
+    const rows =
+        Array.from(container.querySelectorAll<HTMLElement>('.widget-file'));
     for (const section of sections) {
       section.hidden = false;
-      for (const row of section.querySelectorAll<HTMLElement>('.widget-file')) {
-        row.hidden = false;
-      }
+    }
+    for (const row of rows) {
+      row.hidden = false;
     }
 
     const containerRect = container.getBoundingClientRect();
@@ -174,7 +166,7 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
 
     // Fall back to a compact first row if the container is shorter than the
     // hero card.
-    const firstRow = sections[0]!.querySelector<HTMLElement>('.widget-file');
+    const firstRow = rows[0];
     if (firstRow &&
         firstRow.getBoundingClientRect().height > containerRect.height + 0.5) {
       this.setAttribute('compact-hero', '');
@@ -182,30 +174,26 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
 
     // Hide any row extending past the list bottom and hide any section left
     // without visible rows so section headers are never orphaned.
-    const maxBottom = containerRect.bottom + 0.5;
-    let overflowed = false;
+    hideOverflowingRows(container, rows);
     for (const section of sections) {
-      let visibleRows = 0;
-      for (const row of section.querySelectorAll<HTMLElement>('.widget-file')) {
-        if (overflowed || row.getBoundingClientRect().bottom > maxBottom) {
-          row.hidden = true;
-          overflowed = true;
-        } else {
-          visibleRows++;
-        }
-      }
-      section.hidden = visibleRows === 0;
+      section.hidden = !section.querySelector('.widget-file:not([hidden])');
     }
   }
 
   private getBucketLabel_(bucket: TimeBucket): string {
     switch (bucket) {
+      case TimeBucket.kToday:
+        return '';
+      case TimeBucket.kYesterday:
+        return this.i18n('modulesDriveYesterday');
+      case TimeBucket.kEarlierThisWeek:
+        return this.i18n('modulesDriveEarlierThisWeek');
       case TimeBucket.kLastWeek:
         return this.i18n('modulesDriveLastWeek');
       case TimeBucket.kEarlierThisMonth:
         return this.i18n('modulesDriveEarlierThisMonth');
-      case TimeBucket.kRecent:
-        return '';
+      case TimeBucket.kEarlier:
+        return this.i18n('modulesDriveEarlier');
       default:
         assertNotReachedCase(bucket);
     }
@@ -217,9 +205,12 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
     }
 
     const bucketOrder: TimeBucket[] = [
-      TimeBucket.kRecent,
+      TimeBucket.kToday,
+      TimeBucket.kYesterday,
+      TimeBucket.kEarlierThisWeek,
       TimeBucket.kLastWeek,
       TimeBucket.kEarlierThisMonth,
+      TimeBucket.kEarlier,
     ];
     const grouped = new Map<TimeBucket, WidgetFileItem[]>();
     for (const bucket of bucketOrder) {
@@ -227,8 +218,8 @@ export class FileSuggestionElement extends FileSuggestionElementBase {
     }
 
     files.forEach((file, index) => {
-      const bucket = file.timeBucket ?? TimeBucket.kRecent;
-      const list = grouped.get(bucket) ?? grouped.get(TimeBucket.kRecent)!;
+      const bucket = file.timeBucket ?? TimeBucket.kToday;
+      const list = grouped.get(bucket) ?? grouped.get(TimeBucket.kToday)!;
       list.push({file, originalIndex: index});
     });
 

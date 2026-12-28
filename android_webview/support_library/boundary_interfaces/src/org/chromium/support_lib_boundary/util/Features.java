@@ -610,4 +610,11 @@ public class Features {
     // WebSettingsCompat.setWebSearchHandledByApp
     // WebSettingsCompat.isWebSearchHandledByApp
     public static final String WEB_SEARCH_HANDLED_BY_APP = "WEB_SEARCH_HANDLED_BY_APP";
+
+    // WebChromeClientCompat.onRequestScreenOrientationLock
+    // WebChromeClientCompat.onRequestScreenOrientationUnlock
+    public static final String SCREEN_ORIENTATION_LOCK = "SCREEN_ORIENTATION_LOCK";
+
+    // DownloadHandler.onDangerousDownloadRequested
+    public static final String DANGEROUS_DOWNLOAD_HANDLER = "DANGEROUS_DOWNLOAD_HANDLER";
 }

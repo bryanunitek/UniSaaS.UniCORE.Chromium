@@ -15,6 +15,7 @@
 #include "base/memory/weak_ptr.h"
 #include "device/bluetooth/bluetooth_adapter.h"
 #include "device/bluetooth/bluetooth_device.h"
+#include "device/bluetooth/jni_headers/ChromeBluetoothAdapter_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace device {
@@ -49,8 +50,7 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterAndroid final
   // The BluetoothAdapterAndroid instance will indirectly hold a Java reference
   // to |bluetooth_adapter_wrapper|.
   static scoped_refptr<BluetoothAdapterAndroid> Create(
-      jni_zero::JavaRef<jobject>
-          bluetooth_adapter_wrapper);  // Java Type: bluetoothAdapterWrapper
+      jni_zero::JavaRef<JBluetoothAdapterWrapper> bluetooth_adapter_wrapper);
 
   BluetoothAdapterAndroid(const BluetoothAdapterAndroid&) = delete;
   BluetoothAdapterAndroid& operator=(const BluetoothAdapterAndroid&) = delete;
@@ -89,26 +89,24 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterAndroid final
       const std::string& identifier) const override;
 
   // Called when adapter state changes.
-  void OnAdapterStateChanged(JNIEnv* env,
-                             const bool powered);
+  void OnAdapterStateChanged(const bool powered);
 
   // Handles a scan error event by invalidating all discovery sessions.
-  void OnScanFailed(JNIEnv* env);
+  void OnScanFailed();
 
   // Creates or updates device with advertised UUID information when a device is
   // discovered during a scan.
   void CreateOrUpdateDeviceOnScan(
       JNIEnv* env,
       jni_zero::JavaRef<jstring> address,
-      jni_zero::JavaRef<jobject>
-          bluetooth_device_wrapper,  // Java Type: bluetoothDeviceWrapper
+      jni_zero::JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper,
       jni_zero::JavaRef<jstring> local_name,
       int32_t rssi,
-      jni_zero::JavaRef<jobjectArray> advertised_uuids,  // Java Type: String[]
+      jni_zero::JavaRef<JArray<jstring>> advertised_uuids,
       int32_t tx_power,
-      jni_zero::JavaRef<jobjectArray> service_data_keys,  // Java Type: String[]
+      jni_zero::JavaRef<JArray<jstring>> service_data_keys,
       const std::vector<std::vector<uint8_t>>& service_data_values,
-      jni_zero::JavaRef<jintArray> manufacturer_data_keys,  // Java Type: int[]
+      jni_zero::JavaRef<JArray<int32_t>> manufacturer_data_keys,
       const std::vector<std::vector<uint8_t>>& manufacturer_data_values,
       int32_t advertisement_flags);
 
@@ -117,8 +115,7 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterAndroid final
   void PopulateOrUpdatePairedDevice(
       JNIEnv* env,
       jni_zero::JavaRef<jstring> address,
-      jni_zero::JavaRef<jobject>
-          bluetooth_device_wrapper,  // Java Type: BluetoothDeviceWrapper
+      jni_zero::JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper,
       bool from_broadcast_receiver);
 
   // Called when the Android system notifies us that a device is unpaired.
@@ -130,8 +127,7 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterAndroid final
   void UpdateDeviceAclConnectState(
       JNIEnv* env,
       jni_zero::JavaRef<jstring> address,
-      jni_zero::JavaRef<jobject>
-          bluetooth_device_wrapper,  // Java Type: BluetoothDeviceWrapper
+      jni_zero::JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper,
       uint8_t transport,
       bool connected);
 
@@ -154,18 +150,17 @@ class DEVICE_BLUETOOTH_EXPORT BluetoothAdapterAndroid final
   void PurgeTimedOutDevices();
 
   // Utility function used to create a Java object that represents the filter.
-  jni_zero::ScopedJavaLocalRef<jobject> CreateAndroidFilter(
+  jni_zero::ScopedJavaLocalRef<JList<JScanFilter>> CreateAndroidFilter(
       const BluetoothDiscoveryFilter* discovery_filter);
 
   // Java object org.chromium.device.bluetooth.ChromeBluetoothAdapter.
-  jni_zero::ScopedJavaGlobalRef<jobject> j_adapter_;
+  jni_zero::ScopedJavaGlobalRef<JChromeBluetoothAdapter> j_adapter_;
 
  private:
   void PopulatePairedDevices() const;
   BluetoothDeviceAndroid* CreateDevice(
       const std::string& device_address,
-      jni_zero::JavaRef<jobject>
-          bluetooth_device_wrapper);  // Java Type: BluetoothDeviceWrapper
+      jni_zero::JavaRef<JBluetoothDeviceWrapper> bluetooth_device_wrapper);
 
   // Update device connection states due to adapter turning off because Android
   // doesn't notify ACL connected state broadcast receivers on adapter turning

@@ -9,10 +9,10 @@
 
 #include <cstdint>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/component_export.h"
 #include "base/memory/raw_ptr.h"
 #include "base/numerics/checked_math.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/gfx_jni_headers/BitmapHelper_shared_jni.h"
@@ -36,7 +36,7 @@ enum BitmapFormat {
 // various JNI methods.
 class COMPONENT_EXPORT(GFX) JavaBitmap {
  public:
-  explicit JavaBitmap(jni_zero::JavaRef<jobject> bitmap);
+  explicit JavaBitmap(jni_zero::JavaRef<JBitmap> bitmap);
 
   JavaBitmap(const JavaBitmap&) = delete;
   JavaBitmap& operator=(const JavaBitmap&) = delete;
@@ -53,7 +53,7 @@ class COMPONENT_EXPORT(GFX) JavaBitmap {
   }
 
  private:
-  jni_zero::ScopedJavaGlobalRef<jobject> bitmap_;
+  jni_zero::ScopedJavaGlobalRef<JBitmap> bitmap_;
   raw_ptr<void> pixels_ = nullptr;
   gfx::Size size_;
   BitmapFormat format_ = BITMAP_FORMAT_NO_CONFIG;
@@ -69,7 +69,7 @@ enum class OomBehavior {
 // Note: |skbitmap| is assumed to be non-null, non-empty and one of RGBA_8888 or
 // RGB_565 formats.
 COMPONENT_EXPORT(GFX)
-jni_zero::ScopedJavaLocalRef<jobject> ConvertToJavaBitmap(
+jni_zero::ScopedJavaLocalRef<JBitmap> ConvertToJavaBitmap(
     const SkBitmap& skbitmap,
     OomBehavior reaction = OomBehavior::kCrashOnOom);
 

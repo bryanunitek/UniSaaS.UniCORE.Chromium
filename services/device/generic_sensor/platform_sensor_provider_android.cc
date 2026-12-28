@@ -27,7 +27,7 @@ namespace device {
 
 PlatformSensorProviderAndroid::PlatformSensorProviderAndroid() {
   JNIEnv* env = AttachCurrentThread();
-  j_object_.Reset(Java_PlatformSensorProvider_create(env));
+  j_object_.Reset(PlatformSensorProviderJni::create(env));
 }
 
 PlatformSensorProviderAndroid::~PlatformSensorProviderAndroid() = default;
@@ -39,7 +39,7 @@ PlatformSensorProviderAndroid::AsWeakPtr() {
 
 void PlatformSensorProviderAndroid::SetSensorManagerToNullForTesting() {
   JNIEnv* env = AttachCurrentThread();
-  Java_PlatformSensorProvider_setSensorManagerToNullForTesting(env, j_object_);
+  j_object_->setSensorManagerToNullForTesting(env);  // IN-TEST
 }
 
 void PlatformSensorProviderAndroid::CreateSensorInternal(
@@ -52,16 +52,16 @@ void PlatformSensorProviderAndroid::CreateSensorInternal(
   // option.
   switch (type) {
     case mojom::SensorType::GRAVITY:
-      CreateGravitySensor(env, std::move(callback));
+      CreateGravitySensor(std::move(callback));
       break;
     case mojom::SensorType::LINEAR_ACCELERATION:
-      CreateLinearAccelerationSensor(env, std::move(callback));
+      CreateLinearAccelerationSensor(std::move(callback));
       break;
     case mojom::SensorType::ABSOLUTE_ORIENTATION_EULER_ANGLES:
       CreateAbsoluteOrientationEulerAnglesSensor(env, std::move(callback));
       break;
     case mojom::SensorType::ABSOLUTE_ORIENTATION_QUATERNION:
-      CreateAbsoluteOrientationQuaternionSensor(env, std::move(callback));
+      CreateAbsoluteOrientationQuaternionSensor(std::move(callback));
       break;
     case mojom::SensorType::RELATIVE_ORIENTATION_EULER_ANGLES:
       CreateRelativeOrientationEulerAnglesSensor(env, std::move(callback));
@@ -79,7 +79,6 @@ void PlatformSensorProviderAndroid::CreateSensorInternal(
 // TYPE_GRAVITY. If not we use a fusion algorithm to remove the
 // contribution of linear acceleration from the raw ACCELEROMETER.
 void PlatformSensorProviderAndroid::CreateGravitySensor(
-    JNIEnv* env,
     CreateSensorCallback callback) {
   auto sensor = PlatformSensorAndroid::Create(
       mojom::SensorType::GRAVITY,
@@ -103,7 +102,6 @@ void PlatformSensorProviderAndroid::CreateGravitySensor(
 // TYPE_LINEAR_ACCELERATION. If not we use a fusion algorithm to remove the
 // contribution of gravity from the raw ACCELEROMETER.
 void PlatformSensorProviderAndroid::CreateLinearAccelerationSensor(
-    JNIEnv* env,
     CreateSensorCallback callback) {
   auto sensor =
       PlatformSensorAndroid::Create(mojom::SensorType::LINEAR_ACCELERATION,
@@ -135,10 +133,9 @@ void PlatformSensorProviderAndroid::CreateLinearAccelerationSensor(
 void PlatformSensorProviderAndroid::CreateAbsoluteOrientationEulerAnglesSensor(
     JNIEnv* env,
     CreateSensorCallback callback) {
-  if (static_cast<bool>(Java_PlatformSensorProvider_hasSensorType(
-          env, j_object_,
-          static_cast<int32_t>(
-              mojom::SensorType::ABSOLUTE_ORIENTATION_QUATERNION)))) {
+  if (j_object_->hasSensorType(
+          env, static_cast<int32_t>(
+                   mojom::SensorType::ABSOLUTE_ORIENTATION_QUATERNION))) {
     auto sensor_fusion_algorithm =
         std::make_unique<OrientationEulerAnglesFusionAlgorithmUsingQuaternion>(
             true /* absolute */);
@@ -164,7 +161,6 @@ void PlatformSensorProviderAndroid::CreateAbsoluteOrientationEulerAnglesSensor(
 //   A: Use TYPE_ROTATION_VECTOR directly
 //   B: ABSOLUTE_ORIENTATION_EULER_ANGLES
 void PlatformSensorProviderAndroid::CreateAbsoluteOrientationQuaternionSensor(
-    JNIEnv* env,
     CreateSensorCallback callback) {
   auto sensor = PlatformSensorAndroid::Create(
       mojom::SensorType::ABSOLUTE_ORIENTATION_QUATERNION,
@@ -191,10 +187,9 @@ void PlatformSensorProviderAndroid::CreateAbsoluteOrientationQuaternionSensor(
 void PlatformSensorProviderAndroid::CreateRelativeOrientationEulerAnglesSensor(
     JNIEnv* env,
     CreateSensorCallback callback) {
-  if (static_cast<bool>(Java_PlatformSensorProvider_hasSensorType(
-          env, j_object_,
-          static_cast<int32_t>(
-              mojom::SensorType::RELATIVE_ORIENTATION_QUATERNION)))) {
+  if (j_object_->hasSensorType(
+          env, static_cast<int32_t>(
+                   mojom::SensorType::RELATIVE_ORIENTATION_QUATERNION))) {
     auto sensor_fusion_algorithm =
         std::make_unique<OrientationEulerAnglesFusionAlgorithmUsingQuaternion>(
             false /* absolute */);

@@ -12,17 +12,23 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/path_service.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
+#include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/agents/agent.h"
 #include "chrome/browser/agents/agent_pane_manager.h"
+#include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/agents/agent_service_factory.h"
+#include "chrome/browser/extensions/chrome_test_extension_loader.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/pwc/privileged_web_contents.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -34,32 +40,48 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/agents/agent_flyout_bubble_controller.h"
 #include "chrome/browser/ui/views/agents/agent_shared_tabs_bubble_view.h"
 #include "chrome/browser/ui/views/agents/agent_shared_tabs_chip.h"
+#include "chrome/browser/ui/views/agents/agent_toolbar_button.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "extensions/common/extension.h"
+#include "extensions/common/extension_features.h"
 #include "extensions/common/extension_id.h"
+#include "extensions/test/test_extension_dir.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "ui/actions/actions.h"
+#include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/events/test/test_event.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_test_api.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/menu_button_controller.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/view.h"
+#include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -156,6 +178,17 @@ class AgentSidePanelCoordinatorBrowserTest : public InProcessBrowserTest {
     return AgentSidePanelCoordinator::From(browser());
   }
 
+  views::FocusManager* focus_manager() {
+    return BrowserView::GetBrowserViewForBrowser(browser())->GetFocusManager();
+  }
+
+  void ExpectStoredFocusWebContents(content::WebContents* expected_wc) {
+    auto* focused_web_view = views::AsViewClass<views::WebView>(
+        focus_manager()->GetStoredFocusView());
+    ASSERT_NE(nullptr, focused_web_view);
+    EXPECT_EQ(expected_wc, focused_web_view->web_contents());
+  }
+
  private:
   base::test::ScopedFeatureList feature_list_{features::kAgents};
 };
@@ -189,7 +222,7 @@ IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorBrowserTest,
   if (auto* provider = ToolbarButtonProvider::From(browser());
       provider && provider->GetAgentToolbarButtonsContainer()) {
     EXPECT_EQ(kAgentIdA, provider->GetAgentToolbarButtonsContainer()
-                             ->active_side_panel_extension_id());
+                             ->GetActiveSidePanelExtensionId());
   }
 
   // Switching to unbound `tab2` hides the side panel without closing `pane_a`.
@@ -201,7 +234,7 @@ IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorBrowserTest,
   if (auto* provider = ToolbarButtonProvider::From(browser());
       provider && provider->GetAgentToolbarButtonsContainer()) {
     EXPECT_EQ(std::nullopt, provider->GetAgentToolbarButtonsContainer()
-                                ->active_side_panel_extension_id());
+                                ->GetActiveSidePanelExtensionId());
   }
   ASSERT_TRUE(pane_manager()->GetPane(pane_a->pane_id).has_value());
   EXPECT_EQ(wc_a, pane_manager()->GetWebContents(pane_a->pane_id));
@@ -451,7 +484,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_NE(nullptr, provider);
   auto* container = provider->GetAgentToolbarButtonsContainer();
   ASSERT_NE(nullptr, container);
-  EXPECT_EQ(kAgentIdA, container->active_side_panel_extension_id());
+  EXPECT_EQ(kAgentIdA, container->GetActiveSidePanelExtensionId());
 
   // Register a `kExtension` side panel entry for the same agent (along with
   // its required `BrowserActions` item) and switch to it. `OnEntryWillHide()`
@@ -478,13 +511,18 @@ IN_PROC_BROWSER_TEST_F(
   side_panel_ui->Show(ext_key);
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return side_panel_ui->IsSidePanelEntryShowing(ext_key); }));
-  EXPECT_EQ(kAgentIdA, container->active_side_panel_extension_id());
+  EXPECT_EQ(kAgentIdA, container->GetActiveSidePanelExtensionId());
 }
 
 class AgentSidePanelCoordinatorAnimatedBrowserTest
     : public AgentSidePanelCoordinatorBrowserTest {
  protected:
   bool ShouldDisableAnimations() const override { return false; }
+
+ private:
+  gfx::AnimationTestApi::RenderModeResetter animation_mode_resetter_ =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
 };
 
 IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorAnimatedBrowserTest,
@@ -536,6 +574,175 @@ IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorAnimatedBrowserTest,
 
   EXPECT_EQ(std::nullopt, pane_manager()->GetPane(pane_b->pane_id));
   EXPECT_FALSE(IsAgentSidePanelShowing(browser()));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorAnimatedBrowserTest,
+                       DisplacingClosingMultiTabPaneFocusesReplacement) {
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
+  tabs::TabInterface* tab1 = tab_strip->GetActiveTab();
+  tabs::TabInterface* tab2 = AppendBackgroundTab();
+
+  CreatePaneOptions opts_a;
+  opts_a.url = GURL("https://agent-a.example/chat");
+  opts_a.mode = AgentPaneMode::kCobrowse;
+  opts_a.target_tabs = {tab1->GetHandle(), tab2->GetHandle()};
+  auto pane_a = pane_manager()->CreatePane(kAgentIdA, std::move(opts_a));
+  ASSERT_TRUE(pane_a.has_value()) << pane_a.error();
+  ASSERT_TRUE(IsAgentSidePanelShowing(browser()));
+
+  // Start an animated user close on the two-tab pane and verify it stays in
+  // flight.
+  SidePanelUI* side_panel_ui = SidePanelUI::From(browser());
+  side_panel_ui->Close(SidePanelEntryHideReason::kSidePanelClosed,
+                       /*suppress_animations=*/false);
+  ASSERT_TRUE(pane_manager()->GetPane(pane_a->pane_id).has_value());
+  ASSERT_TRUE(IsAgentSidePanelShowing(browser()));
+  views::View* contents_web_view =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->GetActiveContentsWebView();
+  ASSERT_TRUE(contents_web_view);
+  contents_web_view->RequestFocus();
+  ASSERT_EQ(focus_manager()->GetStoredFocusView(), contents_web_view);
+
+  // Displace only the active tab while `pane_a` remains bound to `tab2`.
+  // Closing `pane_a` re-syncs with `kPreserve`, so the replacement must still
+  // receive focus.
+  CreatePaneOptions opts_b;
+  opts_b.url = GURL("https://agent-b.example/chat");
+  opts_b.mode = AgentPaneMode::kCobrowse;
+  opts_b.target_tabs = {tab1->GetHandle()};
+  auto pane_b = pane_manager()->CreatePane(kAgentIdB, std::move(opts_b));
+  ASSERT_TRUE(pane_b.has_value()) << pane_b.error();
+  content::WebContents* wc_b = pane_manager()->GetWebContents(pane_b->pane_id);
+  ASSERT_NE(nullptr, wc_b);
+
+  EXPECT_EQ(std::nullopt, pane_manager()->GetPane(pane_a->pane_id));
+  EXPECT_TRUE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(wc_b, coordinator()->GetDisplayedWebContentsForTesting());
+  ExpectStoredFocusWebContents(wc_b);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorAnimatedBrowserTest,
+                       DisplacingClosingSingleTabPaneFocusesReplacement) {
+  tabs::TabInterface* tab = browser()->GetTabStripModel()->GetActiveTab();
+
+  CreatePaneOptions opts_a;
+  opts_a.url = GURL("https://agent-a.example/chat");
+  opts_a.mode = AgentPaneMode::kCobrowse;
+  opts_a.target_tabs = {tab->GetHandle()};
+  auto pane_a = pane_manager()->CreatePane(kAgentIdA, std::move(opts_a));
+  ASSERT_TRUE(pane_a.has_value()) << pane_a.error();
+  ASSERT_TRUE(IsAgentSidePanelShowing(browser()));
+
+  SidePanelUI* side_panel_ui = SidePanelUI::From(browser());
+  side_panel_ui->Close(SidePanelEntryHideReason::kSidePanelClosed,
+                       /*suppress_animations=*/false);
+  ASSERT_TRUE(pane_manager()->GetPane(pane_a->pane_id).has_value());
+  ASSERT_TRUE(IsAgentSidePanelShowing(browser()));
+  views::View* contents_web_view =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->GetActiveContentsWebView();
+  ASSERT_TRUE(contents_web_view);
+  contents_web_view->RequestFocus();
+  ASSERT_EQ(focus_manager()->GetStoredFocusView(), contents_web_view);
+
+  // Displacing the only bound tab calls `DetachPaneWebContents()`, which clears
+  // `pending_user_close_pane_id_` and transitions `pane_a` to `kHidden`. The
+  // replacement must still cancel the close animation and take focus.
+  CreatePaneOptions opts_b;
+  opts_b.url = GURL("https://agent-b.example/chat");
+  opts_b.mode = AgentPaneMode::kCobrowse;
+  opts_b.target_tabs = {tab->GetHandle()};
+  auto pane_b = pane_manager()->CreatePane(kAgentIdB, std::move(opts_b));
+  ASSERT_TRUE(pane_b.has_value()) << pane_b.error();
+  content::WebContents* wc_b = pane_manager()->GetWebContents(pane_b->pane_id);
+  ASSERT_NE(nullptr, wc_b);
+
+  std::optional<AgentPaneInfo> displaced =
+      pane_manager()->GetPane(pane_a->pane_id);
+  ASSERT_TRUE(displaced.has_value());
+  EXPECT_EQ(AgentPaneMode::kHidden, displaced->mode);
+  EXPECT_TRUE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(wc_b, coordinator()->GetDisplayedWebContentsForTesting());
+  ExpectStoredFocusWebContents(wc_b);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorBrowserTest,
+                       BindToTabsIdenticalTabsResurfacesAndFocuses) {
+  tabs::TabInterface* tab = browser()->GetTabStripModel()->GetActiveTab();
+  CreatePaneOptions opts;
+  opts.url = GURL("https://agent-a.example/chat");
+  opts.mode = AgentPaneMode::kCobrowse;
+  opts.target_tabs = {tab->GetHandle()};
+  auto pane = pane_manager()->CreatePane(kAgentIdA, std::move(opts));
+  ASSERT_TRUE(pane.has_value()) << pane.error();
+  content::WebContents* wc = pane_manager()->GetWebContents(pane->pane_id);
+  ASSERT_NE(nullptr, wc);
+  ExpectStoredFocusWebContents(wc);
+
+  views::View* contents_web_view =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->GetActiveContentsWebView();
+  contents_web_view->RequestFocus();
+  ASSERT_EQ(focus_manager()->GetStoredFocusView(), contents_web_view);
+
+  ASSERT_TRUE(pane_manager()
+                  ->BindToTabs(kAgentIdA, pane->pane_id, {tab->GetHandle()})
+                  .has_value());
+  ExpectStoredFocusWebContents(wc);
+
+  // Shadow with Bookmarks, then re-bind identical tabs to un-shadow and focus.
+  SidePanelUI* side_panel_ui = SidePanelUI::From(browser());
+  side_panel_ui->Show(SidePanelEntryId::kBookmarks);
+  ASSERT_TRUE(base::test::RunUntil([side_panel_ui]() {
+    return side_panel_ui->IsSidePanelEntryShowing(
+        SidePanelEntryKey(SidePanelEntryId::kBookmarks));
+  }));
+  contents_web_view->RequestFocus();
+  ASSERT_EQ(focus_manager()->GetStoredFocusView(), contents_web_view);
+
+  ASSERT_TRUE(pane_manager()
+                  ->BindToTabs(kAgentIdA, pane->pane_id, {tab->GetHandle()})
+                  .has_value());
+  EXPECT_TRUE(IsAgentSidePanelShowing(browser()));
+  ExpectStoredFocusWebContents(wc);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorBrowserTest,
+                       TabSwitchAndConversationUpdatePreserveFocus) {
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
+  tabs::TabInterface* tab2 = AppendBackgroundTab();
+
+  CreatePaneOptions opts;
+  opts.url = GURL("https://agent-a.example/chat");
+  opts.mode = AgentPaneMode::kCobrowse;
+  opts.target_tabs = {tab2->GetHandle()};
+  auto pane = pane_manager()->CreatePane(kAgentIdA, std::move(opts));
+  ASSERT_TRUE(pane.has_value()) << pane.error();
+  content::WebContents* wc = pane_manager()->GetWebContents(pane->pane_id);
+
+  // Switching to `tab2` shows its bound pane without moving stored focus to it.
+  // (In parallel `browser_tests` the window may be inactive, so
+  // `RestoreFocus()` leaves stored focus null or on the tab rather than
+  // `wc`.)
+  tab_strip->ActivateTabAt(1);
+  EXPECT_TRUE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(wc, coordinator()->GetDisplayedWebContentsForTesting());
+  auto* stored_web_view =
+      views::AsViewClass<views::WebView>(focus_manager()->GetStoredFocusView());
+  EXPECT_TRUE(!stored_web_view || stored_web_view->web_contents() != wc);
+
+  // Conversation metadata updates also preserve focus on the active tab.
+  views::View* contents_web_view =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->GetActiveContentsWebView();
+  ASSERT_TRUE(contents_web_view);
+  contents_web_view->RequestFocus();
+  ASSERT_EQ(focus_manager()->GetStoredFocusView(), contents_web_view);
+  ASSERT_TRUE(pane_manager()
+                  ->SetPaneConversation(kAgentIdA, pane->pane_id, "conv-1")
+                  .has_value());
+  ExpectStoredFocusWebContents(tab2->GetContents());
 }
 
 IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorBrowserTest,
@@ -818,6 +1025,348 @@ IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorSharedTabsBrowserTest,
   chip = coordinator()->GetSharedTabsChipForTesting();
   ASSERT_NE(nullptr, chip);
   EXPECT_EQ(u"1 tab", chip->GetText());
+}
+
+// Tests docked panes hosted in a `pwc::PrivilegedWebContents`.
+class AgentSidePanelCoordinatorPwcBrowserTest
+    : public AgentSidePanelCoordinatorBrowserTest {
+ protected:
+  AgentSidePanelCoordinatorPwcBrowserTest() {
+    pwc_feature_list_.InitWithFeatures(
+        {features::kAgentsPwcPanes, extensions_features::kApiAgent}, {});
+  }
+
+  void SetUpOnMainThread() override {
+    AgentSidePanelCoordinatorBrowserTest::SetUpOnMainThread();
+    https_server_.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
+    https_server_.AddDefaultHandlers(GetChromeTestDataDir());
+    ASSERT_TRUE(https_server_.Start());
+  }
+
+  GURL agent_url() const {
+    return https_server_.GetURL("a.test", "/title1.html");
+  }
+  GURL external_url() const {
+    return https_server_.GetURL("b.test", "/title2.html");
+  }
+
+  // Docks a pane showing `agent_url()` to the active tab, waits for it to load,
+  // and returns its ID.
+  std::string DockPane() {
+    Agent agent(kAgentIdA);
+    agent.title = u"Agent A";
+    agent.website_url = agent_url();
+    agent_service()->SetAgentsForTesting({agent});
+    return DockPane(kAgentIdA, agent_url());
+  }
+
+  // Same as above, for an existing agent and `url`.
+  std::string DockPane(const extensions::ExtensionId& agent_id,
+                       const GURL& url) {
+    CreatePaneOptions opts;
+    opts.url = url;
+    opts.mode = AgentPaneMode::kCobrowse;
+    opts.target_tabs = {
+        browser()->GetTabStripModel()->GetActiveTab()->GetHandle()};
+    auto pane = pane_manager()->CreatePane(agent_id, std::move(opts));
+    CHECK(pane.has_value()) << pane.error();
+    content::WebContents* web_contents =
+        pane_manager()->GetWebContents(pane->pane_id);
+    EXPECT_TRUE(content::WaitForLoadStop(web_contents));
+    EXPECT_EQ(url, web_contents->GetLastCommittedURL());
+    return pane->pane_id;
+  }
+
+ private:
+  net::EmbeddedTestServer https_server_{net::EmbeddedTestServer::TYPE_HTTPS};
+  base::test::ScopedFeatureList pwc_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorPwcBrowserTest,
+                       SidePanelIsEmbedderDelegateWhileShowingPane) {
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
+  AppendBackgroundTab();
+  const std::string pane_id = DockPane();
+  content::WebContents* pane_wc = pane_manager()->GetWebContents(pane_id);
+  auto* pwc = pwc::PrivilegedWebContents::FromWebContents(pane_wc);
+  ASSERT_NE(nullptr, pwc);
+
+  EXPECT_EQ(pane_wc, coordinator()->GetDisplayedWebContentsForTesting());
+  EXPECT_EQ(pwc, pane_wc->GetDelegate());
+  EXPECT_NE(nullptr, pwc->embedder_delegate());
+
+  // Hiding the pane detaches the side panel, but the `PrivilegedWebContents`
+  // stays its own `WebContentsDelegate`.
+  tab_strip->ActivateTabAt(1);
+  EXPECT_FALSE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(pwc, pane_wc->GetDelegate());
+  EXPECT_EQ(nullptr, pwc->embedder_delegate());
+
+  tab_strip->ActivateTabAt(0);
+  EXPECT_EQ(pane_wc, coordinator()->GetDisplayedWebContentsForTesting());
+  EXPECT_EQ(pwc, pane_wc->GetDelegate());
+  EXPECT_NE(nullptr, pwc->embedder_delegate());
+
+  // Opening the pane in a tab isn't supported yet, and leaves it docked.
+  coordinator()->TriggerOpenInTabForTesting();
+  EXPECT_EQ(2, tab_strip->count());
+  EXPECT_EQ(pane_wc, coordinator()->GetDisplayedWebContentsForTesting());
+
+  coordinator()->TriggerCloseForTesting();
+  EXPECT_FALSE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(nullptr, pane_manager()->GetWebContents(pane_id));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorPwcBrowserTest,
+                       ExternalLinksOpenInTabs) {
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
+  content::WebContents* pane_wc = pane_manager()->GetWebContents(DockPane());
+  auto* pwc = pwc::PrivilegedWebContents::FromWebContents(pane_wc);
+  ASSERT_NE(nullptr, pwc);
+
+  static constexpr struct {
+    const char* script;
+    // Whether the new tab knows which frame opened it. `AgentPaneLinkThrottle`,
+    // which handles same-frame links in all docked panes, only keeps its
+    // origin.
+    bool has_initiator_frame;
+  } kTestCases[] = {
+      // A link that would navigate the pane away.
+      {R"(const a = document.createElement('a');
+         a.href = $1;
+         document.body.appendChild(a);
+         a.click();)",
+       false},
+      // A link that opens a new tab.
+      {R"(const b = document.createElement('a');
+         b.href = $1;
+         b.target = '_blank';
+         document.body.appendChild(b);
+         b.click();)",
+       true},
+      // A script that opens a new tab. It doesn't get a reference to it.
+      {"if (window.open($1, '_blank')) throw new Error('has a reference');",
+       true},
+  };
+  int expected_tab_count = tab_strip->count();
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.script);
+    tab_strip->ActivateTabAt(0);
+    ASSERT_EQ(pane_wc, coordinator()->GetDisplayedWebContentsForTesting());
+
+    content::TestNavigationObserver nav_observer(external_url());
+    nav_observer.StartWatchingNewWebContents();
+    ASSERT_TRUE(content::ExecJs(
+        pane_wc, content::JsReplace(test_case.script, external_url().spec())));
+    nav_observer.Wait();
+
+    EXPECT_EQ(++expected_tab_count, tab_strip->count());
+    content::WebContents* new_tab = tab_strip->GetActiveWebContents();
+    EXPECT_EQ(external_url(), new_tab->GetLastCommittedURL());
+    EXPECT_FALSE(new_tab->IsPrivileged());
+    EXPECT_EQ(false, content::EvalJs(new_tab, "!!window.opener"));
+    EXPECT_EQ(agent_url(), pane_wc->GetLastCommittedURL());
+
+    content::RenderFrameHost* pane_frame = pane_wc->GetPrimaryMainFrame();
+    EXPECT_EQ(pane_frame->GetLastCommittedOrigin(),
+              nav_observer.last_initiator_origin());
+    if (test_case.has_initiator_frame) {
+      EXPECT_EQ(pane_frame->GetFrameToken(),
+                nav_observer.last_initiator_frame_token());
+      EXPECT_EQ(pane_frame->GetProcess()->GetID(),
+                nav_observer.last_initiator_process_id());
+    }
+  }
+
+  // Scripts can't open tabs without a user gesture.
+  tab_strip->ActivateTabAt(0);
+  EXPECT_EQ(true, content::EvalJs(
+                      pane_wc,
+                      content::JsReplace("window.open($1, '_blank') === null",
+                                         external_url().spec()),
+                      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  EXPECT_EQ(expected_tab_count, tab_strip->count());
+
+  // They also can't while the pane is hidden. Call the delegate directly,
+  // because the side panel may still be laying out, which would show the pane
+  // again before a script runs.
+  ASSERT_NE(nullptr, pwc->embedder_delegate());
+  content::RenderFrameHost* pane_frame = pane_wc->GetPrimaryMainFrame();
+  pane_wc->WasHidden();
+  EXPECT_FALSE(pwc->embedder_delegate()->HandleWindowCreation(
+      pane_frame, external_url(),
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      blink::mojom::WindowFeatures(), /*user_gesture=*/true,
+      pane_frame->GetLastCommittedOrigin()));
+  EXPECT_EQ(expected_tab_count, tab_strip->count());
+}
+
+// Screen capture is denied without showing a picker.
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorPwcBrowserTest,
+                       ScreenCaptureIsDenied) {
+  content::WebContents* pane_wc = pane_manager()->GetWebContents(DockPane());
+  EXPECT_EQ("NotSupportedError",
+            content::EvalJs(pane_wc,
+                            "navigator.mediaDevices.getDisplayMedia().then("
+                            "    () => 'allowed', (e) => e.name)"));
+}
+
+// An unpacked extension can use an HTTP server on localhost as its website.
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorPwcBrowserTest,
+                       UnpackedExtensionCanUseLocalhost) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("localhost", "/title2.html");
+  extensions::TestExtensionDir extension_dir;
+  extension_dir.WriteManifest(base::StringPrintf(
+      R"({
+        "name": "Local agent",
+        "version": "1",
+        "manifest_version": 3,
+        "agent": {"homepage_url": "%s"}
+      })",
+      url.spec().c_str()));
+  scoped_refptr<const extensions::Extension> extension =
+      extensions::ChromeTestExtensionLoader(browser()->GetProfile())
+          .LoadExtension(extension_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  content::WebContents* pane_wc =
+      pane_manager()->GetWebContents(DockPane(extension->id(), url));
+  EXPECT_NE(nullptr, pwc::PrivilegedWebContents::FromWebContents(pane_wc));
+  EXPECT_EQ("Title Of Awesomeness", content::EvalJs(pane_wc, "document.title"));
+}
+
+// An extension that can inject into every page injects into an ordinary tab at
+// the agent's URL, but not into the docked pane.
+IN_PROC_BROWSER_TEST_F(AgentSidePanelCoordinatorPwcBrowserTest,
+                       OtherExtensionsCannotInjectIntoPane) {
+  scoped_refptr<const extensions::Extension> extension =
+      extensions::ChromeTestExtensionLoader(browser()->GetProfile())
+          .LoadExtension(base::PathService::CheckedGet(chrome::DIR_TEST_DATA)
+                             .AppendASCII("extensions/api_test/content_scripts/"
+                                          "privileged_web_contents"));
+  ASSERT_TRUE(extension);
+
+  content::WebContents* tab_wc =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(tab_wc, agent_url()));
+  EXPECT_EQ("INJECTED", content::EvalJs(tab_wc, "document.title"));
+
+  content::WebContents* pane_wc = pane_manager()->GetWebContents(DockPane());
+  EXPECT_EQ("", content::EvalJs(pane_wc, "document.title"));
+  EXPECT_NE(tab_wc->GetPrimaryMainFrame()->GetProcess(),
+            pane_wc->GetPrimaryMainFrame()->GetProcess());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    AgentSidePanelCoordinatorBrowserTest,
+    UnpinnedAgentPopsOutAndHighlightsOnShowThenHidesOnClose) {
+  AgentToolbarButtonsContainer* container =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->toolbar()
+          ->agent_buttons_container_for_testing();
+  ASSERT_NE(nullptr, container);
+
+  auto find_button =
+      [container](const extensions::ExtensionId& id) -> AgentToolbarButton* {
+    for (views::View* child : container->children()) {
+      auto* button = views::AsViewClass<AgentToolbarButton>(child);
+      if (button && button->extension_id() == id) {
+        return button;
+      }
+    }
+    return nullptr;
+  };
+
+  // Clear fixture conversations so the notification center button stays hidden
+  // and container visibility reflects only the agent buttons.
+  ASSERT_TRUE(agent_service()->SetConversations(kAgentIdA, {}));
+
+  prefs::SetAgentPinned(browser()->GetProfile()->GetPrefs(), kAgentIdA, false);
+  prefs::SetAgentPinned(browser()->GetProfile()->GetPrefs(), kAgentIdB, false);
+  AgentToolbarButton* button_a = find_button(kAgentIdA);
+  AgentToolbarButton* button_b = find_button(kAgentIdB);
+  ASSERT_NE(nullptr, button_a);
+  ASSERT_NE(nullptr, button_b);
+  EXPECT_FALSE(button_a->GetVisible());
+  EXPECT_FALSE(button_b->GetVisible());
+  EXPECT_FALSE(container->GetVisible());
+
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
+  tabs::TabInterface* tab1 = tab_strip->GetActiveTab();
+  ASSERT_NE(nullptr, tab1);
+  tabs::TabInterface* tab2 = AppendBackgroundTab();
+  ASSERT_NE(nullptr, tab2);
+
+  CreatePaneOptions opts_a;
+  opts_a.url = GURL("https://agent-a.example/chat");
+  opts_a.mode = AgentPaneMode::kCobrowse;
+  opts_a.target_tabs = {tab1->GetHandle()};
+  auto pane_a = pane_manager()->CreatePane(kAgentIdA, std::move(opts_a));
+  ASSERT_TRUE(pane_a.has_value()) << pane_a.error();
+
+  EXPECT_TRUE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(kAgentIdA, container->GetActiveSidePanelExtensionId());
+  EXPECT_TRUE(container->GetVisible());
+  EXPECT_TRUE(button_a->GetVisible());
+  EXPECT_TRUE(button_a->is_side_panel_active());
+  EXPECT_FALSE(button_b->GetVisible());
+
+  // Switching directly from unpinned agent A to unpinned agent B updates the
+  // active button in one step without briefly hiding the container.
+  CreatePaneOptions opts_b;
+  opts_b.url = GURL("https://agent-b.example/chat");
+  opts_b.mode = AgentPaneMode::kCobrowse;
+  opts_b.target_tabs = {tab2->GetHandle()};
+  auto pane_b = pane_manager()->CreatePane(kAgentIdB, std::move(opts_b));
+  ASSERT_TRUE(pane_b.has_value()) << pane_b.error();
+
+  bool container_became_hidden = false;
+  auto visible_subscription =
+      container->AddVisibleChangedCallback(base::BindRepeating(
+          [](AgentToolbarButtonsContainer* c, bool* became_hidden) {
+            if (!c->GetVisible()) {
+              *became_hidden = true;
+            }
+          },
+          base::Unretained(container),
+          base::Unretained(&container_became_hidden)));
+
+  tab_strip->ActivateTabAt(1);
+  EXPECT_FALSE(container_became_hidden);
+  EXPECT_TRUE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(kAgentIdB, container->GetActiveSidePanelExtensionId());
+  EXPECT_TRUE(container->GetVisible());
+  EXPECT_FALSE(button_a->GetVisible());
+  EXPECT_FALSE(button_a->is_side_panel_active());
+  EXPECT_TRUE(button_b->GetVisible());
+  EXPECT_TRUE(button_b->is_side_panel_active());
+
+  coordinator()->TriggerCloseForTesting();
+  EXPECT_FALSE(IsAgentSidePanelShowing(browser()));
+  EXPECT_EQ(std::nullopt, container->GetActiveSidePanelExtensionId());
+  EXPECT_FALSE(button_b->GetVisible());
+  EXPECT_FALSE(button_b->is_side_panel_active());
+  EXPECT_FALSE(container->GetVisible());
+
+  // Re-pin both agents and verify unpinning A preserves B's open flyout while
+  // unpinning B closes its own open flyout.
+  prefs::SetAgentPinned(browser()->GetProfile()->GetPrefs(), kAgentIdA, true);
+  prefs::SetAgentPinned(browser()->GetProfile()->GetPrefs(), kAgentIdB, true);
+  container->ShowFlyout(button_b, /*persistent=*/true);
+  ASSERT_TRUE(container->flyout_for_testing().IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kAgentIdB)));
+
+  prefs::SetAgentPinned(browser()->GetProfile()->GetPrefs(), kAgentIdA, false);
+  EXPECT_FALSE(button_a->GetVisible());
+  EXPECT_TRUE(button_b->GetVisible());
+  EXPECT_TRUE(container->flyout_for_testing().IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kAgentIdB)));
+
+  prefs::SetAgentPinned(browser()->GetProfile()->GetPrefs(), kAgentIdB, false);
+  EXPECT_FALSE(button_b->GetVisible());
+  EXPECT_FALSE(container->flyout_for_testing().IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kAgentIdB)));
 }
 
 }  // namespace

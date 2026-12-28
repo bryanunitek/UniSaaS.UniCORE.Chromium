@@ -294,6 +294,17 @@ class NetworkHandler : public DevToolsDomainHandler,
       const GURL& url,
       const network::mojom::URLResponseHead& response_head);
 
+  // Records trusted connection and security data from a browser-fetched
+  // response head into `process_id`'s per-process store under `request_id`.
+  // Used when the browser serves a previously fetched response (for example an
+  // updated service worker main script) to a renderer request that already
+  // carries a renderer-assigned `devtools_request_id`.
+  CONTENT_EXPORT static void RecordResponseHead(
+      ChildProcessId process_id,
+      const std::string& request_id,
+      const GURL& url,
+      const network::mojom::URLResponseHead& response_head);
+
   // Clears browser-recorded worker main script metadata. Called when the last
   // root DevToolsSession closes.
   CONTENT_EXPORT static void ClearWorkerMainScriptRecords();
@@ -306,6 +317,13 @@ class NetworkHandler : public DevToolsDomainHandler,
                                                const std::string& request_id,
                                                const GURL& original_url,
                                                const GURL& overridden_url);
+
+  // Removes any stored response record for `(process_id, request_id, url)`.
+  // Called when Fetch.fulfillRequest replaces a network response so the
+  // synthetic response does not inherit the replaced load's metadata.
+  CONTENT_EXPORT static void RemoveResponseRecord(ChildProcessId process_id,
+                                                  const std::string& request_id,
+                                                  const GURL& url);
 
   // Handles `record` as a record that the network service sent for the
   // response of `request_id` from `url` to the renderer process `process_id`.

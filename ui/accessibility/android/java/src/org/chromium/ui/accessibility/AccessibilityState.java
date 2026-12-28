@@ -340,6 +340,14 @@ public class AccessibilityState {
         return relevantEventTypes;
     }
 
+    /**
+     * Returns whether any currently running accessibility service listens for {@code eventType}
+     * (e.g. {@link AccessibilityEvent#TYPE_VIEW_HOVER_ENTER}).
+     */
+    public static boolean isEventTypeRelevant(int eventType) {
+        return (getAccessibilityServiceEventTypeMask() & eventType) != 0;
+    }
+
     @CalledByNative
     private static int getAccessibilityServiceEventTypeMask() {
         return getDelegate().getAccessibilityServiceEventTypeMask();
@@ -372,6 +380,15 @@ public class AccessibilityState {
 
     public static void initializeOnStartup(AccessibilityStateVisibilityManager visibilityManager) {
         getDelegate().initializeOnStartup(visibilityManager);
+    }
+
+    /**
+     * Returns whether {@link #initializeOnStartup(AccessibilityStateVisibilityManager)} has been
+     * called. This is a proxy for whether system accessibility settings are observed by the
+     * delegate.
+     */
+    public static boolean isInitialized() {
+        return getDelegate().isInitialized();
     }
 
     /**

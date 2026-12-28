@@ -19,6 +19,7 @@ import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
+import org.chromium.base.ResettersForTesting;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 
 /** Unit tests for {@link TtcSessionWindowTracker}. */
@@ -50,6 +51,7 @@ public class TtcSessionWindowTrackerTest {
 
     @Before
     public void setUp() {
+        ResettersForTesting.register(TtcSessionWindowTracker::resetForTesting);
         mTracker =
                 new TtcSessionWindowTracker(() -> mEndSessionCount++, () -> mWindowsChangedCount++);
     }
@@ -68,7 +70,8 @@ public class TtcSessionWindowTrackerTest {
     /** Adds {@code window} as a visible hosting window whose activity is a stopped host. */
     private void addStoppedHostWindow(Object window) {
         mTracker.addVisibleWindow(window);
-        mTracker.onWindowReady(createActivity(HostActivity.class, ActivityState.STOPPED));
+        TtcSessionWindowTracker.onWindowReady(
+                createActivity(HostActivity.class, ActivityState.STOPPED));
     }
 
     @Test
@@ -162,7 +165,7 @@ public class TtcSessionWindowTrackerTest {
         assertEquals(0, mEndSessionCount);
 
         mTracker.addVisibleWindow(mWindowB);
-        mTracker.onWindowReady(starting);
+        TtcSessionWindowTracker.onWindowReady(starting);
         mTracker.removeVisibleWindow(mWindowB);
         assertEquals(1, mEndSessionCount);
     }
@@ -205,7 +208,7 @@ public class TtcSessionWindowTrackerTest {
         mTracker.removeVisibleWindow(mWindowA);
         assertEquals(0, mEndSessionCount);
 
-        mTracker.onWindowReady(starting);
+        TtcSessionWindowTracker.onWindowReady(starting);
         assertEquals(1, mEndSessionCount);
     }
 
@@ -215,9 +218,10 @@ public class TtcSessionWindowTrackerTest {
     public void testDoesNotWaitForReadyVisibleActivity() {
         Activity detaching = createActivity(HostActivity.class, ActivityState.RESUMED);
         mTracker.addVisibleWindow(mWindowA);
-        mTracker.onWindowReady(detaching);
+        TtcSessionWindowTracker.onWindowReady(detaching);
         addStoppedHostWindow(mWindowB);
-        mTracker.onWindowReady(createActivity(HostActivity.class, ActivityState.RESUMED));
+        TtcSessionWindowTracker.onWindowReady(
+                createActivity(HostActivity.class, ActivityState.RESUMED));
         mTracker.removeVisibleWindow(mWindowA);
         assertEquals(0, mEndSessionCount);
 
@@ -247,7 +251,8 @@ public class TtcSessionWindowTrackerTest {
     @Test
     public void testWaitsForSuperclassOfHostActivity() {
         mTracker.addVisibleWindow(mWindowA);
-        mTracker.onWindowReady(createActivity(TestHostActivity.class, ActivityState.STOPPED));
+        TtcSessionWindowTracker.onWindowReady(
+                createActivity(TestHostActivity.class, ActivityState.STOPPED));
         createActivity(HostActivity.class, ActivityState.RESUMED);
 
         mTracker.removeVisibleWindow(mWindowA);
@@ -271,6 +276,9 @@ public class TtcSessionWindowTrackerTest {
         mTracker.removeVisibleWindow(mWindowA);
         mTracker.destroy();
 
+        TtcSessionWindowTracker.onWindowReady(starting);
+        assertEquals(0, mEndSessionCount);
+
         ApplicationStatus.onStateChangeForTesting(starting, ActivityState.STOPPED);
         assertEquals(0, mEndSessionCount);
     }
@@ -288,6 +296,45 @@ public class TtcSessionWindowTrackerTest {
 
         ApplicationStatus.onStateChangeForTesting(starting, ActivityState.STOPPED);
         assertEquals(0, mEndSessionCount);
+    }
+
+    // Each profile has its own tracker, but which activities are ready is shared by all of them.
+
+    // A window of another profile reports ready before this profile's tracker exists, e.g. because
+    // this profile is loaded later. It isn't waited for.
+    @Test
+    public void testDoesNotWaitForWindowThatWasReadyBeforeTrackerExisted() {
+        TtcSessionWindowTracker.onWindowReady(
+                createActivity(HostActivity.class, ActivityState.RESUMED));
+        TtcSessionWindowTracker laterTracker =
+                new TtcSessionWindowTracker(() -> mEndSessionCount++, () -> {});
+        laterTracker.addVisibleWindow(mWindowA);
+
+        laterTracker.removeVisibleWindow(mWindowA);
+        assertEquals(1, mEndSessionCount);
+    }
+
+    // Every tracker that waits for a starting window checks again once it is ready. The session
+    // that the window hosts is kept, and a session of another profile ends.
+    @Test
+    public void testReadyWindowEndsOnlyTheSessionsItDoesNotHost() {
+        int[] otherEndSessionCount = {0};
+        TtcSessionWindowTracker otherTracker =
+                new TtcSessionWindowTracker(() -> otherEndSessionCount[0]++, () -> {});
+        addStoppedHostWindow(mWindowA);
+        otherTracker.addVisibleWindow(mWindowB);
+        Activity starting = createActivity(HostActivity.class, ActivityState.RESUMED);
+
+        mTracker.removeVisibleWindow(mWindowA);
+        otherTracker.removeVisibleWindow(mWindowB);
+        assertEquals(0, mEndSessionCount);
+        assertEquals(0, otherEndSessionCount[0]);
+
+        // The starting window turns out to host the other profile's session.
+        otherTracker.addVisibleWindow(new Object());
+        TtcSessionWindowTracker.onWindowReady(starting);
+        assertEquals(1, mEndSessionCount);
+        assertEquals(0, otherEndSessionCount[0]);
     }
 
     // Recreation creates the replacement in the same message, before the posted check runs.
@@ -339,7 +386,7 @@ public class TtcSessionWindowTrackerTest {
         ShadowLooper.idleMainLooper();
         assertEquals(0, mEndSessionCount);
 
-        mTracker.onWindowReady(replacement);
+        TtcSessionWindowTracker.onWindowReady(replacement);
         assertEquals(1, mEndSessionCount);
     }
 
@@ -360,7 +407,7 @@ public class TtcSessionWindowTrackerTest {
         assertEquals(0, mEndSessionCount);
 
         mTracker.addVisibleWindow(mWindowB);
-        mTracker.onWindowReady(secondReplacement);
+        TtcSessionWindowTracker.onWindowReady(secondReplacement);
         assertEquals(0, mEndSessionCount);
     }
 
@@ -372,5 +419,34 @@ public class TtcSessionWindowTrackerTest {
         mTracker.destroy();
         ShadowLooper.idleMainLooper();
         assertEquals(0, mEndSessionCount);
+    }
+
+    // The reset that tests run between test cases.
+
+    // It stops a tracker from waiting. It doesn't just forget the tracker while the tracker still
+    // listens for activity changes.
+    @Test
+    public void testResetStopsWaitingTrackers() {
+        addStoppedHostWindow(mWindowA);
+        Activity starting = createActivity(HostActivity.class, ActivityState.RESUMED);
+        mTracker.removeVisibleWindow(mWindowA);
+        assertEquals(0, mEndSessionCount);
+
+        TtcSessionWindowTracker.resetForTesting();
+
+        ApplicationStatus.onStateChangeForTesting(starting, ActivityState.STOPPED);
+        assertEquals(0, mEndSessionCount);
+    }
+
+    // It forgets which activity classes host the session UI, so an activity type that reported in
+    // one test case isn't waited for in the next.
+    @Test
+    public void testResetForgetsReadyWindows() {
+        addStoppedHostWindow(mWindowA);
+        TtcSessionWindowTracker.resetForTesting();
+        createActivity(HostActivity.class, ActivityState.RESUMED);
+
+        mTracker.removeVisibleWindow(mWindowA);
+        assertEquals(1, mEndSessionCount);
     }
 }

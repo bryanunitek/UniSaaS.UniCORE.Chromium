@@ -4,20 +4,24 @@
 
 #include "ui/accessibility/ax_word_boundary_cache.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <algorithm>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "base/containers/adapters.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "ui/accessibility/ax_computed_node_data.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_node.h"
+#include "ui/accessibility/ax_node_data.h"
 #include "ui/accessibility/ax_node_position.h"
 #include "ui/accessibility/ax_role_properties.h"
 #include "ui/accessibility/ax_text_utils.h"
@@ -41,9 +45,7 @@ bool IsEditable(const AXNode& node) {
   return node.HasState(ax::mojom::State::kEditable);
 }
 
-bool IsForeignSubtree(const AXNode& node) {
-  // Blink stitches plugin vectors into its own update under the embed node.
-  // Keep the entire plugin source on its existing attribute path.
+bool IsEmbeddingBoundary(const AXNode& node) {
   return IsEmbeddingElement(node.GetRole()) || node.GetRole() == Role::kPdfRoot;
 }
 
@@ -84,7 +86,7 @@ bool IsNonTextWordBoundary(const AXNode& node) {
 bool IsBoundary(const AXNode& node) {
   if (node.IsLineBreak() || node.GetRole() == Role::kListMarker ||
       node.GetRole() == Role::kRuby ||
-      node.GetRole() == Role::kRubyAnnotation || IsForeignSubtree(node)) {
+      node.GetRole() == Role::kRubyAnnotation || IsEmbeddingBoundary(node)) {
     return true;
   }
   return !node.IsText() && IsNonTextWordBoundary(node);
@@ -283,7 +285,7 @@ Run Collect(const AXNode& box, const AXNode& root) {
       if (forward) {
         result.append_range(seg.boxes);
       } else {
-        result.append_range(base::Reversed(seg.boxes));
+        result.append_range(std::views::reverse(seg.boxes));
       }
       if (!(forward ? seg.reaches_end : seg.reaches_start)) {
         break;
@@ -322,7 +324,10 @@ AXWordBoundaryCache::Scope AXWordBoundaryCache::FindScope(const AXNode& box) {
   // A platform leaf bounds the walk, not every word inside it. Check higher
   // ancestors for foreign subtrees or nested text even after finding a root.
   for (const AXNode* p = text; p; p = p->GetParent()) {
-    if (IsForeignSubtree(*p)) {
+    // Blink stitches plugin updates under <embed> (kEmbeddedObject). Same-tree
+    // children of <object> (kPluginObject) are Blink fallback HTML. The object
+    // still bounds the run, but its text needs Blink's word rules.
+    if (IsEmbeddingBoundary(*p) && p->GetRole() != Role::kPluginObject) {
       return {nullptr, false};
     }
     if (p != text) {

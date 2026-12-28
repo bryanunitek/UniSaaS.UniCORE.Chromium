@@ -229,15 +229,18 @@ void GlicInstanceCoordinatorImpl::OnInstanceVisibilityChanged(
     } else if (last_active_floaty_instance_ == instance) {
       last_active_floaty_instance_ = nullptr;
     }
-    if (wayfinding_controller_) {
-      wayfinding_controller_->OnPanelShown();
-    }
   }
   global_show_hide_callback_list_.Notify();
   if (instance == active_instance_) {
     ComputeContentAccessIndicator();
   }
   metrics_.OnInstanceVisibilityChanged();
+}
+
+void GlicInstanceCoordinatorImpl::OnPanelNewlyShown() {
+  if (wayfinding_controller_) {
+    wayfinding_controller_->OnPanelShown();
+  }
 }
 
 bool GlicInstanceCoordinatorImpl::IsInvoking(
@@ -677,7 +680,7 @@ void GlicInstanceCoordinatorImpl::Show(BrowserWindowInterface* browser,
     return;
   }
 
-  InvokeAndLogToggle(source, tab->GetHandle(), key,
+  InvokeAndLogToggle(source, ExistingTab{tab->GetHandle()}, key,
                      std::make_unique<glic::GlicWindowInvocationTracker>());
 }
 
@@ -912,9 +915,9 @@ GlicInvocationHandle GlicInstanceCoordinatorImpl::InvokeInternal(
       tab = tab_surface->tab;
       if (!tab || !GlicInstanceHelper::From(tab)) {
         GlicInvokeError error = GlicInvokeError::kTabClosed;
-        if (const auto* tab_handle =
-                std::get_if<tabs::TabHandle>(&options.target.surface)) {
-          if (tab_handle->Get()) {
+        if (const auto* existing_tab =
+                std::get_if<ExistingTab>(&options.target.surface)) {
+          if (existing_tab->tab.Get()) {
             error = GlicInvokeError::kInvalidTab;
           }
         }
@@ -923,7 +926,9 @@ GlicInvocationHandle GlicInstanceCoordinatorImpl::InvokeInternal(
         // TODO(crbug.com/483387751): Show default toast here once implemented.
         return false;
       }
-      options.target.surface = tab->GetHandle();
+      if (!std::holds_alternative<ExistingTab>(options.target.surface)) {
+        options.target.surface = ExistingTab{tab->GetHandle()};
+      }
     }
     return true;
   };

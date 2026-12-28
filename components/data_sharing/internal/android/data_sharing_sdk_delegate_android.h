@@ -12,11 +12,11 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/supports_user_data.h"
+#include "components/data_sharing/internal/jni_headers/DataSharingSDKDelegateBridge_shared_jni.h"
 #include "components/data_sharing/public/data_sharing_sdk_delegate.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 using jni_zero::ScopedJavaGlobalRef;
-using jni_zero::ScopedJavaLocalRef;
 
 namespace data_sharing {
 class DataSharingNetworkLoaderAndroid;
@@ -56,9 +56,6 @@ class DataSharingSDKDelegateAndroid : public DataSharingSDKDelegate {
   DataSharingSDKDelegateAndroid& operator=(DataSharingSDKDelegateAndroid&&) =
       delete;
 
-  // Gets the java side object.
-  ScopedJavaLocalRef<jobject> GetJavaObject();
-
   // DataSharingSDKDelegate implementation.
   void Initialize(
       DataSharingNetworkLoader* data_sharing_network_loader) override;
@@ -94,7 +91,7 @@ class DataSharingSDKDelegateAndroid : public DataSharingSDKDelegate {
 
   // A reference to the Java counterpart of this class.  See
   // DataSharingSDKDelegateAndroid.java.
-  ScopedJavaGlobalRef<jobject> java_obj_;
+  ScopedJavaGlobalRef<JDataSharingSDKDelegateBridge> java_obj_;
 
   CreateJavaDelegateCallback sdk_delegate_callback_;
 

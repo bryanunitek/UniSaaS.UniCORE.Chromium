@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "base/functional/callback_helpers.h"
 #include "base/test/bind.h"
@@ -88,8 +89,14 @@ class IntelligentScanDelegateBaseTestBase : public testing::Test {
   void CreateDelegate(
       bool is_enhanced_protection_enabled,
       int model_version = IntelligentScanResult::kDefaultServerModelVersion) {
-    SetEnhancedProtectionPrefForTests(&pref_service_,
-                                      is_enhanced_protection_enabled);
+    // Use STANDARD_PROTECTION rather than
+    // SetEnhancedProtectionPrefForTests(..., false) (which clears
+    // kSafeBrowsingEnabled too) so tests catch regressions that accidentally
+    // check IsSafeBrowsingEnabled instead of IsEnhancedProtectionEnabled.
+    SetSafeBrowsingState(&pref_service_,
+                         is_enhanced_protection_enabled
+                             ? SafeBrowsingState::ENHANCED_PROTECTION
+                             : SafeBrowsingState::STANDARD_PROTECTION);
     delegate_ = std::make_unique<TestIntelligentScanDelegate>(
         pref_service_, &remote_model_executor_, model_version);
   }
@@ -187,6 +194,11 @@ TEST_F(IntelligentScanDelegateBaseTest,
   verdict.set_client_side_detection_type(
       ClientSideDetectionType::KEYBOARD_LOCK_REQUESTED);
   EXPECT_FALSE(delegate_->ShouldRequestIntelligentScan(&verdict));
+
+  // TRIGGER_MODELS is rejected even when llama_forced_trigger_info opts in.
+  verdict.set_client_side_detection_type(
+      ClientSideDetectionType::TRIGGER_MODELS);
+  EXPECT_FALSE(delegate_->ShouldRequestIntelligentScan(&verdict));
 }
 
 TEST_F(IntelligentScanDelegateBaseTest,
@@ -232,7 +244,9 @@ TEST_F(IntelligentScanDelegateBaseTest,
 
   EXPECT_FALSE(delegate.ShouldRequestIntelligentScan(nullptr));
 
-  SetEnhancedProtectionPrefForTests(&pref_service_, false);
+  // Downgrade to STANDARD_PROTECTION (keeping kSafeBrowsingEnabled true) to
+  // verify Enhanced Protection specifically gates platform triggers.
+  SetSafeBrowsingState(&pref_service_, SafeBrowsingState::STANDARD_PROTECTION);
   ClientPhishingRequest verdict;
   verdict.set_client_side_detection_type(
       ClientSideDetectionType::KEYBOARD_LOCK_REQUESTED);
@@ -324,8 +338,12 @@ TEST_F(IntelligentScanDelegateBaseTest,
           /*log_entry=*/nullptr));
 
   base::test::TestFuture<IntelligentScanResult> future;
-  delegate_->StartIntelligentScan("test rendered text", "https://example.com",
-                                  std::nullopt, future.GetCallback());
+  // Even when ExecuteModel runs the callback synchronously and removes the
+  // completed inquiry, StartIntelligentScan returns the generated token.
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
+      "test rendered text", "https://example.com", std::nullopt,
+      future.GetCallback());
+  EXPECT_TRUE(token.has_value());
 
   EXPECT_TRUE(future.Get().execution_success);
   EXPECT_EQ(future.Get().model_version, 1234);
@@ -370,12 +388,15 @@ TEST_F(IntelligentScanDelegateBaseTest,
           /*log_entry=*/nullptr));
 
   base::test::TestFuture<IntelligentScanResult> future;
-  delegate_->StartIntelligentScan(
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
       "test rendered text", "https://example.com",
       std::optional<std::string>("fake_screenshot_bytes"),
       future.GetCallback());
+  EXPECT_TRUE(token.has_value());
 
   EXPECT_TRUE(future.Get().execution_success);
+  // `returned_response` omits `scam_score`, so the optional must remain unset.
+  EXPECT_FALSE(future.Get().scam_score.has_value());
 }
 
 TEST_F(IntelligentScanDelegateBaseTest,
@@ -406,8 +427,10 @@ TEST_F(IntelligentScanDelegateBaseTest,
           /*log_entry=*/nullptr));
 
   base::test::TestFuture<IntelligentScanResult> future;
-  delegate_->StartIntelligentScan("test rendered text", "https://example.com",
-                                  std::nullopt, future.GetCallback());
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
+      "test rendered text", "https://example.com", std::nullopt,
+      future.GetCallback());
+  EXPECT_TRUE(token.has_value());
 
   EXPECT_TRUE(future.Get().execution_success);
 }
@@ -439,8 +462,10 @@ TEST_F(IntelligentScanDelegateBaseTest,
           /*log_entry=*/nullptr));
 
   base::test::TestFuture<IntelligentScanResult> future;
-  delegate_->StartIntelligentScan("test rendered text", "https://example.com",
-                                  std::nullopt, future.GetCallback());
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
+      "test rendered text", "https://example.com", std::nullopt,
+      future.GetCallback());
+  EXPECT_TRUE(token.has_value());
 
   EXPECT_FALSE(future.Get().execution_success);
   EXPECT_EQ(future.Get().brand, "");
@@ -448,6 +473,7 @@ TEST_F(IntelligentScanDelegateBaseTest,
   EXPECT_EQ(future.Get().model_type, ModelType::kServerSide);
   EXPECT_EQ(future.Get().no_info_reason,
             IntelligentScanInfo::SERVER_SIDE_MODEL_OUTPUT_MISSING);
+  EXPECT_FALSE(future.Get().scam_score.has_value());
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 0);
   histogram_tester_.ExpectUniqueSample(
       "SBClientPhishing.ServerSideModelExecutionSuccess", false, 1);
@@ -466,6 +492,8 @@ TEST_F(IntelligentScanDelegateBaseTest,
 
   optimization_guide::proto::Any invalid_response;
   invalid_response.set_type_url("type.googleapis.com/invalid.Type");
+  // Include non-empty invalid payload bytes alongside the mismatched type URL.
+  invalid_response.set_value("invalid_data");
 
   EXPECT_CALL(
       remote_model_executor_,
@@ -477,8 +505,10 @@ TEST_F(IntelligentScanDelegateBaseTest,
           /*log_entry=*/nullptr));
 
   base::test::TestFuture<IntelligentScanResult> future;
-  delegate_->StartIntelligentScan("test rendered text", "https://example.com",
-                                  std::nullopt, future.GetCallback());
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
+      "test rendered text", "https://example.com", std::nullopt,
+      future.GetCallback());
+  EXPECT_TRUE(token.has_value());
 
   EXPECT_FALSE(future.Get().execution_success);
   EXPECT_EQ(future.Get().model_type, ModelType::kServerSide);
@@ -536,10 +566,10 @@ TEST_F(IntelligentScanDelegateBaseTest, StartIntelligentScan_QuotaChecks) {
         "SBClientPhishing.ServerSideModelQuotaCountOnLookup", i + 1, 1);
   }
   histogram_tester_.ExpectUniqueSample(
-      "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", false,
+      "SBClientPhishing.ServerSideModelHitQuotaAfterExtraction", false,
       kMaxScansPerDay);
   histogram_tester_.ExpectBucketCount(
-      "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", true, 0);
+      "SBClientPhishing.ServerSideModelHitQuotaAfterExtraction", true, 0);
 
   // At quota, scan should fail.
   {
@@ -556,7 +586,7 @@ TEST_F(IntelligentScanDelegateBaseTest, StartIntelligentScan_QuotaChecks) {
               IntelligentScanInfo::SERVER_SIDE_MODEL_EXCEED_QUOTA);
   }
   histogram_tester_.ExpectBucketCount(
-      "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", true, 1);
+      "SBClientPhishing.ServerSideModelHitQuotaAfterExtraction", true, 1);
 
   // Fast forward time by 2 days, the quota should be cleared.
   task_environment_.FastForwardBy(base::Days(2));
@@ -571,8 +601,54 @@ TEST_F(IntelligentScanDelegateBaseTest, StartIntelligentScan_QuotaChecks) {
     EXPECT_TRUE(token.has_value());
   }
   histogram_tester_.ExpectBucketCount(
-      "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", false,
+      "SBClientPhishing.ServerSideModelHitQuotaAfterExtraction", false,
       kMaxScansPerDay + 1);
+}
+
+TEST_F(IntelligentScanDelegateBaseTest, IsAtIntelligentScanQuota) {
+  CreateDelegate(/*is_enhanced_protection_enabled=*/true);
+  constexpr int kMaxScansPerDay = 5;
+
+  // Before reaching the daily cap, IsAtIntelligentScanQuota() returns false and
+  // does not emit any inquiry-time quota histograms on its own.
+  EXPECT_FALSE(delegate_->IsAtIntelligentScanQuota());
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", 0);
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelHitQuotaAfterExtraction", 0);
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelQuotaCountOnLookup", 0);
+
+  for (int i = 0; i < kMaxScansPerDay - 1; ++i) {
+    delegate_->StartIntelligentScan("test", "https://example.com", std::nullopt,
+                                    base::DoNothing());
+    EXPECT_FALSE(delegate_->IsAtIntelligentScanQuota());
+  }
+
+  // Consuming the final daily slot puts the delegate at quota.
+  delegate_->StartIntelligentScan("test", "https://example.com", std::nullopt,
+                                  base::DoNothing());
+  EXPECT_TRUE(delegate_->IsAtIntelligentScanQuota());
+  // Polling IsAtIntelligentScanQuota() directly must not log inquiry-time
+  // quota samples or add HitQuotaAfterExtraction samples beyond the
+  // kMaxScansPerDay scans started above.
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", 0);
+  histogram_tester_.ExpectUniqueSample(
+      "SBClientPhishing.ServerSideModelHitQuotaAfterExtraction", false,
+      kMaxScansPerDay);
+
+  // Showing a scam warning refunds one slot, dropping below quota again.
+  delegate_->OnScamWarningShown();
+  EXPECT_FALSE(delegate_->IsAtIntelligentScanQuota());
+
+  // Refill quota and advance past the 24-hour window;
+  // IsAtIntelligentScanQuota() prunes expired timestamps and returns false.
+  delegate_->StartIntelligentScan("test", "https://example.com", std::nullopt,
+                                  base::DoNothing());
+  EXPECT_TRUE(delegate_->IsAtIntelligentScanQuota());
+  task_environment_.FastForwardBy(base::Days(2));
+  EXPECT_FALSE(delegate_->IsAtIntelligentScanQuota());
 }
 
 TEST_F(IntelligentScanDelegateBaseTest,
@@ -596,8 +672,10 @@ TEST_F(IntelligentScanDelegateBaseTest,
                 /*execution_info=*/nullptr),
             /*log_entry=*/nullptr));
     base::test::TestFuture<IntelligentScanResult> future;
-    delegate_->StartIntelligentScan("test", "https://example.com", std::nullopt,
-                                    future.GetCallback());
+    std::optional<base::UnguessableToken> token =
+        delegate_->StartIntelligentScan("test", "https://example.com",
+                                        std::nullopt, future.GetCallback());
+    EXPECT_TRUE(token.has_value());
     EXPECT_FALSE(future.Get().execution_success);
     EXPECT_EQ(future.Get().model_type, ModelType::kServerSide);
     EXPECT_EQ(future.Get().no_info_reason,
@@ -639,6 +717,14 @@ TEST_F(IntelligentScanDelegateBaseTest, OnScamWarningShown_RefundsQuota) {
         "SBClientPhishing.ServerSideModelQuotaCountOnLookup", i + 1, 1);
   }
 
+  // Confirm quota is exhausted before refunding. Rejected scans fail
+  // synchronously without calling ExecuteModel or recording a quota lookup.
+  std::optional<base::UnguessableToken> rejected_token =
+      delegate_->StartIntelligentScan("test rendered text",
+                                      "https://example.com", std::nullopt,
+                                      base::DoNothing());
+  EXPECT_FALSE(rejected_token.has_value());
+
   // A scam warning should refund one quota.
   delegate_->OnScamWarningShown();
   histogram_tester_.ExpectUniqueSample(
@@ -667,6 +753,55 @@ TEST_F(IntelligentScanDelegateBaseTest, OnScamWarningShown_EmptyQuotaPref) {
 }
 
 TEST_F(IntelligentScanDelegateBaseTest,
+       RefundIntelligentScanQuota_RefundsWithoutLoggingWarningShownMetric) {
+  CreateDelegate(/*is_enhanced_protection_enabled=*/true);
+  constexpr int kMaxScansPerDay = 5;
+
+  EXPECT_CALL(
+      remote_model_executor_,
+      ExecuteModel(optimization_guide::ModelBasedCapabilityKey::kScamDetection,
+                   _, _, _))
+      .Times(kMaxScansPerDay + 1);
+
+  for (int i = 0; i < kMaxScansPerDay; ++i) {
+    delegate_->StartIntelligentScan("test", "https://example.com", std::nullopt,
+                                    base::DoNothing());
+  }
+
+  // Confirm quota is exhausted before refunding. Rejected scans fail
+  // synchronously without calling ExecuteModel.
+  std::optional<base::UnguessableToken> rejected_token =
+      delegate_->StartIntelligentScan("test rendered text",
+                                      "https://example.com", std::nullopt,
+                                      base::DoNothing());
+  EXPECT_FALSE(rejected_token.has_value());
+
+  // Refund directly without logging warning-shown metrics.
+  delegate_->RefundIntelligentScanQuota();
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelQuotaCountOnScamWarningShown", 0);
+  histogram_tester_.ExpectUniqueSample(
+      "SBClientPhishing.ServerSideModelPrefEmptyWhenRemovingQuota", false, 1);
+
+  // Now a scan should succeed because one quota entry was refunded.
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
+      "test rendered text", "https://example.com", std::nullopt,
+      base::DoNothing());
+  EXPECT_TRUE(token.has_value());
+}
+
+TEST_F(IntelligentScanDelegateBaseTest,
+       RefundIntelligentScanQuota_EmptyQuotaPref) {
+  CreateDelegate(/*is_enhanced_protection_enabled=*/true);
+
+  delegate_->RefundIntelligentScanQuota();
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelQuotaCountOnScamWarningShown", 0);
+  histogram_tester_.ExpectUniqueSample(
+      "SBClientPhishing.ServerSideModelPrefEmptyWhenRemovingQuota", true, 1);
+}
+
+TEST_F(IntelligentScanDelegateBaseTest,
        CancelIntelligentScan_MultipleInquiries) {
   CreateDelegate(/*is_enhanced_protection_enabled=*/true);
 
@@ -674,11 +809,13 @@ TEST_F(IntelligentScanDelegateBaseTest,
       delegate_->StartIntelligentScan("test rendered text",
                                       "https://example.com", std::nullopt,
                                       base::DoNothing());
+  ASSERT_TRUE(scan_id1.has_value());
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 1);
   std::optional<base::UnguessableToken> scan_id2 =
       delegate_->StartIntelligentScan("test rendered text",
                                       "https://example.com", std::nullopt,
                                       base::DoNothing());
+  ASSERT_TRUE(scan_id2.has_value());
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 2);
 
   // Cancel the inquiry after inquiry is created.
@@ -686,22 +823,76 @@ TEST_F(IntelligentScanDelegateBaseTest,
   // CancelIntelligentScan should return false if the scan ID is already
   // cancelled.
   EXPECT_FALSE(delegate_->CancelIntelligentScan(*scan_id1));
+  // Cancelling a never-created token should also return false without affecting
+  // other active inquiries.
+  EXPECT_FALSE(
+      delegate_->CancelIntelligentScan(base::UnguessableToken::Create()));
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 1);
   EXPECT_TRUE(delegate_->CancelIntelligentScan(*scan_id2));
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 0);
 }
 
 TEST_F(IntelligentScanDelegateBaseTest,
+       CancelIntelligentScan_PendingRemoteExecutionDoesNotInvokeCallback) {
+  CreateDelegate(/*is_enhanced_protection_enabled=*/true);
+
+  RemoteModelExecutionCallback saved_callback;
+  EXPECT_CALL(
+      remote_model_executor_,
+      ExecuteModel(optimization_guide::ModelBasedCapabilityKey::kScamDetection,
+                   _, _, ::testing::A<RemoteModelExecutionCallback>()))
+      .WillOnce(::testing::WithArg<3>(
+          [&saved_callback](RemoteModelExecutionCallback callback) {
+            saved_callback = std::move(callback);
+          }));
+
+  base::test::TestFuture<IntelligentScanResult> future;
+  std::optional<base::UnguessableToken> token = delegate_->StartIntelligentScan(
+      "test rendered text", "https://example.com", std::nullopt,
+      future.GetCallback());
+  ASSERT_TRUE(token.has_value());
+  EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 1);
+  ASSERT_TRUE(saved_callback);
+
+  EXPECT_TRUE(delegate_->CancelIntelligentScan(*token));
+  EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 0);
+
+  optimization_guide::proto::ScamDetectionResponse returned_response;
+  returned_response.set_brand("test_brand");
+  returned_response.set_intent("test_intent");
+
+  // Cancelling destroys the underlying Inquiry and invalidates its weak
+  // pointer, so a late remote-execution callback must be dropped silently.
+  std::move(saved_callback)
+      .Run(optimization_guide::OptimizationGuideModelExecutionResult(
+               optimization_guide::AnyWrapProto(returned_response),
+               /*execution_info=*/nullptr),
+           /*log_entry=*/nullptr);
+
+  EXPECT_FALSE(future.IsReady());
+  histogram_tester_.ExpectTotalCount(
+      "SBClientPhishing.ServerSideModelExecutionSuccess", 0);
+}
+
+TEST_F(IntelligentScanDelegateBaseTest,
        ResetInquiry_EnhancedProtectionDisabled) {
   CreateDelegate(/*is_enhanced_protection_enabled=*/true);
 
-  delegate_->StartIntelligentScan("test rendered text", "https://example.com",
-                                  std::nullopt, base::DoNothing());
-  delegate_->StartIntelligentScan("test rendered text", "https://example.com",
-                                  std::nullopt, base::DoNothing());
+  EXPECT_TRUE(delegate_
+                  ->StartIntelligentScan("test rendered text",
+                                         "https://example.com", std::nullopt,
+                                         base::DoNothing())
+                  .has_value());
+  EXPECT_TRUE(delegate_
+                  ->StartIntelligentScan("test rendered text",
+                                         "https://example.com", std::nullopt,
+                                         base::DoNothing())
+                  .has_value());
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 2);
 
-  SetEnhancedProtectionPrefForTests(&pref_service_, false);
+  // Downgrade to STANDARD_PROTECTION (keeping kSafeBrowsingEnabled true) to
+  // verify Enhanced Protection specifically controls inquiry lifetime.
+  SetSafeBrowsingState(&pref_service_, SafeBrowsingState::STANDARD_PROTECTION);
   // Inquiries should be reset after enhanced protection is disabled.
   EXPECT_EQ(delegate_->GetAliveInquiryCountForTesting(), 0);
 }

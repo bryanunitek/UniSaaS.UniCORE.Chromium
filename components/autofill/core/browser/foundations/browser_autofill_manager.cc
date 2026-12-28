@@ -73,6 +73,7 @@
 #include "components/autofill/core/browser/filling/form_autofill_history.h"
 #include "components/autofill/core/browser/filling/form_filler.h"
 #include "components/autofill/core/browser/filling/payments/field_filling_payments_util.h"
+#include "components/autofill/core/browser/form_import/autofill_ai/autofill_ai_form_data_importer.h"
 #include "components/autofill/core/browser/form_import/form_data_importer.h"
 #include "components/autofill/core/browser/form_import/payments/payments_form_data_importer.h"
 #include "components/autofill/core/browser/form_qualifiers.h"
@@ -595,23 +596,35 @@ void MaybeImportFromSubmittedForm(AutofillClient& client,
   ProfileTokenQuality::SaveObservationsForFilledFormForAllSubmittedProfiles(
       form, client.GetPersonalDataManager().address_data_manager());
 
+  AutofillAiManager* ai_manager = client.GetAutofillAiManager();
+  if (ai_manager) {
+    ai_manager->OnFormSubmitted(form, ukm_source_id);
+  }
+  FormDataImporter* form_data_importer = client.GetFormDataImporter();
   if (base::FeatureList::IsEnabled(
           features::kAutofillPrioritizePaymentsSaveOverAutofillAi)) {
     // Update Personal Data and Autofill AI with the form's submitted data,
     // prioritizing Payments > Autofill AI > Addresses.
-    client.GetFormDataImporter()->ImportAndProcessFormData(
-        form, client.IsAutofillProfileEnabled(),
-        client.GetPaymentsAutofillClient()->IsAutofillPaymentMethodsEnabled(),
-        ukm_source_id);
+    const bool prompt_or_notice_potentially_shown =
+        form_data_importer->ImportAndProcessFormData(
+            form, client.IsAutofillProfileEnabled(),
+            client.GetPaymentsAutofillClient()
+                ->IsAutofillPaymentMethodsEnabled(),
+            ukm_source_id);
+    // Only show an Autofill AI Wallet reminder (`kWalletPass`) if no
+    // higher-priority prompt or Payments Wallet reminder (`kChromeDownstream`)
+    // was initiated.
+    if (!prompt_or_notice_potentially_shown && ai_manager) {
+      ai_manager->MaybeShowWalletReminderNotice(form);
+    }
   } else {
-    AutofillAiManager* const ai_manager = client.GetAutofillAiManager();
     const bool autofill_ai_prompt_potentially_shown =
-        ai_manager && (ai_manager->OnFormSubmitted(form, ukm_source_id,
-                                                   /*allow_prompt=*/true) ||
-                       ai_manager->MaybeShowWalletReminderNotice(form));
+        form_data_importer->GetAutofillAiFormDataImporter().MaybeImportForm(
+            form, ukm_source_id, /*allow_prompt=*/true) ||
+        (ai_manager && ai_manager->MaybeShowWalletReminderNotice(form));
     if (!autofill_ai_prompt_potentially_shown) {
       // Update Personal Data with the form's submitted data.
-      client.GetFormDataImporter()->ImportAndProcessFormData(
+      form_data_importer->ImportAndProcessFormData(
           form, client.IsAutofillProfileEnabled(),
           client.GetPaymentsAutofillClient()->IsAutofillPaymentMethodsEnabled(),
           ukm_source_id);
@@ -1641,9 +1654,12 @@ std::vector<Suggestion> BrowserAutofillManager::MergeWithAddressSuggestions(
          "generated. "
       << FillingProductToString(suggestions_map.begin()->first);
 
-  if (!loyalty_card_suggestions.empty()) {
-    MergeLoyaltyCardsAndAddressSuggestions(address_suggestions,
-                                           std::move(loyalty_card_suggestions));
+  if (!loyalty_card_suggestions.empty() && trigger_field &&
+      trigger_field->Type().GetLoyaltyCardType() ==
+          EMAIL_OR_LOYALTY_MEMBERSHIP_ID) {
+    MergeLoyaltyCardsAndAddressSuggestions(
+        address_suggestions, CreateLoyaltyCardSuggestionsForMerge(
+                                 std::move(loyalty_card_suggestions)));
   }
 
   if (!autocomplete_suggestions.empty() && trigger_field) {
@@ -1706,6 +1722,23 @@ void BrowserAutofillManager::MergeAutocompleteAndAddressSuggestions(
       autocomplete_suggestions.size());
 
   InsertBeforeFooter(suggestions, std::move(autocomplete_suggestions));
+}
+
+void BrowserAutofillManager::MergeLoyaltyCardsAndAddressSuggestions(
+    std::vector<Suggestion>& email_suggestions,
+    std::vector<Suggestion> loyalty_card_suggestions) {
+  if (loyalty_card_suggestions.empty()) {
+    return;
+  }
+#if BUILDFLAG(IS_ANDROID)
+  base::Extend(email_suggestions, std::move(loyalty_card_suggestions));
+  return;
+#else
+  // There is at least one email, separator and manage addresses suggestion.
+  CHECK_GE(email_suggestions.size(), 3u);
+
+  InsertBeforeFooter(email_suggestions, std::move(loyalty_card_suggestions));
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 void BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase1(
@@ -3422,7 +3455,7 @@ std::vector<Suggestion> BrowserAutofillManager::GetAvailableSuggestions(
                                                     field, &autofill_field);
           } else {
             std::vector<Suggestion> loyalty_cards_suggestions_for_merge =
-                CreateLoyaltyCardSuggestionsForMerge(
+                CreateLoyaltyCardSuggestionsForMergeDeprecated(
                     *valuables_manager,
                     client().GetLastCommittedPrimaryMainFrameOrigin(),
                     field.origin());

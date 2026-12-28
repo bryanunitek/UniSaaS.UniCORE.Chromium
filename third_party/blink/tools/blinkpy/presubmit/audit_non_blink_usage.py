@@ -187,6 +187,7 @@ _CONFIG = [
             'base::TimeTicks',
             'base::to_address',
             'base::Token',
+            'base::ToArray',
             'base::ToVector',
             'base::ToString',
             'base::TrackEvent',
@@ -1363,6 +1364,7 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/renderer/controller/blink_initializer.cc',
             'third_party/blink/renderer/core/css/css_default_style_sheets.cc',
             'third_party/blink/renderer/core/timezone/timezone_controller.cc',
             'third_party/blink/renderer/core/frame/local_frame_mojo_handler.cc',
@@ -2402,6 +2404,17 @@ _CONFIG = [
             # mojom::blink equivalents.
             'blink::mojom::internal',
             'blink::mojom::TransferableMessageDataView',
+        ],
+    },
+    {
+        'paths': [
+            'third_party/blink/renderer/platform/mojo/utf8_string_mojom_traits.cc',
+            'third_party/blink/renderer/platform/mojo/utf8_string_mojom_traits.h',
+        ],
+        'allowed': [
+            # Shared Mojo DataView types used by StructTraits have no
+            # mojom::blink equivalent.
+            'mojo_base::mojom::Utf8StringDataView',
         ],
     },
     {

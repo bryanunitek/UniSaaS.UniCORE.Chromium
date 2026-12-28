@@ -5,6 +5,7 @@
 import 'chrome://contextual-tasks/app.js';
 
 import {ToolbarBrowserProxyImpl} from 'chrome://contextual-tasks/contextual_tasks_toolbar_browser_proxy.js';
+import {PostMessageHandler} from 'chrome://contextual-tasks/post_message_handler.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
@@ -16,12 +17,32 @@ import {assertStyle, createContextualTasksAppElement, fixtureUrl, setupTestHandl
 import {TestToolbarBrowserProxy} from './test_contextual_tasks_browser_proxy.js';
 
 // clang-format off
+// <if expr="not is_android">
+import type {ContextualTasksInfoTooltipElement} from 'chrome://contextual-tasks/info_tooltip.js';
+import type {ContextualTasksOnboardingTooltipElement} from 'chrome://contextual-tasks/onboarding_tooltip.js';
+// </if>
 // <if expr="not is_android or enable_webui_contextual_tasks_composebox">
 import {PageHandlerRemote as ComposeboxPageHandlerRemote} from 'chrome://resources/cr_components/composebox/composebox.mojom-webui.js';
 import {ComposeboxProxyImpl} from 'chrome://resources/cr_components/composebox/composebox_proxy.js';
 import {PageCallbackRouter as SearchboxPageCallbackRouter, PageHandlerRemote as SearchboxPageHandlerRemote} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import type {InputState} from 'chrome://resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
+import {ModelMode, ToolMode} from 'chrome://resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 // </if>
 // clang-format on
+
+function createBeforeRequestDetails(url: string):
+    chrome.webRequest.OnBeforeRequestDetails {
+  return {
+    requestId: '1',
+    url,
+    method: 'GET',
+    frameId: 0,
+    parentFrameId: -1,
+    tabId: 0,
+    type: 'main_frame' as chrome.webRequest.ResourceType,
+    timeStamp: 0,
+  };
+}
 
 // <if expr="not is_android or enable_webui_contextual_tasks_composebox">
 // Detach the threadFrame load listeners and remove the element so real
@@ -91,8 +112,29 @@ function addCommonSetup() {
     mockSearchboxPageHandler.setResultFor(
         'getPageClassification',
         Promise.resolve({metricSource: 'CO_BROWSING_COMPOSEBOX'}));
+    // Construct a plain InputState here because this file also runs on
+    // Android, where MockInputState (searchbox_test_utils.ts) is not built.
+    const defaultInputState: InputState = {
+      allowedModels: [],
+      allowedTools: [],
+      allowedInputTypes: [],
+      activeModel: ModelMode.kUnspecified,
+      activeTool: ToolMode.kUnspecified,
+      disabledModels: [],
+      disabledTools: [],
+      disabledInputTypes: [],
+      toolConfigs: [],
+      modelConfigs: [],
+      inputTypeConfigs: [],
+      toolsSectionConfig: null,
+      modelSectionConfig: null,
+      hintText: '',
+      maxInputsByType: {},
+      maxTotalInputs: 0,
+      willFulfillInAim: true,
+    };
     mockSearchboxPageHandler.setResultFor(
-        'getInputState', Promise.resolve({state: null}));
+        'getInputState', Promise.resolve({state: defaultInputState}));
     const searchboxCallbackRouter = new SearchboxPageCallbackRouter();
     ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
         mockComposeboxPageHandler, mockSearchboxPageHandler,
@@ -184,7 +226,10 @@ suite('ContextualTasksAppTest', function() {
         document.body.appendChild(appElement);
         await microtasksFinished();
 
-        assertEquals(loadTimeDataHost, (appElement as any).host_);
+        const response = appElement.onBeforeRequestForTesting(
+            createBeforeRequestDetails('https://example.com/'));
+        assertTrue(!!response.redirectUrl);
+        assertEquals(loadTimeDataHost, new URL(response.redirectUrl).host);
       });
 
 
@@ -295,26 +340,6 @@ suite('ContextualTasksAppHistoryTest', function() {
     assertDeepEquals({value: '111'}, await handler.whenCalled('getUrlForTask'));
 
     await promise;
-  });
-
-  test('history requested if url param set', async () => {
-    // Make sure the history panel is requested in the URL.
-    window.history.replaceState({}, '', '?open_history=true');
-
-    const {appElement} =
-        await createContextualTasksAppElement(/*url=*/ 'http://example.com');
-
-    const threadUrl = new URL(appElement.getThreadUrlForTesting());
-
-    // The param to open history should have been added to the initial thread
-    // URL.
-    assertEquals('1', threadUrl.searchParams.get('atvm'));
-
-    // The URL param asking to open history should have been removed.
-    const currentUrl = new URL(window.location.href);
-    assertFalse(currentUrl.searchParams.has('open_history'));
-
-    await microtasksFinished();
   });
 });
 
@@ -549,35 +574,28 @@ suite('ContextualTasksAppToolbarTest', function() {
   });
   // </if> not is_android or enable_webui_contextual_tasks_composebox
 
-  // Disabled due to flakiness. See http://crbug.com/481936603.
-  test.skip('copies source and aep params on new thread click', async () => {
-    const initialThreadUrl = new URL('http://example.com?q=initial');
+  test('copies source and aep params on new thread click', async () => {
+    const initialThreadUrl = new URL('http://example.com/?q=initial');
     initialThreadUrl.searchParams.set('source', 'some-source');
     initialThreadUrl.searchParams.set('aep', 'some-aep');
 
-    const {appElement, handler, callbackRouterRemote} =
-        await createContextualTasksAppElement(
-            /*url=*/ initialThreadUrl.href,
-            /*setupHandler=*/ (h) => {
-              h.setIsShownInTab(true);
-            });
+    const {appElement, handler} = await createContextualTasksAppElement(
+        /*url=*/ initialThreadUrl.href,
+        /*setupHandler=*/ (h) => {
+          h.setIsShownInTab(false);
+        });
+    appElement.removeThreadFrameListenersForTesting();
 
-    // Switch to side panel view, which should show the toolbar.
-    handler.setIsShownInTab(false);
-    callbackRouterRemote.onSidePanelStateChanged();
-    await callbackRouterRemote.$.flushForTesting();
-    await microtasksFinished();
-
-    // Make sure the initial URL is set.
     assertEquals(initialThreadUrl.href, appElement.getThreadUrlForTesting());
 
     const newThreadUrl = 'http://new-thread.com/';
     handler.setThreadUrl(newThreadUrl);
+    handler.resetResolver('getThreadUrl');
 
-    // Simulate a new thread click from the toolbar.
     const toolbar = appElement.shadowRoot.querySelector('top-toolbar');
     assertTrue(!!toolbar, 'Toolbar should be visible');
     toolbar.fire('new-thread-click');
+    await handler.whenCalled('getThreadUrl');
     await microtasksFinished();
 
     const finalUrl = new URL(appElement.getThreadUrlForTesting());
@@ -687,16 +705,8 @@ suite('ContextualTasksAppComposeboxBoundsTest', function() {
 
     // Mock the post message handler to verify that the composebox height update
     // is sent.
-    let sentMessage: any = null;
-    const mockPostMessageHandler = {
-      sendObjectMessage: (message: any) => {
-        sentMessage = message;
-      },
-      completeHandshake: () => {},
-      sendMessage: () => {},
-    };
-    appElement.setMockPostMessageHandlerForTesting(
-        mockPostMessageHandler as any);
+    const mockPostMessageHandler = TestMock.fromClass(PostMessageHandler);
+    appElement.setMockPostMessageHandlerForTesting(mockPostMessageHandler);
 
     // Set the height of the composebox to 123px.
     const composebox =
@@ -710,8 +720,10 @@ suite('ContextualTasksAppComposeboxBoundsTest', function() {
     await microtasksFinished();
 
     // Verify that the new composebox height is sent to the webview.
+    const sentMessages = mockPostMessageHandler.getArgs('sendObjectMessage');
+    assertEquals(1, sentMessages.length);
     assertDeepEquals(
-      { type: 'composebox-height-update', height: 123 }, sentMessage);
+        {type: 'composebox-height-update', height: 123}, sentMessages[0]);
   });
 
   test(
@@ -1157,16 +1169,27 @@ suite('ContextualTasksAppNavigationTest', function() {
   test(
       'tracks finished top level navigation when content load wins race',
       async () => {
-        const {handler} = setupTestHandler(fixtureUrl);
         const {promise: isAiPagePromise, resolve: resolveIsAiPage} =
             Promise.withResolvers<{isAiPage: boolean}>();
-        handler.isAiPage = () => isAiPagePromise;
-        handler.isZeroState = () => Promise.resolve({isZeroState: false});
-        const appElement = document.createElement('contextual-tasks-app');
+        const {appElement} = await createContextualTasksAppElement(
+            /*url=*/ fixtureUrl,
+            (handler) => {
+              // Keep getThreadUrl pending so the real <webview> does not start
+              // navigating before listeners are detached.
+              handler.getThreadUrl = () => new Promise(() => {});
+              handler.isAiPage = () => isAiPagePromise;
+              handler.isZeroState = () => Promise.resolve({isZeroState: false});
+            },
+            /*waitForInitialLoadStart=*/ false);
+        appElement.removeThreadFrameListenersForTesting();
+        appElement.shadowRoot.removeChild(appElement.$.threadFrame);
+        await microtasksFinished();
+
         const event = new Event('loadstart');
         Object.assign(event, {url: fixtureUrl, isTopLevel: true});
 
         assertFalse(appElement.getHasFinishedTopLevelNavigationForTesting());
+        assertTrue(appElement.hasAttribute('is-initial-frame-load_'));
 
         const topLevelNavigationPromise =
             appElement.onThreadFrameTopLevelNavigationForTesting(event);
@@ -1176,9 +1199,10 @@ suite('ContextualTasksAppNavigationTest', function() {
         assertFalse(appElement.getHasFinishedTopLevelNavigationForTesting());
         resolveIsAiPage({isAiPage: true});
         await topLevelNavigationPromise;
+        await microtasksFinished();
 
         assertTrue(appElement.getHasFinishedTopLevelNavigationForTesting());
-        assertFalse((appElement as any).isInitialFrameLoad_);
+        assertFalse(appElement.hasAttribute('is-initial-frame-load_'));
       });
 });
 
@@ -1201,10 +1225,13 @@ suite('ContextualTasksAppLoadAbortTest', function() {
         event as chrome.webviewTag.LoadStartEvent);
 
     // Simulate load abort.
-    const loadAbortEvent = new CustomEvent('loadabort') as any;
-    loadAbortEvent.isTopLevel = true;
-    loadAbortEvent.url = fixtureUrl;
-    loadAbortEvent.reason = 'ERR_CONNECTION_RESET';
+    const loadAbortEvent: chrome.webviewTag.LoadAbortEvent =
+        Object.assign(new CustomEvent('loadabort'), {
+          isTopLevel: true,
+          url: fixtureUrl,
+          code: 0,
+          reason: 'ERR_CONNECTION_RESET',
+        });
     appElement.onThreadFrameLoadAbortForTesting(loadAbortEvent);
     await microtasksFinished();
 
@@ -1231,10 +1258,13 @@ suite('ContextualTasksAppLoadAbortTest', function() {
         appElement.shadowRoot.removeChild(threadFrame);
         await microtasksFinished();
 
-        const loadAbortEvent = new CustomEvent('loadabort') as any;
-        loadAbortEvent.isTopLevel = true;
-        loadAbortEvent.url = fixtureUrl;
-        loadAbortEvent.reason = 'ERR_CONNECTION_RESET';
+        const loadAbortEvent: chrome.webviewTag.LoadAbortEvent =
+            Object.assign(new CustomEvent('loadabort'), {
+              isTopLevel: true,
+              url: fixtureUrl,
+              code: 0,
+              reason: 'ERR_CONNECTION_RESET',
+            });
 
         // Do NOT await yet.
         const promise =
@@ -1284,12 +1314,16 @@ suite('ContextualTasksAppLoadAbortTest', function() {
         assertDeepEquals(boundsBeforeNav, appElement.getForcedComposeboxBoundsForTesting());
 
         // Simulate load abort.
-        const loadAbortEvent = new CustomEvent('loadabort') as any;
-        loadAbortEvent.isTopLevel = true;
-        loadAbortEvent.url = 'http://example.com';
-        loadAbortEvent.reason = 'ERR_CONNECTION_RESET';
+        const loadAbortEvent: chrome.webviewTag.LoadAbortEvent =
+            Object.assign(new CustomEvent('loadabort'), {
+              isTopLevel: true,
+              url: 'http://example.com',
+              code: 0,
+              reason: 'ERR_CONNECTION_RESET',
+            });
 
-        const promise = appElement.onThreadFrameLoadAbortForTesting(loadAbortEvent);
+        const promise =
+            appElement.onThreadFrameLoadAbortForTesting(loadAbortEvent);
         await promise;
 
         // Bounds should still be present.
@@ -1316,10 +1350,13 @@ suite('ContextualTasksAppLoadAbortTest', function() {
         appElement.shadowRoot.removeChild(threadFrame);
         await microtasksFinished();
 
-        const loadAbortEvent = new CustomEvent('loadabort') as any;
-        loadAbortEvent.isTopLevel = true;
-        loadAbortEvent.url = fixtureUrl;
-        loadAbortEvent.reason = 'ERR_ABORTED';
+        const loadAbortEvent: chrome.webviewTag.LoadAbortEvent =
+            Object.assign(new CustomEvent('loadabort'), {
+              isTopLevel: true,
+              url: fixtureUrl,
+              code: 0,
+              reason: 'ERR_ABORTED',
+            });
 
         // Do NOT await yet.
         const promise =
@@ -1334,33 +1371,41 @@ suite('ContextualTasksAppLoadAbortTest', function() {
       });
 
   test('addCommonSearchParams overrides parameters except cs', async () => {
-    setupTestHandler(fixtureUrl);
-
-    document.body.appendChild(document.createElement('contextual-tasks-app'));
-    await microtasksFinished();
-
-    const appElement: any = document.querySelector('contextual-tasks-app');
-
-    appElement.commonSearchParams_ = {
-      'cs': '1',
-      'hl': 'en',
-      'gsc': '2',
+    const {handler} = setupTestHandler(fixtureUrl);
+    handler.getCommonSearchParams = () => {
+      return Promise.resolve({
+        params: {
+          'cs': '1',
+          'hl': 'en',
+          'gsc': '2',
+        },
+      });
     };
 
-    let url = new URL('https://example.com');
-    url = appElement.addCommonSearchParams(url);
+    const appElement = document.createElement('contextual-tasks-app');
+    document.body.appendChild(appElement);
+    await microtasksFinished();
+
+    let response = appElement.onBeforeRequestForTesting(
+        createBeforeRequestDetails('https://example.com'));
+    assertTrue(!!response.redirectUrl);
+    let url = new URL(response.redirectUrl);
     assertEquals('1', url.searchParams.get('cs'));
     assertEquals('en', url.searchParams.get('hl'));
     assertEquals('2', url.searchParams.get('gsc'));
 
-    url = new URL('https://example.com?hl=override_hl&gsc=override_gsc');
-    url = appElement.addCommonSearchParams(url);
+    response = appElement.onBeforeRequestForTesting(createBeforeRequestDetails(
+        'https://example.com?hl=override_hl&gsc=override_gsc'));
+    assertTrue(!!response.redirectUrl);
+    url = new URL(response.redirectUrl);
     assertEquals('1', url.searchParams.get('cs'));
     assertEquals('override_hl', url.searchParams.get('hl'));
     assertEquals('override_gsc', url.searchParams.get('gsc'));
 
-    url = new URL('https://example.com?cs=0&hl=another');
-    url = appElement.addCommonSearchParams(url);
+    response = appElement.onBeforeRequestForTesting(
+        createBeforeRequestDetails('https://example.com?cs=0&hl=another'));
+    assertTrue(!!response.redirectUrl);
+    url = new URL(response.redirectUrl);
     assertEquals('1', url.searchParams.get('cs'));
     assertEquals('another', url.searchParams.get('hl'));
   });
@@ -1592,12 +1637,8 @@ suite('ContextualTasksAppTooltipTest', function() {
   });
 
   suite('TooltipVisibility', () => {
-    let appElement: any;
-    let mockCrComposebox: any;
-
-    setup(async () => {
+    setup(() => {
       document.body.innerHTML = window.trustedTypes!.emptyHTML;
-      setupTestHandler('http://example.com');
 
       loadTimeData.overrideValues({
         showOnboardingTooltip: true,
@@ -1607,125 +1648,156 @@ suite('ContextualTasksAppTooltipTest', function() {
         askGTooltipSessionImpressionCap: 10,
         askGCoBrowseEnabled: true,
       });
+    });
 
-      const result = await createContextualTasksAppElement(
-          /*url=*/ fixtureUrl, /*setupHandler=*/ undefined,
+    async function createTooltipTestApp(
+        entryPoint: string, isShownInTab: boolean) {
+      loadTimeData.overrideValues({entryPoint});
+
+      const {appElement} = await createContextualTasksAppElement(
+          /*url=*/ fixtureUrl,
+          (handler) => {
+            handler.setIsShownInTab(isShownInTab);
+          },
           /*waitForInitialLoadStart=*/ false);
-      appElement = result.appElement;
       appElement.removeThreadFrameListenersForTesting();
 
       // Return the same anchor elements on every call, like the real
       // composebox. `updated()` recomputes `askGTooltipTarget_` on every
       // render, so a new element per call re-renders the app forever.
-      const contextEntrypointElement = document.createElement('div');
+      const contextEntrypointElement = document.createElement(
+          'cr-composebox-contextual-entrypoint-and-menu');
       const automaticActiveTabChipElement = document.createElement('div');
-      const lensButtonElement = document.createElement('div');
-      mockCrComposebox = {
-        getContextEntrypointElement: () => contextEntrypointElement,
-        getAutomaticActiveTabChipElement: () => automaticActiveTabChipElement,
-        getLensButtonElement: () => lensButtonElement,
-        getHasAutomaticActiveTabChipToken: () => true,
-      };
-      appElement.$.composebox.getComposebox = () => mockCrComposebox;
-    });
+      const crComposebox = appElement.$.composebox.getComposebox();
+      crComposebox.getContextEntrypointElement = () => contextEntrypointElement;
+      crComposebox.getAutomaticActiveTabChipElement = () =>
+          automaticActiveTabChipElement;
+      crComposebox.getHasAutomaticActiveTabChipToken = () => true;
+      return appElement;
+    }
 
     test('AskG shows when eligible', async () => {
-      appElement.entryPoint_ = 'omnibox_action';
-      appElement.isShownInTab_ = false;
+      const appElement = await createTooltipTestApp(
+          /*entryPoint=*/ 'omnibox_action', /*isShownInTab=*/ false);
 
       appElement.updateTooltipVisibilityForTesting();
       await microtasksFinished();
 
-      assertTrue(appElement.askGTooltipTarget_ !== null);
+      const askGTooltip =
+          appElement.shadowRoot
+              .querySelector<ContextualTasksInfoTooltipElement>('#askGTooltip');
+      assertTrue(!!askGTooltip);
+      assertTrue(askGTooltip.target !== null);
 
       const onboardingTooltip =
-          appElement.shadowRoot.querySelector('#onboardingTooltip');
-      if (onboardingTooltip) {
-        assertFalse(onboardingTooltip.shouldShow);
-      }
+          appElement.shadowRoot
+              .querySelector<ContextualTasksOnboardingTooltipElement>(
+                  '#onboardingTooltip');
+      assertTrue(!!onboardingTooltip);
+      assertFalse(onboardingTooltip.shouldShow);
     });
 
     test('AskG shows when eligible for omnibox popup button', async () => {
-      appElement.entryPoint_ = 'omnibox_popup_button';
-      appElement.isShownInTab_ = false;
+      const appElement = await createTooltipTestApp(
+          /*entryPoint=*/ 'omnibox_popup_button', /*isShownInTab=*/ false);
 
       appElement.updateTooltipVisibilityForTesting();
       await microtasksFinished();
 
-      assertTrue(appElement.askGTooltipTarget_ !== null);
+      const askGTooltip =
+          appElement.shadowRoot
+              .querySelector<ContextualTasksInfoTooltipElement>('#askGTooltip');
+      assertTrue(!!askGTooltip);
+      assertTrue(askGTooltip.target !== null);
 
       const onboardingTooltip =
-          appElement.shadowRoot.querySelector('#onboardingTooltip');
-      if (onboardingTooltip) {
-        assertFalse(onboardingTooltip.shouldShow);
-      }
+          appElement.shadowRoot
+              .querySelector<ContextualTasksOnboardingTooltipElement>(
+                  '#onboardingTooltip');
+      assertTrue(!!onboardingTooltip);
+      assertFalse(onboardingTooltip.shouldShow);
     });
 
     test('AskG shows when eligible in tab mode', async () => {
-      appElement.entryPoint_ = 'omnibox_tab_search';
-      appElement.isShownInTab_ = true;
+      const appElement = await createTooltipTestApp(
+          /*entryPoint=*/ 'omnibox_tab_search', /*isShownInTab=*/ true);
 
       appElement.updateTooltipVisibilityForTesting();
       await microtasksFinished();
 
-      assertTrue(appElement.askGTooltipTarget_ !== null);
+      const askGTooltip =
+          appElement.shadowRoot
+              .querySelector<ContextualTasksInfoTooltipElement>('#askGTooltip');
+      assertTrue(!!askGTooltip);
+      assertTrue(askGTooltip.target !== null);
 
       const onboardingTooltip =
-          appElement.shadowRoot.querySelector('#onboardingTooltip');
-      if (onboardingTooltip) {
-        assertFalse(onboardingTooltip.shouldShow);
-      }
+          appElement.shadowRoot
+              .querySelector<ContextualTasksOnboardingTooltipElement>(
+                  '#onboardingTooltip');
+      assertTrue(!!onboardingTooltip);
+      assertFalse(onboardingTooltip.shouldShow);
     });
 
     test(
         'AskG does not show in tab mode for ineligible entry point',
         async () => {
-          appElement.entryPoint_ = 'omnibox_action';
-          appElement.isShownInTab_ = true;
+          const appElement = await createTooltipTestApp(
+              /*entryPoint=*/ 'omnibox_action', /*isShownInTab=*/ true);
 
           appElement.updateTooltipVisibilityForTesting();
           await microtasksFinished();
 
-          assertEquals(null, appElement.askGTooltipTarget_);
+          const askGTooltip =
+              appElement.shadowRoot
+                  .querySelector<ContextualTasksInfoTooltipElement>(
+                      '#askGTooltip');
+          assertTrue(!!askGTooltip);
+          assertEquals(null, askGTooltip.target);
         });
 
     test('AskG does not show when feature disabled', async () => {
       loadTimeData.overrideValues({
         webUIOmniboxAskGAboutThisPageEnabled: false,
       });
-      document.body.innerHTML = window.trustedTypes!.emptyHTML;
-      const result = await createContextualTasksAppElement(/*url=*/ fixtureUrl);
-      appElement = result.appElement;
-      appElement.$.composebox.getComposebox = () => mockCrComposebox;
-
-      appElement.entryPoint_ = 'omnibox_action';
-      appElement.isShownInTab_ = false;
+      const appElement = await createTooltipTestApp(
+          /*entryPoint=*/ 'omnibox_action', /*isShownInTab=*/ false);
 
       appElement.updateTooltipVisibilityForTesting();
       await microtasksFinished();
 
-      assertEquals(null, appElement.askGTooltipTarget_);
+      const askGTooltip =
+          appElement.shadowRoot
+              .querySelector<ContextualTasksInfoTooltipElement>('#askGTooltip');
+      assertTrue(!!askGTooltip);
+      assertEquals(null, askGTooltip.target);
     });
 
     test('AskG does not show when ineligible entry point', async () => {
-      appElement.entryPoint_ = 'toolbar';
-      appElement.isShownInTab_ = false;
+      const appElement = await createTooltipTestApp(
+          /*entryPoint=*/ 'toolbar', /*isShownInTab=*/ false);
 
       appElement.updateTooltipVisibilityForTesting();
       await microtasksFinished();
 
-      assertEquals(null, appElement.askGTooltipTarget_);
+      const askGTooltip =
+          appElement.shadowRoot
+              .querySelector<ContextualTasksInfoTooltipElement>('#askGTooltip');
+      assertTrue(!!askGTooltip);
+      assertEquals(null, askGTooltip.target);
     });
 
     test('Onboarding is not suppressed when AskG is not eligible', async () => {
-      appElement.entryPoint_ = 'toolbar';
-      appElement.isShownInTab_ = false;
+      const appElement = await createTooltipTestApp(
+          /*entryPoint=*/ 'toolbar', /*isShownInTab=*/ false);
 
       appElement.updateTooltipVisibilityForTesting();
       await microtasksFinished();
 
       const onboardingTooltip =
-          appElement.shadowRoot.querySelector('#onboardingTooltip');
+          appElement.shadowRoot
+              .querySelector<ContextualTasksOnboardingTooltipElement>(
+                  '#onboardingTooltip');
       assertTrue(!!onboardingTooltip);
       assertTrue(onboardingTooltip.shouldShow);
     });

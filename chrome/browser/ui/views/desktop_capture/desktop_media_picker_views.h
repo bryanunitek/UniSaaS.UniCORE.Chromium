@@ -10,6 +10,7 @@
 
 #include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
@@ -33,6 +34,8 @@ class MdTextButton;
 }  // namespace views
 
 class DesktopMediaPickerImpl;
+
+BASE_DECLARE_FEATURE(kDesktopMediaPickerTopLevelWidget);
 
 const DesktopMediaSourceViewStyle& GetGenericScreenStyle();
 const DesktopMediaSourceViewStyle& GetSingleScreenStyle();
@@ -72,6 +75,7 @@ class DesktopMediaPickerDialogView : public views::DialogDelegateView,
   // views::DialogDelegateView:
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& /*available_size*/) const override;
+  gfx::Size GetMinimumSize() const override;
   bool IsDialogButtonEnabled(ui::mojom::DialogButton button) const override;
   views::View* GetInitiallyFocusedView() override;
   bool Accept() override;
@@ -109,10 +113,6 @@ class DesktopMediaPickerDialogView : public views::DialogDelegateView,
 
   // Whether audio-capture is supported for display surfaces of type `type`.
   bool AudioSupported(DesktopMediaList::Type type) const;
-
-  // Returns true if the GetDisplayMediaAudioSelection feature is enabled and
-  // the request source is getDisplayMedia.
-  bool IsAudioSelectionFeatureEnabled() const;
 
   // Whether audio-capture is requested for display surfaces of type `type`.
   //
@@ -191,7 +191,7 @@ class DesktopMediaPickerDialogView : public views::DialogDelegateView,
 
   // Updates the OK (Share) button label based on whether audio sharing is
   // currently approved by the user (e.g. "Share" vs "Share with Audio").
-  // Only applies if GetDisplayMediaAudioSelection feature is enabled.
+  // Only applies to getDisplayMedia requests.
   void UpdateOkButtonLabel();
 
 #if BUILDFLAG(IS_MAC)
@@ -207,9 +207,13 @@ class DesktopMediaPickerDialogView : public views::DialogDelegateView,
       std::optional<content::DesktopMediaID> source) const;
 #endif
 
-  const raw_ptr<content::WebContents, AcrossTasksDanglingUntriaged>
-      web_contents_;
+  // The picker is a top-level window that can outlive the requesting
+  // WebContents until it closes, so hold it weakly.
+  const base::WeakPtr<content::WebContents> web_contents_;
   const DesktopMediaPicker::Params::RequestSource request_source_;
+  // True if getDisplayMedia() was called with `audioSelection: "preferred"`.
+  // If so, the system audio toggle defaults to on, and the picker recommends
+  // sharing audio while the toggle is off.
   const bool audio_selection_preferred_;
   const bool audio_requested_;
   const bool force_audio_on_;

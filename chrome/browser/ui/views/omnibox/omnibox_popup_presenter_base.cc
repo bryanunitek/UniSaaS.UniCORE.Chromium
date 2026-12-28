@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -167,15 +168,6 @@ void OmniboxPopupPresenterBase::Show() {
     return;
   }
 
-  if (GetWebUIContent()) {
-    auto* permission_manager =
-        permissions::PermissionRequestManager::FromWebContents(
-            GetWebUIContent()->GetWebContents());
-    if (permission_manager && !permission_observation_.IsObserving()) {
-      permission_observation_.Observe(permission_manager);
-    }
-  }
-
   if (ShouldPreserveRequestedFocus()) {
     focus_requested_ = false;
   }
@@ -191,6 +183,18 @@ void OmniboxPopupPresenterBase::Show() {
     // `InsertVisualStateCallback()`, so that the callback is not dropped by
     // the graphics pipeline.
     content->ShowUI();
+    // Re-observe after `ShowUI()` in case crash recovery replaced the
+    // WebContents, which also destroys the old `PermissionRequestManager`.
+    content::WebContents* web_contents = content->GetWebContents();
+    Observe(web_contents);
+    if (permissions::PermissionRequestManager* permission_manager =
+            permissions::PermissionRequestManager::FromWebContents(
+                web_contents);
+        permission_manager &&
+        !permission_observation_.IsObservingSource(permission_manager)) {
+      permission_observation_.Reset();
+      permission_observation_.Observe(permission_manager);
+    }
 
     auto show_request_time = base::TimeTicks::Now();
     auto timeout = config_.defer_until_visual_state;
@@ -269,6 +273,7 @@ void OmniboxPopupPresenterBase::OnVisualStateReady(
 
 void OmniboxPopupPresenterBase::ShowWidget(base::TimeTicks show_request_time) {
   is_open_ = true;
+  is_widget_presented_ = false;
   OnWidgetPresentedChanged(false);
   if (ShouldPreserveRequestedFocus() &&
       (widget_->IsActive() || focus_requested_)) {
@@ -336,28 +341,21 @@ void OmniboxPopupPresenterBase::OnWidgetPresented(
     base::TimeTicks show_request_time,
     const gfx::PresentationFeedback& feedback) {
   // Report even on failure so that nothing waits forever.
+  is_widget_presented_ = true;
   OnWidgetPresentedChanged(true);
+  if (pool_client_) {
+    pool_client_->OnPopupPresented();
+  }
   if (feedback.failed()) {
     return;
   }
-  const base::TimeDelta delta = feedback.timestamp - show_request_time;
-  base::UmaHistogramTimes(
-      base::StrCat({GetPopupMetricPrefix(), ".ShowToPaint.Duration"}), delta);
-  if (!has_logged_first_widget_paint_) {
-    has_logged_first_widget_paint_ = true;
-    base::UmaHistogramTimes(base::StrCat({GetPopupMetricPrefix(),
-                                          ".ShowToPaint.Duration.FirstShow"}),
-                            delta);
-    // Splits the first show in this window by whether the page was already
-    // loaded in another window.
-    if (pool_client_) {
-      base::UmaHistogramTimes(
-          base::StrCat(
-              {GetPopupMetricPrefix(), ".ShowToPaint.Duration.FirstShow.",
-               content_taken_from_other_window_ ? "Taken" : "Created"}),
-          delta);
-    }
-  }
+  const bool is_first_show = !has_logged_first_widget_paint_;
+  has_logged_first_widget_paint_ = true;
+  omnibox::RecordPopupShowToPaintDuration(
+      GetPopupMetricPrefix(), feedback.timestamp - show_request_time,
+      is_first_show,
+      pool_client_ ? std::optional<bool>(content_taken_from_other_window_)
+                   : std::nullopt);
 }
 
 void OmniboxPopupPresenterBase::Hide() {
@@ -373,6 +371,7 @@ void OmniboxPopupPresenterBase::Hide() {
   is_deferred_ = false;
   // Drop stale visual state callbacks.
   visual_state_weak_factory_.InvalidateWeakPtrs();
+  is_widget_presented_ = false;
   OnWidgetPresentedChanged(false);
 
   // Only close if UI DevTools settings allow.
@@ -569,19 +568,12 @@ OmniboxPopupPresenterBase::GetOrCreateWebUIContent(CreationReason reason) {
 
 std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
 OmniboxPopupPresenterBase::ReleaseWebUIContents() {
-  OmniboxPopupWebUIBaseContent* content = GetWebUIContent();
-  CHECK(content);
-  CHECK(!IsShown());
-  TRACE_EVENT("omnibox", "OmniboxPopupPresenterBase::ReleaseWebUIContents",
-              "prefix", GetPopupMetricPrefix());
-  Observe(nullptr);
-  permission_observation_.Reset();
-  std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents =
-      content->ReleaseContentsWrapper();
-  omnibox_popup_webui_content_ = nullptr;
-  content->parent()->RemoveChildViewT(content);
-  OnWebUIContentsReleased();
-  return contents;
+  return ReleaseWebUIContentsInternal(/*notify_delegate=*/true);
+}
+
+std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+OmniboxPopupPresenterBase::ReleaseWebUIContentsForClose() {
+  return ReleaseWebUIContentsInternal(/*notify_delegate=*/false);
 }
 
 bool OmniboxPopupPresenterBase::CanReleaseWebUIContents() {
@@ -631,6 +623,11 @@ base::ScopedClosureRunner OmniboxPopupPresenterBase::BlockReleaseForTesting() {
         }
       },
       weak_factory_.GetWeakPtr()));
+}
+
+bool OmniboxPopupPresenterBase::IsWidgetPresentedForTesting() const {
+  CHECK_IS_TEST();
+  return is_widget_presented_;
 }
 
 // static
@@ -961,10 +958,34 @@ bool OmniboxPopupPresenterBase::ShouldPreserveRequestedFocus() const {
   return false;
 }
 
+std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+OmniboxPopupPresenterBase::ReleaseWebUIContentsInternal(bool notify_delegate) {
+  OmniboxPopupWebUIBaseContent* content = GetWebUIContent();
+  CHECK(content);
+  CHECK(!IsShown());
+  // Read the prefix from `content` instead of pure-virtual
+  // `GetPopupMetricPrefix()`: `OmniboxPopupWebUIPool::RemoveHost()` can call
+  // `ReleaseWebUIContentsForClose()` from `~OmniboxPopupPresenterBase()` after
+  // derived destructors have already run.
+  TRACE_EVENT("omnibox", "OmniboxPopupPresenterBase::ReleaseWebUIContents",
+              "prefix", content->GetMetricPrefix());
+  Observe(nullptr);
+  permission_observation_.Reset();
+  std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents =
+      content->ReleaseContentsWrapper();
+  omnibox_popup_webui_content_ = nullptr;
+  content->parent()->RemoveChildViewT(content);
+  if (notify_delegate) {
+    OnWebUIContentsReleased();
+  }
+  return contents;
+}
+
 void OmniboxPopupPresenterBase::OnWidgetClosed(
     views::Widget::ClosedReason closed_reason) {
   is_open_ = false;
   is_deferred_ = false;
+  is_widget_presented_ = false;
   // Drop stale visual state callbacks when the widget is closed.
   visual_state_weak_factory_.InvalidateWeakPtrs();
   if (auto* frame = GetResultsFrame()) {
@@ -1020,7 +1041,8 @@ RoundedOmniboxResultsFrame* OmniboxPopupPresenterBase::GetResultsFrame() const {
 
 void OmniboxPopupPresenterBase::DidStopLoading() {
   if (pool_client_) {
-    pool_client_->OnWebUIContentsLoaded();
+    pool_client_->OnWebUIContentsLoaded(/*can_schedule_spare=*/!IsShown() ||
+                                        is_widget_presented_);
   }
 }
 

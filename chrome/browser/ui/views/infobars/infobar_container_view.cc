@@ -4,12 +4,14 @@
 
 #include "chrome/browser/ui/views/infobars/infobar_container_view.h"
 
+#include <stddef.h>
+
 #include <algorithm>
 #include <memory>
 #include <numeric>
+#include <ranges>
 
 #include "base/auto_reset.h"
-#include "base/containers/adapters.h"
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
@@ -22,6 +24,7 @@
 #include "chrome/browser/ui/views/infobars/batch_progress_tracker.h"
 #include "chrome/browser/ui/views/infobars/infobar_view.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/infobars/core/infobar.h"
 #include "components/infobars/core/infobar_delegate.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -121,10 +124,10 @@ bool InfoBarContainerView::IsEmpty() const {
 void InfoBarContainerView::Layout(PassKey) {
   const auto set_bounds = [this](int top, View* child) {
     const int height = static_cast<InfoBarView*>(child)->computed_height();
-    // Do not add separator dip if it's the first infobar. The first infobar
-    // should be flush with the top of InfoBarContainerView.
-    int add_separator_height =
-        (child == children().front()) ? 0 : kSeparatorHeightDip;
+    // Only add a separator between two infobars that both have non-zero height,
+    // matching CalculatePreferredSize().
+    const int add_separator_height =
+        (top > 0 && height > 0) ? kSeparatorHeightDip : 0;
     child->SetBounds(0, top + add_separator_height, width(), height);
     return child->bounds().bottom();
   };
@@ -142,10 +145,14 @@ void InfoBarContainerView::Layout(PassKey) {
 
 gfx::Size InfoBarContainerView::CalculatePreferredSize(
     const views::SizeBounds& available_size) const {
-  const auto enlarge_size = [this](const gfx::Size& size, const View* child) {
+  const auto enlarge_size = [](const gfx::Size& size, const View* child) {
     const gfx::Size child_size = child->GetPreferredSize();
-    int add_separator_height =
-        (child == children().front()) ? 0 : kSeparatorHeightDip;
+    // Only add a separator between two infobars that both have non-zero height;
+    // otherwise a zero-height closing or opening infobar would inflate the
+    // preferred height by kSeparatorHeightDip and make IsEmpty() return false.
+    const int add_separator_height =
+        (size.height() > 0 && child_size.height() > 0) ? kSeparatorHeightDip
+                                                       : 0;
     return gfx::Size(
         std::max(size.width(), child_size.width()),
         size.height() + child_size.height() + add_separator_height);
@@ -324,7 +331,7 @@ void InfoBarContainerView::UpdateQueuedIndicator(
   bool has_staying_eligible_bar = false;
   InfoBarView* host = nullptr;
 
-  for (infobars::InfoBar* infobar : base::Reversed(infobars())) {
+  for (infobars::InfoBar* infobar : std::views::reverse(infobars())) {
     if (infobar == removing || !infobar->owner()) {
       continue;
     }

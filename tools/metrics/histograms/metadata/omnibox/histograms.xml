@@ -306,6 +306,22 @@ chromium-metrics-reviews@google.com.
   <variant name="AimModelHotel" summary="AIM Model Hotel"/>
   <variant name="AimModelIndia" summary="AIM Model India"/>
   <variant name="AimModelJuliett" summary="AIM Model Juliett"/>
+  <variant name="AimModelKilo" summary="AIM Model Kilo"/>
+  <variant name="AimModelLima" summary="AIM Model Lima"/>
+  <variant name="AimModelMike" summary="AIM Model Mike"/>
+  <variant name="AimModelNovember" summary="AIM Model November"/>
+  <variant name="AimModelOscar" summary="AIM Model Oscar"/>
+  <variant name="AimModelPapa" summary="AIM Model Papa"/>
+  <variant name="AimModelQuebec" summary="AIM Model Quebec"/>
+  <variant name="AimModelRomeo" summary="AIM Model Romeo"/>
+  <variant name="AimModelSierra" summary="AIM Model Sierra"/>
+  <variant name="AimModelTango" summary="AIM Model Tango"/>
+  <variant name="AimModelUniform" summary="AIM Model Uniform"/>
+  <variant name="AimModelVictor" summary="AIM Model Victor"/>
+  <variant name="AimModelWhiskey" summary="AIM Model Whiskey"/>
+  <variant name="AimModelXray" summary="AIM Model Xray"/>
+  <variant name="AimModelYankee" summary="AIM Model Yankee"/>
+  <variant name="AimModelZulu" summary="AIM Model Zulu"/>
   <variant name="GeminiFlashLatest" summary="Gemini Flash Latest model"/>
   <variant name="GeminiPreview" summary="Gemini Preview model"/>
   <variant name="GeminiPro" summary="Gemini Pro model"/>
@@ -736,7 +752,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.AimEligibility.EligibilityRequestPrimaryAccountExists{RequestSource}"
-    enum="Boolean" expires_after="2027-04-18">
+    enum="Boolean" expires_after="2027-06-20">
   <owner>mahmadi@chromium.org</owner>
   <owner>manukh@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -2201,7 +2217,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.FocusToOpenTimeAnyPopupState3.{OmniboxZeroPrefixState}.ByPageContext.{OmniboxPageContext}"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>khalidpeer@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2483,6 +2499,173 @@ Keep consistent with active providers. Doesn't need to include every provider in
                  user changes the active status of a search engine during the
                  same browser session, this does not get logged again."/>
   </token>
+</histogram>
+
+<histogram name="Omnibox.Latency.ActivationToReady.FullWebUI.WaitForReady"
+    units="ms" expires_after="2027-10-22">
+  <owner>ryanakiyama@chromium.org</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    Time from the Full WebUI omnibox's popup page applying the state with the
+    ActivationToReady journey until the popup document reaches the visible and
+    focused state for the frame that ends the journey. 0 if it was already
+    visible and focused and stayed so until that frame. If the document hides or
+    loses focus before the frame, this includes the wait until it becomes
+    visible and focused again. This is part of
+    Omnibox.Latency.ActivationToReady.FullWebUI, and its tail shows how long
+    journeys wait for the popup's focus.
+
+    Both times come from the popup page's clock. Recorded at most once per
+    browser process, when the frame that ends the journey resolves (whether or
+    not it is presented). Not recorded for journeys dropped before then; see
+    Omnibox.Latency.ActivationToReady.FullWebUI.Outcome.
+  </summary>
+</histogram>
+
+<histogram name="Omnibox.Latency.ActivationToReady.{UI}" units="ms"
+    expires_after="2027-10-22">
+  <owner>ryanakiyama@chromium.org</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    Time from the startup window's first activation to the first presented frame
+    (viz presentation feedback) showing its omnibox focused with a caret (ready
+    for input).
+
+    Start: first omnibox focus for an NTP in the startup window, normally from
+    focus restore on first activation (during Show() on Windows/ChromeOS).
+    Excludes time before activation (e.g. waiting behind another app); see
+    Omnibox.Latency.ShowToActivation.
+
+    Recorded at most once per browser process, for the first browser window
+    shown. A startup is not measured if that window is shown inactive or isn't
+    normal (e.g. popup/app), has no application start (e.g. ChromeOS without
+    window restore), or is interrupted by other UI (profile picker, first run,
+    message box).
+
+    Recorded if the omnibox is focused for an NTP before or during the first
+    activation's focus restore (including if the Views omnibox holds focus and
+    hands it off to the Full WebUI omnibox once ready).
+
+    Not recorded if:
+
+    - Focus restore ends without focusing the omnibox.
+
+    - The Full WebUI popup was already open beforehand.
+
+    - The Views omnibox loses focus while holding it for the Full WebUI omnibox.
+
+    - The handoff from the Views omnibox doesn't focus the Full WebUI omnibox.
+
+    - The WebUI location bar (including WebUI toolbar) is used.
+
+    Comparison caveat: only FullWebUI can drop slow startups while waiting for
+    readiness after activation, which its Outcome histogram counts as Held focus
+    lost and No focus handoff. It also drops unpresented frames, while Views
+    waits for the next presented frame.
+
+    {UI}
+  </summary>
+  <token key="UI">
+    <variant name="FullWebUI"
+        summary="Full WebUI omnibox (WebUI input and dropdown), reported by
+                 the popup page. End: the chrome.requestPresentationTime()
+                 time of the first frame of the popup's WebContents that
+                 shows the WebUI input focused with its caret, once the popup
+                 is opened for the NTP. If the popup document is hidden or
+                 doesn't have focus then, or is hidden or loses focus before
+                 that frame, the journey waits for the first frame after it's
+                 visible and has focus again, since Blink only paints the
+                 caret in a focused document. The sample is dropped if the
+                 browser replaces the state before that frame (by another
+                 journey's state, a blur, another tab's state, the start of
+                 user input, the keyword mode shortcut or a popup clear).
+                 Unlike the Views variant, which waits for the next frame
+                 that's presented, it's dropped if that frame isn't
+                 presented."/>
+    <variant name="Views"
+        summary="Views omnibox input (native textfield), in the default mode
+                 (WebUI dropdown), classic Views (Views dropdown), or when a
+                 screen reader disables the Full WebUI omnibox
+                 (DisableFullWebuiOmniboxForScreenreaderUsers), recorded by
+                 the browser. End: the presentation time that
+                 ui::Compositor::RequestSuccessfulPresentationTimeForNextFrame()
+                 reports for the first frame that the window's compositor
+                 successfully presents after the omnibox is auto-focused with
+                 its caret. Dropped if the omnibox is blurred before that
+                 frame, as when the window is deactivated, minimized or
+                 hidden; if the window's compositor is hidden before that
+                 frame, as on macOS for a window on a Space that isn't
+                 visible; or if the window isn't shown or is closed when it's
+                 presented."/>
+  </token>
+</histogram>
+
+<histogram name="Omnibox.Latency.ActivationToReady.{UI}.Outcome"
+    enum="OmniboxLatencyJourneyOutcome" expires_after="2027-10-22">
+  <owner>ryanakiyama@chromium.org</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <summary>
+    Whether an Omnibox.Latency.ActivationToReady.{{UI}} journey was recorded in
+    that histogram, or why it was dropped. A journey runs from the startup
+    window's first activation to the omnibox showing its caret on an NTP. The
+    drop buckets show which started journeys that histogram leaves out.
+
+    Recorded at most once per browser process, when the journey ends.
+
+    Not recorded if:
+
+    - The startup isn't measured (see Omnibox.Latency.ActivationToReady.{{UI}}).
+
+    - The startup window's focus restore doesn't focus the omnibox.
+
+    - The Full WebUI popup was already open before that focus.
+
+    - The active tab isn't an NTP (including at the Full WebUI handoff).
+
+    - Other UI interrupted the startup (including at the Full WebUI handoff).
+
+    - The WebUI location bar (including WebUI toolbar) is used.
+
+    - The UI goes away while the journey waits.
+
+    {UI}
+  </summary>
+  <token key="UI">
+    <variant name="FullWebUI"
+        summary="Full WebUI omnibox. The popup page records the journeys that
+                 the browser hands to it, and the browser records Held focus
+                 lost and No focus handoff for the ones that it drops while
+                 the Views omnibox holds the focus for it."/>
+    <variant name="Views"
+        summary="Views omnibox input, recorded by the browser."/>
+  </token>
+</histogram>
+
+<histogram name="Omnibox.Latency.ShowToActivation" units="ms"
+    expires_after="2027-10-22">
+  <owner>ryanakiyama@chromium.org</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The time from the startup window's Show() returning to its first activation,
+    which restores its focus and starts the Omnibox.Latency.ActivationToReady
+    journey. On macOS and Linux, the window is activated after Show() returns,
+    so this includes Chrome's own activation delay and, if the window came up
+    behind another app, how long the user took to bring it forward. The
+    Omnibox.Latency.ActivationToReady samples start at that activation, so they
+    include neither.
+
+    Recorded at most once per browser process, for the first browser window
+    shown, if it's a normal browser window shown active and its startup is
+    measured. A startup without an application start (as on ChromeOS without a
+    browser window restore), or one that other UI, e.g. the profile picker,
+    interrupted before the window was shown, isn't measured and doesn't record
+    this. Otherwise it's recorded whether or not the journey is recorded after
+    that. On Windows and ChromeOS, where Show() normally activates the window,
+    only recorded if Show() didn't.
+  </summary>
 </histogram>
 
 <histogram name="Omnibox.LensAction.Precision" enum="Boolean"
@@ -3911,7 +4094,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.NumCalculatorMatches" units="count"
-    expires_after="2027-02-02">
+    expires_after="2027-06-19">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -4155,7 +4338,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.Popup.FullWebUI.RendererProcessGoneStatus"
-    enum="OmniboxWebUIRendererProcessGoneStatus" expires_after="2027-04-18">
+    enum="OmniboxWebUIRendererProcessGoneStatus" expires_after="2027-06-20">
   <owner>khalidpeer@chromium.org</owner>
   <owner>avivkiss@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -4393,9 +4576,10 @@ Keep consistent with active providers. Doesn't need to include every provider in
     Records where a browser window's {WebUIType} popup content came from with
     OmniboxWebUIPopupShareAcrossWindows: created because no other window had
     one, because another window's was busy, or because the window that held it
-    closed; taken from another window of the profile; or not prewarmed because
-    another window had one. Recorded each time the window creates or takes the
-    content, or skips prewarming it.
+    closed; taken from another window of the profile, from a popup parked on
+    window close, or from a preloaded spare popup in the pool; or not prewarmed
+    because another window or the pool had one. Recorded each time the window
+    creates or takes the content, or skips prewarming it.
   </summary>
   <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
 </histogram>
@@ -4407,9 +4591,11 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
     Records how many idle {WebUIType} popups in other windows of the profile
-    were destroyed after a popup hid, with OmniboxWebUIPopupShareAcrossWindows.
-    Other windows create these copies while the shared popup is busy. Recorded
-    only when at least one was destroyed.
+    (and any parked popup in the pool other than a preloaded spare kept for an
+    empty window when spare_popup is enabled) were destroyed after a popup hid,
+    with OmniboxWebUIPopupShareAcrossWindows. These surplus copies are created
+    or parked while the shared popup is busy. Recorded only when at least one
+    was destroyed.
   </summary>
   <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
 </histogram>
@@ -4421,11 +4607,42 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <owner>chrome-desktop-search@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
-    Records how long it took to move a loaded {WebUIType} popup from one browser
-    window to another with OmniboxWebUIPopupShareAcrossWindows: releasing it
-    from the old window and building its content in the new one.
+    Records how long it took to move a loaded {WebUIType} popup into a browser
+    window with OmniboxWebUIPopupShareAcrossWindows: releasing it from the old
+    window (or taking it from the parked pool) and building its content in the
+    new window.
 
     Metrics are not reported on clients with low-resolution clocks.
+  </summary>
+  <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
+</histogram>
+
+<histogram name="Omnibox.Popup.{WebUIType}.Shared.ParkedOutcome"
+    enum="OmniboxPopupParkedOutcome" expires_after="2027-05-02">
+  <owner>achuith@chromium.org</owner>
+  <owner>avivkiss@google.com</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <summary>
+    Records what happened to a {WebUIType} popup parked in OmniboxPopupWebUIPool
+    when its browser window closed with OmniboxWebUIPopupShareAcrossWindows
+    (park_on_close): adopted by another window, or dropped unused on another
+    window's hide, last window close, memory pressure, renderer process exit, or
+    shutdown.
+  </summary>
+  <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
+</histogram>
+
+<histogram name="Omnibox.Popup.{WebUIType}.Shared.SpareOutcome"
+    enum="OmniboxPopupParkedOutcome" expires_after="2027-05-02">
+  <owner>achuith@chromium.org</owner>
+  <owner>avivkiss@google.com</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <summary>
+    Records what happened to a detached spare {WebUIType} popup preloaded in
+    OmniboxPopupWebUIPool with OmniboxWebUIPopupShareAcrossWindows
+    (spare_popup): adopted by another window, or dropped unused on another
+    window's hide, last empty window close, memory pressure, renderer process
+    exit, or shutdown.
   </summary>
   <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
 </histogram>
@@ -4437,9 +4654,10 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <owner>chrome-desktop-search@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
-    Record the time between the request of the {WebUIType} widget to show and
-    when the first frame is painted by the widget on the screen, for every show
-    of the popup.
+    Record the time between the request of the {WebUIType} widget or location
+    bar host to show and when the first frame is painted on the screen, for
+    every show of the popup. For the location bar host this is the browser
+    window's next frame, as it shows no widget of its own.
   </summary>
   <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
 </histogram>
@@ -4451,9 +4669,10 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <owner>chrome-desktop-search@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
-    Record the time between the first request of the {WebUIType} widget to show
-    and when the first frame is painted by the widget on the screen, for the
-    first show of the popup.
+    Record the time between the first request of the {WebUIType} widget or
+    location bar host to show and when the first frame is painted on the screen,
+    for the first show of the popup. For the location bar host this is the
+    browser window's next frame, as it shows no widget of its own.
   </summary>
   <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
 </histogram>
@@ -4466,9 +4685,11 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <owner>chrome-desktop-search@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
-    Record the time between the first request of the {WebUIType} widget to show
-    in a browser window and when the first frame is painted, for popups whose
-    page was {Origin}, with OmniboxWebUIPopupShareAcrossWindows.
+    Record the time between the first request of the {WebUIType} widget or
+    location bar host to show in a browser window and when the first frame is
+    painted, for popups whose page was {Origin}, with
+    OmniboxWebUIPopupShareAcrossWindows. For the location bar host this is the
+    browser window's next frame, as it shows no widget of its own.
   </summary>
   <token key="WebUIType" variants="OmniboxPopupWebUIType"/>
   <token key="Origin">
@@ -4510,23 +4731,6 @@ Keep consistent with active providers. Doesn't need to include every provider in
     <variant name=".4" summary="N = 4"/>
     <variant name=".5" summary="N = 5"/>
   </token>
-</histogram>
-
-<histogram name="Omnibox.ResumeJourneyShown" units="position"
-    expires_after="2027-02-02">
-  <owner>manukh@chromium.org</owner>
-  <owner>chrome-desktop-search@google.com</owner>
-  <summary>
-    Emits the position of any &quot;Resume Journey&quot; omnibox actions shown
-    in the popup. The position index is 0-based, so an action shown in the
-    topmost match is logged as value 0, consistent with
-    Omnibox.SelectedPosition.
-
-    Note that these are emitted when the user uses the omnibox to go somewhere.
-    When that happens, one count is emitted per action visible in the popup.
-    These are NOT emitted per-keystroke, in order to make this a suitable
-    denominator for Omnibox.SuggestionUsed.ResumeJourney.
-  </summary>
 </histogram>
 
 <histogram name="Omnibox.ScrollToTLD.Duration" units="ms"
@@ -4936,29 +5140,6 @@ Keep consistent with active providers. Doesn't need to include every provider in
   </summary>
 </histogram>
 
-<histogram name="Omnibox.SuggestionUsed.ResumeJourney" units="position"
-    expires_after="2027-02-02">
-  <owner>manukh@chromium.org</owner>
-  <owner>chrome-desktop-search@google.com</owner>
-  <owner>chrome-journeys@google.com</owner>
-  <summary>
-    Logs the position of &quot;Resume Journey&quot; omnibox actions actually
-    selected by the user. The position index is 0-based, so a selected action in
-    the topmost match is logged as value 0, consistent with
-    Omnibox.SelectedPosition.
-
-    This can be combined with Omnibox.ResumeJourneyShown to compute the Usage
-    (or CTR) of the &quot;Resume Journey&quot; omnibox action on a per-position
-    basis.
-
-    It's safe to compare the total count of this metric to the total count of
-    Omnibox.ResumeJourneyShown because within a single popup, only zero or one
-    &quot;Resume Journey&quot; can be shown. If multiple actions start being
-    shown in the popup, comparing to the total count becomes misleading to
-    interpret as a CTR.
-  </summary>
-</histogram>
-
 <histogram name="Omnibox.SuggestionUsed.RichAutocompletion"
     enum="OmniboxRichAutocompletionType" expires_after="2027-03-21">
   <owner>manukh@chromium.org</owner>
@@ -4983,7 +5164,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.SuggestionUsed.Search.Experimental.NavigationToFirstMeaningfulPaint"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>jdonnelly@chromium.org</owner>
   <owner>mpearson@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -4997,7 +5178,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.SuggestionUsed.Search.Google.OutgoingPageDisposal"
-    enum="OmniboxOutgoingPageDisposal" expires_after="2027-04-18">
+    enum="OmniboxOutgoingPageDisposal" expires_after="2027-06-20">
   <owner>tjaneczko@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -5136,7 +5317,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.SuggestionUsed.URL.NavigationToLargestContentfulPaint2.1"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>robertlin@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -5272,7 +5453,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.SuggestRequestsSent.ResponseTime2.RequestState{RemoteRequestType}{RemoteRequestCompleted}"
-    units="ms" expires_after="2027-02-02">
+    units="ms" expires_after="2027-06-19">
   <owner>ananyaseelam@google.com</owner>
   <owner>manukh@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -5477,7 +5658,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
     units="count" expires_after="2027-10-01">
   <owner>dgn@google.com</owner>
   <owner>ender@google.com</owner>
-  <owner>chrome-regionalcapabiltiies@google.com</owner>
+  <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
     At the beginning of the process of merging prepopulated engines into the
     keywords database, records the number of entries that match the current
@@ -5496,7 +5677,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
     enum="EntryPreservationReason" expires_after="2027-10-01">
   <owner>dgn@google.com</owner>
   <owner>ender@google.com</owner>
-  <owner>chrome-regionalcapabiltiies@google.com</owner>
+  <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
     During the process of merging prepopulated engines into the keywords
     database, records a reason why an existing entry might be preserved after it
@@ -5520,7 +5701,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.TemplateUrl.DBRefresh.MigrationMatch"
-    enum="MigrationMatch" expires_after="2026-12-31">
+    enum="MigrationMatch" expires_after="2027-07-04">
   <owner>dgn@google.com</owner>
   <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
@@ -5555,7 +5736,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.TemplateUrl.DBRefresh.TotalDuplicates" units="units"
-    expires_after="2026-12-31">
+    expires_after="2027-05-30">
   <owner>dgn@google.com</owner>
   <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
@@ -5568,7 +5749,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
     units="count" expires_after="2027-10-01">
   <owner>dgn@google.com</owner>
   <owner>ender@google.com</owner>
-  <owner>chrome-regionalcapabiltiies@google.com</owner>
+  <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
     At the end of the process of merging prepopulated engines into the keywords
     database, records the number of entries that match the current default
@@ -5582,9 +5763,9 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.TemplateUrl.DseReconciler.MigrationMatch"
-    enum="MigrationMatch" expires_after="2026-12-31">
+    enum="MigrationMatch" expires_after="2027-07-04">
   <owner>dgn@google.com</owner>
-  <owner>chrome-reg-cap@google.com</owner>
+  <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
     The type of match found during prepopulated engine migration in the DSE
     reconciler. Recorded for each engine under migration that matches an
@@ -6556,6 +6737,18 @@ Keep consistent with active providers. Doesn't need to include every provider in
   </summary>
 </histogram>
 
+<histogram name="OmniboxEverywhere.RendererProcessGoneStatus"
+    enum="OmniboxWebUIRendererProcessGoneStatus" expires_after="2027-09-01">
+  <owner>julietlevesque@google.com</owner>
+  <owner>alsan@google.com</owner>
+  <owner>chrome-sis-eng@google.com</owner>
+  <summary>
+    Records the termination status of the Omnibox Everywhere WebUI renderer
+    process when it goes away, whether due to normal termination or a process
+    crash.
+  </summary>
+</histogram>
+
 <histogram name="OmniboxEverywhere.Screenshare.OptionSelected"
     enum="OmniboxEverywhereScreenshareOption" expires_after="2027-09-01">
   <owner>alsan@google.com</owner>
@@ -6655,7 +6848,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="ShortcutsProvider.DeletedOrInactiveKeywordEntryDeletions.OnKeywordChange"
-    units="units" expires_after="2027-02-02">
+    units="units" expires_after="2027-06-19">
   <owner>manukh@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>

@@ -42,6 +42,7 @@
 #include "components/omnibox/browser/searchbox.mojom.h"
 #include "components/omnibox/common/input_state.h"
 #include "components/omnibox/composebox/composebox_query.mojom.h"
+#include "components/page_load_metrics/browser/navigation_initiator.h"
 #include "components/sessions/core/session_id.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "components/tabs/public/tab_interface.h"
@@ -54,6 +55,7 @@
 #include "ui/webui/resources/cr_components/composebox/composebox.mojom.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/ui/android/omnibox/jni_headers/DrivePickerBridge_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #else
 #include "chrome/browser/ui/views/drive_picker_host/drive_picker_result_handler.mojom.h"
@@ -400,7 +402,8 @@ class ContextualSearchboxHandler
   // Returns the current input state, lazily initializing the underlying
   // `InputStateModel` if missing (e.g. if its weak pointer was invalidated
   // after window startup) or refreshing its identity state if present. Returns
-  // a default `omnibox::InputState` when no model is available.
+  // a default `omnibox::InputState` (with `will_fulfill_in_aim` reflecting
+  // whether dynamic AIM fulfillment is enabled) when no model is available.
   omnibox::InputState GetValidInputState();
 
   // Map of context tokens (frontend) to tab IDs (backend);
@@ -428,6 +431,11 @@ class ContextualSearchboxHandler
 
   virtual contextual_tasks::ContextualTasksUIInterface*
   GetContextualTasksUiInterface();
+
+  // Returns the `NavigationInitiator` to attach to navigations opened via
+  // `OpenUrl()`, if any.
+  virtual std::optional<page_load_metrics::NavigationInitiator>
+  GetNavigationInitiator() const;
 
   void ContextualizeQueryAndOpenUrl(
       const std::string& query_text,
@@ -639,7 +647,8 @@ class ContextualSearchboxHandler
 #if BUILDFLAG(IS_ANDROID)
   // Callback invoked when the user finishes picking files in the Android Drive
   // picker.
-  void OnDriveFilesPicked(jni_zero::JavaRef<jobject> j_files);
+  void OnDriveFilesPicked(
+      jni_zero::JavaRef<JList<JDriveAttachmentMetadata>> j_files);
   // Registers picked Drive files for upload and replies to the WebUI callback.
   void ProcessPickedDriveFiles(
       const std::vector<
@@ -664,7 +673,7 @@ class ContextualSearchboxHandler
 
 #if BUILDFLAG(IS_ANDROID)
   // The Java `DrivePickerBridge` while the Android Drive picker flow is open.
-  jni_zero::ScopedJavaGlobalRef<jobject> drive_picker_bridge_;
+  jni_zero::ScopedJavaGlobalRef<JDrivePickerBridge> drive_picker_bridge_;
 #else
   mojo::Receiver<drive_picker_host::mojom::DrivePickerResultHandler>
       drive_picker_result_handler_receiver_{this};

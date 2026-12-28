@@ -24,6 +24,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_ids.h"
+#include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_pinned_action_toolbar_button.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/toolbar/download_button.h"
 #include "chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.h"
@@ -38,6 +39,7 @@
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/models/menu_model.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -251,6 +253,7 @@ void WebUIPinnedToolbarActions::OnActionsChanged() {
     state->is_context_menu_visible = menu_runner_ &&
                                      menu_runner_->IsRunning() &&
                                      active_context_menu_action_ == id;
+    state->is_showing_bubble = item->GetIsShowingBubble();
     state->is_active = IsActionHighlighted(id);
     state->enabled = item->GetEnabled();
     state->reorderable = pinned && CanReorderPinnedActions();
@@ -822,17 +825,35 @@ void WebUIPinnedToolbarActions::HandleContextMenu(
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionSidePanelShowGlic:
       action_id = kActionSidePanelShowGlic;
       break;
+    case toolbar_ui_api::mojom::ContextMenuType::
+        kPinnedActionSidePanelShowTabsFromOtherDevices:
+      action_id = kActionSidePanelShowTabsFromOtherDevices;
+      break;
     default:
       NOTREACHED();
   }
 
   menu_runner_.reset();
+  ephemeral_menu_model_.reset();
   menu_model_ = std::make_unique<PinnedActionToolbarButtonMenuModel>(
       delegate_->GetBrowser(), action_id);
   active_context_menu_action_ = action_id;
 
+  // Matches `ContextualTasksPinnedActionToolbarButton::ShowDropDownMenu`: an
+  // unpinned Contextual Tasks button is the ephemeral button, so its context
+  // menu records the Contextual Tasks ephemeral button metrics.
+  ui::MenuModel* active_menu_model = menu_model_.get();
+  if (action_id == kActionSidePanelShowContextualTasks &&
+      contextual_tasks::IsContextualTasksEphemeralPinButtonRefactorEnabled() &&
+      !IsActionPinned(action_id)) {
+    ephemeral_menu_model_ =
+        ContextualTasksPinnedActionToolbarButton::CreateEphemeralMenuModel(
+            *menu_model_);
+    active_menu_model = ephemeral_menu_model_.get();
+  }
+
   menu_runner_ = std::make_unique<views::MenuRunner>(
-      menu_model_.get(), views::MenuRunner::HAS_MNEMONICS,
+      active_menu_model, views::MenuRunner::HAS_MNEMONICS,
       base::BindRepeating(&WebUIPinnedToolbarActions::OnActionsChanged,
                           base::Unretained(this)));
 

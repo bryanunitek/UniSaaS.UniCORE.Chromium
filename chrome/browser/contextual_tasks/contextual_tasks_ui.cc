@@ -59,6 +59,7 @@
 #include "chrome/grit/theme_resources.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
 #include "components/contextual_search/contextual_search_service.h"
+#include "components/contextual_tasks/public/account_utils.h"
 #include "components/contextual_tasks/public/context_decoration_params.h"
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/contextual_tasks/public/features.h"
@@ -167,6 +168,17 @@ void AddDefaultZeroStateStrings(base::DictValue& dict) {
 
 void AddZeroStateStrings(base::DictValue& dict, Profile* profile) {
   if (!profile || !g_browser_process || !g_browser_process->profile_manager()) {
+    AddDefaultZeroStateStrings(dict);
+    return;
+  }
+
+  // The greeting uses the Chrome profile's GAIA name, which sticks around after
+  // the user signs out of Google on the web (Chrome may keep the primary
+  // account signed in, possibly in a paused state). Only greet the user by name
+  // while the primary account is signed in on the web, so that a panel rebuilt
+  // after a web sign-out shows the generic signed-out zero state instead.
+  if (!contextual_tasks::IsSignedInToBrowserAndWeb(
+          IdentityManagerFactory::GetForProfile(profile))) {
     AddDefaultZeroStateStrings(dict);
     return;
   }
@@ -565,10 +577,8 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Set("composeboxFileMaxSize",
            contextual_tasks::kContextualTasksNextboxMaxFileSize.Get());
   dict.Set("composeboxShowTypedSuggest", false);
-  dict.Set("composeboxShowZps",
-           contextual_tasks::GetIsContextualTasksSuggestionsEnabled());
-  dict.Set("composeboxShowImageSuggest",
-           contextual_tasks::GetIsContextualTasksSuggestionsEnabled());
+  dict.Set("composeboxShowZps", true);
+  dict.Set("composeboxShowImageSuggest", true);
   dict.Set("composeboxShowContextMenu",
            contextual_tasks::GetIsContextualTasksNextboxContextMenuEnabled());
   dict.Set("composeboxShowContextMenuDescription", false);
@@ -682,13 +692,17 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
       "contextManagementInComposeboxEnabled",
       base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox));
   dict.Set("tabFaviconChipsToCoinsEnabled",
-           base::FeatureList::IsEnabled(omnibox::kTabFaviconChipsToCoins));
+           base::FeatureList::IsEnabled(omnibox::kTabFaviconChipsToCoins) &&
+               !omnibox::IsTabChipsInComposeboxEnabled());
 
   dict.Set(
       "composeboxSource",
       contextual_search::ContextualSearchMetricsRecorder::
           ContextualSearchSourceToString(
               contextual_search::ContextualSearchSource::kContextualTasks));
+  // Profile-scoped default: GetContextualTasksLoadTimeData() has no WebContents
+  // (and WebUIDataSource is shared per profile). ContextualTasksUI overrides
+  // "darkMode" with ShouldUseDarkMode(web_contents, url) when constructed.
   dict.Set("darkMode", contextual_tasks::ShouldUseDarkModeForProfile(profile));
   dict.Set("protectedErrorPageTopLine",
            l10n_util::GetStringUTF16(
@@ -1501,10 +1515,8 @@ void ContextualTasksUI::AddInitialTaskStateToDataSource(
                      !ui_service_ || task_creation_url ||
                          ui_service_->IsTaskWaitingForUrl(task_id));
   source->AddBoolean("isShownInTab", IsShownInTab());
-  bool is_signed_in = ui_service_ &&
-                      ui_service_->IsSignedInToBrowserWithValidCredentials() &&
-                      ui_service_->CookieJarContainsPrimaryAccount();
-  source->AddBoolean("isSignedIn", is_signed_in);
+  source->AddBoolean("isSignedIn",
+                     ui_service_ && ui_service_->IsSignedInToBrowserAndWeb());
 
   omnibox::ChromeAimEntryPoint entry_point =
       ui_service_ ? ui_service_->GetInitialEntryPointForTask(task_id)
@@ -1522,7 +1534,6 @@ void ContextualTasksUI::OnSidePanelStateChanged() {
   if (page_) {
     page_->OnSidePanelStateChanged();
   }
-  NotifySidePanelStateChanged();
 
   lens::ClientToAimMessage message;
   auto* display_mode_msg = message.mutable_set_cobrowsing_display_mode();

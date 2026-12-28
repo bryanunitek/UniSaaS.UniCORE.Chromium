@@ -476,6 +476,8 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
   suite('Controller', () => {
     let windowProxy: TestMock<WindowProxy>;
     let reducedMotion: boolean;
+    // Whether the host re-renders as soon as the drag state changes.
+    let hostUpdates: boolean;
     let grid: HTMLElement;
     let placeholder: HTMLElement;
     let keys: string[];
@@ -490,6 +492,7 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
       document.body.style.userSelect = '';
 
       reducedMotion = true;
+      hostUpdates = true;
       windowProxy = installMock(WindowProxy);
       windowProxy.setResultMapperFor('matchMedia', (query: string) => {
         const mql = new FakeMediaQueryList(query);
@@ -534,7 +537,15 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
       spans = new Map();
       const host: WidgetDragHost = {
         getGrid: () => grid,
-        getCards: () => grid.querySelectorAll<HTMLElement>('.grid-item'),
+        captureFlipRects: (skip?: HTMLElement) => {
+          const rects = new Map<HTMLElement, DOMRect>();
+          for (const item of Array.from(grid.children) as HTMLElement[]) {
+            if (item !== skip) {
+              rects.set(item, item.getBoundingClientRect());
+            }
+          }
+          return rects;
+        },
         getPlaceholder: () => placeholder,
         getVisibleKeys: () => keys,
         getActiveColumnCount: () => 2,
@@ -548,11 +559,13 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
         getUpdateComplete: () => Promise.resolve(true),
         onDragStateChanged: (state: DragState) => {
           states.push(state);
-          for (const card of host.getCards()) {
+          for (const card of grid.querySelectorAll<HTMLElement>('.grid-item')) {
             const idx = state.previewOrder?.indexOf(card.dataset['moduleId']!);
             card.style.order = idx !== undefined && idx >= 0 ? `${idx}` : '';
           }
-          controller.onHostUpdated();
+          if (hostUpdates) {
+            controller.onHostUpdated();
+          }
         },
         onOrderCommitted: (order: string[]) => commits.push(order),
       };
@@ -602,6 +615,26 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
       pointer(getCard('a'), 'pointerdown', 150, 100);
       pointer(window, 'pointermove', 150 + dx, 100 + dy);
       await flushAnimationFrame();
+    }
+
+    function pressEscape(init: KeyboardEventInit = {}): KeyboardEvent {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+        ...init,
+      });
+      document.body.dispatchEvent(event);
+      return event;
+    }
+
+    // Clicks the button of card `b` and returns the click event.
+    function clickButton(): MouseEvent {
+      const event = new MouseEvent(
+          'click', {bubbles: true, composed: true, cancelable: true});
+      getCard('b').querySelector('button')!.dispatchEvent(event);
+      return event;
     }
 
     test('ignores sub-threshold moves and filtered pointers', async () => {
@@ -746,6 +779,148 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
       });
     });
 
+    suite('Escape', () => {
+      // Number of Escape presses that reached the bubble phase on the window.
+      let bubbledKeydowns: number;
+      const onKeydown = () => bubbledKeydowns++;
+
+      setup(() => {
+        bubbledKeydowns = 0;
+        window.addEventListener('keydown', onKeydown);
+      });
+
+      teardown(() => {
+        window.removeEventListener('keydown', onKeydown);
+      });
+
+      test('cancels a lifted drag until the pointer is released', async () => {
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+        let clicks = 0;
+        getCard('b').querySelector('button')!.addEventListener(
+            'click', () => clicks++);
+
+        const escape = pressEscape();
+        assertTrue(escape.defaultPrevented);
+        assertEquals(0, bubbledKeydowns);
+        assertDeepEquals(['a', 'b', 'c', 'd'], controller.previewOrder);
+        await microtasksFinished();
+
+        assertDeepEquals([], commits);
+        assertEquals(null, controller.activeKey);
+        assertEquals('idle', states.at(-1)!.dragPhase);
+        assertEquals('', getCard('a').style.transform);
+        // The pointer is still down: the cursor is restored, but text cannot
+        // be selected yet.
+        assertEquals('', document.body.style.cursor);
+        assertEquals('none', document.body.style.userSelect);
+
+        // Moving or releasing the pointer does not resume or commit the drag,
+        // and releasing another pointer does not end the suppression.
+        pointer(window, 'pointermove', 150, 100 + ROW_HEIGHT + GAP_WIDTH);
+        pointer(window, 'pointerup', 458, 100, {pointerId: 2});
+        assertEquals(null, controller.activeKey);
+        assertEquals('none', document.body.style.userSelect);
+
+        // The click that follows the release of the pointer is suppressed.
+        pointer(window, 'pointerup', 150, 100 + ROW_HEIGHT + GAP_WIDTH);
+        assertEquals('', document.body.style.userSelect);
+        assertTrue(clickButton().defaultPrevented);
+        assertEquals(0, clicks);
+        await microtasksFinished();
+        assertDeepEquals([], commits);
+
+        // Later clicks and Escape presses are not affected.
+        assertFalse(clickButton().defaultPrevented);
+        assertEquals(1, clicks);
+        assertFalse(pressEscape().defaultPrevented);
+        assertEquals(1, bubbledKeydowns);
+      });
+
+      ['blur', 'pointerdown', 'abort'].forEach(type => {
+        test(`restores text selection on ${type}`, async () => {
+          await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+          assertTrue(pressEscape().defaultPrevented);
+          assertEquals('none', document.body.style.userSelect);
+
+          if (type === 'blur') {
+            window.dispatchEvent(new Event(type));
+          } else if (type === 'pointerdown') {
+            pointer(window, 'pointerdown', 10, 10, {pointerId: 2});
+          } else {
+            controller.abort();
+          }
+          assertEquals('', document.body.style.userSelect);
+          assertEquals('', document.body.style.cursor);
+
+          // The pointer is no longer tracked.
+          document.body.style.userSelect = 'text';
+          pointer(window, 'pointerup', 458, 100);
+          assertEquals('text', document.body.style.userSelect);
+          await microtasksFinished();
+          assertEquals(null, controller.activeKey);
+          assertDeepEquals([], commits);
+        });
+      });
+
+      test('is ignored with a modifier or while composing', async () => {
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        const inits: KeyboardEventInit[] = [
+          {shiftKey: true},
+          {metaKey: true},
+          {ctrlKey: true},
+          {altKey: true},
+          {isComposing: true},
+        ];
+        inits.forEach((init, i) => {
+          assertFalse(pressEscape(init).defaultPrevented);
+          assertEquals(i + 1, bubbledKeydowns);
+        });
+        assertEquals('a', controller.activeKey);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+
+        // The pointer can still drop the card.
+        pointer(window, 'pointerup', 150 + COLUMN_WIDTH + GAP_WIDTH, 100);
+        await microtasksFinished();
+        assertDeepEquals([['b', 'a', 'c', 'd']], commits);
+      });
+
+      test('is ignored before the drag threshold', async () => {
+        pointer(getCard('a'), 'pointerdown', 150, 100);
+        pointer(window, 'pointermove', 153, 103);
+
+        assertFalse(pressEscape().defaultPrevented);
+        assertEquals(1, bubbledKeydowns);
+        assertEquals(0, states.length);
+
+        // The pointer can still lift and drop the card.
+        pointer(window, 'pointermove', 150 + COLUMN_WIDTH + GAP_WIDTH, 100);
+        await flushAnimationFrame();
+        assertEquals('a', controller.activeKey);
+        pointer(window, 'pointerup', 150 + COLUMN_WIDTH + GAP_WIDTH, 100);
+        await microtasksFinished();
+        assertDeepEquals([['b', 'a', 'c', 'd']], commits);
+      });
+
+      test('is ignored while the card is dropping', async () => {
+        reducedMotion = false;
+        windowProxy.setResultFor('setTimeout', 42);
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        pointer(window, 'pointerup', 458, 100);
+        await microtasksFinished();
+        assertEquals('dropping', states.at(-1)!.dragPhase);
+        const stateCount = states.length;
+
+        assertFalse(pressEscape().defaultPrevented);
+        assertEquals(1, bubbledKeydowns);
+        // The drop keeps settling toward the slot it was dropped into.
+        assertEquals(stateCount, states.length);
+        assertEquals('a', controller.activeKey);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+        assertEquals('', document.body.style.userSelect);
+      });
+    });
+
     test('does not commit a no-op drop', async () => {
       await liftA(10, 10);
       assertEquals('a', controller.activeKey);
@@ -804,6 +979,202 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
       assertEquals('', document.body.style.userSelect);
       await microtasksFinished();
       assertDeepEquals([], commits);
+    });
+
+    suite('FlipGlides', () => {
+      // Grid item that is not a card, like a trailing slotted element.
+      let trailing: HTMLElement;
+
+      setup(() => {
+        reducedMotion = false;
+        // `a` spans both columns, so the trailing element shares the last row
+        // with `d`.
+        spans.set('a', {colSpan: 2, rowSpan: 1});
+        getCard('a').style.gridColumn = 'span 2';
+        trailing = document.createElement('div');
+        trailing.style.order = `${keys.length}`;
+        grid.appendChild(trailing);
+      });
+
+      // Moves `a` one row down, below `b`, which pushes the trailing element
+      // onto a row of its own.
+      async function liftABelowB() {
+        await liftA(0, ROW_HEIGHT + GAP_WIDTH);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+      }
+
+      test('glides every element the host captures on reorder', async () => {
+        await liftABelowB();
+        assertEquals(1, getCard('b').getAnimations().length);
+        assertEquals(1, getCard('c').getAnimations().length);
+        assertEquals(1, trailing.getAnimations().length);
+        // The lifted card follows the pointer instead.
+        assertEquals(0, getCard('a').getAnimations().length);
+      });
+
+      test('cancelFlipAnimations() cancels the running glides', async () => {
+        await liftABelowB();
+        const glides =
+            [getCard('b'), trailing].map(item => item.getAnimations()[0]!);
+
+        controller.cancelFlipAnimations();
+        for (const glide of glides) {
+          assertEquals('idle', glide.playState);
+        }
+        assertEquals(0, getCard('b').getAnimations().length);
+        assertEquals(0, trailing.getAnimations().length);
+      });
+
+      test('cancelFlipAnimations() drops the pending glides', async () => {
+        hostUpdates = false;
+        await liftABelowB();
+        assertEquals(0, getCard('b').getAnimations().length);
+
+        controller.cancelFlipAnimations();
+        controller.onHostUpdated();
+        assertEquals(0, getCard('b').getAnimations().length);
+        assertEquals(0, trailing.getAnimations().length);
+      });
+
+      test('cancels lingering glides when the next card lifts', async () => {
+        await liftABelowB();
+        // Pause the glide so that it is still in flight after the drop.
+        const glide = trailing.getAnimations()[0]!;
+        glide.pause();
+
+        // With reduced motion the drop settles right away. That alone does
+        // not cancel the glide.
+        reducedMotion = true;
+        pointer(window, 'pointerup', 150, 100 + ROW_HEIGHT + GAP_WIDTH);
+        await microtasksFinished();
+        assertEquals(null, controller.activeKey);
+        assertEquals('paused', glide.playState);
+
+        await liftA(10, 0);
+        assertEquals('a', controller.activeKey);
+        assertEquals('idle', glide.playState);
+      });
+    });
+
+    suite('PointerCapture', () => {
+      // IDs of the pointers captured by the grid.
+      let captured: Set<number>;
+
+      setup(() => {
+        captured = new Set();
+        grid.setPointerCapture = (pointerId: number) => {
+          captured.add(pointerId);
+        };
+        grid.hasPointerCapture = (pointerId: number) => captured.has(pointerId);
+        grid.releasePointerCapture = (pointerId: number) => {
+          captured.delete(pointerId);
+        };
+      });
+
+      test('captures the pointer on the grid once the card lifts', async () => {
+        pointer(getCard('a'), 'pointerdown', 150, 100);
+        assertEquals(0, captured.size);
+        pointer(window, 'pointermove', 153, 103);
+        assertEquals(0, captured.size);
+
+        pointer(window, 'pointermove', 150 + COLUMN_WIDTH + GAP_WIDTH, 100);
+        assertEquals('a', controller.activeKey);
+        assertDeepEquals([1], [...captured]);
+
+        await flushAnimationFrame();
+        pointer(window, 'pointerup', 150 + COLUMN_WIDTH + GAP_WIDTH, 100);
+        assertEquals(0, captured.size);
+        await microtasksFinished();
+        assertDeepEquals([['b', 'a', 'c', 'd']], commits);
+      });
+
+      ['pointercancel', 'blur', 'abort'].forEach(type => {
+        test(`releases the pointer on ${type}`, async () => {
+          await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+          assertDeepEquals([1], [...captured]);
+
+          if (type === 'pointercancel') {
+            pointer(window, type, 458, 100);
+          } else if (type === 'blur') {
+            window.dispatchEvent(new Event(type));
+          } else {
+            controller.abort();
+          }
+          assertEquals(0, captured.size);
+          await microtasksFinished();
+          assertEquals(null, controller.activeKey);
+          assertDeepEquals([], commits);
+        });
+      });
+
+      test('releases the pointer on Escape while it is down', async () => {
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        assertDeepEquals([1], [...captured]);
+
+        assertTrue(pressEscape().defaultPrevented);
+        assertEquals(0, captured.size);
+        assertEquals('none', document.body.style.userSelect);
+
+        pointer(window, 'pointerup', 458, 100);
+        await microtasksFinished();
+        assertEquals(null, controller.activeKey);
+        assertDeepEquals([], commits);
+      });
+
+      test('cancels the drag when the grid loses capture', async () => {
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+
+        // Losing the capture of another pointer is ignored.
+        pointer(grid, 'lostpointercapture', 458, 100, {pointerId: 2});
+        assertEquals('a', controller.activeKey);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+
+        pointer(grid, 'lostpointercapture', 458, 100);
+        assertDeepEquals(['a', 'b', 'c', 'd'], controller.previewOrder);
+        await microtasksFinished();
+        assertEquals(null, controller.activeKey);
+        assertEquals('idle', states.at(-1)!.dragPhase);
+        assertEquals('', document.body.style.cursor);
+        assertDeepEquals([], commits);
+
+        // The released pointer no longer commits anything.
+        pointer(window, 'pointerup', 458, 100);
+        await microtasksFinished();
+        assertDeepEquals([], commits);
+      });
+
+      test('ignores a lost capture bubbling from a descendant', async () => {
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        const stateCount = states.length;
+
+        pointer(getCard('b'), 'lostpointercapture', 458, 100);
+        assertEquals(stateCount, states.length);
+        assertEquals('a', controller.activeKey);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+        assertTrue(captured.has(1));
+
+        // The pointer can still drop the card.
+        pointer(window, 'pointerup', 458, 100);
+        await microtasksFinished();
+        assertDeepEquals([['b', 'a', 'c', 'd']], commits);
+      });
+
+      test('ignores a lost capture once the card is dropped', async () => {
+        reducedMotion = false;
+        windowProxy.setResultFor('setTimeout', 42);
+        await liftA(COLUMN_WIDTH + GAP_WIDTH, 0);
+        pointer(window, 'pointerup', 458, 100);
+        assertEquals(0, captured.size);
+        await microtasksFinished();
+        assertEquals('dropping', states.at(-1)!.dragPhase);
+        const stateCount = states.length;
+
+        pointer(grid, 'lostpointercapture', 458, 100);
+        assertEquals(stateCount, states.length);
+        assertEquals('a', controller.activeKey);
+        assertDeepEquals(['b', 'a', 'c', 'd'], controller.previewOrder);
+      });
     });
 
     suite('FrameFallback', () => {
@@ -1078,6 +1449,7 @@ suite('NewTabPageModulesWidgetDragControllerTest', () => {
 
         const stateCount = states.length;
         const blockedTargets: EventTarget[] = [
+          header,
           header.$.title,
           header.$.menuButton,
           header.$.actionMenu,

@@ -1029,6 +1029,63 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
+    public void testCacheHitDoesNotBypassClassificationAfterEmptyResult() {
+        verifyClassificationRetriedAfterEmptyResult(resultForNoChange());
+    }
+
+    @Test
+    public void testCacheHitDoesNotBypassClassificationAfterEmptyResult_textOnlyRetry() {
+        SelectionClient.Result textOnlyResult = new SelectionClient.Result();
+        textOnlyResult.text = AMPHITHEATRE_FULL;
+        verifyClassificationRetriedAfterEmptyResult(textOnlyResult);
+    }
+
+    private void verifyClassificationRetriedAfterEmptyResult(SelectionClient.Result retryResult) {
+        Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
+
+        mView.mActionModeForStart = mActionMode;
+
+        // An empty result is what the SelectionClient delivers when classification fails or times
+        // out.
+        mTestSelectionClient.setResult(new SelectionClient.Result());
+        mController.setSelectionClient(mTestSelectionClient);
+
+        // First show: the menu built from the empty result is cached.
+        showSelectionMenu(
+                mController,
+                AMPHITHEATRE_FULL,
+                /* selectionStartOffset= */ 0,
+                MenuSourceType.MOUSE);
+        mController.getPendingSelectionMenu(MenuType.FLOATING);
+
+        Mockito.verify(mTestSelectionClient, times(1)).requestSelectionPopupUpdates(anyBoolean());
+        Assert.assertNotNull(mController.getSelectionMenuCachedResultForTesting());
+
+        // Second show (same selection): the cached entry holds no real classification, so the
+        // request has to be made again instead of reusing the failure.
+        mTestSelectionClient.setResult(retryResult);
+        showSelectionMenu(
+                mController,
+                AMPHITHEATRE_FULL,
+                /* selectionStartOffset= */ 0,
+                MenuSourceType.MOUSE);
+        mController.getPendingSelectionMenu(MenuType.FLOATING);
+
+        Mockito.verify(mTestSelectionClient, times(2)).requestSelectionPopupUpdates(anyBoolean());
+        Assert.assertSame(retryResult, mController.getClassificationResult());
+
+        // Third show (same selection): Cache hit, the retry result replaced the empty one.
+        showSelectionMenu(
+                mController,
+                AMPHITHEATRE_FULL,
+                /* selectionStartOffset= */ 0,
+                MenuSourceType.MOUSE);
+
+        Mockito.verify(mTestSelectionClient, times(2)).requestSelectionPopupUpdates(anyBoolean());
+        Assert.assertSame(retryResult, mController.getClassificationResult());
+    }
+
+    @Test
     public void testMenuCacheClearedOnWindowAndroidChanged() {
         showSelectionMenu(
                 mController,
@@ -1295,12 +1352,10 @@ public class SelectionPopupControllerTest {
         when(mRenderCoordinates.getDeviceScaleFactor()).thenReturn(1.0f);
         when(mRenderCoordinates.getContentOffsetTopPix()).thenReturn(0.0f);
         ReflectionHelpers.setStaticField(Build.VERSION.class, "SDK_INT", 29);
-        Object[] handleRects = new Rect[2];
+        Rect[] handleRects = new Rect[2];
         handleRects[0] = new Rect(0, 0, 10, 10);
         handleRects[1] = new Rect(10, 10, 20, 20);
-        List<Rect> rects = new ArrayList<>();
-        rects.add((Rect) handleRects[0]);
-        rects.add((Rect) handleRects[1]);
+        List<Rect> rects = List.of(handleRects);
         when(mockController.getTouchHandleRects()).thenReturn(handleRects);
         mockController.onSelectionEvent(
                 SelectionEventType.SELECTION_HANDLE_DRAG_STOPPED, 0, 0, 0, 0);
@@ -1890,7 +1945,7 @@ public class SelectionPopupControllerTest {
                         false,
                         "test",
                         mController.getSelectionActionMenuDelegate());
-        SelectActionMenuHelper.addTextProcessingItems(pendingMenu, mContext, true);
+        SelectActionMenuHelper.addTextProcessingItems(pendingMenu, true);
         pendingMenu.getMenuAsActionMode(menu);
     }
 }

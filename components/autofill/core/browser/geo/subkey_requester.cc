@@ -6,13 +6,13 @@
 
 #include <memory>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/cancelable_callback.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/i18n/language_tag.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/task/sequenced_task_runner.h"
@@ -42,7 +42,7 @@ class SubKeyRequest : public SubKeyRequester::Request {
  public:
   // The |delegate| and |address_validator| need to outlive this Request.
   SubKeyRequest(const std::string& region_code,
-                const std::string& language,
+                const base::i18n::LanguageTag& language,
                 int timeout_seconds,
                 AddressValidator* address_validator,
                 SubKeyReceiverCallback on_subkeys_received)
@@ -68,8 +68,8 @@ class SubKeyRequest : public SubKeyRequester::Request {
       return;
     has_responded_ = true;
 
-    auto subkeys =
-        address_validator_->GetRegionSubKeys(region_code_, language_);
+    auto subkeys = address_validator_->GetRegionSubKeys(
+        region_code_, std::string(language_.tag_string()));
     std::vector<std::string> subkeys_codes;
     std::vector<std::string> subkeys_names;
     for (const auto& [code, name] : subkeys) {
@@ -81,7 +81,7 @@ class SubKeyRequest : public SubKeyRequester::Request {
 
  private:
   std::string region_code_;
-  std::string language_;
+  base::i18n::LanguageTag language_;
   // Not owned. Never null. Outlive this object.
   raw_ptr<AddressValidator> address_validator_;
 
@@ -92,12 +92,13 @@ class SubKeyRequest : public SubKeyRequester::Request {
 };
 
 #if BUILDFLAG(IS_ANDROID)
-void OnSubKeysReceived(jni_zero::ScopedJavaGlobalRef<jobject> jdelegate,
-                       const std::vector<std::string>& subkeys_codes,
-                       const std::vector<std::string>& subkeys_names) {
+void OnSubKeysReceived(
+    jni_zero::ScopedJavaGlobalRef<JSubKeyRequester_GetSubKeysRequestDelegate>
+        jdelegate,
+    const std::vector<std::string>& subkeys_codes,
+    const std::vector<std::string>& subkeys_names) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_GetSubKeysRequestDelegate_onSubKeysReceived(
-      env, jdelegate, subkeys_codes, subkeys_names);
+  jdelegate->onSubKeysReceived(env, subkeys_codes, subkeys_names);
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -105,9 +106,9 @@ void OnSubKeysReceived(jni_zero::ScopedJavaGlobalRef<jobject> jdelegate,
 
 SubKeyRequester::SubKeyRequester(std::unique_ptr<Source> source,
                                  std::unique_ptr<Storage> storage,
-                                 std::string_view language)
+                                 const base::i18n::LanguageTag& language)
     : address_validator_(std::move(source), std::move(storage), this),
-      language_(std::string(language)) {}
+      language_(language) {}
 
 SubKeyRequester::~SubKeyRequester() = default;
 
@@ -163,12 +164,13 @@ void SubKeyRequester::CancelPendingGetSubKeys() {
 }
 
 #if BUILDFLAG(IS_ANDROID)
-jni_zero::ScopedJavaLocalRef<jobject> SubKeyRequester::GetJavaObject() {
+jni_zero::ScopedJavaLocalRef<JSubKeyRequester>
+SubKeyRequester::GetJavaObject() {
   if (!java_ref_) {
-    java_ref_.Reset(Java_SubKeyRequester_Constructor(
-        jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this)));
+    java_ref_.Reset(SubKeyRequesterJni::New(jni_zero::AttachCurrentThread(),
+                                            reinterpret_cast<intptr_t>(this)));
   }
-  return jni_zero::ScopedJavaLocalRef<jobject>(java_ref_);
+  return jni_zero::ScopedJavaLocalRef<JSubKeyRequester>(java_ref_);
 }
 
 void SubKeyRequester::LoadRulesForSubKeys(const std::string& region_code) {
@@ -178,9 +180,11 @@ void SubKeyRequester::LoadRulesForSubKeys(const std::string& region_code) {
 void SubKeyRequester::StartRegionSubKeysRequest(
     const std::string& region_code,
     int32_t jtimeout_seconds,
-    jni_zero::JavaRef<jobject> jdelegate) {
+    jni_zero::JavaRef<JSubKeyRequester_GetSubKeysRequestDelegate> jdelegate) {
   SubKeyReceiverCallback cb = base::BindOnce(
-      &OnSubKeysReceived, jni_zero::ScopedJavaGlobalRef<jobject>(jdelegate));
+      &OnSubKeysReceived,
+      jni_zero::ScopedJavaGlobalRef<JSubKeyRequester_GetSubKeysRequestDelegate>(
+          jdelegate));
 
   StartRegionSubKeysRequest(region_code, jtimeout_seconds, std::move(cb));
 }

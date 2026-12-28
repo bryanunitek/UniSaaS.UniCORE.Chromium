@@ -4,6 +4,12 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
 
+#include <memory>
+#include <optional>
+
+#include "base/check_deref.h"
+#include "base/check_op.h"
+#include "base/memory/raw_ref.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
@@ -36,6 +42,10 @@
 #include "ui/color/color_provider.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/color_utils.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/rrect_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/background.h"
@@ -43,6 +53,7 @@
 #include "ui/views/controls/button/button_controller.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/button/label_button_border.h"
+#include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
@@ -50,17 +61,19 @@
 #include "ui/views/layout/layout_types.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
+#include "ui/views/view_targeter.h"
+#include "ui/views/view_targeter_delegate.h"
 #include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "base/i18n/break_iterator.h"
 #include "base/i18n/char_iterator.h"
+#include "base/i18n/rtl.h"
 #include "third_party/icu/source/common/unicode/uchar.h"
 #endif
 
 namespace {
 constexpr int kIconSize = 16;
-constexpr int kFocusRingInset = 2;
 // The amount of padding between the label and any sync icon.
 constexpr int kSyncIconLabelPadding = 2;
 
@@ -181,6 +194,25 @@ BEGIN_METADATA(TabGroupHeaderLabel)
 END_METADATA
 }  // namespace
 
+class TabGroupHeaderView::HeaderHighlightPathGenerator
+    : public views::HighlightPathGenerator {
+ public:
+  // `header` must be non-null and outlive this generator.
+  explicit HeaderHighlightPathGenerator(const TabGroupHeaderView* header)
+      : header_(CHECK_DEREF(header)) {}
+  HeaderHighlightPathGenerator(const HeaderHighlightPathGenerator&) = delete;
+  HeaderHighlightPathGenerator& operator=(const HeaderHighlightPathGenerator&) =
+      delete;
+
+  // views::HighlightPathGenerator:
+  std::optional<gfx::RRectF> GetRoundRect(const gfx::RectF& rect) override {
+    return gfx::RRectF(rect, header_->GetCornerRadii());
+  }
+
+ private:
+  const raw_ref<const TabGroupHeaderView> header_;
+};
+
 TabGroupHeaderView::TabGroupHeaderView(
     Delegate& delegate,
     TabStripOrientation orientation,
@@ -234,7 +266,8 @@ TabGroupHeaderView::TabGroupHeaderView(
   // order so that things like the editor bubble button will be shown over the
   // label. Set the cross axis minimum flex size rule to kScaleToZero so that
   // as much of the label shows as possible if the height is taller than the max
-  // height.
+  // height, and stretch vertically so `views::Label` centers text across the
+  // full header height while sibling icons stay centered at their fixed size.
   group_header_label_->SetProperty(
       views::kFlexBehaviorKey,
       views::FlexSpecification(
@@ -244,6 +277,8 @@ TabGroupHeaderView::TabGroupHeaderView(
           /*adjust_height_for_width=*/false,
           views::MinimumFlexSizeRule::kScaleToZero)
           .WithOrder(2));
+  group_header_label_->SetProperty(views::kCrossAxisAlignmentKey,
+                                   views::LayoutAlignment::kStretch);
   // The collapse icon should be seen when not in focus mode.
   // Let the collapse icon grow to fill the remaining available space while
   // keeping the icon trailing aligned.
@@ -268,18 +303,19 @@ TabGroupHeaderView::TabGroupHeaderView(
   GetViewAccessibility().SetName(
       std::string(), ax::mojom::NameFrom::kAttributeExplicitlyEmpty);
 
-  // Rounds the corners of the focus ring to match the header's shape
+  focus_ring_corner_radii_ = GetCornerRadii();
   views::HighlightPathGenerator::Install(
-      this, std::make_unique<views::RoundRectHighlightPathGenerator>(
-                gfx::Insets(kFocusRingInset),
-                TabGroupStyle::GetHeaderCornerRadii(
-                    orientation_,
-                    delegate_->ShouldUseFocusedHeaderStyle() ? 1.0f : 0.0f)));
+      this, std::make_unique<HeaderHighlightPathGenerator>(this));
 
   set_context_menu_controller(this);
+  if (orientation_ == TabStripOrientation::kHorizontal) {
+    SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
+  }
 }
 
-TabGroupHeaderView::~TabGroupHeaderView() = default;
+TabGroupHeaderView::~TabGroupHeaderView() {
+  ClearProperty(views::kHighlightPathGeneratorKey);
+}
 
 gfx::Size TabGroupHeaderView::CalculatePreferredSize(
     const views::SizeBounds& available_size) const {
@@ -290,7 +326,7 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
   }
 
   // The horizontal layout's preferred size is dynamic based on the label and
-  // leading icon (agent icon or sync/share icon).
+  // leading icon (agent icon or sync icon).
   int sync_icon_width_with_margin = 0;
   if (sync_icon_ && sync_icon_->GetVisible()) {
     const auto* margins = sync_icon_->GetProperty(views::kMarginsKey);
@@ -574,6 +610,19 @@ void TabGroupHeaderView::ShowContextMenuForViewImpl(
       delegate_->ShowGroupEditorBubble(kStopContextMenuPropagation));
 }
 
+bool TabGroupHeaderView::DoesIntersectRect(const views::View* target,
+                                           const gfx::Rect& rect) const {
+  CHECK_EQ(target, this);
+  if (orientation_ != TabStripOrientation::kHorizontal || !parent()) {
+    return views::ViewTargeterDelegate::DoesIntersectRect(target, rect);
+  }
+  return TabGroupStyle::GetHorizontalHeaderHitBounds(
+             *this, delegate_->IsFrameCondensed(),
+             delegate_->GetLeadingHitMargin(),
+             TabGroupStyle::GetHeaderHorizontalHitMargin())
+      .Intersects(rect);
+}
+
 bool TabGroupHeaderView::NeedsToShowThumbnail() const {
   return false;
 }
@@ -619,6 +668,7 @@ void TabGroupHeaderView::OnDataChanged(
   UpdateLeadingIconLayout();
   SetInteriorMargin(GetHeaderInsets());
   UpdateColors();
+  UpdateFocusRing();
 
   UpdateIsCollapsed();
   UpdateAccessibleName();
@@ -651,6 +701,7 @@ void TabGroupHeaderView::SetFocusAnimationState(
   } else {
     UpdateBackground();
   }
+  UpdateFocusRing();
 }
 
 void TabGroupHeaderView::UpdateIsCollapsed() {
@@ -811,14 +862,17 @@ void TabGroupHeaderView::UpdateColors() {
   UpdateBackground();
 }
 
+gfx::RoundedCornersF TabGroupHeaderView::GetCornerRadii() const {
+  const float focus_progress = focus_animation_state_.progress.value_or(
+      delegate_->ShouldUseFocusedHeaderStyle() ? 1.0f : 0.0f);
+  return TabGroupStyle::GetHeaderCornerRadii(orientation_, focus_progress);
+}
+
 void TabGroupHeaderView::UpdateBackground() {
   if (!GetColorProvider()) {
     return;
   }
-  const float focus_progress = focus_animation_state_.progress.value_or(
-      delegate_->ShouldUseFocusedHeaderStyle() ? 1.0f : 0.0f);
-  const gfx::RoundedCornersF radii =
-      TabGroupStyle::GetHeaderCornerRadii(orientation_, focus_progress);
+  const gfx::RoundedCornersF radii = GetCornerRadii();
   const bool is_blending_color =
       (focus_animation_state_.blend_color_id.has_value() ||
        focus_animation_state_.blend_is_agent) &&
@@ -831,6 +885,17 @@ void TabGroupHeaderView::UpdateBackground() {
   }
   SetBackground(
       views::CreateRoundedRectBackground(GetBackgroundColor(), radii));
+}
+
+void TabGroupHeaderView::UpdateFocusRing() {
+  const gfx::RoundedCornersF radii = GetCornerRadii();
+  if (focus_ring_corner_radii_ == radii) {
+    return;
+  }
+  focus_ring_corner_radii_ = radii;
+  // FocusRing paints to its own layer, so corner-radius changes at constant
+  // bounds (e.g., vertical Focus Mode transitions) must repaint it explicitly.
+  CHECK_DEREF(views::FocusRing::Get(this)).SchedulePaint();
 }
 
 void TabGroupHeaderView::UpdateEditorBubbleButtonVisibility(

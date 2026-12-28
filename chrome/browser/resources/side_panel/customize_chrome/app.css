@@ -197,3 +197,67 @@ customize-chrome-appearance {
     --cr-icon-image: url(icons/productivity.svg);
   }
 }
+
+<if expr="is_android">
+:host-context([customize-chrome-refresh]) {
+  /* Clank's contained list items (ContainmentItemController): the container
+   * color, the vertical padding of a standalone item, and the corner radius
+   * where items stand alone or end a group
+   * (settings_item_rounded_corner_radius_default). The border only shows in
+   * forced colors. */
+  --customize-chrome-list-item-background:
+      var(--color-sys-surface-container-low);
+  --customize-chrome-list-item-border: none;
+  --customize-chrome-list-item-padding-block: 16px;
+  --customize-chrome-list-item-radius: 16px;
+
+  /* Like the native Android side panel, sections sit directly on the page
+   * background (see customize_chrome.html) instead of in cards. Only on the
+   * pages shown on Android, since the wallpaper search combobox uses this
+   * color too. The subpages' cards inherit it. */
+  #overviewPage,
+  customize-chrome-categories,
+  customize-chrome-themes {
+    --color-side-panel-card-background: transparent;
+  }
+
+  .sp-cards-separator {
+    display: none;
+  }
+
+  /* The theme card sits directly under the side panel header. */
+  #appearance > sp-heading {
+    display: none;
+  }
+
+  /* Separate section headings from the list below them, aligning the title
+   * with list item text (removing sp-heading's 4px gap next to the hidden back
+   * button) and letting the heading grow with Android text scaling instead of
+   * clipping at sp-heading's fixed 36px height. */
+  .section > sp-heading {
+    gap: 0;
+    height: auto;
+    margin-block-end: 8px;
+    min-height: 36px;
+  }
+
+  /* Section headings use the text color of native Android section headers
+   * above contained lists (preference_category_text_color_contained). Their
+   * size and weight already match TextAppearance.TextMediumThick. Long or
+   * scaled titles wrap instead of being truncated in narrow side panels. */
+  .section > sp-heading > [slot=heading] {
+    color: var(--color-sys-on-surface-variant);
+    min-width: 0;
+    overflow-wrap: break-word;
+    white-space: normal;
+  }
+}
+
+/* Forced colors replace the container backgrounds, so the containers get an
+ * outline instead. */
+@media (forced-colors: active) {
+  :host-context([customize-chrome-refresh]) {
+    --customize-chrome-list-item-border: 1px solid transparent;
+  }
+}
+</if>

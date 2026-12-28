@@ -108,6 +108,7 @@ BASE_DECLARE_FEATURE(kNtpSimplificationBookmarkBar);
 BASE_DECLARE_FEATURE(kBookmarkBarUpdatesForTesting);
 BASE_DECLARE_FEATURE(kNtpThreadsRail);
 BASE_DECLARE_FEATURE(kNtpThreadsRailBrandmarkOverlay);
+BASE_DECLARE_FEATURE(kNtpThreadsRailHttpCaching);
 BASE_DECLARE_FEATURE(kNtpEnableInstantApiAndroid);
 BASE_DECLARE_FEATURE(kNtpShortcutsReorder);
 BASE_DECLARE_FEATURE(kNtpLazyLoadComposebox);
@@ -364,6 +365,10 @@ extern const base::FeatureParam<base::TimeDelta> kNtpRecentlyClosedMaxTimeParam;
 // Parameter determining whether the Open Windows widget is enabled when
 // `kNtpWidgetPlatform` is enabled.
 extern const base::FeatureParam<bool> kNtpWidgetPlatformOpenWindowsParam;
+
+// Parameter determining whether the Tab Groups widget is enabled when
+// `kNtpWidgetPlatform` is enabled.
+extern const base::FeatureParam<bool> kNtpWidgetPlatformTabGroupsParam;
 
 // Returns the timeout after which the load of a module should be aborted.
 base::TimeDelta GetModulesLoadTimeout();

@@ -12,18 +12,32 @@
 
 namespace tabs_api {
 
+class TabStripModelAdapter;
+
 class MojoTreeBuilder {
  public:
-  explicit MojoTreeBuilder(const TabStripModel* model, std::string window_id);
+  // `model` must outlive this object. `adapter` may be nullptr; if non-null,
+  // it must outlive this object.
+  explicit MojoTreeBuilder(const TabStripModel* model,
+                           std::string window_id,
+                           const TabStripModelAdapter* adapter = nullptr);
   MojoTreeBuilder(const MojoTreeBuilder&&) = delete;
   MojoTreeBuilder& operator=(const MojoTreeBuilder&) = delete;
   ~MojoTreeBuilder() = default;
 
+  // Builds the full window-rooted tree wrapping `root` in a Data::Window
+  // container.
   mojom::ContainerPtr Build(tabs::TabCollection::Handle root) const;
+
+  // Builds the subtree rooted directly at `collection_root` without wrapping it
+  // in a Data::Window container (used when inserting a detached collection).
+  mojom::ContainerPtr BuildSubtree(
+      tabs::TabCollection::Handle collection_root) const;
 
  private:
   const raw_ptr<const TabStripModel> model_;
   const std::string window_id_;
+  const raw_ptr<const TabStripModelAdapter> adapter_;
 };
 
 }  // namespace tabs_api

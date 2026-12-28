@@ -206,7 +206,7 @@ chromium-metrics-reviews@google.com.
       label="2 or more consumer accounts, 2 or more enterprise accounts"/>
 </enum>
 
-<!-- LINT.ThenChange(//components/signin/core/browser/account_management_type_metrics_recorder.h:AccountManagementTypesSummary) -->
+<!-- LINT.ThenChange(//components/signin/public/browser/account_management_type_metrics_recorder.h:AccountManagementTypesSummary) -->
 
 <!-- LINT.IfChange(AccountMenuEvent) -->
 
@@ -706,6 +706,9 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="ForeignTabs"/>
   <int value="5" label="BookmarkSave"/>
   <int value="6" label="PasswordSave"/>
+  <int value="7" label="OtherDeviceTabsMenu"/>
+  <int value="8" label="AddressSave"/>
+  <int value="9" label="PaymentSave"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/signin/cross_device_signin_promo_manager.h:CrossDeviceSigninPromoEntryPoint) -->
@@ -902,11 +905,11 @@ chromium-metrics-reviews@google.com.
 <enum name="GoogleWebMostActiveAccount">
   <int value="0" label="NoUsage"/>
   <int value="1" label="PrimaryAccount"/>
-  <int value="2" label="SwitchingCandidate"/>
+  <int value="2" label="CrossDeviceCandidate"/>
   <int value="3" label="OtherAccount"/>
 </enum>
 
-<!-- LINT.ThenChange(//components/signin/core/browser/google_web_account_alignment_recorder.h:GoogleWebMostActiveAccount) -->
+<!-- LINT.ThenChange(//components/signin/public/browser/google_web_account_alignment_recorder.h:GoogleWebMostActiveAccount) -->
 
 <enum name="IdentityConfirmationSnackbarDecision">
   <int value="0" label="Show"/>
@@ -1207,7 +1210,7 @@ chromium-metrics-reviews@google.com.
   <int value="8" label="Projector token fetcher"/>
   <int value="9" label="Add Supervision"/>
   <int value="10" label="Parent Access"/>
-  <int value="11" label="Data Sharing"/>
+  <int value="11" label="Data Sharing (deprecated 12/2026)"/>
   <int value="12" label="Launcher item suggest (deprecated 06/2026)"/>
   <int value="13" label="Marketing backend connector"/>
   <int value="14" label="Password Sync token fetcher"/>
@@ -1377,7 +1380,7 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Sign out"/>
 </enum>
 
-<!-- LINT.ThenChange(//components/signin/core/browser/signin_metrics_service.cc:PendingResolutionSource) -->
+<!-- LINT.ThenChange(//components/signin/public/browser/signin_metrics_service.cc:PendingResolutionSource) -->
 
 <!-- LINT.IfChange(ProfileMenuAvatarButtonPromoType) -->
 
@@ -1577,6 +1580,7 @@ chromium-metrics-reviews@google.com.
   <int value="118" label="Profile menu switch account (Desktop only)"/>
   <int value="119" label="Gemini Magic Stack tip (iOS only)"/>
   <int value="120" label="TTC entry point (Android and Desktop)"/>
+  <int value="121" label="App Switcher AI Summarization v2 (iOS only)"/>
 </enum>
 
 <enum name="SigninAccountReconcilorState">

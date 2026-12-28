@@ -124,9 +124,9 @@ bool ProcessMotionEvent(void* context,
     JNIEnv* env = jni_zero::AttachCurrentThread();
     // Transfer the touch gesture focus back to the main Chrome window to
     // continue normal touch dispatch.
-    Java_SuggestionsOmtInputAnchor_transferTouch(env, state->overlay_token,
-                                                 state->main_window_token,
-                                                 state->transfer_callback);
+    SuggestionsOmtInputAnchorJni::transferTouch(env, state->overlay_token,
+                                                state->main_window_token,
+                                                state->transfer_callback);
   }
 
   return true;
@@ -149,7 +149,7 @@ bool OnMotionEvent(void* context, AInputEvent* motion_event) {
 static jni_zero::JniUniquePtr<omnibox::ScopedSurfaceControl>
 JNI_SuggestionsOmtInputAnchor_AcquireSurfaceControl(
     JNIEnv* env,
-    jni_zero::JavaRef<::android::view::JSurfaceControl> surface_control) {
+    jni_zero::JavaRef<JSurfaceControl> surface_control) {
   if (!base::AndroidInputReceiverCompat::IsSupportAvailable()) {
     return nullptr;
   }
@@ -173,8 +173,8 @@ static jni_zero::JniUniquePtr<omnibox::OmtInputReceiverState>
 JNI_SuggestionsOmtInputAnchor_RegisterInputReceiver(
     JNIEnv* env,
     omnibox::ScopedSurfaceControl* surface_control,
-    jni_zero::JavaRef<::android::window::JInputTransferToken> main_window_token,
-    jni_zero::JavaRef<jobject> on_touch_transferred,
+    jni_zero::JavaRef<JInputTransferToken> main_window_token,
+    jni_zero::JavaRef<JRunnable> on_touch_transferred,
     base::RepeatingClosure on_hover_detected) {
   if (!base::AndroidInputReceiverCompat::IsSupportAvailable()) {
     return nullptr;
@@ -236,8 +236,11 @@ JNI_SuggestionsOmtInputAnchor_RegisterInputReceiver(
     return nullptr;
   }
 
-  auto receiver_token_java = jni_zero::AdoptRef(
-      env, compat.AInputTransferToken_toJavaFn(env, native_receiver_token));
+  // NDK `AInputTransferToken_toJava` returns an untyped `jobject`.
+  auto receiver_token_java =
+      jni_zero::AdoptRef(
+          env, compat.AInputTransferToken_toJavaFn(env, native_receiver_token))
+          .As<JInputTransferToken>();
   // Release receiver token reference after converting to Java reference.
   compat.AInputTransferToken_releaseFn(native_receiver_token);
 

@@ -9,7 +9,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -585,15 +584,14 @@ base::DictValue SearchboxHandler::GetProfileIndependentWebUIDataSourceDict(
       base::FeatureList::IsEnabled(omnibox::kAimUseSearchboxConfigIconIds));
   dict.Set("ShowContextMenuHeaders",
            ntp_composebox::kShowContextMenuHeaders.Get());
+  dict.Set("composeboxTabsHeaderEnabled",
+           omnibox::kContextManagementInComposeboxTabsHeader.Get());
   dict.Set("composeboxSingleTabMenuItemEnabled",
            omnibox::IsSingleTabMenuItemInComposeboxEnabled());
   dict.Set("composeboxTabStateUnificationEnabled",
            omnibox::IsTabStateUnificationInComposeboxEnabled());
   dict.Set("stsMegaplusShareRelevantOpenTabs",
            GetSmartTabSharingMegaplusString());
-  dict.Set(
-      "composeboxUnselectMatchOnTabExit",
-      base::FeatureList::IsEnabled(omnibox::kComposeboxUnselectMatchOnTabExit));
   dict.Set("composeboxImageMaxSize",
            base::FeatureList::IsEnabled(omnibox::kComposeboxImageFileSizeLimit)
                ? omnibox::kComposeboxImageMaxSizeBytes.Get()
@@ -881,6 +879,36 @@ std::string SearchboxHandler::AutocompleteIconToResourceName(
   return VectorIconToResourceName(icon);
 }
 
+// static
+searchbox::mojom::InputKeywordModelPtr
+SearchboxHandler::CreateInputKeywordModel(searchbox::mojom::KeywordType type,
+                                          const std::u16string& keyword,
+                                          const TemplateURL* template_url) {
+  std::u16string display_text =
+      template_url ? template_url->GetFullName() : std::u16string();
+  if (display_text.empty()) {
+    display_text = keyword;
+  }
+
+  std::string icon_path;
+  if (template_url) {
+    const gfx::VectorIcon& keyword_icon =
+        searchbox::GetKeywordVectorIcon(*template_url);
+    if (&keyword_icon != &vector_icons::kSearchIcon &&
+        &keyword_icon != &vector_icons::kSearchChromeRefreshOldIcon) {
+      icon_path = VectorIconToResourceName(keyword_icon);
+    }
+  }
+
+  // Construct with all fields explicitly so adding a field to
+  // `InputKeywordModel` breaks the build here instead of letting callers drift.
+  return searchbox::mojom::InputKeywordModel::New(
+      type, base::UTF16ToUTF8(keyword), base::UTF16ToUTF8(display_text),
+      std::move(icon_path),
+      base::UTF16ToUTF8(
+          AutocompleteMatch::GetKeywordPlaceholder(template_url)));
+}
+
 searchbox::mojom::AutocompleteResultPtr
 SearchboxHandler::CreateAutocompleteResult(
     int32_t query_id,
@@ -1107,10 +1135,11 @@ SearchboxHandler::CreateAutocompleteMatch(
     }
   } else if (AutocompleteMatch::IsFeaturedEnterpriseSearchType(match.type) &&
              keyword_turl) {
-    GURL favicon_url = keyword_turl->favicon_url();
-    if (favicon_url.is_valid()) {
-      mojom_match->icon_url = favicon_url;
-    }
+    const GURL& favicon_url = keyword_turl->favicon_url();
+    mojom_match->icon_url =
+        favicon_url.is_valid() && favicon_url.SchemeIsHTTPOrHTTPS()
+            ? favicon_url
+            : GURL();
   }
   mojom_match->fill_into_edit = match.fill_into_edit;
   mojom_match->inline_autocompletion = match.inline_autocompletion;
@@ -1404,14 +1433,13 @@ void SearchboxHandler::SendAvailableKeywordModels() {
   std::vector<searchbox::mojom::InputKeywordModelPtr> models;
   const bool is_off_the_record = profile_ && profile_->IsOffTheRecord();
 
-  std::unordered_set<std::u16string> seen_keywords;
   for (TemplateURL* turl : template_url_service->GetTemplateURLs()) {
     if (!turl || turl->keyword().empty()) {
       continue;
     }
 
     // Must be eligible for keyword matching in omnibox autocomplete.
-    if (!turl->CanBeUsedForKeywordMatching()) {
+    if (!turl->CanBeUsedForKeywordMatching(is_off_the_record)) {
       continue;
     }
 
@@ -1420,39 +1448,25 @@ void SearchboxHandler::SendAvailableKeywordModels() {
       continue;
     }
 
-    // The built-in history keyword mode is disabled in incognito mode.
-    if (is_off_the_record &&
-        turl->starter_pack_id() ==
-            template_url_starter_pack_data::StarterPackId::kHistory) {
+    // Only expose the winning engine for each keyword so shadowed entries
+    // retained in `GetTemplateURLs()` cannot bypass eligibility checks or
+    // diverge in `type` from `GetTemplateURLForKeyword()`. Because
+    // `TemplateURLData::SetKeyword()` lowercases keywords and
+    // `GetTemplateURLForKeyword()` returns one winner per keyword, this also
+    // deduplicates `models`. Checked after the local predicates above to avoid
+    // map lookups on ineligible engines.
+    if (turl !=
+        template_url_service->GetTemplateURLForKeyword(turl->keyword())) {
       continue;
     }
 
-    if (!seen_keywords.insert(base::ToLowerASCII(turl->keyword())).second) {
-      continue;
-    }
-
-    auto keyword_model = searchbox::mojom::InputKeywordModel::New();
-    keyword_model->type =
+    const searchbox::mojom::KeywordType type =
         (turl->starter_pack_id() !=
              template_url_starter_pack_data::StarterPackId::kNone ||
          turl->featured_by_policy())
             ? searchbox::mojom::KeywordType::kInstant
             : searchbox::mojom::KeywordType::kChip;
-    keyword_model->keyword = base::UTF16ToUTF8(turl->keyword());
-    const auto names =
-        searchbox::GetKeywordLabelNames(turl->keyword(), template_url_service);
-    keyword_model->display_text = names.full_name.empty()
-                                      ? base::UTF16ToUTF8(turl->keyword())
-                                      : base::UTF16ToUTF8(names.full_name);
-    const gfx::VectorIcon& keyword_icon =
-        searchbox::GetKeywordVectorIcon(*turl);
-    if (&keyword_icon != &vector_icons::kSearchIcon &&
-        &keyword_icon != &vector_icons::kSearchChromeRefreshOldIcon) {
-      keyword_model->icon_path = AutocompleteIconToResourceName(keyword_icon);
-    }
-    keyword_model->placeholder =
-        base::UTF16ToUTF8(AutocompleteMatch::GetKeywordPlaceholder(turl));
-    models.push_back(std::move(keyword_model));
+    models.push_back(CreateInputKeywordModel(type, turl->keyword(), turl));
   }
 
   page_->SetAvailableKeywordModels(std::move(models),
@@ -1912,11 +1926,14 @@ void SearchboxHandler::OpenPopupSelectionWithDisposition(
     // There is no edit model on this path, and `input()` is never cleared, so
     // this can be stale after a revert.
     std::u16string text_for_tld = input.text();
+    const AutocompleteMatch* selected_match = nullptr;
     if (popup_selection.line > 0 && popup_selection.line < result.size()) {
-      text_for_tld = result.match_at(popup_selection.line).fill_into_edit;
+      selected_match = &result.match_at(popup_selection.line);
+      text_for_tld = selected_match->fill_into_edit;
     }
-    AutocompleteMatch url_match = searchbox::GenerateDotComMatch(
-        client(), autocomplete_controller(), input, text_for_tld);
+    AutocompleteMatch url_match =
+        searchbox::GenerateDotComMatch(client(), autocomplete_controller(),
+                                       input, text_for_tld, selected_match);
     if (url_match.destination_url.is_valid()) {
       // `url_match` isn't in the result, so pass `kNoMatch` to log it as the
       // only match, instead of logging the line that `popup_selection` is on.
@@ -2094,7 +2111,7 @@ void SearchboxHandler::WaitForTabFaviconLoad(
 }
 
 void SearchboxHandler::GetInputState(GetInputStateCallback callback) {
-  std::move(callback).Run({});
+  std::move(callback).Run(GetInputState());
 }
 
 void SearchboxHandler::OnResultChanged(AutocompleteController* controller,

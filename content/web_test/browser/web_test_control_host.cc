@@ -75,6 +75,7 @@
 #include "content/public/common/content_switches.h"
 #include "content/public/common/url_constants.h"
 #include "content/public/test/blink_test_browser_support.h"
+#include "content/public/test/bluetooth_test_utils.h"
 #include "content/public/test/file_system_chooser_test_helpers.h"
 #include "content/shell/browser/shell.h"
 #include "content/shell/browser/shell_browser_context.h"
@@ -98,6 +99,7 @@
 #include "content/web_test/common/web_test_string_util.h"
 #include "content/web_test/common/web_test_switches.h"
 #include "crypto/obsolete/md5.h"
+#include "device/bluetooth/bluetooth_adapter.h"
 #include "mojo/public/cpp/bindings/sync_call_restrictions.h"
 #include "net/cookies/cookie_util.h"
 #include "services/device/public/cpp/compute_pressure/buildflags.h"
@@ -603,7 +605,6 @@ void WebTestControlHost::PrepareForWebTest(const TestInfo& test_info) {
         browser_context, GURL(url::kAboutBlankURL), nullptr, window_size);
     WebContentsObserver::Observe(main_window_->web_contents());
 
-    default_prefs_ = main_window_->web_contents()->GetOrCreateWebPreferences();
     default_accept_languages_ = main_window_->web_contents()
                                     ->GetMutableRendererPrefs()
                                     ->accept_languages;
@@ -623,7 +624,10 @@ void WebTestControlHost::PrepareForWebTest(const TestInfo& test_info) {
 
     SetAcceptLanguages(default_accept_languages_);
 
-    main_window_->web_contents()->SetWebPreferences(default_prefs_);
+    // Recompute default preferences from current state so overrides from the
+    // previous test are cleared without overwriting later environment updates
+    // (such as input device detection).
+    main_window_->web_contents()->OnWebPreferencesChanged();
 
     main_window_->web_contents()->WasShown();
   }
@@ -760,6 +764,7 @@ void WebTestControlHost::ResetBrowserAfterWebTest() {
 
   BlockThirdPartyCookies(
       net::cookie_util::IsForceThirdPartyCookieBlockingEnabled());
+  SetBluetoothAdapter(nullptr);
   SetBluetoothManualChooser(false);
 
   ShellBrowserContext* browser_context =

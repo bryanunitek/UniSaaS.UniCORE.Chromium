@@ -4,10 +4,13 @@
 
 #include "components/omnibox/common/omnibox_metrics_utils.h"
 
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
+#include "base/time/time.h"
 #include "third_party/omnibox_proto/model_mode.pb.h"
 #include "third_party/omnibox_proto/tool_mode.pb.h"
 
@@ -90,6 +93,38 @@ std::string GetModelModeString(ModelKey mode) {
       return "AimModelIndia";
     case omnibox::MODEL_MODE_AIM_MODEL_JULIETT:
       return "AimModelJuliett";
+    case omnibox::MODEL_MODE_AIM_MODEL_KILO:
+      return "AimModelKilo";
+    case omnibox::MODEL_MODE_AIM_MODEL_LIMA:
+      return "AimModelLima";
+    case omnibox::MODEL_MODE_AIM_MODEL_MIKE:
+      return "AimModelMike";
+    case omnibox::MODEL_MODE_AIM_MODEL_NOVEMBER:
+      return "AimModelNovember";
+    case omnibox::MODEL_MODE_AIM_MODEL_OSCAR:
+      return "AimModelOscar";
+    case omnibox::MODEL_MODE_AIM_MODEL_PAPA:
+      return "AimModelPapa";
+    case omnibox::MODEL_MODE_AIM_MODEL_QUEBEC:
+      return "AimModelQuebec";
+    case omnibox::MODEL_MODE_AIM_MODEL_ROMEO:
+      return "AimModelRomeo";
+    case omnibox::MODEL_MODE_AIM_MODEL_SIERRA:
+      return "AimModelSierra";
+    case omnibox::MODEL_MODE_AIM_MODEL_TANGO:
+      return "AimModelTango";
+    case omnibox::MODEL_MODE_AIM_MODEL_UNIFORM:
+      return "AimModelUniform";
+    case omnibox::MODEL_MODE_AIM_MODEL_VICTOR:
+      return "AimModelVictor";
+    case omnibox::MODEL_MODE_AIM_MODEL_WHISKEY:
+      return "AimModelWhiskey";
+    case omnibox::MODEL_MODE_AIM_MODEL_XRAY:
+      return "AimModelXray";
+    case omnibox::MODEL_MODE_AIM_MODEL_YANKEE:
+      return "AimModelYankee";
+    case omnibox::MODEL_MODE_AIM_MODEL_ZULU:
+      return "AimModelZulu";
     default:
       return "Unspecified";
   }
@@ -133,6 +168,28 @@ void LogResultToContentReadyEarlyExitReason(
     std::string_view prefix) {
   base::UmaHistogramEnumeration(
       base::StrCat({prefix, ".ResultToContentReadyEarlyExitReason"}), reason);
+}
+
+void RecordPopupShowToPaintDuration(
+    std::string_view prefix,
+    base::TimeDelta delta,
+    bool is_first_show,
+    std::optional<bool> taken_from_other_window) {
+  base::UmaHistogramTimes(base::StrCat({prefix, ".ShowToPaint.Duration"}),
+                          delta);
+  if (!is_first_show) {
+    return;
+  }
+  base::UmaHistogramTimes(
+      base::StrCat({prefix, ".ShowToPaint.Duration.FirstShow"}), delta);
+  // Splits the first show in this window by whether the page was already loaded
+  // in another window.
+  if (taken_from_other_window.has_value()) {
+    base::UmaHistogramTimes(
+        base::StrCat({prefix, ".ShowToPaint.Duration.FirstShow.",
+                      *taken_from_other_window ? "Taken" : "Created"}),
+        delta);
+  }
 }
 
 }  // namespace omnibox

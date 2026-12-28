@@ -297,12 +297,13 @@ class JsSandboxIsolate::InspectorClient final
         StringViewToJavaString(env, url);
     jni_zero::ScopedJavaLocalRef<jstring> java_string_trace;
     if (trace && !trace->isEmpty()) {
-      StringViewToJavaString(env, trace->toString()->string());
+      java_string_trace =
+          StringViewToJavaString(env, trace->toString()->string());
     }
 
-    android_webview::Java_JsSandboxIsolate_consoleMessage(
-        env, isolate_->j_isolate_, static_cast<int32_t>(context_group_id),
-        converted_level, java_string_message, java_string_source,
+    isolate_->j_isolate_->consoleMessage(
+        env, static_cast<int32_t>(context_group_id), converted_level,
+        java_string_message, java_string_source,
         base::saturated_cast<int32_t>(line_number),
         base::saturated_cast<int32_t>(column_number), java_string_trace);
   }
@@ -312,8 +313,8 @@ class JsSandboxIsolate::InspectorClient final
       return;
     }
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    android_webview::Java_JsSandboxIsolate_consoleClear(
-        env, isolate_->j_isolate_, static_cast<int32_t>(context_group_id));
+    isolate_->j_isolate_->consoleClear(env,
+                                       static_cast<int32_t>(context_group_id));
   }
 
   double currentTimeMS() override {
@@ -326,8 +327,9 @@ class JsSandboxIsolate::InspectorClient final
   const raw_ref<JsSandboxIsolate> isolate_;
 };
 
-JsSandboxIsolate::JsSandboxIsolate(jni_zero::JavaRef<jobject> j_isolate,
-                                   const size_t max_heap_size_bytes)
+JsSandboxIsolate::JsSandboxIsolate(
+    jni_zero::JavaRef<JJsSandboxIsolate> j_isolate,
+    const size_t max_heap_size_bytes)
     : j_isolate_(j_isolate),
       isolate_max_heap_size_bytes_(max_heap_size_bytes),
       memory_budget_(std::make_unique<JsSandboxMemoryBudget>(
@@ -370,7 +372,7 @@ JsSandboxIsolate::~JsSandboxIsolate() {
 // isolate_task_runner_.
 bool JsSandboxIsolate::EvaluateJavascript(
     std::string&& code,
-    jni_zero::JavaRef<jobject> j_callback) {
+    jni_zero::JavaRef<JJsSandboxIsolateCallback> j_callback) {
   scoped_refptr<JsSandboxIsolateCallback> callback =
       base::MakeRefCounted<JsSandboxIsolateCallback>(
           jni_zero::ScopedJavaGlobalRef<jobject>(j_callback), false);
@@ -389,18 +391,19 @@ bool JsSandboxIsolate::EvaluateJavascriptWithFd(
     const int32_t fd,
     const int64_t length,
     const int64_t offset,
-    jni_zero::JavaRef<jobject> j_callback,
-    jni_zero::JavaRef<jobject> j_pfd) {
+    jni_zero::JavaRef<JJsSandboxIsolateFdCallback> j_callback,
+    jni_zero::JavaRef<JParcelFileDescriptor> j_pfd) {
   scoped_refptr<JsSandboxIsolateCallback> callback =
       base::MakeRefCounted<JsSandboxIsolateCallback>(
           jni_zero::ScopedJavaGlobalRef<jobject>(j_callback), true);
 
   control_task_runner_->PostTask(
       FROM_HERE,
-      base::BindOnce(&JsSandboxIsolate::PostFileDescriptorReadToIsolateThread,
-                     base::Unretained(this), fd, length, offset,
-                     jni_zero::ScopedJavaGlobalRef<jobject>(j_pfd),
-                     std::move(callback)));
+      base::BindOnce(
+          &JsSandboxIsolate::PostFileDescriptorReadToIsolateThread,
+          base::Unretained(this), fd, length, offset,
+          jni_zero::ScopedJavaGlobalRef<JParcelFileDescriptor>(j_pfd),
+          std::move(callback)));
 
   return true;
 }
@@ -446,7 +449,7 @@ void JsSandboxIsolate::PostFileDescriptorReadToIsolateThread(
     int fd,
     int64_t length,
     int64_t offset,
-    jni_zero::ScopedJavaGlobalRef<jobject> pfd,
+    jni_zero::ScopedJavaGlobalRef<JParcelFileDescriptor> pfd,
     scoped_refptr<JsSandboxIsolateCallback> callback) {
   cancelable_task_tracker_->PostTask(
       isolate_task_runner_.get(), FROM_HERE,
@@ -512,7 +515,7 @@ void JsSandboxIsolate::ReadFileDescriptorOnThread(
     int fd,
     int64_t length,
     int64_t offset,
-    jni_zero::ScopedJavaGlobalRef<jobject> pfd,
+    jni_zero::ScopedJavaGlobalRef<JParcelFileDescriptor> pfd,
     scoped_refptr<JsSandboxIsolateCallback> callback) {
   std::string code;
 
@@ -560,8 +563,7 @@ void JsSandboxIsolate::ReadFileDescriptorOnThread(
 
   // check for error on the client side irrespective of errorCode
   std::string error =
-      android_webview::Java_JsSandboxIsolate_checkStreamingErrorAndClosePfd(
-          env, pfd);
+      JsSandboxIsolateJni::checkStreamingErrorAndClosePfd(env, pfd);
 
   if (!error.empty()) {
     callback->ReportFileDescriptorIOFailedError(
@@ -574,15 +576,14 @@ void JsSandboxIsolate::ReadFileDescriptorOnThread(
 }
 
 void JsSandboxIsolate::ReportFileDescriptorIOError(
-    jni_zero::ScopedJavaGlobalRef<jobject> pfd,
+    jni_zero::ScopedJavaGlobalRef<JParcelFileDescriptor> pfd,
     scoped_refptr<JsSandboxIsolateCallback> callback,
     std::string errorMessage) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
 
   // check for error on the client side irrespective of errorCode
   std::string error =
-      android_webview::Java_JsSandboxIsolate_checkStreamingErrorAndClosePfd(
-          env, pfd);
+      JsSandboxIsolateJni::checkStreamingErrorAndClosePfd(env, pfd);
 
   if (!error.empty()) {
     errorMessage += base::StrCat({"; Application sent error: ", error});
@@ -926,11 +927,9 @@ void JsSandboxIsolate::ReportOutOfMemory() {
 
   JNIEnv* const env = jni_zero::AttachCurrentThread();
 
-  const bool client_got_termination =
-      android_webview::Java_JsSandboxIsolate_sendTermination(
-          env, j_isolate_,
-          static_cast<int32_t>(TerminationStatus::kMemoryLimitExceeded),
-          details_str);
+  const bool client_got_termination = j_isolate_->sendTermination(
+      env, static_cast<int32_t>(TerminationStatus::kMemoryLimitExceeded),
+      details_str);
   if (client_got_termination) {
     // Don't send any evaluation errors - the client will deal with them itself.
     return;
@@ -1083,7 +1082,7 @@ scoped_refptr<JsSandboxIsolateCallback> JsSandboxIsolate::UseCallback(
 // Called from isolate thread.
 void JsSandboxIsolate::ProvideMessagePortOnIsolateThread(
     std::string name,
-    const jni_zero::ScopedJavaGlobalRef<jobject> j_message_port) {
+    const jni_zero::ScopedJavaGlobalRef<JMessagePortInternal> j_message_port) {
   v8::Isolate* isolate = isolate_holder_->isolate();
   v8::HandleScope handle_scope(isolate);
   v8::Context::Scope context_scope(context_holder_->context());
@@ -1112,12 +1111,13 @@ void JsSandboxIsolate::ProvideMessagePortOnIsolateThread(
 // Called from binder thread
 void JsSandboxIsolate::ProvideMessagePort(
     std::string name,
-    jni_zero::JavaRef<jobject> j_message_port) {
+    jni_zero::JavaRef<JMessagePortInternal> j_message_port) {
   isolate_task_runner_->PostTask(
       FROM_HERE,
-      base::BindOnce(&JsSandboxIsolate::ProvideMessagePortOnIsolateThread,
-                     base::Unretained(this), std::move(name),
-                     jni_zero::ScopedJavaGlobalRef<jobject>(j_message_port)));
+      base::BindOnce(
+          &JsSandboxIsolate::ProvideMessagePortOnIsolateThread,
+          base::Unretained(this), std::move(name),
+          jni_zero::ScopedJavaGlobalRef<JMessagePortInternal>(j_message_port)));
 }
 
 // Called from isolate thread
@@ -1190,7 +1190,7 @@ static void JNI_JsSandboxIsolate_InitializeEnvironment() {
 }
 
 static int64_t JNI_JsSandboxIsolate_CreateNativeJsSandboxIsolateWrapper(
-    jni_zero::JavaRef<jobject> j_sandbox_isolate,
+    jni_zero::JavaRef<JJsSandboxIsolate> j_sandbox_isolate,
     int64_t max_heap_size_bytes) {
   CHECK_GE(max_heap_size_bytes, 0);
   JsSandboxIsolate* processor = new JsSandboxIsolate(

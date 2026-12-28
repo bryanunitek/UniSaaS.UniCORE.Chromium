@@ -79,6 +79,8 @@ source_set("glic") {
     "public/glic_api_metrics.h",
     "public/glic_close_options.h",
     "public/glic_context_menu_invocation_helper.h",
+    "public/glic_conversation_util.cc",
+    "public/glic_conversation_util.h",
     "public/glic_cui_tracker.cc",
     "public/glic_cui_tracker.h",
     "public/glic_enabling.h",
@@ -135,6 +137,7 @@ source_set("glic") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/subscription_eligibility",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/side_panel",
     "//components/actor/core:task_id",
     "//components/autofill/core/browser/integrators/actor:actor_form_filling_types",
     "//components/background_task_scheduler:public",
@@ -167,9 +170,9 @@ source_set("glic") {
 
   deps = [
     ":private_types",
-    "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/tabs:page_context_eligibility_helper",
     "//chrome/common",
+    "//components/actor/core",
     "//components/actor/core:task_id",
     "//components/performance_manager",
     "//components/skills/public:mojo_bindings",
@@ -215,18 +218,18 @@ source_set("glic") {
       "//chrome/browser/ui/tabs",
     ]
   } else {  # is_android
-    public_deps += [ "//chrome/browser/android:resource_mapper" ]
+    public_deps += [
+      "//chrome/browser/android:resource_mapper",
+      "//chrome/browser/context_sharing/tab_bottom_sheet/android",
+      "//chrome/browser/glic/android:jni_headers",
+    ]
     sources += [
       "public/widget/glic_side_panel_coordinator_android.h",
       "public/widget/glic_side_panel_coordinator_desktop_android.h",
       "service/glic_instance_helper_android.cc",
     ]
 
-    deps += [
-      "//chrome/browser/android:tabs_public",
-      "//chrome/browser/context_sharing/tab_bottom_sheet/android",
-      "//chrome/browser/glic/android:jni_headers",
-    ]
+    deps += [ "//chrome/browser/android:tabs_public" ]
   }
 
   if (use_aura) {
@@ -815,7 +818,6 @@ source_set("impl") {
     "//components/favicon/content",
     "//components/feature_engagement/public:feature_constants",
     "//components/feedback",
-    "//components/feedback/content",
     "//components/gcm_driver/crypto",
     "//components/google/core/common",
     "//components/input",
@@ -923,12 +925,16 @@ source_set("impl") {
       "//chrome/browser/glic/browser_ui:impl",
       "//chrome/browser/glic/selection",
       "//chrome/browser/lens/region_search",
+      "//chrome/browser/text_selection/browser",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui:chrome_pages",
       "//chrome/browser/ui:scoped_tabbed_browser_displayer",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/initial_webui:utils",
+      "//chrome/browser/ui/initial_webui:window_creation",
+      "//chrome/browser/ui/initial_webui:window_metrics_manager",
       "//chrome/browser/ui/interaction",
       "//chrome/browser/ui/send_tab_to_self",
       "//chrome/browser/ui/side_panel",
@@ -947,9 +953,6 @@ source_set("impl") {
       "//chrome/browser/ui/views/interaction",
       "//chrome/browser/ui/views/side_panel",
       "//chrome/browser/ui/views/tabs/glic",
-      "//chrome/browser/ui/waap:waap_utils",
-      "//chrome/browser/ui/waap:window_creation",
-      "//chrome/browser/ui/waap:window_metrics_manager",
       "//chrome/browser/ui/webui/ai_overlay_dialog",
       "//chrome/browser/ui/webui/drive_picker_host:drive_picker_host_request",
       "//components/password_manager/core/browser/actor_login:common",
@@ -983,15 +986,20 @@ source_set("impl") {
       "widget/glic_side_panel_ui_android.h",
     ]
 
-    deps += [
+    public_deps += [
       "//chrome/browser/context_sharing/tab_bottom_sheet/android",
+      "//chrome/browser/glic/android:jni_headers",
+      "//components/embedder_support/android:web_contents_delegate",
+    ]
+
+    deps += [
+      "//chrome/browser/android:variations_session",
       "//chrome/browser/glic/android",
       "//chrome/browser/glic/browser_ui:impl",
       "//chrome/browser/offscreen_rendering/android",
       "//chrome/browser/ui/android/tab_model",
       "//chrome/browser/ui/side_panel",
       "//chrome/browser/ui/side_panel/android",
-      "//components/embedder_support/android:web_contents_delegate",
       "//components/password_manager/core/browser/features:password_features",
       "//ui/android",
     ]
@@ -1068,7 +1076,6 @@ mojom("mojo_bindings") {
     "//chrome/common:actor_webui_mojom",
     "//chrome/common:glic_enums_mojom",
     "//components/content_settings/core/common:content_settings_types",
-    "//components/optimization_guide/content/mojom:mojo_interfaces",
     "//mojo/public/mojom/base",
     "//mojo/public/mojom/base:protobuf_support",
     "//skia/public/mojom",
@@ -1155,6 +1162,7 @@ source_set("unit_tests") {
     "host/glic_web_contents_warming_pool_unittest.cc",
     "host/glic_zoom_controller_unittest.cc",
     "host/guest_util_unittest.cc",
+    "public/glic_conversation_util_unittest.cc",
     "public/glic_cui_tracker_unittest.cc",
     "public/glic_enabling_unittest.cc",
     "public/glic_invoke_options_unittest.cc",
@@ -1213,6 +1221,7 @@ source_set("unit_tests") {
     "//chrome/test/base:chrome_test_scoped_utils",
     "//chrome/test/base:scoped_metrics_service",
     "//chrome/test/base:testing_browser_process",
+    "//components/actor/core",
     "//components/actor/core:features",
     "//components/browser_actuator/public:feature_list",
     "//components/content_settings/core/browser",
@@ -1308,9 +1317,13 @@ source_set("unit_tests") {
     deps += [
       "//chrome/browser/background",
       "//chrome/browser/glic/media:unit_tests",
+      "//chrome/browser/glic/public:provider_features",
       "//chrome/browser/glic/public:public_feature_access",
       "//chrome/browser/notifications",
       "//chrome/browser/status_icons",
+      "//chrome/browser/text_selection:features",
+      "//chrome/browser/text_selection/browser",
+      "//chrome/browser/text_selection/browser:test_support",
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui/tabs:test_support",
       "//chrome/browser/ui/views/drive_picker_host",
@@ -1346,6 +1359,7 @@ source_set("unit_tests") {
     ]
 
     deps += [
+      "//chrome/browser/android:variations_session",
       "//chrome/browser/glic/android",
       "//chrome/browser/ui/android/tab_model",
       "//chrome/browser/ui/android/tab_model:test_support",
@@ -1461,6 +1475,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:page_context_eligibility_helper",
     "//chrome/common:chrome_features",
     "//chrome/test/base:browser_test_waiters",
     "//chrome/test/base:chrome_test_utils",
@@ -1602,6 +1617,7 @@ source_set("browser_tests") {
       "//chrome/browser/ui/side_panel",
       "//chrome/browser/ui/side_panel:side_panel_views_dependent",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/tabs:test_support",
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/user_education",
       "//chrome/browser/ui/views/drive_picker_host",

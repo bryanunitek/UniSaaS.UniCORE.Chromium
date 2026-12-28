@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">Incognito</translation>
 <translation id="1053651653201045802">Afgemeld. Meld weer aan om die boekmerke, wagwoorde en meer in jou rekening te gebruik.</translation>
 <translation id="1054745118061919935">Deur voort te gaan, stem jy in tot die <ph name="BEGIN_LINK" />diensbepalings<ph name="END_LINK" />.</translation>
+<translation id="1058710515475358002">Verwyder <ph name="USER_EMAIL" /> van hierdie toestel</translation>
 <translation id="10614374240317010">Nooit gestoor nie</translation>
 <translation id="1062138828266376352">Jou PIN is nie verander nie. Gaan jou internetverbinding na en probeer weer</translation>
 <translation id="1063070031224282617">Kies waar om “<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />” (<ph name="FILE_SIZE" />) te stoor</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">Teken, merk of tik enigiets op jou skerm om te soek</translation>
 <translation id="1678855624321223424">Hierdie lêer kan op grond van jou organisasie se beleide sensitiewe inligting bevat</translation>
 <translation id="1689333818294560261">Bynaam</translation>
+<translation id="1689639016934054624">Gee terug</translation>
 <translation id="169048873465870056">Verwyder oortjie en vee groep uit?</translation>
 <translation id="1692115862433274081">Gebruik 'n ander rekening</translation>
 <translation id="1692775886887472370">Gaan outonavigeerplan na</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Hierdie adres sal op hierdie toestel uitgevee word.}other{Hierdie adresse sal op hierdie toestel uitgevee word.}}</translation>
 <translation id="2297989278479054870">Nadat jy afgemeld het, sal die boekmerke, wagwoorde en meer in jou Google-rekening van hierdie toestel verwyder word.</translation>
 <translation id="2299218006564889602">Jou wagwoorde word op jou toestel geënkripteer voordat dit in Google Wagwoordbestuurder gestoor word.</translation>
+<translation id="2306203494839222173">Gee taak terug</translation>
 <translation id="2306265833370324042">Wys <ph name="SEARCH_ENGINE_NAME" />-besonderhede</translation>
 <translation id="2309265394777270359">Maak oortjie toe</translation>
 <translation id="2310789833878085574">Stoor en outovul</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">Wat kan ek met Gemini in Chrome doen?</translation>
 <translation id="2473876017985765807">Jy het reeds 'n wagwoord gestoor vir <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Jy kan ’n onthounota stel om hierdie bladsy later weer te besoek</translation>
-<translation id="2476554421818031422">Jy help om Gevorderde Outovul te verbeter</translation>
 <translation id="2479148705183875116">Gaan na Instellings</translation>
 <translation id="2482878487686419369">Kennisgewings</translation>
 <translation id="2484459871750294497">Hoe aktiveer ek hierdie kenmerk?</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">Jou kletse sal in jou Gemini-geskiedenis gestoor word. Geskiedenis sluit in jou oudio, Gemini Live-video’s en -skermdelings, wat jy met Gemini deel (soos instruksietekste, <ph name="BEGIN_LINK" />aanhegsels<ph name="END_LINK" /> en <ph name="BEGIN_LINK" />skerms<ph name="END_LINK" />), Gemini se antwoorde, take en nutsgoedoproepe, terugvoer, inligting uit webwerwe wat jy met Gemini besoek, produkgebruiksdata, jou toestel se algemene ligging, IP-adres en huis- of werkadres in jou Google-rekening. Dit kan ook data insluit uit apps wat jy aan Gemini koppel.</translation>
 <translation id="2962516096219646456">Sien alle outovuldata</translation>
 <translation id="2965594942405840553">Hierdie handeling kan nie ontdoen word nie</translation>
+<translation id="2966390291095181124">{count,plural, =1{Oortjiegroep, {title}, 1 oortjie. Gemini werk tans in hierdie groep.}other{Oortjiegroep, {title}, {count} oortjies. Gemini werk tans in hierdie groep.}}</translation>
 <translation id="2969979262385602596">Kon nie aanmeld nie. Probeer asseblief later weer.</translation>
 <translation id="2975761176769946178">’n URL word vereis</translation>
 <translation id="2976021065742004496">Koop, beplan en vra oor enigiets op jou bladsy</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">Gemini kan Google Wagwoordbestuurder gebruik om vir jou aan te meld</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">25 Oktober 2023</translation>
-<translation id="3419787211763835342">Help om gevorderde outovul te verbeter</translation>
 <translation id="3422958112451181446">Druk en hou om jou gunstelingnutsding hier vas te speld</translation>
 <translation id="3430407169377889553">Gebruik Gemini versigtig en neem beheer indien nodig. Jy is verantwoordelik vir Gemini se handelinge tydens take.</translation>
 <translation id="3432601291244612633">Maak bladsy toe</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">Neem foto’s en deel met Gemini om prente te skep en te hermeng.</translation>
 <translation id="3622175633937495219">Soekgeskiedenis (<ph name="COUNT" /> gevind)</translation>
 <translation id="3622367523017909177">Gemini het jou hulp met hierdie stap nodig</translation>
+<translation id="3623571857570510177">Voeg by</translation>
 <translation id="3625008969091706597">Jy kan die rand swiep om terug te gaan.</translation>
 <translation id="362709345066740529">Pasmaak hier jou kaarte, stroom en meer</translation>
 <translation id="3630104167004786843">Moenie opdaterings kry nie</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">Klaar</translation>
 <translation id="3955822496205734389">Jy het swak wagwoorde.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, Google-lidmaatskap.</translation>
-<translation id="3958312024468322930">Sleep dit na die dok onderaan jou tuisskerm</translation>
 <translation id="3962326069546168954">Stoor</translation>
 <translation id="3967327056943561740">Boekmerke</translation>
 <translation id="3967822245660637423">Aflaai is voltooi</translation>
@@ -1495,6 +1497,7 @@ Oorgee moet ook in die Algemene afdeling van Instellings geaktiveer word, en jou
 <translation id="565364728543769472">Neem video</translation>
 <translation id="5656431592348714536">Versterkte Kalender</translation>
 <translation id="5659593005791499971">E-pos</translation>
+<translation id="5662313186118174711">Jy neem tans oor</translation>
 <translation id="5666313630530585305">Meld by ’n webwerf aan.</translation>
 <translation id="5669335982068190158">Jy is as deel van jou iPhone-terugestelling afgemeld. Tik hieronder op gaan voort om aan te meld.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@ Oorgee moet ook in die Algemene afdeling van Instellings geaktiveer word, en jou
 <translation id="6406506848690869874">Sinkronisering</translation>
 <translation id="6410390304316730527">Veiligblaai beskerm jou teen aanvallers wat jou dalk kan mislei om iets gevaarlik te doen, soos om kwaadwillige sagteware te installeer of jou persoonlike inligting, soos wagwoorde, foonnommers of kredietkaartinligting, bekend te maak. As jy dit afskakel, moet jy versigtig wees wanneer jy op onbekende of nie-fatsoenlike werwe blaai.</translation>
 <translation id="6410883413783534063">Maak oortjies oop om verskillende bladsye op dieselfde tyd te besoek</translation>
+<translation id="6411025555607159333">Gaan voort met taak</translation>
 <translation id="6412195388778525440">Verwyder oortjie</translation>
 <translation id="6417468503703810114">Verstekgedrag</translation>
 <translation id="6418346271604475326">Berei PDF voor</translation>
@@ -2517,6 +2521,7 @@ Jy kan enige tyd herbegin.</translation>
 <translation id="8739546376441802490">Vasgespelde werf bestaan reeds</translation>
 <translation id="8741627442233023406">{count,plural, =1{Gaan die oortjie na …}other{Gaan alle oortjies na …}}</translation>
 <translation id="8741995161408053644">Jou Google-rekening kan dalk ander vorme van blaaigeskiedenis hê by <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">Antwoord</translation>
 <translation id="8748678031495824833">Maak KI-nutsgoed op die bladsy oop</translation>
 <translation id="8750037785291841318">Jy sal jou oortjies hier kry</translation>
 <translation id="8751126814549746156">Jou geskiedenis word ná 18 maande outomaties uitgevee. Jy kan hierdie tydperk in Instellings verander. Kletse wat deur diensverskaffers gekontroleer word, word van jou rekening geskei en tot 3 jaar lank gehou. Jy kan enige tyd jou Geskiedenis-instelling <ph name="BEGIN_LINK" />afskakel<ph name="END_LINK" />.</translation>

@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -42,6 +43,7 @@
 #include "chrome/browser/feature_engagement/non_iph_promo.h"
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
@@ -1000,13 +1002,11 @@ omnibox::InputState ContextualSearchboxHandler::GetInputState() const {
   if (input_state_model_) {
     return input_state_model_->GetInputState();
   }
-  return omnibox::InputState();
+  omnibox::InputState state;
+  state.will_fulfill_in_aim = !dynamic_aim_fulfillment_enabled_;
+  return state;
 }
 
-// Returns the current input state. Unlike `GetInputState() const`, this method
-// ensures the underlying `InputStateModel` is cleanly re-initialized if its
-// weak pointer gets invalidated (e.g. when the window completes startup on Mac
-// and updates its active WebContents context).
 omnibox::InputState ContextualSearchboxHandler::GetValidInputState() {
   if (!input_state_model_) {
     InitializeInputStateModel();
@@ -1014,11 +1014,9 @@ omnibox::InputState ContextualSearchboxHandler::GetValidInputState() {
     contextual_tasks::ContextualTasksWebContentsUserData::
         UpdateInputStateModelIdentity(GetActiveTabWebContents(web_contents_),
                                       input_state_model_.get());
+    UpdateDrivePickerAvailability();
   }
-  if (input_state_model_) {
-    return input_state_model_->GetInputState();
-  }
-  return omnibox::InputState();
+  return GetInputState();
 }
 
 std::string ContextualSearchboxHandler::GetPreviousQuery() {
@@ -1825,19 +1823,7 @@ void ContextualSearchboxHandler::ActivateMetricsFunnel(
 }
 
 void ContextualSearchboxHandler::GetInputState(GetInputStateCallback callback) {
-  if (!input_state_model_) {
-    InitializeInputStateModel();
-  } else {
-    contextual_tasks::ContextualTasksWebContentsUserData::
-        UpdateInputStateModelIdentity(GetActiveTabWebContents(web_contents_),
-                                      input_state_model_.get());
-    UpdateDrivePickerAvailability();
-  }
-  if (input_state_model_) {
-    std::move(callback).Run(input_state_model_->GetInputState());
-  } else {
-    std::move(callback).Run(std::nullopt);
-  }
+  std::move(callback).Run(GetValidInputState());
 }
 
 void ContextualSearchboxHandler::OnInputStateChanged(
@@ -2644,7 +2630,7 @@ void ContextualSearchboxHandler::SnapshotTabContext(
             : std::optional(*page_content_data);
     if (page_content_data->tab_session_id.has_value()) {
       contextual_session_handle->AttachTabPendingUpload(
-          context_token, page_content_data->tab_session_id->id(),
+          context_token, *page_content_data->tab_session_id,
           page_content_data->page_url.value_or(GURL()),
           page_content_data->page_title.value_or(""));
     }
@@ -2874,6 +2860,11 @@ void ContextualSearchboxHandler::OpenUrl(
     content::OpenURLParams params =
         content::OpenURLParams::CreateBrowserInitiated(
             url, disposition, ui::PAGE_TRANSITION_GENERATED);
+    if (std::optional<page_load_metrics::NavigationInitiator> initiator =
+            GetNavigationInitiator()) {
+      params.navigation_ui_data =
+          std::make_unique<ChromeNavigationUIData>(*initiator);
+    }
     auto* tab_list = TabListInterface::From(browser_window_interface);
     auto* active_tab = tab_list ? tab_list->GetActiveTab() : nullptr;
     auto* active_web_contents =
@@ -2895,10 +2886,21 @@ void ContextualSearchboxHandler::OpenUrl(
 
   // `web_contents_` hosts the WebUI that owns `this`, so the navigation must
   // not run on this stack; see `OpenUrlAsync()`.
-  OpenUrlAsync(web_contents_,
-               content::OpenURLParams::CreateBrowserInitiated(
-                   url, disposition, ui::PAGE_TRANSITION_LINK),
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(url, disposition,
+                                                     ui::PAGE_TRANSITION_LINK);
+  if (std::optional<page_load_metrics::NavigationInitiator> initiator =
+          GetNavigationInitiator()) {
+    params.navigation_ui_data =
+        std::make_unique<ChromeNavigationUIData>(*initiator);
+  }
+  OpenUrlAsync(web_contents_, std::move(params),
                std::move(navigation_handle_callback));
+}
+
+std::optional<page_load_metrics::NavigationInitiator>
+ContextualSearchboxHandler::GetNavigationInitiator() const {
+  return std::nullopt;
 }
 
 std::optional<base::Uuid> ContextualSearchboxHandler::GetTaskId() const {
@@ -3035,7 +3037,7 @@ void ContextualSearchboxHandler::ShowDrivePicker(
 }
 
 void ContextualSearchboxHandler::OnDriveFilesPicked(
-    jni_zero::JavaRef<jobject> j_files) {
+    jni_zero::JavaRef<JList<JDriveAttachmentMetadata>> j_files) {
   drive_picker_bridge_.Reset();
   if (drive_upload_click_callback_.is_null()) {
     CleanupDrivePicker();
@@ -3044,7 +3046,7 @@ void ContextualSearchboxHandler::OnDriveFilesPicked(
   ProcessPickedDriveFiles(
       jni_zero::FromJniType<std::vector<
           contextual_search::ContextualSearchSessionHandle::DriveUploadParams>>(
-          j_files.As<JList<JDriveAttachmentMetadata>>()));
+          j_files));
 }
 
 void ContextualSearchboxHandler::ProcessPickedDriveFiles(
@@ -3117,7 +3119,7 @@ void ContextualSearchboxHandler::ProcessPickedDriveFiles(
 
 void ContextualSearchboxHandler::CancelAndroidDrivePicker() {
   if (auto bridge = std::move(drive_picker_bridge_)) {
-    Java_DrivePickerBridge_destroy(jni_zero::AttachCurrentThread(), bridge);
+    bridge->destroy(jni_zero::AttachCurrentThread());
   }
 }
 #endif  // BUILDFLAG(IS_ANDROID)

@@ -221,7 +221,7 @@ SnappedAndUnsnappedOutsets BackgroundImageGeometry::ComputeDestRectAdjustments(
     case EFillBox::kFillBox:
     // Spec: For elements with associated CSS layout box, the used values for
     // fill-box compute to content-box.
-    // https://drafts.fxtf.org/css-masking/#the-mask-clip
+    // https://drafts.csswg.org/css-masking/#the-mask-clip
     case EFillBox::kContent:
       // If the PaddingOutsets are zero then this is equivalent to
       // kPadding and we should apply the snapping logic.
@@ -234,6 +234,12 @@ SnappedAndUnsnappedOutsets BackgroundImageGeometry::ComputeDestRectAdjustments(
       }
       [[fallthrough]];
     case EFillBox::kPadding:
+      if (paint_context.Style().HasBorderShape() &&
+          RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled()) {
+        // With border-shape, padding-box clips to InnerPath() rather than the
+        // CSS padding box, so don't contract the dest rect by BorderOutsets().
+        break;
+      }
       dest_adjust.unsnapped = paint_context.BorderOutsets();
       if (disallow_border_derived_adjustment) {
         // Nothing to drive snapping behavior, so don't snap.
@@ -249,7 +255,7 @@ SnappedAndUnsnappedOutsets BackgroundImageGeometry::ComputeDestRectAdjustments(
     case EFillBox::kViewBox:
     // Spec: For elements with associated CSS layout box, ... stroke-box and
     // view-box compute to border-box.
-    // https://drafts.fxtf.org/css-masking/#the-mask-clip
+    // https://drafts.csswg.org/css-masking/#the-mask-clip
     case EFillBox::kBorder: {
       if (disallow_border_derived_adjustment) {
         // All adjustments remain 0.
@@ -291,7 +297,7 @@ BackgroundImageGeometry::ComputePositioningAreaAdjustments(
     case EFillBox::kFillBox:
     // Spec: For elements with associated CSS layout box, the used values for
     // fill-box compute to content-box.
-    // https://drafts.fxtf.org/css-masking/#the-mask-clip
+    // https://drafts.csswg.org/css-masking/#the-mask-clip
     case EFillBox::kContent:
       // If the PaddingOutsets are zero then this is equivalent to
       // kPadding and we should apply the snapping logic.
@@ -322,7 +328,7 @@ BackgroundImageGeometry::ComputePositioningAreaAdjustments(
     case EFillBox::kViewBox:
     // Spec: For elements with associated CSS layout box, ... stroke-box and
     // view-box compute to border-box.
-    // https://drafts.fxtf.org/css-masking/#the-mask-clip
+    // https://drafts.csswg.org/css-masking/#the-mask-clip
     case EFillBox::kBorder:
       // All adjustments remain 0.
       break;
@@ -669,6 +675,30 @@ void BackgroundImageGeometry::Calculate(
   PhysicalOffset unsnapped_box_offset;
   PhysicalOffset snapped_box_offset;
 
+  // Compute border-shape state before positioning/repeat so any dest rect
+  // expansion for protruding border-shapes happens prior to SetNoRepeatX/Y
+  // shrinking the dest rect to a single tile.
+  const ComputedStyle& style = paint_context.Style();
+  bool should_expand_to_outer_bounds = false;
+  if (const StyleBorderShape* border_shape = style.BorderShape()) {
+    BorderShapeReferenceRects rects =
+        paint_context.ComputeBorderShapeReferenceRects(border_rect,
+                                                       *border_shape);
+    const EFillBox effective_clip = paint_context.EffectiveClip(fill_layer);
+    should_expand_to_outer_bounds =
+        (effective_clip != EFillBox::kNoClip &&
+         effective_clip != EFillBox::kText &&
+         RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled()) ||
+        ((effective_clip == EFillBox::kBorderArea ||
+          effective_clip == EFillBox::kBorderAreaText) &&
+         RuntimeEnabledFeatures::CSSBackgroundClipBorderAreaEnabled());
+    if (should_expand_to_outer_bounds) {
+      SetBorderShapeState(style, rects);
+    } else {
+      border_shape_rects_ = rects;
+    }
+  }
+
   if (paint_context.ShouldUseFixedAttachment(fill_layer)) {
     unsnapped_positioning_area =
         paint_context.FixedAttachmentPositioningArea(paint_info);
@@ -684,6 +714,26 @@ void BackgroundImageGeometry::Calculate(
     AdjustPositioningArea(fill_layer, paint_context, paint_info,
                           unsnapped_positioning_area, snapped_positioning_area,
                           unsnapped_box_offset, snapped_box_offset);
+
+    if (should_expand_to_outer_bounds) {
+      // Expand the dest rect to cover the parts of the border-shape outer
+      // path that extend beyond paint_rect. Uniting with the full outer
+      // bounds would reset the origin and undo the offset applied for
+      // background-position when the outer path sits inside paint_rect.
+      const PhysicalRect outer =
+          PhysicalRect::EnclosingRect(*border_shape_outer_bounds_);
+      const PhysicalBoxStrut overflow(
+          (paint_rect.Y() - outer.Y()).ClampNegativeToZero(),
+          (outer.Right() - paint_rect.Right()).ClampNegativeToZero(),
+          (outer.Bottom() - paint_rect.Bottom()).ClampNegativeToZero(),
+          (paint_rect.X() - outer.X()).ClampNegativeToZero());
+      unsnapped_dest_rect_.Expand(overflow);
+      snapped_dest_rect_.Expand(overflow);
+      // Compensate the box offset for the dest-origin shift so tile phase
+      // and no-repeat positioning stay relative to the positioning area.
+      unsnapped_box_offset += overflow.Offset();
+      snapped_box_offset += overflow.Offset();
+    }
   }
 
   // Sets the tile_size_.
@@ -703,43 +753,6 @@ void BackgroundImageGeometry::Calculate(
         paint_rect.offset - unsnapped_dest_rect_.offset;
     fixed_adjustment.ClampNegativeToZero();
     phase_ += fixed_adjustment;
-  }
-
-  // Compute border-shape state and expand dest rects if needed.
-  const ComputedStyle& style = paint_context.Style();
-  if (const StyleBorderShape* border_shape = style.BorderShape()) {
-    BorderShapeReferenceRects rects =
-        paint_context.ComputeBorderShapeReferenceRects(border_rect,
-                                                       *border_shape);
-    const EFillBox effective_clip = paint_context.EffectiveClip(fill_layer);
-    const bool should_expand_to_outer_bounds =
-        (effective_clip != EFillBox::kNoClip &&
-         effective_clip != EFillBox::kText &&
-         RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled()) ||
-        ((effective_clip == EFillBox::kBorderArea ||
-          effective_clip == EFillBox::kBorderAreaText) &&
-         RuntimeEnabledFeatures::CSSBackgroundClipBorderAreaEnabled());
-    if (should_expand_to_outer_bounds) {
-      SetBorderShapeState(style, rects);
-      // Expand the dest rect to cover the parts of the border-shape outer
-      // path that extend beyond paint_rect. Uniting with the full outer
-      // bounds would reset the origin and undo the offset applied for
-      // background-position when the outer path sits inside paint_rect.
-      const PhysicalRect outer =
-          PhysicalRect::EnclosingRect(*border_shape_outer_bounds_);
-      const PhysicalBoxStrut overflow(
-          (paint_rect.Y() - outer.Y()).ClampNegativeToZero(),
-          (outer.Right() - paint_rect.Right()).ClampNegativeToZero(),
-          (outer.Bottom() - paint_rect.Bottom()).ClampNegativeToZero(),
-          (paint_rect.X() - outer.X()).ClampNegativeToZero());
-      unsnapped_dest_rect_.Expand(overflow);
-      snapped_dest_rect_.Expand(overflow);
-      // Compensate the phase for the dest-origin shift so the visual tile
-      // position stays where it was computed against paint_rect.
-      phase_ -= overflow.Offset();
-    } else {
-      border_shape_rects_ = rects;
-    }
   }
 
   // The actual painting area can be bigger than the provided background

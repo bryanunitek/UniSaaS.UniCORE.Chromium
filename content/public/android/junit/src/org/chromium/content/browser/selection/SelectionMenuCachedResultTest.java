@@ -156,6 +156,21 @@ public class SelectionMenuCachedResultTest {
     }
 
     @Test
+    public void testCanBeReusedForNullAndNonNullTextClassification() {
+        SelectionMenuCachedResult menuParams =
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
+
+        assertFalse(
+                menuParams.canReuseResult(
+                        mClassificationResult2,
+                        false,
+                        true,
+                        "test",
+                        MenuType.FLOATING,
+                        mSelectionActionMenuDelegate));
+    }
+
+    @Test
     public void testCanBeReusedForDifferentClassificationResultText() {
         Mockito.when(mTextClassification2.getText()).thenReturn("map");
         mClassificationResult2.setTextClassificationForTesting(mTextClassification2);
@@ -264,6 +279,34 @@ public class SelectionMenuCachedResultTest {
     }
 
     @Test
+    public void testCanNotBeReusedForEmptyCachedResultAndNonEmptyResult() {
+        SelectionMenuCachedResult menuParams =
+                new SelectionMenuCachedResult(new Result(), 0, mMenuItems);
+
+        // Both results are empty
+        Assert.assertTrue(
+                menuParams.canReuseResult(
+                        new Result(),
+                        false,
+                        true,
+                        "test",
+                        MenuType.FLOATING,
+                        mSelectionActionMenuDelegate));
+
+        // Result with text only
+        SelectionClient.Result textOnlyResult = new Result();
+        textOnlyResult.text = "test";
+        Assert.assertFalse(
+                menuParams.canReuseResult(
+                        textOnlyResult,
+                        false,
+                        true,
+                        "test",
+                        MenuType.FLOATING,
+                        mSelectionActionMenuDelegate));
+    }
+
+    @Test
     public void testIsSameSelection() {
         SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 10, mMenuItems);
 
@@ -285,6 +328,27 @@ public class SelectionMenuCachedResultTest {
 
         // Different menu type
         Assert.assertFalse(menuParams.isSameSelection("test", 10, false, true, MenuType.DROPDOWN));
+    }
+
+    @Test
+    public void testCanSkipClassification() {
+        // No classification result
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
+        Assert.assertFalse(menuParams.canSkipClassification());
+
+        // Result with a text classification
+        menuParams = new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
+        Assert.assertTrue(menuParams.canSkipClassification());
+
+        // Result with text only
+        SelectionClient.Result textOnlyResult = new Result();
+        textOnlyResult.text = "test";
+        menuParams = new SelectionMenuCachedResult(textOnlyResult, 0, mMenuItems);
+        Assert.assertTrue(menuParams.canSkipClassification());
+
+        // Empty result, delivered when classification failed or timed out
+        menuParams = new SelectionMenuCachedResult(new Result(), 0, mMenuItems);
+        Assert.assertFalse(menuParams.canSkipClassification());
     }
 
     @Test

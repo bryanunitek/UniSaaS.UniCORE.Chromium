@@ -89,7 +89,7 @@ content::WebContents* TestTabModel::GetWebContentsAt(int index) const {
   return nullptr;
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> TestTabModel::GetJavaObject() const {
+jni_zero::ScopedJavaLocalRef<JTabModel> TestTabModel::GetJavaObject() const {
   return nullptr;
 }
 
@@ -104,7 +104,7 @@ tabs::TabInterface* TestTabModel::CreateTab(
 
 tabs::TabInterface* TestTabModel::CreateFrozenTab(
     int index,
-    jni_zero::JavaRef<jobject> web_contents_state_buffer,
+    jni_zero::JavaRef<JByteBuffer> web_contents_state_buffer,
     int web_contents_state_version,
     TabLaunchType type,
     bool should_pin) {
@@ -349,8 +349,9 @@ void TestTabModel::Unsplit(split_tabs::SplitTabId split_id) {
   NOTIMPLEMENTED();
 }
 
-void TestTabModel::MoveGroupTo(tab_groups::TabGroupId group_id, int index) {
+bool TestTabModel::MoveGroupTo(tab_groups::TabGroupId group_id, int index) {
   NOTIMPLEMENTED();
+  return false;
 }
 
 void TestTabModel::MoveTabToWindow(tabs::TabHandle tab,
@@ -578,7 +579,7 @@ tabs::TabInterface* OwningTestTabModel::CreateTab(
 
 tabs::TabInterface* OwningTestTabModel::CreateFrozenTab(
     int index,
-    jni_zero::JavaRef<jobject> web_contents_state_buffer,
+    jni_zero::JavaRef<JByteBuffer> web_contents_state_buffer,
     int web_contents_state_version,
     TabLaunchType type,
     bool should_pin) {
@@ -601,7 +602,7 @@ void OwningTestTabModel::RemoveObserver(TabModelObserver* observer) {
   observer_list_.RemoveObserver(observer);
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> OwningTestTabModel::GetJavaObject()
+jni_zero::ScopedJavaLocalRef<JTabModel> OwningTestTabModel::GetJavaObject()
     const {
   NOTIMPLEMENTED();
   return nullptr;
@@ -814,9 +815,10 @@ void OwningTestTabModel::Unsplit(split_tabs::SplitTabId split_id) {
   NOTIMPLEMENTED();
 }
 
-void OwningTestTabModel::MoveGroupTo(tab_groups::TabGroupId group_id,
+bool OwningTestTabModel::MoveGroupTo(tab_groups::TabGroupId group_id,
                                      int index) {
   NOTIMPLEMENTED();
+  return false;
 }
 
 void OwningTestTabModel::MoveTabToWindow(tabs::TabHandle tab,

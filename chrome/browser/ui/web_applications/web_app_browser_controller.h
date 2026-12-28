@@ -153,6 +153,7 @@ class WebAppBrowserController : public AppBrowserController,
 
   base::CallbackListSubscription AddHomeTabIconLoadCallbackForTesting(
       const base::OnceClosure callback);
+  // Runs `callback` once the icon returned by GetWindowIcon() is loaded.
   static void SetIconLoadCallbackForTesting(base::OnceClosure callback);
   static void SetManifestUpdateAppliedCallbackForTesting(
       base::OnceClosure callback);
@@ -178,7 +179,7 @@ class WebAppBrowserController : public AppBrowserController,
   void OnLoadIcon(apps::IconValuePtr icon_value);
 
   void OnReadHomeTabIcon(SkBitmap home_tab_icon_bitmap) const;
-  void OnReadIcon(IconPurpose purpose, SkBitmap bitmap);
+  void OnReadIcon(bool large, IconPurpose purpose, SkBitmap bitmap);
   void PerformDigitalAssetLinkVerification(BrowserWindowInterface* browser);
   void CreateMetadataAndTriggerAppUpdateDialog(
       base::TimeTicks start_time) const;
@@ -208,6 +209,10 @@ class WebAppBrowserController : public AppBrowserController,
   // given the current state of dark/light mode.
   std::optional<SkColor> GetResolvedManifestBackgroundColor() const;
 
+  // Records high-water-mark non-home tab count metrics when a tab is inserted
+  // into a tabbed app window.
+  void RecordTabInsertedMetrics();
+
   const raw_ref<WebAppProvider> provider_;
 
   // Save the display mode at time of launch. The web app display mode may
@@ -219,10 +224,19 @@ class WebAppBrowserController : public AppBrowserController,
   const raw_ptr<const ash::SystemWebAppDelegate> system_app_;
 #endif  // BUILDFLAG(IS_CHROMEOS)
   mutable std::optional<ui::ImageModel> app_icon_;
+  // A larger icon for the window manager. Only used on Linux.
+  std::optional<ui::ImageModel> large_app_icon_;
+  mutable bool large_app_icon_requested_ = false;
 
   // Save this at launch time in case it changes with a manifest update while
   // the window is open.
   const bool has_pinned_home_tab_ = false;
+
+  // High-water mark of concurrent non-home tabs reached in this tabbed app
+  // window, used to emit threshold counts once per level. Starts at -1 so
+  // bucket 0 is emitted once for every tabbed window (including home-tab-only
+  // windows).
+  int max_non_home_tabs_reached_ = -1;
 
   // Per-window Window Controls Overlay enabled state.
   // Allows each window of the same app to have independent WCO state.

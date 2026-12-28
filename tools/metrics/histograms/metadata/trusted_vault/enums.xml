@@ -210,6 +210,7 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="Primary account changed access token fetching error"/>
   <int value="6" label="Network error"/>
   <int value="7" label="Other error"/>
+  <int value="8" label="Security domain creation not allowed"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/trusted_vault/trusted_vault_histograms.h:TrustedVaultRecoveryFactorRegistrationOutcome) -->
@@ -239,6 +240,17 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(/components/trusted_vault/trusted_vault_histograms.h:TrustedVaultRecoveryFlowEndpoint) -->
+
+<!-- LINT.IfChange(TrustedVaultStoreKeysStatus) -->
+
+<enum name="TrustedVaultStoreKeysStatus">
+  <int value="0" label="No prior non-constant keys"/>
+  <int value="1" label="Keys and version unchanged"/>
+  <int value="2" label="Overlapping keys"/>
+  <int value="3" label="Disjoint keys"/>
+</enum>
+
+<!-- LINT.ThenChange(/components/trusted_vault/trusted_vault_histograms.h:TrustedVaultStoreKeysStatus) -->
 
 </enums>
 

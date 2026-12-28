@@ -306,7 +306,10 @@ class TabStripModel {
 
   // Removes the group collection from the collection hierarchy and passes it to
   // the client. The client can re-insert into another tabstrip using
-  // `InsertDetachedGroupAt` without destroying the group.
+  // `InsertDetachedTabGroupAt` without destroying the group. `group_id` must
+  // not be ephemeral or hold a removal lock; release any removal lock before
+  // calling `DetachTabsAndCollectionsForInsertion()` to detach an ephemeral
+  // group's tabs as ungrouped tabs.
   std::unique_ptr<DetachedTabCollection> DetachTabGroupForInsertion(
       const tab_groups::TabGroupId group_id);
 
@@ -797,6 +800,11 @@ class TabStripModel {
   [[nodiscard]] base::ScopedClosureRunner TakeEphemeralGroupRemovalLock(
       const tab_groups::TabGroupId& group_id);
 
+  // Returns true if `group_id` currently holds a removal lock, including after
+  // promotion until the lock is released.
+  bool IsEphemeralGroupRemovalLocked(
+      const tab_groups::TabGroupId& group_id) const;
+
   // Rotates the focused tab group among open tab groups in the strip while in
   // focus mode. Requires `features::kTabGroupsFocusing` to be enabled (CHECKs).
   // If not currently in focus mode, if an ephemeral group is focused, or if
@@ -844,6 +852,23 @@ class TabStripModel {
       base::PassKey<tabs_api::TabStripModelAdapterImpl>) const;
   tabs::TabCollectionHandle GetUnpinnedTabsCollectionHandle(
       base::PassKey<tabs_api::TabStripModelAdapterImpl>) const;
+  // Returns the SplitTabId that would be broken if moving the contiguous block
+  // of `length` tabs starting at `start_index` to `final_index`, or
+  // std::nullopt if the move preserves split contiguity.
+  std::optional<split_tabs::SplitTabId> MoveBreaksSplitContiguity(
+      int start_index,
+      int length,
+      int final_index,
+      base::PassKey<tabs_api::TabStripModelAdapterImpl>) const;
+  // Moves the tab at `index` to `to_position` (computed with the moved tab
+  // excluded, clamped across pinned/unpinned boundaries if `pinned` changes)
+  // while atomically updating its `group` and `pinned` state.
+  int MoveTabWithProperties(int index,
+                            int to_position,
+                            bool select_after_move,
+                            std::optional<tab_groups::TabGroupId> group,
+                            bool pinned,
+                            base::PassKey<tabs_api::TabStripModelAdapterImpl>);
 
   // View API //////////////////////////////////////////////////////////////////
 
@@ -1545,7 +1570,7 @@ class TabStripModel {
   // Helper to determine if moving a block of tabs from `start_index` with block
   // size `length` to `final_index` breaks contiguity.
   std::optional<split_tabs::SplitTabId>
-  MoveBreaksSplitContiguity(int start_index, int length, int final_index);
+  MoveBreaksSplitContiguity(int start_index, int length, int final_index) const;
 
   void MaybeRemoveSplitsForMove(
       int initial_index,

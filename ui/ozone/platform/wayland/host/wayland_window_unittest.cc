@@ -96,6 +96,7 @@ using ::testing::DoAll;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Mock;
+using ::testing::Ne;
 using ::testing::Return;
 using ::testing::SaveArg;
 using ::testing::StrEq;
@@ -1506,6 +1507,65 @@ TEST_P(WaylandWindowTest, StaleActivatedConfigureDoesNotUnminimize) {
   window_->Restore();
   EXPECT_EQ(PlatformWindowState::kMaximized, window_->GetPlatformWindowState());
   SyncDisplay();
+}
+
+// Some compositors (e.g. Weston) send configure events from an idle callback,
+// after the batch of requests with set_minimized and its wl_display.sync has
+// been processed. An activated configure scheduled before set_minimized, e.g.
+// when the compositor activated the toplevel as it was mapped, then arrives
+// after the sync completes, and must not restore the window.
+TEST_P(WaylandWindowTest, DeferredActivatedConfigureDoesNotUnminimize) {
+  EXPECT_CALL(delegate_, OnBoundsChanged(_)).Times(testing::AnyNumber());
+  EXPECT_CALL(delegate_, OnWindowStateChanged(_, _))
+      .Times(testing::AnyNumber());
+
+  auto active = InitializeWlArrayWithActivatedState();
+  SendConfigureEvent(surface_id_, {0, 0}, active);
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  ASSERT_EQ(PlatformWindowState::kNormal, window_->GetPlatformWindowState());
+
+  // Schedule an activated configure from an idle callback when the server
+  // receives set_minimized.
+  PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
+    auto* xdg_surface = server->GetObject<wl::MockSurface>(id)->xdg_surface();
+    EXPECT_CALL(*xdg_surface->xdg_toplevel(), SetMinimized())
+        .WillOnce([server, xdg_surface]() {
+          auto* send_configure = new base::OnceClosure(
+              base::BindLambdaForTesting([server, xdg_surface]() {
+                wl::ScopedWlArray states({XDG_TOPLEVEL_STATE_ACTIVATED});
+                xdg_toplevel_send_configure(
+                    xdg_surface->xdg_toplevel()->resource(), 0, 0,
+                    states.get());
+                xdg_surface_send_configure(xdg_surface->resource(),
+                                           server->GetNextSerial());
+              }));
+          wl_event_loop_add_idle(
+              wl_display_get_event_loop(server->display()),
+              [](void* data) {
+                std::unique_ptr<base::OnceClosure> closure(
+                    static_cast<base::OnceClosure*>(data));
+                std::move(*closure).Run();
+              },
+              send_configure);
+        });
+  });
+  window_->Minimize();
+  EXPECT_EQ(PlatformWindowState::kMinimized, window_->GetPlatformWindowState());
+
+  // As on Weston, the idle callback runs in the same dispatch as set_minimized
+  // and the first sync, so the configure arrives right after the first sync's
+  // done event, while the second sync is pending.
+  SyncDisplay();
+  SyncDisplay();
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  EXPECT_EQ(PlatformWindowState::kMinimized, window_->GetPlatformWindowState());
+  VerifyAndClearExpectations();
+
+  // An activated configure sent once the compositor has minimized the window
+  // restores it.
+  SendConfigureEvent(surface_id_, {0, 0}, active);
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  EXPECT_EQ(PlatformWindowState::kNormal, window_->GetPlatformWindowState());
 }
 
 // Regression test for crbug.com/571648519. With kAsyncFullscreenWindowState
@@ -3062,6 +3122,46 @@ TEST_P(WaylandWindowTest, SetCursorDoesNotUseCursorShapeForCustomCursors) {
       base::MakeRefCounted<BitmapCursor>(mojom::CursorType::kCustom, SkBitmap(),
                                          gfx::Point(), kDefaultCursorScale));
   window_->SetCursor(custom_cursor.get());
+}
+
+TEST_P(WaylandWindowTest, SetCursorHidesCustomCursorWithoutBitmap) {
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    wl_seat_send_capabilities(server->seat()->resource(),
+                              WL_SEAT_CAPABILITY_POINTER);
+  });
+  ASSERT_TRUE(connection_->seat()->pointer());
+  PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
+    wl::MockSurface* surface = server->GetObject<wl::MockSurface>(id);
+    wl_pointer_send_enter(server->seat()->pointer()->resource(),
+                          server->GetNextSerial(), surface->resource(), 0, 0);
+    wl_pointer_send_frame(server->seat()->pointer()->resource());
+  });
+
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(8, 8);
+  bitmap.eraseColor(SK_ColorRED);
+  auto bitmap_cursor = AsPlatformCursor(base::MakeRefCounted<BitmapCursor>(
+      mojom::CursorType::kCustom, bitmap, gfx::Point(4, 4),
+      kDefaultCursorScale));
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    EXPECT_CALL(*server->seat()->pointer(), SetCursor(Ne(nullptr), 4, 4));
+  });
+  window_->SetCursor(bitmap_cursor.get());
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    Mock::VerifyAndClearExpectations(server->seat()->pointer());
+  });
+
+  // A custom cursor without a bitmap must replace the previous one.
+  auto empty_cursor = AsPlatformCursor(
+      base::MakeRefCounted<BitmapCursor>(mojom::CursorType::kCustom, SkBitmap(),
+                                         gfx::Point(), kDefaultCursorScale));
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    EXPECT_CALL(*server->seat()->pointer(), SetCursor(nullptr, 0, 0));
+  });
+  window_->SetCursor(empty_cursor.get());
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    Mock::VerifyAndClearExpectations(server->seat()->pointer());
+  });
 }
 
 ACTION_P(CloneEvent, ptr) {

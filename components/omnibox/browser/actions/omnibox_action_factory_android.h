@@ -10,23 +10,24 @@
 #include "base/android/jni_array.h"
 #include "components/omnibox/browser/actions/omnibox_action.h"
 #include "components/omnibox/browser/actions/omnibox_pedal_concepts.h"
+#include "components/omnibox/browser/jni_headers/OmniboxAction_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "url/gurl.h"
 
-jni_zero::ScopedJavaGlobalRef<jobject> BuildCrossDeviceTabAction(
+jni_zero::ScopedJavaGlobalRef<JOmniboxAction> BuildCrossDeviceTabAction(
     JNIEnv* env,
     intptr_t instance,
     const std::u16string& hint,
     const std::u16string& accessibility_hint);
 
-jni_zero::ScopedJavaGlobalRef<jobject> BuildOmniboxPedal(
+jni_zero::ScopedJavaGlobalRef<JOmniboxAction> BuildOmniboxPedal(
     JNIEnv* env,
     intptr_t instance,
     const std::u16string& hint,
     const std::u16string& accessibility_hint,
     OmniboxPedalId pedal_id);
 
-jni_zero::ScopedJavaGlobalRef<jobject> BuildSiteSearchAction(
+jni_zero::ScopedJavaGlobalRef<JOmniboxAction> BuildSiteSearchAction(
     JNIEnv* env,
     intptr_t instance,
     const std::u16string& hint,
@@ -34,7 +35,7 @@ jni_zero::ScopedJavaGlobalRef<jobject> BuildSiteSearchAction(
     const std::u16string& keyword,
     int starter_pack_id);
 
-jni_zero::ScopedJavaGlobalRef<jobject> BuildOmniboxActionInSuggest(
+jni_zero::ScopedJavaGlobalRef<JOmniboxAction> BuildOmniboxActionInSuggest(
     JNIEnv* env,
     intptr_t instance,
     const std::u16string& hint,
@@ -44,13 +45,13 @@ jni_zero::ScopedJavaGlobalRef<jobject> BuildOmniboxActionInSuggest(
     int tab_id,
     ActionPresentationMode presentation_mode);
 
-jni_zero::ScopedJavaGlobalRef<jobject> BuildOmniboxLensOverlayAction(
+jni_zero::ScopedJavaGlobalRef<JOmniboxAction> BuildOmniboxLensOverlayAction(
     JNIEnv* env,
     intptr_t instance,
     const std::u16string& hint,
     const std::u16string& accessibility_hint);
 
-jni_zero::ScopedJavaGlobalRef<jobject>
+jni_zero::ScopedJavaGlobalRef<JOmniboxAction>
 BuildOmniboxContextualSearchFulfillmentAction(
     JNIEnv* env,
     intptr_t instance,
@@ -58,7 +59,8 @@ BuildOmniboxContextualSearchFulfillmentAction(
     const std::u16string& accessibility_hint,
     const GURL& fulfillment_url);
 
-std::vector<jni_zero::ScopedJavaLocalRef<jobject>> ToJavaOmniboxActionsList(
+std::vector<jni_zero::ScopedJavaLocalRef<JOmniboxAction>>
+ToJavaOmniboxActionsList(
     JNIEnv* env,
     const std::vector<scoped_refptr<OmniboxAction>>& actions);
 

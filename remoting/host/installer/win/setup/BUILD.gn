@@ -25,7 +25,11 @@ foreach(_file, remoting_win_host_payload_files) {
   _header_lines += [ "    L\"$_file\"," ]
 }
 
+# `remoting_setup.exe` is packaged by `remoting_mini_installer_archive` (not
+# the legacy WiX MSI) and deployed into `install_dir` so Add/Remove Programs
+# can invoke `"<install_dir>\\remoting_setup.exe" --uninstall`.
 _header_lines += [
+  "    L\"remoting_setup.exe\",",
   "});",
   "",
   "}  // namespace remoting::installer",
@@ -100,6 +104,8 @@ source_set("setup_lib") {
     "file_util.h",
     "file_work_items.cc",
     "file_work_items.h",
+    "firewall_work_items.cc",
+    "firewall_work_items.h",
     "installer_constants.cc",
     "installer_constants.h",
     "legacy_msi_cleanup.cc",
@@ -134,6 +140,7 @@ source_set("setup_lib") {
 
   deps = [
     "//remoting/host/win:core_resource",
+    "//remoting/host/win:file_security_util",
     "//remoting/host/win:remoting_lib_idl",
     "//remoting/host/win:security_descriptor",
   ]
@@ -171,6 +178,7 @@ source_set("unit_tests") {
   sources = [
     "file_util_unittest.cc",
     "file_work_items_unittest.cc",
+    "firewall_work_items_unittest.cc",
     "installer_constants_unittest.cc",
     "legacy_msi_cleanup_unittest.cc",
     "legacy_msi_util_unittest.cc",

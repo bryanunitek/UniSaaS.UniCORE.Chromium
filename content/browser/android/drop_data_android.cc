@@ -4,6 +4,8 @@
 
 #include "content/browser/android/drop_data_android.h"
 
+#include <stdint.h>
+
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/files/file_path.h"
@@ -35,14 +37,14 @@ namespace content {
 // This function refers to //content/browser/renderer_host/data_transfer_util.cc
 // on how data fields are populated. If data_transfer_util.cc ever changed, this
 // function will need updates to keep in sync.
-ScopedJavaLocalRef<jobject> ToJavaDropData(const DropData& drop_data) {
+ScopedJavaLocalRef<JDropDataAndroid> ToJavaDropData(const DropData& drop_data) {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jstring> jtext;
   if (drop_data.text) {
     jtext = ConvertUTF16ToJavaString(env, *drop_data.text);
   }
 
-  ScopedJavaLocalRef<jobject> jgurl;
+  ScopedJavaLocalRef<JGURL> jgurl;
   if (!drop_data.url_infos.empty()) {
     const ui::ClipboardUrlInfo& url_info = drop_data.url_infos.front();
     jgurl = url::GURLAndroid::FromNativeGURL(env, url_info.url);
@@ -53,7 +55,7 @@ ScopedJavaLocalRef<jobject> ToJavaDropData(const DropData& drop_data) {
   // web contents. If the image contains a link, the link URL, represented by
   // |jgurl|, will be ignored.
   // drop_data.file_contents_source_url represents the image source URL.
-  ScopedJavaLocalRef<jbyteArray> jimage_bytes;
+  ScopedJavaLocalRef<JArray<int8_t>> jimage_bytes;
   ScopedJavaLocalRef<jstring> jimage_extension;
   ScopedJavaLocalRef<jstring> jimage_filename;
   if (!drop_data.file_contents.empty()) {
@@ -101,9 +103,9 @@ ScopedJavaLocalRef<jobject> ToJavaDropData(const DropData& drop_data) {
     jdrag_id = ConvertUTF8ToJavaString(env, drop_data.drag_id->ToString());
   }
 
-  return ui::Java_DropDataAndroid_create(
-      env, jtext, jgurl, jimage_bytes, jimage_extension, jimage_filename,
-      jcustom_data, jeffect_allowed, jdrag_id);
+  return DropDataAndroidJni::create(env, jtext, jgurl, jimage_bytes,
+                                    jimage_extension, jimage_filename,
+                                    jcustom_data, jeffect_allowed, jdrag_id);
 }  // ToJavaDropData
 
 std::optional<base::Value> ParseCustomDataFromEvent(
@@ -166,7 +168,7 @@ void PopulateDropDataFromEvent(
   if (drag_security_info.IsImageAccessibleFromFrame()) {
     std::vector<std::vector<std::string>> filenames =
         jni_zero::FromJniType<std::vector<std::vector<std::string>>>(
-            event.GetJavaFilenames().As<JArray<JArray<jstring>>>());
+            event.GetJavaFilenames());
     for (const auto& info : filenames) {
       CHECK_EQ(info.size(), 2u);
       drop_data->filenames.emplace_back(base::FilePath(info[0]),
@@ -177,7 +179,7 @@ void PopulateDropDataFromEvent(
     // rather than as a file. Mirror WebContentsViewAura::PrepareDropData():
     // only add file contents when there are no filenames, and describe the
     // image by its filename extension and a file URL of its filename.
-    ScopedJavaLocalRef<jbyteArray> image_bytes = event.GetJavaImageBytes();
+    ScopedJavaLocalRef<JArray<int8_t>> image_bytes = event.GetJavaImageBytes();
     if (drop_data->filenames.empty() && !image_bytes.is_null()) {
       base::android::JavaByteArrayToByteVector(env, image_bytes,
                                                &drop_data->file_contents);

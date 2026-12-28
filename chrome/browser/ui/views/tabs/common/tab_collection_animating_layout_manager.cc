@@ -10,7 +10,6 @@
 #include "base/auto_reset.h"
 #include "base/check_deref.h"
 #include "base/containers/flat_map.h"
-#include "base/containers/flat_set.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
 #include "third_party/abseil-cpp/absl/container/inlined_vector.h"
@@ -21,6 +20,7 @@
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 
 DEFINE_UI_CLASS_PROPERTY_TYPE(
@@ -39,10 +39,13 @@ namespace {
 // are removed from the View tree once they are no longer required.
 DEFINE_UI_CLASS_PROPERTY_KEY(bool, kPendingDeletion, false)
 
-// Stores the logical bounds of the associated View in the top-level animating
-// container's coordinate space prior to being removed from its host
-// TabCollectionNode. Used for collection move animations.
-DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(gfx::Rect, kPreviousCollectionBounds)
+// Stores explicit starting logical bounds for an added or reparented View in
+// the top-level animating container's coordinate space (instead of animating in
+// from empty bounds). Used for views reparented between collections, newly
+// created containers seeded from the combined bounds of their initial children
+// (e.g. SplitTabView), and newly created views seeded with explicit starting
+// bounds (e.g. the new tab created by chrome::NewSplitTab).
+DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(gfx::Rect, kAnimationStartBounds)
 
 // Stores optional source layout information of the associated View. Used for
 // collection move animations.
@@ -108,6 +111,13 @@ const views::View* GetTopLevelAnimatingHostView(const views::View* host) {
   return host;
 }
 
+gfx::Rect ConvertScreenRectToTopHostLogical(const views::View* view,
+                                            const gfx::Rect& bounds_in_screen) {
+  const views::View* top_host = GetTopLevelAnimatingHostView(view);
+  return top_host->GetMirroredRect(
+      views::View::ConvertRectFromScreen(top_host, bounds_in_screen));
+}
+
 void RemoveViewFromChildLayouts(
     const views::View* view,
     views::ProposedLayout::ChildLayoutList& child_layouts) {
@@ -131,10 +141,10 @@ void SortChildLayoutsByMidpointX(
 
 }  // namespace
 
-bool TabCollectionAnimatingLayoutManager::Delegate::ShouldSnapToTarget(
-    const views::View& child_view) const {
-  return false;
-}
+TabCollectionAnimatingLayoutManager::SourceLayoutInfo::SourceLayoutInfo() =
+    default;
+TabCollectionAnimatingLayoutManager::SourceLayoutInfo::~SourceLayoutInfo() =
+    default;
 
 bool TabCollectionAnimatingLayoutManager::Delegate::
     ShouldAnimateOpacityForAddAndRemove(const views::View& child_view) const {
@@ -422,10 +432,10 @@ TabCollectionAnimatingLayoutManager::~TabCollectionAnimatingLayoutManager() {
 
 bool TabCollectionAnimatingLayoutManager::OnViewAdded(views::View* host,
                                                       views::View* view) {
-  // Do not attempt to animate opacity for views reparented from another
-  // collection or while layout is suppressed.
+  // Do not attempt to animate opacity for views with explicit animation start
+  // bounds (e.g. reparented views) or while layout is suppressed.
   if (!controller_->ShouldSuppressLayout() &&
-      !view->GetProperty(kPreviousCollectionBounds) &&
+      !view->GetProperty(kAnimationStartBounds) &&
       !controller_->IsViewDragging(*view) &&
       delegate_->ShouldAnimateOpacityForAddAndRemove(*view)) {
     // Added views should animate opacity from invisible to fully opaque.
@@ -514,6 +524,17 @@ void TabCollectionAnimatingLayoutManager::HoldLayerWhileParentAnimates(
   }
 }
 
+// static
+void TabCollectionAnimatingLayoutManager::ReleaseAnimationLayer(
+    views::View* view) {
+  if (ui::Layer* const layer = GetLayoutAnimationLayer(view)) {
+    // Restore full opacity before releasing; another holder may keep the layer
+    // alive.
+    layer->SetOpacity(1.0f);
+  }
+  ReleaseLayoutAnimationLayer(view);
+}
+
 gfx::Size TabCollectionAnimatingLayoutManager::GetMinimumSize(
     const views::View* host) const {
   return target_layout_manager_->GetMinimumSize(host);
@@ -576,6 +597,32 @@ void TabCollectionAnimatingLayoutManager::SetSourceLayoutInfo(
                                 std::move(source_layout_info));
 }
 
+// static
+void TabCollectionAnimatingLayoutManager::MergeAnimationStartBounds(
+    views::View* view,
+    const gfx::Rect& start_bounds_in_screen) {
+  auto* parent_layout_manager = GetParentAnimatingLayoutManager(view);
+  if (!parent_layout_manager || !view->GetWidget() ||
+      parent_layout_manager->controller_->ShouldSuppressLayout() ||
+      parent_layout_manager->controller_->IsViewDragging(*view) ||
+      start_bounds_in_screen.IsEmpty()) {
+    return;
+  }
+  const gfx::Rect start_bounds_in_top_host = ConvertScreenRectToTopHostLogical(
+      parent_layout_manager->host_view(), start_bounds_in_screen);
+  if (gfx::Rect* existing_bounds = view->GetProperty(kAnimationStartBounds)) {
+    existing_bounds->Union(start_bounds_in_top_host);
+  } else {
+    view->SetProperty(kAnimationStartBounds, start_bounds_in_top_host);
+  }
+  if (ui::Layer* const layer = GetLayoutAnimationLayer(view)) {
+    // OnViewAdded() may have initialized a newly added view's opacity to 0
+    // before explicit start bounds were merged; views with explicit start
+    // bounds do not fade in during InterpolateLayout().
+    layer->SetOpacity(1.0f);
+  }
+}
+
 views::ProposedLayout
 TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
     const views::SizeBounds& size_bounds) const {
@@ -589,8 +636,11 @@ void TabCollectionAnimatingLayoutManager::LayoutImpl() {
     return;
   }
   // Recalculate the target layout if the available size bounds changed (e.g.
-  // when the host or parent container is resized without invalidating layout).
-  if (GetAvailableHostSize() != last_target_size_bounds_) {
+  // when the host or parent container is resized without invalidating layout),
+  // or if the host (or an animating ancestor) started dragging mid-animation
+  // and needs to snap to target immediately.
+  if (GetAvailableHostSize() != last_target_size_bounds_ ||
+      (is_animating_ && IsHostOrAnimatingAncestorDragging())) {
     RecalculateTarget();
   }
 
@@ -618,24 +668,16 @@ void TabCollectionAnimatingLayoutManager::OnInstalled(views::View* host) {
 
 void TabCollectionAnimatingLayoutManager::SetStartingLayout(
     const views::ProposedLayout& starting_layout) {
-  // Create a set of current child views for fast lookup so `starting_layout_`
-  // and `start_view_layout_map_` never retain Views already removed from the
-  // View tree.
-  std::vector<const views::View*> child_views;
-  child_views.reserve(host_view()->children().size());
-  std::ranges::transform(
-      host_view()->children(), std::back_inserter(child_views),
-      [](const auto& child_view) { return child_view.get(); });
-  base::flat_set<const views::View*> child_view_set(std::move(child_views));
-
   if (&starting_layout_ != &starting_layout) {
     starting_layout_ = starting_layout;
   }
-  // Drop views no longer parented to `host_view()` so both the layout and
-  // lookup map stay valid.
+  // Drop views no longer included in layout (including views currently being
+  // removed during `ViewRemoved()`, which are still momentarily in
+  // `host_view()->children()`) so both the layout and lookup map stay valid.
   auto to_erase = std::ranges::remove_if(
-      starting_layout_.child_layouts, [&child_view_set](const auto& layout) {
-        return !child_view_set.contains(layout.child_view.get());
+      starting_layout_.child_layouts, [this](const auto& layout) {
+        return !IsChildIncludedInLayout(layout.child_view.get(),
+                                        /*include_hidden=*/true);
       });
   starting_layout_.child_layouts.erase(to_erase.begin(), to_erase.end());
 
@@ -655,23 +697,16 @@ void TabCollectionAnimatingLayoutManager::SetStartingLayout(
 
 void TabCollectionAnimatingLayoutManager::SetTargetLayout(
     const views::ProposedLayout& target_layout) {
-  // Create a set of current child views for fast lookup so `target_layout_`
-  // and `target_view_layout_map_` never retain removed or destroyed Views.
-  std::vector<const views::View*> child_views;
-  child_views.reserve(host_view()->children().size());
-  std::ranges::transform(
-      host_view()->children(), std::back_inserter(child_views),
-      [](const auto& child_view) { return child_view.get(); });
-  base::flat_set<const views::View*> child_view_set(std::move(child_views));
-
   if (&target_layout_ != &target_layout) {
     target_layout_ = target_layout;
   }
-  // Drop views no longer parented to `host_view()` so both the layout and
-  // lookup map stay valid.
+  // Drop views no longer included in layout (including views currently being
+  // removed during `ViewRemoved()`, which are still momentarily in
+  // `host_view()->children()`) so both the layout and lookup map stay valid.
   auto to_erase = std::ranges::remove_if(
-      target_layout_.child_layouts, [&child_view_set](const auto& layout) {
-        return !child_view_set.contains(layout.child_view.get());
+      target_layout_.child_layouts, [this](const auto& layout) {
+        return !IsChildIncludedInLayout(layout.child_view.get(),
+                                        /*include_hidden=*/true);
       });
   target_layout_.child_layouts.erase(to_erase.begin(), to_erase.end());
 
@@ -778,7 +813,8 @@ void TabCollectionAnimatingLayoutManager::PropagateRecalculateTarget() {
     UpdateCurrentLayout();
   }
   for (views::View* child : host_view()->children()) {
-    if (child->GetProperty(kHasAnimatingLayoutManagerKey)) {
+    if (IsChildIncludedInLayout(child, /*include_hidden=*/true) &&
+        child->GetProperty(kHasAnimatingLayoutManagerKey)) {
       static_cast<TabCollectionAnimatingLayoutManager*>(
           child->GetLayoutManager())
           ->PropagateRecalculateTarget();
@@ -796,28 +832,48 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
   views::ProposedLayout new_target =
       target_layout_manager_->GetProposedLayout(size_bounds, PassKey());
 
-  // If the layout hasn't changed, we are done.
-  if (new_target == target_layout_) {
+  const bool is_host_dragging = IsHostOrAnimatingAncestorDragging();
+
+  // If the layout hasn't changed, we are done unless this container (or an
+  // animating ancestor) is being dragged while an animation is in progress, in
+  // which case fall through to snap immediately to target.
+  if (new_target == target_layout_ && !(is_animating_ && is_host_dragging)) {
     return false;
   }
 
   controller_->InvalidateHoverState();
 
-  // Animating bounds along the cross-axis is not supported and layout should
-  // immediately snap to target for cross-axis bounds changes.
+  const int current_cross_axis = IsVerticalOrWrappingVertically()
+                                     ? current_layout_.host_size.width()
+                                     : current_layout_.host_size.height();
+  const int target_cross_axis = IsVerticalOrWrappingVertically()
+                                    ? new_target.host_size.width()
+                                    : new_target.host_size.height();
+  const auto* parent_layout_manager =
+      GetParentAnimatingLayoutManager(host_view());
+  const bool is_existing_or_seeded_in_parent =
+      parent_layout_manager &&
+      (parent_layout_manager->start_view_layout_map_.contains(host_view()) ||
+       host_view()->GetProperty(kAnimationStartBounds) != nullptr);
+  // Snap on cross-axis changes (top-level resizes or initial layout of a newly
+  // attached container whose unattached layout may still have non-zero padding
+  // width), except when a nested container already existed in the parent's
+  // starting layout or was seeded with explicit animation start bounds and is
+  // resizing within an animating parent (e.g. a vertical split tab reflowing
+  // inside an animating pinned grid or moving into/out of a group).
   const bool cross_axis_changed =
-      IsVerticalOrWrappingVertically()
-          ? current_layout_.host_size.width() != new_target.host_size.width()
-          : current_layout_.host_size.height() != new_target.host_size.height();
+      current_cross_axis != target_cross_axis &&
+      !(is_existing_or_seeded_in_parent &&
+        parent_layout_manager->is_animating_ && current_cross_axis > 0);
   const bool started_in_current_turn =
       is_animating_ && animation_coordinator_->current_offset() ==
                            animation_coordinator_->starting_offset();
-  // Snap immediately if this host view itself is being dragged. This is only
-  // for dragged tab groups, which collapse on drag start under
-  // `features::kCollapseTabGroupDuringDrag` while `ShouldAnimateLayout()`
-  // remains true for non-dragged sibling views.
+  // Snap immediately if this host view (or an animating ancestor) is being
+  // dragged so dragged containers (e.g. collapsed tab groups or split tabs
+  // attached across windows) immediately lay out at their target bounds while
+  // `ShouldAnimateLayout()` remains true for non-dragged sibling views.
   if ((!controller_->ShouldAnimateLayout() && !started_in_current_turn) ||
-      controller_->IsViewDragging(*host_view()) || cross_axis_changed) {
+      is_host_dragging || cross_axis_changed) {
     current_layout_ = new_target;
     SetStartingLayout(new_target);
     SetTargetLayout(new_target);
@@ -877,33 +933,42 @@ void TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView(
 void TabCollectionAnimatingLayoutManager::AnimateAndReparentView(
     std::unique_ptr<views::View> view_to_reparent,
     const gfx::Rect& previous_bounds_in_screen) {
-  // Ensure `kPreviousCollectionBounds` metadata is set before adding
-  // `view_to_reparent` to ensure view-added lifecycle hooks have the necessary
-  // information to determine whether the view was reparented or newly-added.
-  // Skip layer allocation and bounds conversion while layout is suppressed
-  // (e.g. split tabs unsplitting during close-all).
-  if (!controller_->ShouldSuppressLayout() &&
-      !controller_->IsViewDragging(*view_to_reparent) &&
-      !previous_bounds_in_screen.IsEmpty()) {
-    AcquireLayoutAnimationLayer(view_to_reparent.get());
-    const views::View* top_host = GetTopLevelAnimatingHostView(host_view());
-    const gfx::Rect previous_bounds_in_top_host =
-        top_host->GetMirroredRect(views::View::ConvertRectFromScreen(
-            top_host, previous_bounds_in_screen));
-    view_to_reparent->SetProperty(kPreviousCollectionBounds,
-                                  previous_bounds_in_top_host);
+  if (previous_bounds_in_screen.IsEmpty()) {
+    host_view()->AddChildView(std::move(view_to_reparent));
+    return;
   }
-  host_view()->AddChildView(std::move(view_to_reparent));
+  AnimateAndAddViewFromBounds(std::move(view_to_reparent),
+                              previous_bounds_in_screen);
 }
 
-gfx::Rect TabCollectionAnimatingLayoutManager::HostAnimationOffsets::
-    ConvertTopHostRectToStartBounds(const views::View* host,
-                                    const gfx::Rect& bounds_in_top_host) const {
-  const views::View* top_host = GetTopLevelAnimatingHostView(host);
-  const gfx::Rect current_bounds_in_host =
-      host->GetMirroredRect(views::View::ConvertRectToTarget(
-          top_host, host, top_host->GetMirroredRect(bounds_in_top_host)));
-  return current_bounds_in_host + start_to_current_bounds;
+void TabCollectionAnimatingLayoutManager::AnimateAndAddViewFromBounds(
+    std::unique_ptr<views::View> view_to_add,
+    const gfx::Rect& start_bounds_in_screen) {
+  // Ensure `kAnimationStartBounds` metadata is set before adding `view_to_add`
+  // so view-added lifecycle hooks have the necessary information to determine
+  // whether the view has explicit starting bounds or should animate in from
+  // default empty bounds. Skip layer allocation and bounds conversion while
+  // layout is suppressed (e.g. split tabs unsplitting during close-all).
+  const bool should_animate_from_bounds =
+      !controller_->ShouldSuppressLayout() &&
+      !controller_->IsViewDragging(*view_to_add);
+  if (should_animate_from_bounds) {
+    AcquireLayoutAnimationLayer(view_to_add.get());
+    view_to_add->SetProperty(
+        kAnimationStartBounds,
+        ConvertScreenRectToTopHostLogical(host_view(), start_bounds_in_screen));
+  }
+  views::View* const added_view =
+      host_view()->AddChildView(std::move(view_to_add));
+  if (should_animate_from_bounds) {
+    // Keep the view's bounds aligned with its starting screen position so a
+    // subsequent reparent in the same layout turn (e.g. moving a tab into a
+    // group and then into a split) reads accurate screen bounds, while keeping
+    // any synchronous layout in-tree.
+    added_view->SetBoundsRect(
+        host_view()->GetMirroredRect(views::View::ConvertRectFromScreen(
+            host_view(), start_bounds_in_screen)));
+  }
 }
 
 gfx::Rect TabCollectionAnimatingLayoutManager::HostAnimationOffsets::
@@ -915,46 +980,68 @@ gfx::Rect TabCollectionAnimatingLayoutManager::HostAnimationOffsets::
          current;
 }
 
+gfx::Rect TabCollectionAnimatingLayoutManager::GetChildStartBounds(
+    const views::View* child_view,
+    const gfx::Rect& target_bounds,
+    const HostAnimationOffsets& host_offsets) const {
+  if (!is_animating_ || controller_->IsViewDragging(*child_view)) {
+    return target_bounds;
+  }
+  if (auto start_it = start_view_layout_map_.find(child_view);
+      start_it != start_view_layout_map_.end()) {
+    return start_it->second.bounds;
+  }
+  if (const gfx::Rect* animation_start_bounds =
+          child_view->GetProperty(kAnimationStartBounds)) {
+    return *animation_start_bounds - host_offsets.start;
+  }
+  gfx::Rect initial_bounds = target_bounds;
+  if (animation_axis_ == AnimationAxis::kVertical) {
+    initial_bounds.set_height(0);
+  } else {
+    initial_bounds.set_width(0);
+  }
+  if (animation_axis_ == AnimationAxis::kHorizontal) {
+    CalculateAddingViewsStartX();
+    if (auto it = adding_views_start_x_->find(child_view);
+        it != adding_views_start_x_->end()) {
+      initial_bounds.set_x(it->second);
+    }
+  }
+  return initial_bounds;
+}
+
 TabCollectionAnimatingLayoutManager::HostAnimationOffsets
 TabCollectionAnimatingLayoutManager::GetHostAnimationOffsets(
     double value) const {
   const auto* parent_layout_manager =
       GetParentAnimatingLayoutManager(host_view());
-  if (!parent_layout_manager || !parent_layout_manager->is_animating_ ||
-      parent_layout_manager->controller_->IsViewDragging(*host_view())) {
+  if (!parent_layout_manager) {
     return {};
   }
-  auto start_it =
-      parent_layout_manager->start_view_layout_map_.find(host_view());
+  const HostAnimationOffsets parent_offsets =
+      parent_layout_manager->GetHostAnimationOffsets(value);
   auto target_it =
       parent_layout_manager->target_view_layout_map_.find(host_view());
-  if (target_it == parent_layout_manager->target_view_layout_map_.end()) {
-    return {};
-  }
-  const gfx::Rect& host_target = target_it->second.bounds;
-  gfx::Rect host_start;
-  if (start_it == parent_layout_manager->start_view_layout_map_.end()) {
-    // When adding a tab to a new group, the group will not be in the parent's
-    // starting layout but will have a cached `adding_views_start_x_`.
-    if (parent_layout_manager->adding_views_start_x_.has_value()) {
-      auto it = parent_layout_manager->adding_views_start_x_->find(host_view());
-      CHECK(it != parent_layout_manager->adding_views_start_x_->end());
-      const int host_start_x = it->second;
-      host_start =
-          gfx::Rect(host_start_x, host_target.y(), 0, host_target.height());
-    } else {
-      return {};
-    }
-  } else {
-    host_start = start_it->second.bounds;
-  }
+  const gfx::Rect target_bounds =
+      target_it != parent_layout_manager->target_view_layout_map_.end()
+          ? target_it->second.bounds
+          : host_view()->bounds();
+  const gfx::Rect start_bounds =
+      target_it != parent_layout_manager->target_view_layout_map_.end()
+          ? parent_layout_manager->GetChildStartBounds(
+                host_view(), target_bounds, parent_offsets)
+          : target_bounds;
+  const gfx::Vector2d start =
+      parent_offsets.start + start_bounds.OffsetFromOrigin();
+  const gfx::Vector2d target =
+      parent_offsets.target + target_bounds.OffsetFromOrigin();
   return {
-      .start = host_start.OffsetFromOrigin(),
-      .target = host_target.OffsetFromOrigin(),
-      .current = gfx::Tween::RectValueBetween(value, host_start, host_target)
-                     .OffsetFromOrigin(),
-      .start_to_current_bounds = host_view()->bounds().OffsetFromOrigin() -
-                                 host_start.OffsetFromOrigin(),
+      .start = start,
+      .target = target,
+      .current = gfx::Vector2d(
+          gfx::Tween::LinearIntValueBetween(value, start.x(), target.x()),
+          gfx::Tween::LinearIntValueBetween(value, start.y(), target.y())),
   };
 }
 
@@ -992,68 +1079,34 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
   const HostAnimationOffsets host_offsets = GetHostAnimationOffsets(value);
 
   for (views::View* child_view : host_view()->children()) {
+    if (!IsChildIncludedInLayout(child_view, /*include_hidden=*/true)) {
+      continue;
+    }
     auto target_it = target_view_layout_map_.find(child_view);
     if (target_it != target_view_layout_map_.end()) {
       views::ChildLayout interpolated_child = target_it->second;
 
-      if (controller_->IsViewDragging(*child_view)) {
-        // Always use the target bounds for dragging views. The drag target
-        // should handle layout and animations as needed.
-        // In the case a drag starts on a view mid-animation ensure it snaps to
-        // being opaque.
-        if (ui::Layer* const layer = GetLayoutAnimationLayer(child_view);
-            layer && layer->opacity() != 1.0f) {
-          layer->SetOpacity(1.0f);
-        }
-      } else if (auto start_it = start_view_layout_map_.find(child_view);
-                 start_it != start_view_layout_map_.end()) {
-        // Moved child.
-        // Interpolate between start and target bounds.
+      const bool is_dragging = controller_->IsViewDragging(*child_view);
+      const bool is_moved = start_view_layout_map_.contains(child_view);
+      if (!is_dragging) {
+        // Interpolate moved children from their starting layout and added
+        // children from explicit starting bounds or empty bounds.
         interpolated_child.bounds = host_offsets.InterpolateChildBounds(
-            value, start_it->second.bounds, target_it->second.bounds);
-        // Snap visibility to target.
-        interpolated_child.visible = target_it->second.visible;
-        // In the case layouts are updated mid-animation, ensure any previously
-        // added views that are now treated as moved views are snapped to being
-        // opaque.
-        if (ui::Layer* const layer = GetLayoutAnimationLayer(child_view);
-            layer && layer->opacity() != 1.0f) {
-          layer->SetOpacity(1.0f);
-        }
-      } else if (!delegate_->ShouldSnapToTarget(*child_view)) {
-        // Added child.
-        // Animate-in new Views from empty bounds.
-        gfx::Rect* previous_container_bounds =
-            child_view->GetProperty(kPreviousCollectionBounds);
-        if (previous_container_bounds) {
-          gfx::Rect initial_bounds =
-              host_offsets.ConvertTopHostRectToStartBounds(
-                  host_view(), *previous_container_bounds);
-          interpolated_child.bounds = host_offsets.InterpolateChildBounds(
-              value, initial_bounds, target_it->second.bounds);
-        } else {
-          gfx::Rect initial_bounds = target_it->second.bounds;
-          if (animation_axis_ == AnimationAxis::kVertical) {
-            initial_bounds.set_height(0);
-          } else {
-            initial_bounds.set_width(0);
-          }
-          if (animation_axis_ == AnimationAxis::kHorizontal) {
-            if (auto it = adding_views_start_x_->find(child_view);
-                it != adding_views_start_x_->end()) {
-              initial_bounds.set_x(it->second);
-            }
-          }
-          interpolated_child.bounds = host_offsets.InterpolateChildBounds(
-              value, initial_bounds, target_it->second.bounds);
-          if (ui::Layer* const layer = GetLayoutAnimationLayer(child_view)) {
+            value,
+            GetChildStartBounds(child_view, target_it->second.bounds,
+                                host_offsets),
+            target_it->second.bounds);
+      }
+      if (ui::Layer* const layer = GetLayoutAnimationLayer(child_view)) {
+        if (!is_dragging && !is_moved) {
+          if (!child_view->GetProperty(kAnimationStartBounds)) {
             layer->SetOpacity(static_cast<float>(value));
           }
+        } else if (layer->opacity() != 1.0f) {
+          // Ensure dragging views and previously added views that are now
+          // moved mid-animation snap to being opaque.
+          layer->SetOpacity(1.0f);
         }
-      } else {
-        // This branch results in new children being snapped to target bounds
-        // (e.g. drag-and-drop or split-tabs which explicitly requires no
-        // animated transition).
       }
       if (!interpolated_child.bounds.IsEmpty()) {
         current_layout_content_size_ =
@@ -1116,41 +1169,16 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
     // of the container in this case would have no view children since its
     // TabCollectionNode is destroyed, despite these views still being present
     // in the start layout.
-    gfx::Rect* previous_collection_bounds =
-        child_view->GetProperty(kPreviousCollectionBounds);
+    gfx::Rect* animation_start_bounds =
+        child_view->GetProperty(kAnimationStartBounds);
     CHECK(!target_view_layout_map_.contains(child_view),
           base::NotFatalUntil::M162);
-    if (previous_collection_bounds &&
+    if (animation_start_bounds &&
         !start_view_layout_map_.contains(child_view)) {
       const gfx::Rect start_bounds =
-          host_offsets.ConvertTopHostRectToStartBounds(
-              host_view(), *previous_collection_bounds);
-
-      // Target bounds for the animate-out animation depends on
-      // source_layout_info.
-      gfx::Rect target_bounds = start_bounds;
-      SourceLayoutInfo* source_layout_info =
-          child_view->GetProperty(kSourceLayoutInfo);
-      if (!source_layout_info) {
-        if (animation_axis_ == AnimationAxis::kVertical) {
-          target_bounds.set_height(0);
-        } else {
-          target_bounds.set_width(0);
-        }
-      } else if (source_layout_info->animation_axis.value_or(animation_axis_) ==
-                 AnimationAxis::kVertical) {
-        if (source_layout_info->animation_direction ==
-            AnimationDirection::kStartToEnd) {
-          target_bounds.set_y(start_bounds.bottom());
-        }
-        target_bounds.set_height(0);
-      } else {
-        if (source_layout_info->animation_direction ==
-            AnimationDirection::kStartToEnd) {
-          target_bounds.set_x(start_bounds.right());
-        }
-        target_bounds.set_width(0);
-      }
+          *animation_start_bounds - host_offsets.start;
+      const gfx::Rect target_bounds =
+          GetReparentedClosingTargetBounds(child_view, start_bounds);
 
       views::ChildLayout interpolated_child;
       interpolated_child.visible = child_view->GetVisible();
@@ -1168,6 +1196,68 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
   }
 
   return result;
+}
+
+gfx::Rect TabCollectionAnimatingLayoutManager::GetReparentedClosingTargetBounds(
+    const views::View* child_view,
+    const gfx::Rect& start_bounds) const {
+  gfx::Rect target_bounds = start_bounds;
+  SourceLayoutInfo* source_layout_info =
+      child_view->GetProperty(kSourceLayoutInfo);
+  if (!source_layout_info) {
+    if (animation_axis_ == AnimationAxis::kVertical) {
+      target_bounds.set_height(0);
+    } else {
+      target_bounds.set_width(0);
+    }
+    return target_bounds;
+  }
+
+  if (source_layout_info->animation_axis.value_or(animation_axis_) ==
+      AnimationAxis::kVertical) {
+    if (source_layout_info->animation_direction ==
+        AnimationDirection::kStartToEnd) {
+      target_bounds.set_y(start_bounds.bottom());
+    }
+    target_bounds.set_height(0);
+    return target_bounds;
+  }
+
+  // Horizontal animate-out (e.g. closing a tab from a side-by-side split).
+  // Anchor the closing tab to its surviving sibling's target bounds
+  // (preserving tab overlap in horizontal strips) so it tracks the surviving
+  // tab without overshooting into neighboring tabs when tabs resize or shift.
+  const bool is_start_to_end = source_layout_info->animation_direction ==
+                               AnimationDirection::kStartToEnd;
+  if (const views::View* anchor_view = source_layout_info->anchor_view.view()) {
+    if (auto anchor_it = target_view_layout_map_.find(anchor_view);
+        anchor_it != target_view_layout_map_.end() &&
+        anchor_it->second.visible &&
+        !anchor_view->GetProperty(kIgnoredByAnimatingBoundsCalculationsKey)) {
+      const gfx::Rect& anchor_target_bounds = anchor_it->second.bounds;
+      const int overlap =
+          animation_axis_ == AnimationAxis::kHorizontal
+              ? std::clamp(is_start_to_end
+                               ? GetChildOverlap(anchor_view, child_view)
+                               : GetChildOverlap(child_view, anchor_view),
+                           0,
+                           std::min(start_bounds.width(),
+                                    anchor_target_bounds.width()))
+              : 0;
+      target_bounds.set_y(anchor_target_bounds.y());
+      target_bounds.set_x(is_start_to_end
+                              ? anchor_target_bounds.right() - overlap
+                              : anchor_target_bounds.x());
+      target_bounds.set_width(overlap);
+      return target_bounds;
+    }
+  }
+
+  if (is_start_to_end) {
+    target_bounds.set_x(start_bounds.right());
+  }
+  target_bounds.set_width(0);
+  return target_bounds;
 }
 
 void TabCollectionAnimatingLayoutManager::CalculateAddingViewsStartX() const {
@@ -1295,8 +1385,19 @@ void TabCollectionAnimatingLayoutManager::ClearLayoutCaches() {
 void TabCollectionAnimatingLayoutManager::ClearViewAnimationMetadataForView(
     views::View* view) {
   ReleaseLayoutAnimationLayer(view);
-  view->ClearProperty(kPreviousCollectionBounds);
+  view->ClearProperty(kAnimationStartBounds);
   view->ClearProperty(kSourceLayoutInfo);
+}
+
+bool TabCollectionAnimatingLayoutManager::IsHostOrAnimatingAncestorDragging()
+    const {
+  for (const TabCollectionAnimatingLayoutManager* manager = this; manager;
+       manager = GetParentAnimatingLayoutManager(manager->host_view())) {
+    if (manager->controller_->IsViewDragging(*manager->host_view())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool TabCollectionAnimatingLayoutManager::IsVerticalOrWrappingVertically()

@@ -40,6 +40,7 @@
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/transform_util.h"
 #include "ui/gfx/geometry/vector2d.h"
+#include "ui/gfx/image/image_skia.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -200,8 +201,7 @@ DragDropOperation::DragDropOperation(
 
   extended_drag_source_ = ExtendedDragSource::Get();
   if (extended_drag_source_) {
-    drag_drop_controller_->set_toplevel_window_drag_delegate(
-        extended_drag_source_);
+    drag_drop_controller_->SetToplevelWindowDragDelegate(extended_drag_source_);
     extended_drag_source_->AddObserver(this);
   }
 
@@ -448,7 +448,7 @@ void DragDropOperation::OnExtendedDragSourceDestroying(
 void DragDropOperation::ResetExtendedDragSource() {
   DCHECK(extended_drag_source_);
   extended_drag_source_->RemoveObserver(this);
-  drag_drop_controller_->set_toplevel_window_drag_delegate(nullptr);
+  drag_drop_controller_->SetToplevelWindowDragDelegate(nullptr);
   extended_drag_source_ = nullptr;
 }
 

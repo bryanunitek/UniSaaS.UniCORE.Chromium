@@ -221,6 +221,12 @@ class CORE_EXPORT InspectorDOMAgent final
       std::optional<String> object_id,
       std::unique_ptr<protocol::Array<protocol::Array<double>>>* quads)
       override;
+  protocol::Response getVisibleContentQuads(
+      std::optional<int> node_id,
+      std::optional<int> backend_node_id,
+      std::optional<String> object_id,
+      std::unique_ptr<protocol::Array<protocol::Array<double>>>* quads,
+      double* intersection_ratio) override;
   protocol::Response getNodeForLocation(
       int x,
       int y,
@@ -449,8 +455,7 @@ class CORE_EXPORT InspectorDOMAgent final
   bool isNodeScrollable(Node*);
   bool AffectedByStartingStyles(Node*);
 
-  raw_ptr<v8::Isolate, UnprotectedInRelease | DanglingUntriaged>
-      isolate_;  // null after Dispose().
+  raw_ptr<v8::Isolate> isolate_;  // null after Dispose().
   Member<InspectedFrames> inspected_frames_;
   HeapHashSet<Member<DOMListener>> dom_listeners_;
   Member<NodeToIdMap> document_node_to_id_map_;

@@ -35,6 +35,7 @@
 #import "ios/chrome/browser/history/ui_bundled/history_ui_constants.h"
 #import "ios/chrome/browser/history/ui_bundled/history_util.h"
 #import "ios/chrome/browser/history/ui_bundled/public/history_presentation_delegate.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/keyboard/ui_bundled/UIKeyCommand+Chrome.h"
 #import "ios/chrome/browser/metrics/model/new_tab_page_uma.h"
 #import "ios/chrome/browser/net/model/crurl.h"
@@ -324,6 +325,10 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
 }
 
 - (void)updateTableViewAfterDeletingEntries {
+  [self updateTableViewEmptyState];
+}
+
+- (void)updateTableViewEmptyState {
   // If only the header section remains, there are no history entries.
   if ([self.tableViewModel numberOfSections] == 1) {
     self.empty = YES;
@@ -858,6 +863,7 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
 
   // There should always be at least a header section present.
   DCHECK([[self tableViewModel] numberOfSections]);
+  const BOOL isActorEnabled = IsActorEnabled();
   for (const BrowsingHistoryService::HistoryEntry& entry : _results) {
     HistoryEntryItem* item =
         [[HistoryEntryItem alloc] initWithType:kItemTypeHistoryEntry
@@ -872,7 +878,23 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
     item.URL = entry.url;
     item.timestamp = entry.time;
     item.allTimestamps = entry.all_timestamps;
+    // Gate on `IsActorEnabled()` so actor visits are neither badged nor kept as
+    // visually identical duplicate rows when the actor feature is disabled.
+    item.actorVisit = entry.is_actor_visit && isActorEnabled;
     [resultsItems addObject:item];
+  }
+
+  UITableView* tableView = self.tableView;
+  TableViewModel<TableViewItem*>* tableViewModel = self.tableViewModel;
+
+  // Save the currently selected items before updating the model so their
+  // selection state can be restored at their updated index paths after
+  // `reloadData`.
+  NSMutableArray<TableViewItem*>* selectedItems = [[NSMutableArray alloc] init];
+  for (NSIndexPath* indexPath in tableView.indexPathsForSelectedRows) {
+    if ([tableViewModel hasItemAtIndexPath:indexPath]) {
+      [selectedItems addObject:[tableViewModel itemAtIndexPath:indexPath]];
+    }
   }
 
   // There could be child classes that need to filter the results. Child classes
@@ -884,22 +906,21 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
     [_entryInserter insertHistoryEntryItem:item];
   }
 
-  // Save the currently selected rows to preserve its state after the tableView
-  // is reloaded. Since a query with selected rows can only happen when
-  // scrolling down the tableView this should be safe. If this changes in the
-  // future e.g. being able to search while selected rows exist, we should
-  // update this.
-  NSIndexPath* currentSelectedCells = [self.tableView indexPathForSelectedRow];
-  [self.tableView reloadData];
-  [self.tableView selectRowAtIndexPath:currentSelectedCells
-                              animated:NO
-                        scrollPosition:UITableViewScrollPositionNone];
-  [self updateTableViewAfterDeletingEntries];
+  [tableView reloadData];
+  for (TableViewItem* item in selectedItems) {
+    if ([tableViewModel hasItem:item]) {
+      NSIndexPath* indexPath = [tableViewModel indexPathForItem:item];
+      [tableView selectRowAtIndexPath:indexPath
+                             animated:NO
+                       scrollPosition:UITableViewScrollPositionNone];
+    }
+  }
+  [self updateTableViewEmptyState];
   if (_initialLoadTimer.has_value()) {
     if (!self.empty) {
       // `reloadData` only invalidates the table view. `layoutIfNeeded` forces
       // cell creation so the sample reflects laid-out content.
-      [self.tableView layoutIfNeeded];
+      [tableView layoutIfNeeded];
       base::UmaHistogramTimes("IOS.HistoryPage.TimeToFirstVisibleContent",
                               _initialLoadTimer->Elapsed());
     }

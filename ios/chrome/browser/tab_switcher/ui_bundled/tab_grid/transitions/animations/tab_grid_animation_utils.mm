@@ -7,19 +7,19 @@
 #import <algorithm>
 #import <cmath>
 
+#import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 
 namespace {
+
+// Estimated radius of the iPhone Duo cover screen's corners away from the
+// system vertical bar, which are much tighter than the ones next to it.
+constexpr CGFloat kDuoCoverScreenOuterCornerRadius = 8.0;
 
 // Distance of the control points of a cubic Bézier curve approximating a
 // quarter circle, relative to its radius: the standard 4/3 * (sqrt(2) - 1)
 // (about 0.5523), which puts the curve's midpoint exactly on the circle.
 constexpr CGFloat kQuarterCircleControlPointRatio = 4.0 / 3.0 * (M_SQRT2 - 1.0);
-
-// Tolerance, in points, when checking whether a content snapshot matches the
-// full width (spanning the vertical sidebar's columns) rather than the content
-// area.
-constexpr CGFloat kSnapshotWidthTolerance = 1.0;
 
 // Returns a path for `rect` rounded with `radius` on `corners`, and square on
 // the other corners. Unlike `UIBezierPath`'s rounded rects, its elements don't
@@ -146,17 +146,10 @@ CGRect TabGridAnimationContentRect(CGRect bounds, UIEdgeInsets side_insets) {
       bounds, UIEdgeInsetsMake(0, side_insets.left, 0, side_insets.right));
 }
 
-CGRect TabGridAnimationSnapshotFrame(CGRect content_rect,
-                                     CGFloat full_width,
-                                     CGFloat snapshot_width,
-                                     CGFloat top,
-                                     CGFloat height) {
-  if (snapshot_width > CGRectGetWidth(content_rect) + kSnapshotWidthTolerance &&
-      std::abs(snapshot_width - full_width) <= kSnapshotWidthTolerance) {
-    return CGRectMake(0, top, full_width, height);
-  }
-  return CGRectMake(CGRectGetMinX(content_rect), top,
-                    CGRectGetWidth(content_rect), height);
+CGFloat TabGridAnimationScreenCornerRadius(UIEdgeInsets side_insets) {
+  return TabGridAnimationHasColumns(side_insets)
+             ? kDuoCoverScreenOuterCornerRadius
+             : DeviceCornerRadius();
 }
 
 UIBezierPath* TabGridAnimationContentPath(CGRect bounds,

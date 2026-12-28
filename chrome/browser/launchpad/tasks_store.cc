@@ -5,13 +5,15 @@
 #include "chrome/browser/launchpad/tasks_store.h"
 
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "base/containers/adapters.h"
+#include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "chrome/browser/launchpad/features.h"
+#include "chrome/browser/launchpad/launchpad_task.h"
 
 namespace launchpad {
 
@@ -21,7 +23,7 @@ TasksStore::~TasksStore() = default;
 
 void TasksStore::AddAllTasks(base::span<const LaunchpadTask> tasks,
                              OperationCallback callback) {
-  for (const LaunchpadTask& task : base::Reversed(tasks)) {
+  for (const LaunchpadTask& task : std::views::reverse(tasks)) {
     if (task.id.empty()) {
       continue;
     }

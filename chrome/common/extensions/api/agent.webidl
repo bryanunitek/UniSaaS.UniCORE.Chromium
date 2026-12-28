@@ -2,6 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+// DEPRECATED (crbug.com/593046030): The legacy flat `chrome.agent.*` APIs in
+// this file are being replaced by the v4 sub-namespaces (`chrome.agent.action`,
+// `chrome.agent.headlessTabs`, `chrome.agent.notifications`,
+// `chrome.agent.panes`, and `chrome.agent.tasks`) and will be removed once
+// callers migrate.
+
 // Represents the current status of a conversation between the user and an
 // agent.
 enum ConversationStatus {
@@ -74,8 +80,11 @@ dictionary Shortcut {
   required DOMString title;
 };
 
-// Permissions scoped to a conversation's active task. Omitted lists default to
-// empty sets.
+// Permissions requested or committed for a conversation's active task.
+// User-granted permissions are not task-scoped: they persist per agent in
+// memory across tasks until they expire after 16 hours of inactivity, are
+// revoked, the tab closes (for per-tab grants), or the browser shuts down.
+// Omitted lists default to empty sets.
 dictionary TaskPermissions {
   // Non-incognito regular-profile tab IDs the agent may capture screenshots
   // from (at most 100 entries).
@@ -103,6 +112,38 @@ enum OriginPermissionSource {
   "enterprise_policy"
 };
 
+// ============================================================================
+// PROTOTYPE ONLY -- SECURITY REVIEW REQUIRED BEFORE ANY FEATURE FLAG FLIP
+//
+// The per-agent origin-settings and writeable-tab navigation review APIs
+// (`AgentOriginSettings`, `getOriginSettings`, `setOriginSettings`,
+// `getTaskAllowedOrigins`, `onNavigationReviewRequested`, and
+// `respondToNavigationReview`) exist strictly for prototyping and figuring out
+// the trust boundary across the four origin-control layers (user, enterprise
+// policy, Chrome, and agent), gated behind disabled-by-default feature flags
+// (`features::kAgents`, `features::kAgentsOriginGating`, and
+// `extensions_features::kApiAgent`). They MUST undergo a dedicated security
+// review prior to any feature flag flip or rollout.
+//
+// Trust boundary note: `getOriginSettings()` and `setOriginSettings()` are
+// scoped strictly to the calling agent's own per-agent origin settings and can
+// never read or modify global user settings (`chrome://settings/ai/agents`),
+// enterprise policy, or Chrome-level navigation policy checks.
+// ============================================================================
+
+// Per-agent always-allowed and always-disallowed HTTP(S) origin lists owned by
+// the calling agent.
+dictionary AgentOriginSettings {
+  // Canonical HTTP(S) origins this agent prefers to allow without invoking its
+  // per-navigation self-critic (still subject to enterprise policy, global
+  // user disallow settings, and Chrome's navigation policy checks).
+  sequence<DOMString> alwaysAllowedOrigins;
+
+  // Canonical HTTP(S) origins this agent disallows navigating to. Takes
+  // precedence over <code>alwaysAllowedOrigins</code>.
+  sequence<DOMString> alwaysDisallowedOrigins;
+};
+
 // An origin an agent task is allowed to navigate to, together with who granted
 // permission.
 dictionary AllowedOrigin {
@@ -112,6 +153,67 @@ dictionary AllowedOrigin {
 
   // Entity that granted permission for this origin.
   required OriginPermissionSource grantedBy;
+};
+
+// Decision returned by an agent's self-critic for a writeable-tab navigation
+// review request.
+enum NavigationReviewDecision {
+  // Allow the navigation and grant its origin to the active task for the rest
+  // of the task.
+  // TODO(crbug.com/593046030): Evaluate whether to add a per-navigation allow
+  // decision in addition to origin-scoped task grants.
+  "allow",
+  // Block and cancel the navigation.
+  "deny",
+  // Ask the user via Chrome's permission banner/prompt before allowing.
+  "prompt"
+};
+
+// Details of a pending navigation in a writeable tab forwarded to the owning
+// agent for self-critic review.
+dictionary NavigationReviewRequest {
+  // Opaque identifier to pass back to
+  // <code>chrome.agent.respondToNavigationReview()</code>.
+  required DOMString requestId;
+
+  // Conversation owning the active task that has write access to the tab.
+  required DOMString conversationId;
+
+  // Browser tab ID of the navigating writeable tab.
+  required long tabId;
+
+  // Destination URL of the navigation or redirect.
+  required DOMString url;
+
+  // Last committed URL of the tab before this navigation, if any.
+  DOMString sourceUrl;
+
+  // Whether this review is for a server redirect rather than the initial
+  // request.
+  required boolean isRedirect;
+
+  // Whether the navigation was initiated via a browser automation / extension
+  // API such as BiDi or <code>chrome.tabs.update()</code>
+  // (<code>true</code>) or by the page renderer (<code>false</code>).
+  required boolean isApiInitiated;
+};
+
+// Result of <code>chrome.agent.queryTaskPermissions()</code>, partitioning the
+// queried permissions into those that are already granted or can be granted
+// without prompting and those that are not. All three lists in each
+// <code>TaskPermissions</code> are always populated (possibly empty),
+// deduplicated, in unspecified order, with origins canonicalized.
+dictionary QueryTaskPermissionsResult {
+  // Queried permissions that are already granted or can be granted without
+  // prompting (including active task grants, persisted agent grants, implicit
+  // tab authorizations, and auto-approved permissions). Callers must still
+  // commit them via <code>startTask()</code> or
+  // <code>setTaskPermissions()</code> before use.
+  required TaskPermissions granted;
+
+  // Queried permissions that are not currently granted and would require
+  // prompting.
+  required TaskPermissions notGranted;
 };
 
 // Represents a task to start within a conversation.
@@ -380,6 +482,15 @@ interface OnPanePresentationChangedEvent : ExtensionEvent {
   static boolean hasListener(OnPanePresentationChangedListener listener);
 };
 
+callback OnNavigationReviewRequestedListener = undefined (
+    NavigationReviewRequest request);
+
+interface OnNavigationReviewRequestedEvent : ExtensionEvent {
+  static undefined addListener(OnNavigationReviewRequestedListener listener);
+  static undefined removeListener(OnNavigationReviewRequestedListener listener);
+  static boolean hasListener(OnNavigationReviewRequestedListener listener);
+};
+
 // Use the <code>chrome.agent</code> API to surface agent state in the browser
 // UI.
 interface Agent {
@@ -421,24 +532,78 @@ interface Agent {
   static Promise<undefined> setTaskPermissions(DOMString conversationId,
                                                TaskPermissions permissions);
 
-  // Returns the current list of origins the active task in
-  // <code>conversationId</code> is allowed to navigate to (combining
-  // enterprise policy, profile-wide always-allowed settings, and task-scoped
-  // grants, minus any always-disallowed origins), along with who granted each
-  // permission.
+  // Returns the calling agent's own per-agent origin settings (never global
+  // user settings).
+  // |Returns|: Resolves with the calling agent's canonicalized origin lists.
+  // |PromiseValue|: settings
+  static Promise<AgentOriginSettings> getOriginSettings();
+
+  // Updates the calling agent's own per-agent origin settings. Omitted fields
+  // are left unchanged; provided lists replace the corresponding stored list
+  // for this agent only (never global user settings). Disallowed origins take
+  // precedence over allowed origins. Rejects if any entry is not a valid
+  // HTTP(S) origin or exceeds the list limit.
+  // |settings|: The per-agent origin lists to update.
+  // |Returns|: Resolves with the resulting canonicalized origin settings.
+  // |PromiseValue|: settings
+  static Promise<AgentOriginSettings> setOriginSettings(
+      AgentOriginSettings settings);
+
+  // Returns the list of origins the task in <code>conversationId</code> is
+  // allowed to navigate to (combining enterprise policy, profile-wide user
+  // always-allowed settings, task-scoped grants, and per-agent always-allowed
+  // settings, minus any disallowed origins), along with who granted each
+  // permission. While a task is active, returns live origins; after
+  // <code>stopTask()</code>, returns the in-memory snapshot captured when the
+  // most recent task stopped (retained for the browser session alongside
+  // conversation state until a new task starts in the conversation).
   // TODO(crbug.com/593046030): Decide before launch whether this getter should
   // only return origins this task requested or was granted instead of exposing
-  // the shared profile-wide always-allowed list across agents (and align prompt
-  // skipping in startTask/setTaskPermissions with that decision).
+  // the shared profile-wide always-allowed list across agents or revealing
+  // global user/policy always-disallowed origins by filtering out per-agent
+  // entries (and align prompt skipping in startTask/setTaskPermissions with
+  // that decision).
   // |conversationId|: Identifies the conversation. Must be non-empty, at most
-  // 256 characters, and match an existing conversation with an active task.
+  // 256 characters, and match an existing conversation with an active or
+  // previously stopped task.
   // |Returns|: Resolves with the allowed origins and their grant sources.
   // |PromiseValue|: origins
   static Promise<sequence<AllowedOrigin>> getTaskAllowedOrigins(
       DOMString conversationId);
 
+  // Responds to a pending <code>onNavigationReviewRequested</code> event from
+  // the agent's self-critic.
+  // |requestId|: Opaque <code>requestId</code> from the review event.
+  // |decision|: Whether to allow the navigation, deny it, or show Chrome's
+  // permission prompt/banner.
+  // |Returns|: Resolves once the decision has been accepted.
+  static Promise<undefined> respondToNavigationReview(
+      DOMString requestId,
+      NavigationReviewDecision decision);
+
+  // Queries which of <code>permissions</code> are already granted or can be
+  // granted without prompting for <code>conversationId</code> (including active
+  // task grants, persisted agent grants, implicit tab authorizations, and
+  // auto-approved permissions) and which are not. Does not show a prompt, does
+  // not mutate task or permission state, and does not require an active task.
+  // Returns a point-in-time snapshot; user-paused write tabs are not reflected.
+  // Write permission implies read permission, and tabs appearing in both
+  // <code>allowedReadTabs</code> and <code>allowedWriteTabs</code> are
+  // evaluated independently.
+  // |conversationId|: Identifies the conversation. Must be non-empty, at most
+  // 256 characters, and match an existing conversation of the agent.
+  // |permissions|: The permissions to query. Omitted lists default to empty
+  // sets.
+  // |Returns|: Resolves with the queried permissions partitioned into
+  // <code>granted</code> and <code>notGranted</code>.
+  // |PromiseValue|: result
+  static Promise<QueryTaskPermissionsResult> queryTaskPermissions(
+      DOMString conversationId,
+      TaskPermissions permissions);
+
   // Stops the active task in an existing conversation of the calling agent and
-  // clears its permissions.
+  // clears the active task's permissions (user-granted permissions remain
+  // persisted in memory for future tasks).
   // |conversationId|: Identifies the conversation. Must be non-empty, at most
   // 256 characters, and match an existing conversation with an active task.
   // |options|: Optional stop-task options, such as tabs to mark as done.
@@ -473,7 +638,12 @@ interface Agent {
                                           DOMString conversationId);
 
   // Creates a new agent-owned pane (<code>WebContents</code>) in the requested
-  // presentation mode.
+  // presentation mode. When <code>mode</code> is <code>cobrowse</code> and
+  // <code>targetTabs</code> includes the active tab, Chrome moves keyboard
+  // focus into the pane's document (storing focus without activating an
+  // inactive window); pages should manage inner focus via standard
+  // <code>autofocus</code> / <code>document.hasFocus()</code> and
+  // <code>window</code> <code>focus</code> listeners.
   // |options|: Creation parameters, including URL and initial mode.
   // |Returns|: Resolves with the created pane's state.
   // |PromiseValue|: pane
@@ -481,7 +651,10 @@ interface Agent {
 
   // Claims an existing normal browser tab on the agent's extension or declared
   // origin as a managed co-browse pane docked beside
-  // <code>options.targetTabs</code> without reloading its document.
+  // <code>options.targetTabs</code> without reloading its document. Moves
+  // keyboard focus into the pane when <code>options.targetTabs</code> includes
+  // the target window's active tab after <code>tabId</code> is detached
+  // (storing focus without activating an inactive window).
   // |tabId|: Browser tab ID of the tab to claim.
   // |options|: Target tabs and optional conversation ID.
   // |Returns|: Resolves with the created pane's state.
@@ -491,7 +664,14 @@ interface Agent {
 
   // Replaces a pane's bound target tabs atomically. Passing an empty array
   // unbinds the pane into <code>hidden</code> mode while keeping its document
-  // alive.
+  // alive. When the target tabs include the target window's active tab after
+  // any source-tab detach, Chrome shows and focuses the pane's document
+  // (storing focus without activating an inactive window). Re-binding to the
+  // same ordered, deduplicated tabs including the active tab also re-surfaces
+  // and focuses without emitting <code>onPanePresentationChanged</code> unless
+  // an animated user close is in progress (in which case the close completes),
+  // while adding or removing only background tabs for a pane already displayed
+  // on the active tab preserves focus.
   // |paneId|: Identifier of the pane to update.
   // |targetTabs|: Target tab IDs to bind (empty to hide; at most 100 entries,
   // all in the same normal browser window).
@@ -557,6 +737,13 @@ interface Agent {
   // Fired whenever a pane owned by the calling agent changes mode, tab
   // bindings, or window, or closes.
   static attribute OnPanePresentationChangedEvent onPanePresentationChanged;
+
+  // Fired when a writeable tab in an active task attempts a navigation to an
+  // unlisted origin after passing Chrome's navigation policy check, allowing
+  // the agent's self-critic to allow, deny, or request a user prompt via
+  // <code>chrome.agent.respondToNavigationReview()</code>.
+  static attribute OnNavigationReviewRequestedEvent
+      onNavigationReviewRequested;
 };
 
 partial interface Browser {

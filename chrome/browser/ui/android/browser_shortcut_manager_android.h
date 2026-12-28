@@ -5,7 +5,6 @@
 #ifndef CHROME_BROWSER_UI_ANDROID_BROWSER_SHORTCUT_MANAGER_ANDROID_H_
 #define CHROME_BROWSER_UI_ANDROID_BROWSER_SHORTCUT_MANAGER_ANDROID_H_
 
-#include <jni.h>
 #include <stdint.h>
 
 #include <map>
@@ -14,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/events/keyevent_jni_headers/KeyEvent_shared_jni.h"
 
 namespace ui {
 class AcceleratorManagerAndroid;
@@ -44,10 +44,9 @@ class BrowserShortcutManagerAndroid : public ui::AcceleratorTarget {
   bool CanHandleAccelerators() const override;
 
   // Called by JNI only.
-  int32_t PreHandleKeyEvent(JNIEnv* env,
-                            jni_zero::JavaRef<jobject> j_key_event);
+  int32_t PreHandleKeyEvent(jni_zero::JavaRef<JKeyEvent> j_key_event);
 
-  void Destroy(JNIEnv* env);
+  void Destroy();
 
  private:
   const raw_ptr<ui::AcceleratorManagerAndroid> accelerator_manager_;

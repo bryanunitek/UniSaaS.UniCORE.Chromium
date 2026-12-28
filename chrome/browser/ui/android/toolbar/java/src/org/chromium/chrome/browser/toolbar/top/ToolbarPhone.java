@@ -67,6 +67,7 @@ import org.chromium.build.annotations.NullUnmarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.ntp.NewTabPageUtils;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.omnibox.FulfillmentMode;
@@ -374,7 +375,7 @@ public class ToolbarPhone extends ToolbarLayout
                         ? getNtpAuroraLocationBarBackgroundColor(context)
                         : getContext().getColor(R.color.home_surface_search_box_background_color);
         ;
-        mDisableLocationBarRelayout = ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled();
+        mDisableLocationBarRelayout = ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled();
     }
 
     @Override
@@ -388,7 +389,7 @@ public class ToolbarPhone extends ToolbarLayout
 
             mToolbarBackground =
                     new ColorDrawable(getToolbarColorForVisualState(VisualState.NORMAL));
-            if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
                 setBackground(mToolbarBackground);
             }
 
@@ -401,7 +402,7 @@ public class ToolbarPhone extends ToolbarLayout
                     getResources().getDimensionPixelSize(R.dimen.toolbar_url_focus_translation_x);
 
             mActiveLocationBarBackgroundView = findViewById(R.id.location_bar_background_view);
-            if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
                 mActiveLocationBarBackgroundView.setVisibility(View.VISIBLE);
             }
         }
@@ -469,13 +470,13 @@ public class ToolbarPhone extends ToolbarLayout
         mLocationBarBackgroundVerticalInset =
                 res.getDimensionPixelSize(R.dimen.location_bar_vertical_margin);
         mLocationBarBackground = createModernLocationBarBackground(getContext());
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             mActiveLocationBarBackgroundView.setBackground(mLocationBarBackground);
             updateLocationBarBackgroundBounds(mLocationBarBackgroundBounds, mVisualState);
         } else {
             mLocationBarBackground.setCallback(this);
         }
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             mLocationBar
                     .getContainerView()
                     .setOutlineProvider(
@@ -612,7 +613,7 @@ public class ToolbarPhone extends ToolbarLayout
                         MathUtils.interpolate(
                                 nonFocusedRadius, focusedRadius, mUrlFocusChangeFraction);
         mLocationBarBackground.setCornerRadius(radius);
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             mLocationBar.getContainerView().invalidateOutline();
         }
     }
@@ -794,14 +795,8 @@ public class ToolbarPhone extends ToolbarLayout
                     mLastUrlFocusOnNtp = currentUrlFocus;
                 }
             }
-            int priorVisibleWidth =
-                    mLocationBar.getPhoneCoordinator().getOffsetOfFirstVisibleFocusedView();
-            width =
-                    getFocusedLocationBarWidth(
-                            containerWidth, priorVisibleWidth, mLayoutLocationBarInFocusedMode);
-            leftMargin =
-                    getFocusedLocationBarLeftMargin(
-                            priorVisibleWidth, mLayoutLocationBarInFocusedMode);
+            width = getFocusedLocationBarWidth(containerWidth, mLayoutLocationBarInFocusedMode);
+            leftMargin = getFocusedLocationBarLeftMargin(mLayoutLocationBarInFocusedMode);
         } else {
             width = mUnfocusedLocationBarLayoutWidth;
             leftMargin = mUnfocusedLocationBarLayoutLeft;
@@ -824,32 +819,20 @@ public class ToolbarPhone extends ToolbarLayout
 
     /**
      * @param containerWidth The width of the view containing the location bar.
-     * @param priorVisibleWidth The width of any visible views prior to the location bar.
      * @param isInFocusedMode Whether the current location bar is in focused mode.
      * @return The width of the location bar when it has focus.
      */
-    private int getFocusedLocationBarWidth(
-            int containerWidth, int priorVisibleWidth, boolean isInFocusedMode) {
-        int width =
-                containerWidth
-                        - (2 * (isInFocusedMode ? mToolbarSidePadding : mToolbarSidePaddingForNtp))
-                        + priorVisibleWidth;
-
-        return width;
+    private int getFocusedLocationBarWidth(int containerWidth, boolean isInFocusedMode) {
+        return containerWidth
+                - (2 * (isInFocusedMode ? mToolbarSidePadding : mToolbarSidePaddingForNtp));
     }
 
     /**
-     * @param priorVisibleWidth The width of any visible views prior to the location bar.
      * @param isInFocusedMode Whether the current location bar is in focused mode.
      * @return The left margin of the location bar when it has focus.
      */
-    private int getFocusedLocationBarLeftMargin(int priorVisibleWidth, boolean isInFocusedMode) {
-        int baseMargin = (isInFocusedMode ? mToolbarSidePadding : mToolbarSidePaddingForNtp);
-        if (mLocationBar.getPhoneCoordinator().getLayoutDirection() == LAYOUT_DIRECTION_RTL) {
-            return baseMargin;
-        } else {
-            return baseMargin - priorVisibleWidth;
-        }
+    private int getFocusedLocationBarLeftMargin(boolean isInFocusedMode) {
+        return isInFocusedMode ? mToolbarSidePadding : mToolbarSidePaddingForNtp;
     }
 
     /**
@@ -913,7 +896,7 @@ public class ToolbarPhone extends ToolbarLayout
     private int getBoundsAfterAccountingForRightButtons() {
         int toolbarButtonsContainerWidth = mToolbarButtonsContainer.getMeasuredWidth();
 
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             // If the refactored animations are enabled, we'll only calculate this once (at the
             // start of the transition). So we need to calculate the final width based on the
             // OptionalButton state here.
@@ -1003,12 +986,12 @@ public class ToolbarPhone extends ToolbarLayout
         if (!mTextureCaptureMode && mToolbarBackground.getColor() != Color.TRANSPARENT) {
             // Update to compensate for orientation changes.
             mToolbarBackground.setBounds(0, 0, getWidth(), getHeight());
-            if (!ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            if (!ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
                 mToolbarBackground.draw(canvas);
             } else {
                 mToolbarBackground.setAlpha(255);
             }
-        } else if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        } else if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             // TODO(crbug.com/425817689): Move the flag-guarded setAlpha calls outside of the draw
             //  cycle. Specifically, move to where we set the state that determines whether or not
             //  the background should be drawn (capture mode && transparent color).
@@ -1018,7 +1001,7 @@ public class ToolbarPhone extends ToolbarLayout
         if (mLocationBarBackground != null
                 && (mLocationBar.getPhoneCoordinator().getVisibility() == VISIBLE
                         || mTextureCaptureMode)
-                && !ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+                && !ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             updateLocationBarBackgroundBounds(mLocationBarBackgroundBounds, mVisualState);
         }
 
@@ -1035,7 +1018,7 @@ public class ToolbarPhone extends ToolbarLayout
     }
 
     private void onNtpScrollChanged(float scrollFraction) {
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             NewTabPageDelegate ntpDelegate = getToolbarDataProvider().getNewTabPageDelegate();
             if (!ntpDelegate.hasCompletedFirstLayout()) {
                 // If the NTP has not completed its first layout, but we're getting a scroll update,
@@ -1511,7 +1494,7 @@ public class ToolbarPhone extends ToolbarLayout
         }
 
         mLocationBar.getPhoneCoordinator().setAlpha(1);
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             mActiveLocationBarBackgroundView.setAlpha(1.f);
         }
         mForceDrawLocationBarBackground = false;
@@ -1530,7 +1513,7 @@ public class ToolbarPhone extends ToolbarLayout
         // Skip if in or entering tab switcher mode.
         if (mTabSwitcherState == TAB_SWITCHER || mTabSwitcherState == ENTERING_TAB_SWITCHER) return;
         // If this feature is enabled, this is handled by refactored transitions instead.
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             // TODO(crbug.com/425817689): We still need to update the color here, though, since this
             //  needs to be called after the expansion fraction has been updated, but before
             //  #updateToolbarAndLocationBarColorForFocusChange, which may override this color.
@@ -1738,7 +1721,7 @@ public class ToolbarPhone extends ToolbarLayout
         // For other views, fall back to the default implementation when the location bar relayout
         // is disabled.
         if (mDisableLocationBarRelayout
-                && ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+                && ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             return super.drawChild(canvas, child, drawingTime);
         }
         boolean clipped = false;
@@ -1798,7 +1781,7 @@ public class ToolbarPhone extends ToolbarLayout
 
     /** Called whenever the location bar background view's bounds or its NTP offset changes. */
     private void onLocationBarBackgroundViewBoundsChanged() {
-        if (!ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()
+        if (!ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()
                 || mUrlFocusChangeInProgress) {
             return;
         }
@@ -1844,8 +1827,7 @@ public class ToolbarPhone extends ToolbarLayout
     private boolean drawLocationBar(Canvas canvas, long drawingTime) {
         TraceEvent.begin("ToolbarPhone.drawLocationBar");
         boolean clipped = false;
-        if (shouldDrawLocationBar()
-                && !ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (shouldDrawLocationBar() && !ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             canvas.save();
             // If the animation refactor is enabled, the background will instead be drawn by an
             // Android view hosting the background drawable.
@@ -2163,7 +2145,7 @@ public class ToolbarPhone extends ToolbarLayout
         assert mTextureCaptureMode != textureMode;
         mTextureCaptureMode = textureMode;
         if (mTextureCaptureMode) {
-            if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
                 updateLocationBarBackgroundBounds(mLocationBarBackgroundBounds, mVisualState);
             }
             if (!hideHairlineForIncognitoNtp()
@@ -2254,7 +2236,7 @@ public class ToolbarPhone extends ToolbarLayout
     }
 
     private void endUrlFocusAnimation() {
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             endFocusTransition();
         } else if (mUrlFocusLayoutAnimator != null && mUrlFocusLayoutAnimator.isRunning()) {
             mUrlFocusLayoutAnimator.end();
@@ -2424,7 +2406,7 @@ public class ToolbarPhone extends ToolbarLayout
 
         // If the refactored animations are enabled, we want to update the bg only after we've
         // started the delayed transition in order to grab the correct starting properties.
-        if (!ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        if (!ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             updateBackground(hasFocus);
         }
         updateLocationBarForNtp(mVisualState, urlHasFocus());
@@ -2472,8 +2454,8 @@ public class ToolbarPhone extends ToolbarLayout
 
         // If the refactored animations are enabled, this will instead be set when the transition
         // actually starts (in the next update cycle).
-        mUrlFocusChangeInProgress = !ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled();
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+        mUrlFocusChangeInProgress = !ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled();
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
             createAndRunFocusAnimatorRefactored(hasFocus);
         } else {
             createAndRunFocusAnimatorLegacy(hasFocus, shouldShowKeyboard);
@@ -2763,12 +2745,10 @@ public class ToolbarPhone extends ToolbarLayout
         // properties, such as left margin, are dependent on the visibility of buttons.
         updateUnfocusedLocationBarLayoutParams();
         int locationBarLeftMargin =
-                hasFocus
-                        ? getFocusedLocationBarLeftMargin(0, true)
-                        : mUnfocusedLocationBarLayoutLeft;
+                hasFocus ? getFocusedLocationBarLeftMargin(true) : mUnfocusedLocationBarLayoutLeft;
         int locationBarWidth =
                 hasFocus
-                        ? getFocusedLocationBarWidth(getWidth(), 0, true)
+                        ? getFocusedLocationBarWidth(getWidth(), true)
                         : mUnfocusedLocationBarLayoutWidth;
         MarginLayoutParams layoutParams =
                 mLocationBar.getPhoneCoordinator().getMarginLayoutParams();
@@ -3325,7 +3305,7 @@ public class ToolbarPhone extends ToolbarLayout
         startLoadingPhaseFromNtpToWebpage(newVisualState);
 
         mVisualState = newVisualState;
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()
+        if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()
                 && !mUrlFocusChangeInProgress) {
             // The bounds may change if navigating to/from a NTP, so update here accordingly. If a
             // focus change animation is in progress, however, allow the bounds change to be
@@ -3340,7 +3320,7 @@ public class ToolbarPhone extends ToolbarLayout
         }
         updateHairlineVisibility();
 
-        boolean skipUrlExpansion = ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled();
+        boolean skipUrlExpansion = ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled();
         invokeTransition(/* resetNtpTransition= */ false, /* skipUrlExpansion= */ skipUrlExpansion);
         if (skipUrlExpansion) {
             // If the URL expansion animation update is being skipped, manually update the relevant
@@ -3493,7 +3473,7 @@ public class ToolbarPhone extends ToolbarLayout
                         mOptionalButtonShowTransitionRunning = false;
                         mOptionalButtonTransitionWidthDelta = 0;
                         mDisableLocationBarRelayout =
-                                ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled();
+                                ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled();
                         mOptionalButtonAnimationRunning = false;
                         allowBrowserControlsHide();
                         if (mLayoutUpdater != null) mLayoutUpdater.run();
@@ -3501,7 +3481,7 @@ public class ToolbarPhone extends ToolbarLayout
                                 this,
                                 "ToolbarPhone.initializeOptionalButton.mOptionalButton.setTransitionFinishedCallback");
                     });
-            if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            if (ChromeFeatures.ToolbarPhoneAnimationRefactor.isEnabled()) {
                 mOptionalButtonCoordinator.setOnBeforeDelayedTransitionCallback(
                         () -> {
                             if (mUrlFocusChangeInProgress) endFocusTransition();

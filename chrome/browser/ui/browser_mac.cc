@@ -6,7 +6,7 @@
 
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
-#include "chrome/browser/ui/waap/window_creation.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "ui/base/base_window.h"
 
 namespace chrome {
@@ -14,9 +14,9 @@ namespace chrome {
 namespace {
 
 BrowserWindowInterface* CreateEmptyBrowserWindow(Profile* profile) {
-  return waap::CreateBrowserWindowAndRecordCreationSource(
+  return initial_webui::CreateBrowserWindowAndRecordCreationSource(
       BrowserWindowCreateParams(profile, true),
-      waap::NewWindowCreationSource::kNewEmptyWindow);
+      initial_webui::NewWindowCreationSource::kNewEmptyWindow);
 }
 
 }  // namespace

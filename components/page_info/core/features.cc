@@ -4,27 +4,59 @@
 
 #include "components/page_info/core/features.h"
 
-#include <string_view>
-
 #include "base/containers/fixed_flat_set.h"
 #include "base/feature_list.h"
-#include "base/i18n/legacy_language_tag_helpers.h"
+#include "base/i18n/language_tag.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
 #include "ui/base/l10n/l10n_util.h"
 
 namespace page_info {
-constexpr auto kDefaultLangs = base::MakeFixedFlatSet<std::string_view>({
-    "ar", "bg", "ca", "cs", "da", "de", "el", "en", "es", "et",
-    "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja", "ko",
-    "lt", "lv", "nb", "nl", "pl", "pt", "ro", "ru", "sk", "sl",
-    "sr", "sv", "sw", "th", "tr", "uk", "vi", "zh",
+constexpr auto kDefaultLangs = base::MakeFixedFlatSet<base::i18n::LanguageTag>({
+    base::i18n::GetKnownLanguageTag("ar"),
+    base::i18n::GetKnownLanguageTag("bg"),
+    base::i18n::GetKnownLanguageTag("ca"),
+    base::i18n::GetKnownLanguageTag("cs"),
+    base::i18n::GetKnownLanguageTag("da"),
+    base::i18n::GetKnownLanguageTag("de"),
+    base::i18n::GetKnownLanguageTag("el"),
+    base::i18n::GetKnownLanguageTag("en"),
+    base::i18n::GetKnownLanguageTag("es"),
+    base::i18n::GetKnownLanguageTag("et"),
+    base::i18n::GetKnownLanguageTag("fi"),
+    base::i18n::GetKnownLanguageTag("fr"),
+    base::i18n::GetKnownLanguageTag("he"),
+    base::i18n::GetKnownLanguageTag("hi"),
+    base::i18n::GetKnownLanguageTag("hr"),
+    base::i18n::GetKnownLanguageTag("hu"),
+    base::i18n::GetKnownLanguageTag("id"),
+    base::i18n::GetKnownLanguageTag("it"),
+    base::i18n::GetKnownLanguageTag("ja"),
+    base::i18n::GetKnownLanguageTag("ko"),
+    base::i18n::GetKnownLanguageTag("lt"),
+    base::i18n::GetKnownLanguageTag("lv"),
+    base::i18n::GetKnownLanguageTag("nb"),
+    base::i18n::GetKnownLanguageTag("nl"),
+    base::i18n::GetKnownLanguageTag("pl"),
+    base::i18n::GetKnownLanguageTag("pt"),
+    base::i18n::GetKnownLanguageTag("ro"),
+    base::i18n::GetKnownLanguageTag("ru"),
+    base::i18n::GetKnownLanguageTag("sk"),
+    base::i18n::GetKnownLanguageTag("sl"),
+    base::i18n::GetKnownLanguageTag("sr"),
+    base::i18n::GetKnownLanguageTag("sv"),
+    base::i18n::GetKnownLanguageTag("sw"),
+    base::i18n::GetKnownLanguageTag("th"),
+    base::i18n::GetKnownLanguageTag("tr"),
+    base::i18n::GetKnownLanguageTag("uk"),
+    base::i18n::GetKnownLanguageTag("vi"),
+    base::i18n::GetKnownLanguageTag("zh"),
 });
 
-extern bool IsAboutThisSiteFeatureEnabled(const std::string& locale) {
-  if (kDefaultLangs.contains(
-          base::i18n::GetLanguageSubtagUsingLanguageTag(locale))) {
+extern bool IsAboutThisSiteFeatureEnabled(
+    const base::i18n::LanguageTag& locale) {
+  if (kDefaultLangs.contains(locale.WithLanguageSubtagOnly())) {
     return base::FeatureList::IsEnabled(kPageInfoAboutThisSite);
   }
   return base::FeatureList::IsEnabled(kPageInfoAboutThisSiteMoreLangs);
@@ -45,7 +77,8 @@ const base::FeatureParam<bool> kMerchantTrustEnabledWithSampleData{
     &kMerchantTrust, kMerchantTrustEnabledWithSampleDataName, false};
 
 const char kMerchantTrustEnabledForCountry[] = "us";
-const char kMerchantTrustEnabledForLocale[] = "en-us";
+constexpr base::i18n::LanguageTag kMerchantTrustEnabledForLocale =
+    base::i18n::GetKnownLanguageTag("en-US");
 
 const char kMerchantTrustForceShowUIForTestingName[] =
     "force-show-ui-for-testing";
@@ -61,8 +94,9 @@ bool IsMerchantTrustWithoutSummaryEnabled() {
       kMerchantTrust, kMerchantTrustWithoutSummaryName, true);
 }
 
-extern bool IsMerchantTrustFeatureEnabled(const std::string& country_code,
-                                          const std::string& locale) {
+extern bool IsMerchantTrustFeatureEnabled(
+    const std::string& country_code,
+    const base::i18n::LanguageTag& locale) {
   if (kMerchantTrustForceShowUIForTesting.Get()) {
     return true;
   }
@@ -70,8 +104,7 @@ extern bool IsMerchantTrustFeatureEnabled(const std::string& country_code,
   return base::FeatureList::IsEnabled(kMerchantTrust) &&
          base::EqualsCaseInsensitiveASCII(country_code,
                                           kMerchantTrustEnabledForCountry) &&
-         base::EqualsCaseInsensitiveASCII(locale,
-                                          kMerchantTrustEnabledForLocale);
+         locale == kMerchantTrustEnabledForLocale;
 }
 
 }  // namespace page_info

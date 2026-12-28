@@ -5,10 +5,12 @@
 #include "chrome/browser/ui/web_applications/web_app_browser_controller.h"
 
 #include <algorithm>
+#include <string_view>
 
 #include "ash/constants/web_app_id_constants.h"
 #include "base/callback_list.h"
 #include "base/check_is_test.h"
+#include "base/check_op.h"
 #include "base/containers/flat_set.h"
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
@@ -43,6 +45,7 @@
 #include "chrome/browser/web_applications/web_app_constants.h"
 #include "chrome/browser/web_applications/web_app_filter.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
+#include "chrome/browser/web_applications/web_app_icon_generator.h"
 #include "chrome/browser/web_applications/web_app_icon_manager.h"
 #include "chrome/browser/web_applications/web_app_install_manager.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
@@ -469,6 +472,8 @@ void WebAppBrowserController::OnWebAppManifestUpdated(
   if (updated_app_id == app_id()) {
     UpdateThemeSupplier();
     app_icon_.reset();
+    large_app_icon_.reset();
+    large_app_icon_requested_ = false;
     BrowserWindow::FromBrowser(browser())->UpdateTitleBar();
 
     if (ManifestUpdateAppliedCallbackForTesting()) {
@@ -498,6 +503,26 @@ void WebAppBrowserController::OnAppRegistrarDestroyed() {
 }
 
 ui::ImageModel WebAppBrowserController::GetWindowAppIcon() const {
+#if BUILDFLAG(IS_LINUX)
+  // Window managers may show the app icon at large sizes (e.g. in task
+  // switchers), so provide a larger icon than the one shown in the frame.
+  if (large_app_icon_) {
+    return *large_app_icon_;
+  }
+  if (!large_app_icon_requested_ &&
+      provider_->icon_manager().HasSmallestIcon(app_id(), {IconPurpose::ANY},
+                                                kLauncherIconSize)) {
+    large_app_icon_requested_ = true;
+    provider_->icon_manager().ReadSmallestIcon(
+        app_id(), {IconPurpose::ANY}, kLauncherIconSize,
+        base::BindOnce(&WebAppBrowserController::OnReadIcon,
+                       weak_ptr_factory_.GetWeakPtr(), /*large=*/true));
+  }
+#endif
+  return GetWindowIcon();
+}
+
+ui::ImageModel WebAppBrowserController::GetWindowIcon() const {
   if (app_icon_) {
     return *app_icon_;
   }
@@ -516,7 +541,7 @@ ui::ImageModel WebAppBrowserController::GetWindowAppIcon() const {
     provider_->icon_manager().ReadSmallestIcon(
         app_id(), {IconPurpose::ANY}, kWebAppIconSmall,
         base::BindOnce(&WebAppBrowserController::OnReadIcon,
-                       weak_ptr_factory_.GetWeakPtr()));
+                       weak_ptr_factory_.GetWeakPtr(), /*large=*/false));
   }
 
   return *app_icon_;
@@ -532,10 +557,6 @@ gfx::ImageSkia WebAppBrowserController::GetFallbackHomeTabIcon() const {
 
 gfx::ImageSkia WebAppBrowserController::GetAppMenuIcon() const {
   return provider_->icon_manager().GetFaviconImageSkia(app_id());
-}
-
-ui::ImageModel WebAppBrowserController::GetWindowIcon() const {
-  return GetWindowAppIcon();
 }
 
 std::optional<SkColor> WebAppBrowserController::GetThemeColor() const {
@@ -800,6 +821,8 @@ void WebAppBrowserController::OnTabInserted(content::WebContents* contents) {
     tab_helper->NotifyIsFirstWebContentsInAppWindow(
         base::PassKey<WebAppBrowserController>());
   }
+
+  RecordTabInsertedMetrics();
 }
 
 void WebAppBrowserController::OnTabRemoved(content::WebContents* contents) {
@@ -844,7 +867,9 @@ void WebAppBrowserController::OnLoadIcon(apps::IconValuePtr icon_value) {
   }
 }
 
-void WebAppBrowserController::OnReadIcon(IconPurpose purpose, SkBitmap bitmap) {
+void WebAppBrowserController::OnReadIcon(bool large,
+                                         IconPurpose purpose,
+                                         SkBitmap bitmap) {
   // We request only IconPurpose::ANY icons.
   CHECK_EQ(purpose, IconPurpose::ANY, base::NotFatalUntil::M162);
 
@@ -853,12 +878,12 @@ void WebAppBrowserController::OnReadIcon(IconPurpose purpose, SkBitmap bitmap) {
     return;
   }
 
-  app_icon_ =
+  (large ? large_app_icon_ : app_icon_) =
       ui::ImageModel::FromImageSkia(gfx::ImageSkia::CreateFrom1xBitmap(bitmap));
   if (auto* contents = web_contents()) {
     contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
   }
-  if (IconLoadCallbackForTesting()) {
+  if (!large && IconLoadCallbackForTesting()) {
     std::move(IconLoadCallbackForTesting()).Run();
   }
 }
@@ -1051,6 +1076,46 @@ WebAppBrowserController::GetResolvedManifestBackgroundColor() const {
     }
   }
   return registrar().GetAppBackgroundColor(app_id());
+}
+
+void WebAppBrowserController::RecordTabInsertedMetrics() {
+#if BUILDFLAG(IS_CHROMEOS)
+  if (system_app_) {
+    return;
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
+  if (!has_tab_strip()) {
+    return;
+  }
+
+  const TabStripModel* tab_strip_model = browser()->GetTabStripModel();
+  // Exclude all pinned tabs when the window has a pinned home tab. This handles
+  // momentarily having two pinned tabs while
+  // `ReparentWebContentsIntoBrowserImpl` replaces an existing home tab. While
+  // the web app tab menu has no pin command, any tab pinned by an extension
+  // (e.g., via `chrome.tabs.update`) will also be excluded.
+  const int pinned_tabs =
+      has_pinned_home_tab_ ? tab_strip_model->IndexOfFirstNonPinnedTab() : 0;
+  const int non_home_tabs = tab_strip_model->count() - pinned_tabs;
+  CHECK_GE(non_home_tabs, 0);
+  // Exclusive upper bound for the max non-home tabs histograms, giving exact
+  // unit buckets for 0..50 and an overflow bucket for 51+.
+  static constexpr int kMaxNonHomeTabsExclusiveMax = 51;
+  const int capped_non_home_tabs =
+      std::min(non_home_tabs, kMaxNonHomeTabsExclusiveMax);
+  // Step through every newly reached threshold (starting at 0 for the window
+  // itself, including home-tab-only windows) rather than logging only the new
+  // count so batch insertions (e.g., moving multiple tabs at once) still
+  // preserve the cumulative invariant that bucket k counts all windows reaching
+  // at least k non-home tabs.
+  const std::string_view histogram_name =
+      has_pinned_home_tab_ ? "WebApp.TabbedWindow.MaxNonHomeTabs.HasHomeTab"
+                           : "WebApp.TabbedWindow.MaxNonHomeTabs.NoHomeTab";
+  while (max_non_home_tabs_reached_ < capped_non_home_tabs) {
+    ++max_non_home_tabs_reached_;
+    base::UmaHistogramExactLinear(histogram_name, max_non_home_tabs_reached_,
+                                  kMaxNonHomeTabsExclusiveMax);
+  }
 }
 
 }  // namespace web_app

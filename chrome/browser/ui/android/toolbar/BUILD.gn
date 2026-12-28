@@ -490,6 +490,7 @@ robolectric_library("junit") {
     "java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtilsUnitTest.java",
     "java/src/org/chromium/chrome/browser/toolbar/VoiceToolbarButtonControllerUnitTest.java",
     "java/src/org/chromium/chrome/browser/toolbar/account_menu/AccountMenuMediatorTest.java",
+    "java/src/org/chromium/chrome/browser/toolbar/account_menu/AccountMenuPopupCoordinatorTest.java",
     "java/src/org/chromium/chrome/browser/toolbar/account_menu/AccountMenuViewBinderTest.java",
     "java/src/org/chromium/chrome/browser/toolbar/adaptive/AdaptiveButtonActionMenuCoordinatorTest.java",
     "java/src/org/chromium/chrome/browser/toolbar/adaptive/AdaptiveToolbarButtonControllerTest.java",
@@ -544,6 +545,7 @@ robolectric_library("junit") {
     ":variation_utils_java",
     "//base:base_java",
     "//base:base_java_test_support",
+    "//base:base_java_test_support_uncommon",
     "//base:base_junit_test_support",
     "//cc:cc_java",
     "//chrome/android:chrome_app_java_resources",
@@ -570,6 +572,7 @@ robolectric_library("junit") {
     "//chrome/browser/signin/services/android:java",
     "//chrome/browser/subscription_eligibility:java",
     "//chrome/browser/sync/android:java",
+    "//chrome/browser/sync/android:ui_java",
     "//chrome/browser/tab:java",
     "//chrome/browser/tab_ui/android:java",
     "//chrome/browser/tabmodel:java",
@@ -607,6 +610,7 @@ robolectric_library("junit") {
     "//components/browser_ui/settings/android:java",
     "//components/browser_ui/styles/android:java",
     "//components/browser_ui/theme/android:java_resources",
+    "//components/browser_ui/util/android:java",
     "//components/browser_ui/widget/android:java",
     "//components/embedder_support/android:util_java",
     "//components/feature_engagement:feature_engagement_java",
@@ -674,6 +678,7 @@ source_set("toolbar") {
     "location_bar_model_android.cc",
     "location_bar_model_android.h",
   ]
+  public_deps = [ ":jni_headers" ]
   deps = [
     "//base",
     "//chrome/browser/flags:flags_android",
@@ -681,7 +686,6 @@ source_set("toolbar") {
     "//chrome/browser/search",
     "//chrome/browser/segmentation_platform",
     "//chrome/browser/ui/android/toolbar:adaptive_jni_headers",
-    "//chrome/browser/ui/android/toolbar:jni_headers",
     "//chrome/browser/ui/toolbar",
     "//chrome/common",
     "//components/omnibox/browser",

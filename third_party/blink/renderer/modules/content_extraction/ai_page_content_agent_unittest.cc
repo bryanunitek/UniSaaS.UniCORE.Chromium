@@ -29,6 +29,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/frame/frame_ad_evidence.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom-blink.h"
 #include "third_party/blink/public/mojom/forms/form_control_type.mojom-blink.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
@@ -53,7 +54,9 @@
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_text_area_element.h"
 #include "third_party/blink/renderer/core/html/forms/internal_popup_menu.h"
+#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/html/html_collection.h"
 #include "third_party/blink/renderer/core/html/html_iframe_element.h"
 #include "third_party/blink/renderer/core/html/html_image_element.h"
@@ -4414,6 +4417,116 @@ TEST_F(AIPageContentAgentTest, AriaRequiredAndPlaceholderOnTextInput) {
   EXPECT_TRUE(input->content_attributes->form_control_data->is_required);
   EXPECT_EQ(input->content_attributes->form_control_data->placeholder,
             "Type here");
+}
+
+TEST_F(AIPageContentAgentTest, SuggestedValueDoesNotLeakIntoPlaceholder) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <form>"
+      "    <input id='pw' type='password' placeholder='Enter password'>"
+      "    <input id='pw_no_ph' type='password'>"
+      "    <input id='cc' type='text' aria-placeholder='Card number'>"
+      "    <textarea id='note' placeholder='Notes'></textarea>"
+      "  </form>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  Document* document = helper_.LocalMainFrame()->GetFrame()->GetDocument();
+  To<TextControlElement>(document->getElementById(AtomicString("pw")))
+      ->SetSuggestedValue("hunter2");
+  To<TextControlElement>(document->getElementById(AtomicString("pw_no_ph")))
+      ->SetSuggestedValue("secret");
+  To<TextControlElement>(document->getElementById(AtomicString("cc")))
+      ->SetSuggestedValue("4111111111111111");
+  To<TextControlElement>(document->getElementById(AtomicString("note")))
+      ->SetSuggestedValue("preview text");
+
+  document->UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+  {
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_passwords_for_redaction = true;
+    GetAIPageContent(std::move(options));
+  }
+
+  const auto* pw = FindNodeBySelector("#pw");
+  ASSERT_TRUE(pw);
+  CheckFormControlNode(*pw, mojom::blink::FormControlType::kInputPassword);
+  EXPECT_EQ(pw->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kRedacted_HasBeenPassword);
+  EXPECT_EQ(pw->content_attributes->form_control_data->placeholder,
+            "Enter password");
+  EXPECT_TRUE(pw->content_attributes->form_control_data->field_value.IsNull());
+  EXPECT_TRUE(pw->children_nodes.empty());
+
+  const auto* pw_no_ph = FindNodeBySelector("#pw_no_ph");
+  ASSERT_TRUE(pw_no_ph);
+  CheckFormControlNode(*pw_no_ph,
+                       mojom::blink::FormControlType::kInputPassword);
+  EXPECT_EQ(pw_no_ph->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kRedacted_HasBeenPassword);
+  EXPECT_TRUE(
+      pw_no_ph->content_attributes->form_control_data->placeholder.empty());
+  EXPECT_TRUE(
+      pw_no_ph->content_attributes->form_control_data->field_value.IsNull());
+  EXPECT_TRUE(pw_no_ph->children_nodes.empty());
+
+  EXPECT_EQ(Content()->visible_bounding_boxes_for_password_redaction.size(),
+            2u);
+  for (const gfx::Rect& rect :
+       Content()->visible_bounding_boxes_for_password_redaction) {
+    EXPECT_FALSE(rect.IsEmpty());
+  }
+
+  const auto* cc = FindNodeBySelector("#cc");
+  ASSERT_TRUE(cc);
+  CheckFormControlNode(*cc, mojom::blink::FormControlType::kInputText);
+  EXPECT_EQ(cc->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kNoRedactionNecessary);
+  EXPECT_EQ(cc->content_attributes->form_control_data->placeholder,
+            "Card number");
+  EXPECT_TRUE(cc->content_attributes->form_control_data->field_value.empty());
+
+  const auto* note = FindNodeBySelector("#note");
+  ASSERT_TRUE(note);
+  CheckFormControlNode(*note, mojom::blink::FormControlType::kTextArea);
+  EXPECT_EQ(note->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kNoRedactionNecessary);
+  EXPECT_EQ(note->content_attributes->form_control_data->placeholder, "Notes");
+  EXPECT_TRUE(note->content_attributes->form_control_data->field_value.empty());
+
+  // Toggling `type="text"` without a user gesture does not clear
+  // `SuggestedValue()`. The password input must remain redacted rather than
+  // exposing plaintext via the shadow placeholder.
+  auto* pw_input =
+      To<HTMLInputElement>(document->getElementById(AtomicString("pw")));
+  pw_input->setType(AtomicString("text"));
+  document->UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+  GetAIPageContent();
+
+  const auto* toggled_pw = FindNodeBySelector("#pw");
+  ASSERT_TRUE(toggled_pw);
+  CheckFormControlNode(*toggled_pw, mojom::blink::FormControlType::kInputText);
+  EXPECT_EQ(toggled_pw->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kRedacted_HasBeenPassword);
+  EXPECT_EQ(toggled_pw->content_attributes->form_control_data->placeholder,
+            "Enter password");
+  EXPECT_TRUE(
+      toggled_pw->content_attributes->form_control_data->field_value.IsNull());
+  EXPECT_TRUE(toggled_pw->children_nodes.empty());
+
+  // Clearing `SuggestedValue()` returns the control to
+  // `kUnredacted_EmptyPassword`.
+  pw_input->SetSuggestedValue(String());
+  document->UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+  GetAIPageContent();
+
+  const auto* cleared_pw = FindNodeBySelector("#pw");
+  ASSERT_TRUE(cleared_pw);
+  EXPECT_EQ(cleared_pw->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kUnredacted_EmptyPassword);
+  EXPECT_EQ(cleared_pw->content_attributes->form_control_data->placeholder,
+            "Enter password");
 }
 
 TEST_F(AIPageContentAgentTest, AriaCheckedOnRoleCheckbox) {
@@ -12493,7 +12606,7 @@ TEST_F(AIPageContentAgentTest, GetImageBytes) {
 
   base::RunLoop run_loop;
   agent->GetImageBytes(
-      dom_node_id,
+      dom_node_id, document.Token(),
       base::BindLambdaForTesting(
           [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
             ASSERT_TRUE(result);
@@ -12544,7 +12657,7 @@ TEST_F(AIPageContentAgentTest, GetSVGImageBytesCaption) {
       ASSERT_TRUE(agent);
       base::RunLoop run_loop;
       agent->GetImageBytes(
-          target_id,
+          target_id, document.Token(),
           base::BindLambdaForTesting(
               [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
                 EXPECT_TRUE(result);
@@ -12590,7 +12703,7 @@ TEST_F(AIPageContentAgentTest, GetImageBytesFailures) {
   {
     base::RunLoop run_loop;
     agent->GetImageBytes(
-        image_node_id + 9999,
+        image_node_id + 9999, document.Token(),
         base::BindLambdaForTesting(
             [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
               EXPECT_FALSE(result);
@@ -12623,7 +12736,7 @@ TEST_F(AIPageContentAgentTest, GetImageBytesFailures) {
 
     base::RunLoop run_loop;
     agent->GetImageBytes(
-        helper2_image_node_id,
+        helper2_image_node_id, document2.Token(),
         base::BindLambdaForTesting(
             [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
               EXPECT_FALSE(result);
@@ -12639,7 +12752,7 @@ TEST_F(AIPageContentAgentTest, GetImageBytesFailures) {
   {
     base::RunLoop run_loop;
     agent->GetImageBytes(
-        div_node_id,
+        div_node_id, document.Token(),
         base::BindLambdaForTesting(
             [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
               EXPECT_FALSE(result);
@@ -12661,7 +12774,7 @@ TEST_F(AIPageContentAgentTest, GetImageBytesFailures) {
 
     base::RunLoop run_loop;
     agent->GetImageBytes(
-        image_node_id,
+        image_node_id, document.Token(),
         base::BindLambdaForTesting(
             [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
               EXPECT_FALSE(result);
@@ -12672,6 +12785,111 @@ TEST_F(AIPageContentAgentTest, GetImageBytesFailures) {
         "OptimizationGuide.AIPageContent.GetImageBytes.Status",
         6 /* kImageError */, 1);
   }
+}
+
+TEST_F(AIPageContentAgentTest, GetImageBytesDocumentMismatch) {
+  base::HistogramTester histogram_tester;
+  // Inline `src` and use block layout so neither `LoadHTMLString` nor APC
+  // extraction lays out fallback alt text or inline struts (which would
+  // trigger cold Fontconfig cache scans under ASan `--gtest_repeat` runs).
+  String html(
+      "<body>"
+      "<img id='main-img' alt='main' style='display:block' src='IMAGE'>"
+      "<iframe src='about:blank' style='display:block'></iframe>"
+      "</body>");
+  html.Replace("IMAGE", kSmallImage);
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(), html.Utf8(),
+      url_test_helpers::ToKURL("http://foobar.com"));
+  auto& main_doc = *helper_.LocalMainFrame()->GetFrame()->GetDocument();
+
+  auto* iframe_element = To<HTMLIFrameElement>(
+      main_doc.getElementsByTagName(AtomicString("iframe"))->item(0));
+  ASSERT_TRUE(iframe_element);
+  auto* iframe_doc = iframe_element->contentDocument();
+  ASSERT_TRUE(iframe_doc);
+  String iframe_html(
+      "<img id='iframe-img' alt='subframe' style='display:block' src='IMAGE'>");
+  iframe_html.Replace("IMAGE", kSmallImage);
+  iframe_doc->body()->SetInnerHTMLWithoutTrustedTypes(iframe_html);
+
+  test::RunPendingTasks();
+
+  GetAIPageContentWithActionableElements();
+
+  auto* agent = AIPageContentAgent::From(main_doc);
+  ASSERT_TRUE(agent);
+
+  int32_t main_img_id =
+      DOMNodeIds::IdForNode(main_doc.getElementById(AtomicString("main-img")));
+  int32_t iframe_img_id = DOMNodeIds::IdForNode(
+      iframe_doc->getElementById(AtomicString("iframe-img")));
+
+  // Main document token with subframe node ID must fail.
+  {
+    base::RunLoop run_loop;
+    agent->GetImageBytes(
+        iframe_img_id, main_doc.Token(),
+        base::BindLambdaForTesting(
+            [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
+              EXPECT_FALSE(result);
+              run_loop.Quit();
+            }));
+    run_loop.Run();
+  }
+
+  // Subframe document token with main frame node ID must fail.
+  {
+    base::RunLoop run_loop;
+    agent->GetImageBytes(
+        main_img_id, iframe_doc->Token(),
+        base::BindLambdaForTesting(
+            [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
+              EXPECT_FALSE(result);
+              run_loop.Quit();
+            }));
+    run_loop.Run();
+  }
+
+  histogram_tester.ExpectBucketCount(
+      "OptimizationGuide.AIPageContent.GetImageBytes.Status",
+      9 /* kDocumentMismatch */, 2);
+
+  // Matching tokens succeed for both frames.
+  {
+    base::RunLoop run_loop;
+    agent->GetImageBytes(
+        main_img_id, main_doc.Token(),
+        base::BindLambdaForTesting(
+            [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
+              EXPECT_TRUE(result);
+              if (result) {
+                EXPECT_GT(result->image_bytes.size(), 0u);
+                EXPECT_EQ(result->image_info->image_caption, "main");
+              }
+              run_loop.Quit();
+            }));
+    run_loop.Run();
+  }
+  {
+    base::RunLoop run_loop;
+    agent->GetImageBytes(
+        iframe_img_id, iframe_doc->Token(),
+        base::BindLambdaForTesting(
+            [&](mojom::blink::AIPageContentImageBytesResultPtr result) {
+              EXPECT_TRUE(result);
+              if (result) {
+                EXPECT_GT(result->image_bytes.size(), 0u);
+                EXPECT_EQ(result->image_info->image_caption, "subframe");
+              }
+              run_loop.Quit();
+            }));
+    run_loop.Run();
+  }
+
+  histogram_tester.ExpectBucketCount(
+      "OptimizationGuide.AIPageContent.GetImageBytes.Status", 0 /* kSuccess */,
+      2);
 }
 
 class AIPageContentAgentTestTextEncoding : public AIPageContentAgentTest {
@@ -13527,33 +13745,6 @@ TEST_F(AIPageContentAgentTest, DetailsSummaryElement) {
                   ->clickability_reasons.empty());
   EXPECT_FALSE(standalone_summary_node->content_attributes
                    ->node_interaction_info->is_focusable);
-}
-
-TEST_F(AIPageContentAgentTest, ScriptToolsWithDebuggingAnnotationFiltered) {
-  ScopedWebMCPForTest scoped_webmcp(/*enabled=*/true);
-  frame_test_helpers::LoadHTMLString(
-      helper_.LocalMainFrame(), "<body></body>",
-      url_test_helpers::ToKURL("https://example.com"));
-  helper_.LocalMainFrame()->ExecuteScript(WebScriptSource(R"JS(
-    document.modelContext.registerTool({
-      name: "regular_tool",
-      description: "A regular tool",
-      execute: () => {},
-    });
-    document.modelContext.registerTool({
-      name: "debugging_tool",
-      description: "A tool for developer debugging",
-      annotations: {debugging: true},
-      execute: () => {},
-    });
-  )JS"));
-
-  GetAIPageContent();
-  Vector<String> names;
-  for (const auto& tool : Content()->frame_data->script_tools) {
-    names.push_back(tool->name);
-  }
-  EXPECT_THAT(names, testing::ElementsAre("regular_tool"));
 }
 
 TEST_F(AIPageContentAgentTest, ActionableModeEmitsElementsWithInterestingAria) {
@@ -14832,6 +15023,149 @@ TEST_F(AIPageContentAgentTest, SelectionOffsetsWithWbrEndpoint) {
   ASSERT_TRUE(selection);
   EXPECT_EQ(selection->start_offset, 0);
   EXPECT_EQ(selection->end_offset, 1);
+}
+
+TEST_F(AIPageContentAgentTest, SensitiveValueFilledRedactsFormControls) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <form>"
+      "    <input id='cc' type='text'>"
+      "    <input id='cvc' type='number' aria-valuetext='four-two-four'>"
+      "    <textarea id='note'></textarea>"
+      "    <select id='exp'>"
+      "      <option value='01'>Jan</option>"
+      "      <option value='12'>Dec</option>"
+      "    </select>"
+      "    <input id='pw' type='password'>"
+      "    <input id='cb' type='checkbox' checked>"
+      "    <input id='cb_empty' type='checkbox' value='' checked>"
+      "    <input id='plain' type='text' value='public'>"
+      "  </form>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  Document* document = helper_.LocalMainFrame()->GetFrame()->GetDocument();
+  auto* cc = To<HTMLInputElement>(document->getElementById(AtomicString("cc")));
+  cc->SetAutofillValue("4111111111111111", WebAutofillState::kAutofilled,
+                       IsSensitiveAutofillValue(true));
+
+  auto* cvc =
+      To<HTMLInputElement>(document->getElementById(AtomicString("cvc")));
+  cvc->SetAutofillValue("424", WebAutofillState::kAutofilled,
+                        IsSensitiveAutofillValue(true));
+
+  auto* note =
+      To<HTMLTextAreaElement>(document->getElementById(AtomicString("note")));
+  note->SetAutofillValue("secret note", WebAutofillState::kAutofilled,
+                         IsSensitiveAutofillValue(true));
+
+  auto* exp =
+      To<HTMLSelectElement>(document->getElementById(AtomicString("exp")));
+  exp->SetAutofillValue("12", WebAutofillState::kAutofilled,
+                        IsSensitiveAutofillValue(true));
+
+  auto* pw = To<HTMLInputElement>(document->getElementById(AtomicString("pw")));
+  pw->SetAutofillValue("hunter2", WebAutofillState::kAutofilled,
+                       IsSensitiveAutofillValue(true));
+
+  auto* cb = To<HTMLInputElement>(document->getElementById(AtomicString("cb")));
+  cb->SetSensitiveValueFilled(true);
+
+  auto* cb_empty =
+      To<HTMLInputElement>(document->getElementById(AtomicString("cb_empty")));
+  cb_empty->SetSensitiveValueFilled(true);
+
+  document->UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+  auto options = GetAIPageContentOptionsForTest();
+  options->include_passwords_for_redaction = false;
+  options->include_sensitive_payments_for_redaction = true;
+  GetAIPageContent(std::move(options));
+
+  const auto* cc_node = FindNodeBySelector("#cc");
+  ASSERT_TRUE(cc_node);
+  CheckFormControlNode(*cc_node, mojom::blink::FormControlType::kInputText);
+  EXPECT_EQ(
+      cc_node->content_attributes->redaction_decision,
+      mojom::AIPageContentRedactionDecision::kRedacted_SensitiveValueFilled);
+  EXPECT_TRUE(
+      cc_node->content_attributes->form_control_data->field_value.IsNull());
+
+  const auto* cvc_node = FindNodeBySelector("#cvc");
+  ASSERT_TRUE(cvc_node);
+  CheckFormControlNode(*cvc_node, mojom::blink::FormControlType::kInputNumber);
+  EXPECT_EQ(
+      cvc_node->content_attributes->redaction_decision,
+      mojom::AIPageContentRedactionDecision::kRedacted_SensitiveValueFilled);
+  EXPECT_TRUE(
+      cvc_node->content_attributes->form_control_data->field_value.IsNull());
+  ASSERT_TRUE(cvc_node->content_attributes->range_data);
+  EXPECT_FALSE(
+      cvc_node->content_attributes->range_data->current_value.has_value());
+
+  const auto* note_node = FindNodeBySelector("#note");
+  ASSERT_TRUE(note_node);
+  CheckFormControlNode(*note_node, mojom::blink::FormControlType::kTextArea);
+  EXPECT_EQ(
+      note_node->content_attributes->redaction_decision,
+      mojom::AIPageContentRedactionDecision::kRedacted_SensitiveValueFilled);
+  EXPECT_TRUE(
+      note_node->content_attributes->form_control_data->field_value.IsNull());
+
+  const auto* exp_node = FindNodeBySelector("#exp");
+  ASSERT_TRUE(exp_node);
+  CheckFormControlNode(*exp_node, mojom::blink::FormControlType::kSelectOne);
+  EXPECT_EQ(
+      exp_node->content_attributes->redaction_decision,
+      mojom::AIPageContentRedactionDecision::kRedacted_SensitiveValueFilled);
+  EXPECT_TRUE(
+      exp_node->content_attributes->form_control_data->select_options.empty());
+
+  // Native password precedence is preserved over sensitive_value_filled_.
+  const auto* pw_node = FindNodeBySelector("#pw");
+  ASSERT_TRUE(pw_node);
+  CheckFormControlNode(*pw_node, mojom::blink::FormControlType::kInputPassword);
+  EXPECT_EQ(pw_node->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kRedacted_HasBeenPassword);
+  EXPECT_TRUE(
+      pw_node->content_attributes->form_control_data->field_value.IsNull());
+
+  // Sensitive checkable inputs redact `is_checked`.
+  const auto* cb_node = FindNodeBySelector("#cb");
+  ASSERT_TRUE(cb_node);
+  CheckFormControlNode(*cb_node, mojom::blink::FormControlType::kInputCheckbox);
+  EXPECT_EQ(
+      cb_node->content_attributes->redaction_decision,
+      mojom::AIPageContentRedactionDecision::kRedacted_SensitiveValueFilled);
+  EXPECT_FALSE(cb_node->content_attributes->form_control_data->is_checked);
+
+  // Checkable inputs with an explicit empty `value=""` attribute still redact
+  // `is_checked` even though `HTMLInputElement` subclasses
+  // `TextControlElement`.
+  const auto* cb_empty_node = FindNodeBySelector("#cb_empty");
+  ASSERT_TRUE(cb_empty_node);
+  CheckFormControlNode(*cb_empty_node,
+                       mojom::blink::FormControlType::kInputCheckbox);
+  EXPECT_EQ(
+      cb_empty_node->content_attributes->redaction_decision,
+      mojom::AIPageContentRedactionDecision::kRedacted_SensitiveValueFilled);
+  EXPECT_FALSE(
+      cb_empty_node->content_attributes->form_control_data->is_checked);
+
+  const auto* plain_node = FindNodeBySelector("#plain");
+  ASSERT_TRUE(plain_node);
+  CheckFormControlNode(*plain_node, mojom::blink::FormControlType::kInputText);
+  EXPECT_EQ(plain_node->content_attributes->redaction_decision,
+            mojom::AIPageContentRedactionDecision::kNoRedactionNecessary);
+  EXPECT_EQ(plain_node->content_attributes->form_control_data->field_value,
+            "public");
+
+  // Even when `include_passwords_for_redaction` is false, enabling
+  // `include_sensitive_payments_for_redaction` collects bounding boxes for
+  // `kRedacted_SensitiveValueFilled` controls (cc, cvc, note, exp, cb,
+  // cb_empty).
+  EXPECT_EQ(Content()->visible_bounding_boxes_for_password_redaction.size(),
+            6u);
 }
 
 }  // namespace

@@ -364,6 +364,11 @@ BASE_FEATURE(kNtpThreadsRail, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kNtpThreadsRailBrandmarkOverlay,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// If enabled, appends an opaque per-session, per-account, per-color-scheme
+// cache-buster token (`zx`) to the expanded NTP Threads Rail iframe URL to
+// support HTTP disk caching.
+BASE_FEATURE(kNtpThreadsRailHttpCaching, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // If enabled, will enable Instant API for Android devices.
 BASE_FEATURE(kNtpEnableInstantApiAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -644,6 +649,9 @@ const base::FeatureParam<base::TimeDelta> kNtpRecentlyClosedMaxTimeParam(
 
 const base::FeatureParam<bool> kNtpWidgetPlatformOpenWindowsParam{
     &ntp_features::kNtpWidgetPlatform, "open_windows", true};
+
+const base::FeatureParam<bool> kNtpWidgetPlatformTabGroupsParam{
+    &ntp_features::kNtpWidgetPlatform, "tab_groups", true};
 
 base::TimeDelta GetModulesLoadTimeout() {
   std::string param_value = base::GetFieldTrialParamValueByFeature(

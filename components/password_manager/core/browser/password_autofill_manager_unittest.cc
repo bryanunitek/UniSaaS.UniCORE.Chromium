@@ -240,11 +240,7 @@ class TestPasswordManagerClient : public StubPasswordManagerClient {
               GetPasswordManager,
               (),
               (const, override));
-  using PasswordManagerClient::IsFillingEnabled;
-  MOCK_METHOD(bool,
-              IsFillingEnabled,
-              (const url::Origin&, base::optional_ref<const GURL>),
-              (const, override));
+  MOCK_METHOD(bool, IsFillingEnabled, (const url::Origin&), (const, override));
   MOCK_METHOD(void, GeneratePassword, (PasswordGenerationType), (override));
   MOCK_METHOD(void,
               StartTrustedVaultKeyRetrieval,
@@ -2734,9 +2730,7 @@ TEST_F(PasswordAutofillManagerTest,
                                     /*autofill_client=*/nullptr);
 
   EXPECT_CALL(client,
-              IsFillingEnabled(
-                  client.mock_driver()->GetLastCommittedOrigin(),
-                  testing::Eq(client.mock_driver()->GetLastCommittedURL())))
+              IsFillingEnabled(client.mock_driver()->GetLastCommittedOrigin()))
       .WillOnce(Return(false));
   EXPECT_CALL(manual_fallback_flow(), RunFlow).Times(0);
   autofill::TriggeringField field = kTriggeringField;
@@ -3037,8 +3031,6 @@ TEST_F(PasswordAutofillManagerTest,
 #endif
 
 TEST_F(PasswordAutofillManagerTest, WaitForPasskeysWithAutofocusTrigger) {
-  base::test::ScopedFeatureList wait_for_passkey_feature_list_(
-      features::kDelaySuggestionsOnAutofocusWaitingForPasskeys);
 #if BUILDFLAG(IS_ANDROID)
   webauthn::WebAuthnCredManDelegate::override_cred_man_support_for_testing(
       webauthn::CredManSupport::DISABLED);
@@ -3089,8 +3081,6 @@ TEST_F(PasswordAutofillManagerTest, WaitForPasskeysWithAutofocusTrigger) {
 
 TEST_F(PasswordAutofillManagerTest,
        WaitForPasskeysOverriddenByNonAutofocusTrigger) {
-  base::test::ScopedFeatureList wait_for_passkey_feature_list_(
-      features::kDelaySuggestionsOnAutofocusWaitingForPasskeys);
 #if BUILDFLAG(IS_ANDROID)
   webauthn::WebAuthnCredManDelegate::override_cred_man_support_for_testing(
       webauthn::CredManSupport::DISABLED);
@@ -3136,8 +3126,6 @@ TEST_F(PasswordAutofillManagerTest,
 
 TEST_F(PasswordAutofillManagerTest,
        WaitForPasskeysIgnoredWhenWebAuthnRequestAborted) {
-  base::test::ScopedFeatureList wait_for_passkey_feature_list_(
-      features::kDelaySuggestionsOnAutofocusWaitingForPasskeys);
 #if BUILDFLAG(IS_ANDROID)
   webauthn::WebAuthnCredManDelegate::override_cred_man_support_for_testing(
       webauthn::CredManSupport::DISABLED);

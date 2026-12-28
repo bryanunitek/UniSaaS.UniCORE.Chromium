@@ -71,6 +71,7 @@
 #include "components/autofill/core/browser/data_quality/validation.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/filling/filling_product.h"
+#include "components/autofill/core/browser/form_import/autofill_ai/mock_autofill_ai_form_data_importer.h"
 #include "components/autofill/core/browser/form_import/form_data_importer_test_api.h"
 #include "components/autofill/core/browser/form_import/payments/payments_form_data_importer.h"
 #include "components/autofill/core/browser/form_import/payments/payments_form_data_importer_test_api.h"
@@ -142,6 +143,7 @@
 #include "components/autofill/core/browser/webdata/autofill_ai/entity_table.h"
 #include "components/autofill/core/browser/webdata/autofill_webdata_service_test_helper.h"
 #include "components/autofill/core/browser/webdata/mock_autofill_webdata_service.h"
+#include "components/autofill/core/common/aliases.h"
 #include "components/autofill/core/common/autocomplete_parsing_util.h"
 #include "components/autofill/core/common/autofill_debug_features.h"
 #include "components/autofill/core/common/autofill_features.h"
@@ -177,6 +179,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_canon.h"
 
 namespace autofill {
@@ -812,7 +815,8 @@ class MockAutofillDriver : public TestAutofillDriver {
               (mojom::FieldActionType action_type,
                mojom::ActionPersistence action_persistence,
                const FieldGlobalId& field_id,
-               const std::u16string& value),
+               const std::u16string& value,
+               IsSensitiveValue is_sensitive),
               (override));
   MOCK_METHOD(void,
               SendTypePredictionsToRenderer,
@@ -4657,6 +4661,144 @@ TEST_F(BrowserAutofillManagerTest, NullAutofillFieldDoesNotCrash) {
       FillingProduct::kLoyaltyCard, LOYALTY_MEMBERSHIP_ID);
 }
 
+class BrowserAutofillManagerLoyaltyCardMergeTest
+    : public BrowserAutofillManagerTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  BrowserAutofillManagerLoyaltyCardMergeTest() {
+    feature_list_.InitWithFeatureState(
+        features::kAutofillNewSuggestionGeneration, GetParam());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(,
+                         BrowserAutofillManagerLoyaltyCardMergeTest,
+                         testing::Bool());
+
+// Regression test for crbug.com/600010353: when merging address and loyalty
+// card suggestions on a mixed `EMAIL_OR_LOYALTY_MEMBERSHIP_ID` field, only
+// domain-affiliated loyalty cards should be shown (inside the "Loyalty cards"
+// submenu on Desktop, or appended directly on Android), without an "All your
+// loyalty cards" submenu or duplicate top-level manage footers.
+TEST_P(BrowserAutofillManagerLoyaltyCardMergeTest,
+       EmailSuggestionsMergedWithAffiliatedLoyaltyCardsOnly) {
+  const GURL url("https://domain.example");
+  autofill_client().set_last_committed_primary_main_frame_url(url);
+
+  LoyaltyCard affiliated_card(
+      ValuableId("loyalty_card_id_affiliated"), /*merchant_name=*/"Affiliated",
+      /*program_name=*/"Program", /*program_logo=*/GURL("https://empty.url"),
+      /*loyalty_card_number=*/"1234", /*merchant_domains=*/{url},
+      /*use_date=*/{}, /*use_count=*/0);
+  LoyaltyCard non_affiliated_card(
+      ValuableId("loyalty_card_id_other"), /*merchant_name=*/"Other",
+      /*program_name=*/"Program", /*program_logo=*/GURL("https://empty.url"),
+      /*loyalty_card_number=*/"9999",
+      /*merchant_domains=*/{GURL("https://other.example")}, /*use_date=*/{},
+      /*use_count=*/0);
+  test_api(*autofill_client().GetValuablesDataManager())
+      .SetLoyaltyCards({affiliated_card, non_affiliated_card});
+
+  FormData form =
+      test::GetFormData({.fields = {{.role = EMAIL_OR_LOYALTY_MEMBERSHIP_ID,
+                                     .origin = url::Origin::Create(url)}},
+                         .url = url.spec()});
+  FormsSeen({form});
+
+  OnAskForValuesToFill(form, form.fields().front());
+
+  const std::vector<Suggestion>& suggestions =
+      external_delegate()->suggestions();
+#if BUILDFLAG(IS_ANDROID)
+  EXPECT_THAT(
+      suggestions,
+      ElementsAre(
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"buddy@gmail.com"),
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"theking@gmail.com"),
+          EqualsSuggestion(SuggestionType::kSeparator),
+          EqualsSuggestion(SuggestionType::kManageAddress),
+          EqualsSuggestion(SuggestionType::kLoyaltyCardEntry, u"1234")));
+#else
+  EXPECT_THAT(
+      suggestions,
+      ElementsAre(
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"buddy@gmail.com"),
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"theking@gmail.com"),
+          EqualsSuggestion(SuggestionType::kSeparator),
+          EqualsSuggestion(SuggestionType::kAllLoyaltyCardsEntry,
+                           l10n_util::GetStringUTF16(
+                               IDS_AUTOFILL_LOYALTY_CARDS_SUBMENU_TITLE)),
+          EqualsSuggestion(SuggestionType::kSeparator),
+          EqualsSuggestion(SuggestionType::kManageAddress)));
+  EXPECT_THAT(
+      suggestions[3].children,
+      ElementsAre(EqualsSuggestion(SuggestionType::kLoyaltyCardEntry, u"1234"),
+                  EqualsSuggestion(SuggestionType::kSeparator),
+                  EqualsSuggestion(SuggestionType::kManageLoyaltyCard)));
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+// Regression test for crbug.com/600010353: on a non-password email-or-loyalty
+// field with only non-affiliated loyalty cards, no loyalty card suggestions or
+// submenus should be merged into the email popup.
+TEST_P(BrowserAutofillManagerLoyaltyCardMergeTest,
+       EmailSuggestionsNotMergedWithNonAffiliatedLoyaltyCards) {
+  const GURL url("https://other.example");
+  autofill_client().set_last_committed_primary_main_frame_url(url);
+
+  // `CreateLoyaltyCard()` is affiliated with `https://domain.example` only.
+  test_api(*autofill_client().GetValuablesDataManager())
+      .SetLoyaltyCards({test::CreateLoyaltyCard()});
+
+  FormData form =
+      test::GetFormData({.fields = {{.role = EMAIL_OR_LOYALTY_MEMBERSHIP_ID,
+                                     .origin = url::Origin::Create(url)}},
+                         .url = url.spec()});
+  FormsSeen({form});
+
+  OnAskForValuesToFill(form, form.fields().front());
+
+  EXPECT_THAT(
+      external_delegate()->suggestions(),
+      ElementsAre(
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"buddy@gmail.com"),
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"theking@gmail.com"),
+          EqualsSuggestion(SuggestionType::kSeparator),
+          EqualsSuggestion(SuggestionType::kManageAddress)));
+}
+
+// Tests that cross-origin loyalty card fields do not merge loyalty cards into
+// email suggestions.
+TEST_P(BrowserAutofillManagerLoyaltyCardMergeTest,
+       EmailSuggestionsNotMergedWithCrossOriginLoyaltyCards) {
+  const GURL main_frame_url("https://domain.example");
+  autofill_client().set_last_committed_primary_main_frame_url(main_frame_url);
+
+  // `CreateLoyaltyCard()` is affiliated with `https://domain.example`.
+  test_api(*autofill_client().GetValuablesDataManager())
+      .SetLoyaltyCards({test::CreateLoyaltyCard()});
+
+  FormData form =
+      test::GetFormData({.fields = {{.role = EMAIL_OR_LOYALTY_MEMBERSHIP_ID,
+                                     .origin = url::Origin::Create(GURL(
+                                         "https://cross-origin.example"))}},
+                         .url = main_frame_url.spec()});
+  FormsSeen({form});
+
+  OnAskForValuesToFill(form, form.fields().front());
+
+  EXPECT_THAT(
+      external_delegate()->suggestions(),
+      ElementsAre(
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"buddy@gmail.com"),
+          EqualsSuggestion(SuggestionType::kAddressEntry, u"theking@gmail.com"),
+          EqualsSuggestion(SuggestionType::kSeparator),
+          EqualsSuggestion(SuggestionType::kManageAddress)));
+}
+
 TEST_F(BrowserAutofillManagerTest, DontOfferToSavePaymentsCard) {
   FormData form;
   PrepareForRealPanResponse(&form);
@@ -6245,9 +6387,7 @@ class BrowserAutofillManagerTest_AutofillAi
     autofill_client().SetUpPrefsAndIdentityForAutofillAi();
     autofill_client().set_personal_context_access_manager(&pcontext_manager_);
 
-    ai_manager_ =
-        std::make_unique<AutofillAiManager>(&autofill_client(),
-                                            /*strike_database=*/nullptr);
+    ai_manager_ = std::make_unique<AutofillAiManager>(&autofill_client());
     ON_CALL(autofill_client(), GetAutofillAiManager)
         .WillByDefault(Return(ai_manager_.get()));
   }
@@ -6397,11 +6537,14 @@ class BrowserAutofillManagerTest_MockAutofillAi
     webdata_helper_.WaitUntilIdle();
     autofill_client().SetUpPrefsAndIdentityForAutofillAi();
 
-    mock_ai_manager_ = std::make_unique<NiceMock<MockAutofillAiManager>>(
-        &autofill_client(),
-        /*strike_database=*/nullptr);
+    mock_ai_manager_ =
+        std::make_unique<NiceMock<MockAutofillAiManager>>(&autofill_client());
     ON_CALL(autofill_client(), GetAutofillAiManager)
         .WillByDefault(Return(mock_ai_manager_.get()));
+    test_api(*autofill_client().GetFormDataImporter())
+        .set_autofill_ai_form_data_importer(
+            std::make_unique<NiceMock<MockAutofillAiFormDataImporter>>(
+                &autofill_client()));
 
     GenerateNewPassportForm(/*autocomplete_unrecognized=*/false);
   }
@@ -6479,6 +6622,12 @@ class BrowserAutofillManagerTest_MockAutofillAi
   }
 
   MockAutofillAiManager& mock_ai_manager() { return *mock_ai_manager_.get(); }
+  MockAutofillAiFormDataImporter& mock_ai_importer() {
+    return *static_cast<MockAutofillAiFormDataImporter*>(
+        &autofill_client()
+             .GetFormDataImporter()
+             ->GetAutofillAiFormDataImporter());
+  }
   AutofillWebDataServiceTestHelper& webdata_helper() { return webdata_helper_; }
 
  private:
@@ -6609,7 +6758,8 @@ TEST_P(BrowserAutofillManagerTest_MockAutofillAi_ImportPriority,
   // prediction improvements.
   adm.ClearProfiles();
   ASSERT_TRUE(adm.GetProfiles().empty());
-  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _, /*allow_prompt=*/true))
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _));
+  EXPECT_CALL(mock_ai_importer(), MaybeImportForm(_, _, /*allow_prompt=*/true))
       .WillOnce(Return(true));
   EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice).Times(0);
   FormSubmitted(response_data);
@@ -6635,7 +6785,8 @@ TEST_P(BrowserAutofillManagerTest_MockAutofillAi_ImportPriority,
   // that the profile is imported again.
   adm.ClearProfiles();
   ASSERT_TRUE(adm.GetProfiles().empty());
-  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _, /*allow_prompt=*/true))
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _));
+  EXPECT_CALL(mock_ai_importer(), MaybeImportForm(_, _, /*allow_prompt=*/true))
       .WillOnce(Return(false));
   if (prioritize_payments_over_autofill_ai()) {
     // With the flag on, the address prompt suppresses Autofill AI's Wallet
@@ -6651,7 +6802,24 @@ TEST_P(BrowserAutofillManagerTest_MockAutofillAi_ImportPriority,
   EXPECT_FALSE(adm.GetProfiles().empty());
 }
 
-// Tests that an Autofill profile is not imported when `OnFormSubmitted()`
+// Tests that when `kAutofillPrioritizePaymentsSaveOverAutofillAi` is enabled
+// and no save/update prompt or Payments Wallet reminder notice applies,
+// `AutofillAiManager::MaybeShowWalletReminderNotice()` is invoked.
+TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
+       NoSavePrompts_ShowsAutofillAiWalletReminderNotice) {
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillPrioritizePaymentsSaveOverAutofillAi};
+  FormsSeen({passport_form()});
+
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _));
+  EXPECT_CALL(mock_ai_importer(), MaybeImportForm(_, _, /*allow_prompt=*/true))
+      .WillOnce(Return(false));
+  EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice)
+      .WillOnce(Return(true));
+  FormSubmitted(passport_form());
+}
+
+// Tests that an Autofill profile is not imported when `MaybeImportForm()`
 // returns false but `MaybeShowWalletReminderNotice()` shows a Wallet reminder
 // notice.
 TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
@@ -6669,7 +6837,8 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
 
   adm.ClearProfiles();
   ASSERT_TRUE(adm.GetProfiles().empty());
-  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _, /*allow_prompt=*/true))
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _));
+  EXPECT_CALL(mock_ai_importer(), MaybeImportForm(_, _, /*allow_prompt=*/true))
       .WillOnce(Return(false));
   EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice)
       .WillOnce(Return(true));
@@ -8158,6 +8327,113 @@ TEST_F(BrowserAutofillManagerSuggestionMergingTest,
 
   EXPECT_THAT(external_delegate()->suggestions(),
               ElementsAre(EqualsSuggestion(SuggestionType::kAddressEntry)));
+}
+
+// Tests that loyalty card suggestions are merged before the address footer
+// (including undo) on Desktop and appended on Android.
+TEST_F(BrowserAutofillManagerSuggestionMergingTest,
+       AddressAndLoyaltyCard_AutofilledEmailOrLoyaltyField) {
+  const FormData form = test::GetFormData(
+      {.fields = {{.label = u"Field",
+                   .form_control_type = FormControlType::kInputText}}});
+  autofill_manager().AddSeenForm(form, {EMAIL_OR_LOYALTY_MEMBERSHIP_ID});
+
+  const std::vector<SuggestionGenerator::ReturnedSuggestions> input = {
+      {SuggestionGenerator::SuggestionDataSource::kAddress,
+       {Suggestion(u"buddy@gmail.com", SuggestionType::kAddressEntry),
+        Suggestion(SuggestionType::kSeparator),
+        Suggestion(SuggestionType::kUndo),
+        Suggestion(SuggestionType::kManageAddress)}},
+      {SuggestionGenerator::SuggestionDataSource::kLoyaltyCard,
+       {Suggestion(u"1234", SuggestionType::kLoyaltyCardEntry),
+        Suggestion(SuggestionType::kSeparator),
+        Suggestion(SuggestionType::kAllLoyaltyCardsEntry),
+        Suggestion(SuggestionType::kSeparator),
+        Suggestion(SuggestionType::kUndo),
+        Suggestion(SuggestionType::kManageLoyaltyCard)}}};
+
+  test_api(autofill_manager())
+      .OnIndividualSuggestionsGenerated(
+          form, form.fields()[0],
+          AutofillSuggestionTriggerSource::kFormControlElementClicked,
+          base::TimeTicks::Now(), input);
+
+  const std::vector<Suggestion>& suggestions =
+      external_delegate()->suggestions();
+#if BUILDFLAG(IS_ANDROID)
+  EXPECT_THAT(suggestions,
+              SuggestionVectorIdsAre(
+                  SuggestionType::kAddressEntry, SuggestionType::kSeparator,
+                  SuggestionType::kUndo, SuggestionType::kManageAddress,
+                  SuggestionType::kLoyaltyCardEntry));
+#else
+  EXPECT_THAT(
+      suggestions,
+      SuggestionVectorIdsAre(
+          SuggestionType::kAddressEntry, SuggestionType::kSeparator,
+          SuggestionType::kAllLoyaltyCardsEntry, SuggestionType::kSeparator,
+          SuggestionType::kUndo, SuggestionType::kManageAddress));
+  EXPECT_THAT(suggestions[2].children,
+              SuggestionVectorIdsAre(SuggestionType::kLoyaltyCardEntry,
+                                     SuggestionType::kSeparator,
+                                     SuggestionType::kManageLoyaltyCard));
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+// Tests that loyalty card suggestions containing no top-level entries leave
+// email suggestions unmodified.
+TEST_F(BrowserAutofillManagerSuggestionMergingTest,
+       AddressAndLoyaltyCard_NoAffiliatedLoyaltyCardEntries) {
+  const FormData form = test::GetFormData(
+      {.fields = {{.label = u"Field",
+                   .form_control_type = FormControlType::kInputText}}});
+  autofill_manager().AddSeenForm(form, {EMAIL_OR_LOYALTY_MEMBERSHIP_ID});
+
+  const std::vector<SuggestionGenerator::ReturnedSuggestions> input = {
+      WithAddressFooter({Suggestion(SuggestionType::kAddressEntry)}),
+      {SuggestionGenerator::SuggestionDataSource::kLoyaltyCard,
+       {Suggestion(SuggestionType::kAllLoyaltyCardsEntry),
+        Suggestion(SuggestionType::kSeparator),
+        Suggestion(SuggestionType::kManageLoyaltyCard)}}};
+
+  test_api(autofill_manager())
+      .OnIndividualSuggestionsGenerated(
+          form, form.fields()[0],
+          AutofillSuggestionTriggerSource::kFormControlElementClicked,
+          base::TimeTicks::Now(), input);
+
+  EXPECT_THAT(external_delegate()->suggestions(),
+              SuggestionVectorIdsAre(SuggestionType::kAddressEntry,
+                                     SuggestionType::kSeparator,
+                                     SuggestionType::kManageAddress));
+}
+
+// Tests that loyalty card suggestions are not merged into address suggestions
+// when the trigger field is not an `EMAIL_OR_LOYALTY_MEMBERSHIP_ID` field.
+TEST_F(BrowserAutofillManagerSuggestionMergingTest,
+       AddressAndLoyaltyCard_NonEmailOrLoyaltyField) {
+  const FormData form = test::GetFormData(
+      {.fields = {{.label = u"Field",
+                   .form_control_type = FormControlType::kInputText}}});
+  autofill_manager().AddSeenForm(form, {NAME_FIRST});
+
+  const std::vector<SuggestionGenerator::ReturnedSuggestions> input = {
+      WithAddressFooter({Suggestion(SuggestionType::kAddressEntry)}),
+      {SuggestionGenerator::SuggestionDataSource::kLoyaltyCard,
+       {Suggestion(SuggestionType::kLoyaltyCardEntry),
+        Suggestion(SuggestionType::kSeparator),
+        Suggestion(SuggestionType::kManageLoyaltyCard)}}};
+
+  test_api(autofill_manager())
+      .OnIndividualSuggestionsGenerated(
+          form, form.fields()[0],
+          AutofillSuggestionTriggerSource::kFormControlElementClicked,
+          base::TimeTicks::Now(), input);
+
+  EXPECT_THAT(external_delegate()->suggestions(),
+              SuggestionVectorIdsAre(SuggestionType::kAddressEntry,
+                                     SuggestionType::kSeparator,
+                                     SuggestionType::kManageAddress));
 }
 
 // Tests that the `Autofill.SuggestionGeneration.GeneratedFillingProduct` metric

@@ -287,6 +287,7 @@ test("components_unittests") {
     "//components/open_from_clipboard:unit_tests",
     "//components/openscreen_platform:unittests",
     "//components/optimization_guide/core:unit_tests",
+    "//components/optimization_guide/optimization_guide_internals/webui:unit_tests",
     "//components/origin_gating/core:unit_tests",
     "//components/os_crypt/browser:unit_tests",
     "//components/os_crypt/common:unit_tests",
@@ -547,7 +548,6 @@ test("components_unittests") {
       "//components/no_state_prefetch/common:unit_tests",
       "//components/offline_pages:unit_tests",
       "//components/optimization_guide/content/browser:unit_tests",
-      "//components/optimization_guide/content/renderer:unit_tests",
       "//components/origin_gating/content:unit_tests",
       "//components/origin_matcher:unit_tests",
       "//components/origin_trials:unit_tests",
@@ -639,6 +639,7 @@ test("components_unittests") {
       "//components/autofill/ios/common:unit_tests",
       "//components/autofill/ios/form_util:unit_tests",
       "//components/commerce/ios/browser:unit_tests",
+      "//components/content_extraction/ios:unit_tests",
       "//components/contextual_search/internal/ios:unit_tests",
       "//components/crash/core/app:unit_tests",
       "//components/feed/core/v2/public/ios:feed_ios_unit_tests",
@@ -1044,6 +1045,7 @@ test("components_unittests") {
       "//components/commerce/ios/browser:unit_tests",
       "//components/component_updater:unit_tests",
       "//components/component_updater/installer_policies:unit_tests",
+      "//components/content_extraction/ios:unit_tests",
       "//components/crash/core/app:unit_tests",
       "//components/embedder_support:unit_tests",
       "//components/feed/core/v2/public/ios:feed_ios_unit_tests",
@@ -1087,6 +1089,10 @@ test("components_unittests") {
     assert_no_deps += ios_assert_no_deps
     assert_no_deps += [ "//ios/chrome/*" ]
   }
+
+  # TODO(crbug.com/599860400): This binary is too large to fuzz in a 32-bit
+  # address space. Re-enable once it is split and confirmed to run on x86.
+  enable_fuzztest_fuzzers = current_cpu != "x86"
   fuzztests = [
     "AndroidAppDescriptionToolsFuzzTest.MaintainsSingleActivityInvariant",
     "Base32FuzzTest.DecodeDoesNotCrash",
@@ -1212,7 +1218,6 @@ if (use_blink) {
       "optimization_guide/content/browser/page_content_image_extractor_browsertest.cc",
       "optimization_guide/content/browser/page_content_metadata_observer_browsertest.cc",
       "optimization_guide/content/browser/page_content_proto_provider_browsertest.cc",
-      "optimization_guide/content/renderer/page_text_agent_browsertest.cc",
       "page_content_annotations/content/browser/page_settled_monitor_browsertest.cc",
       "page_content_annotations/content/browser/script_tools_ready_waiter_browsertest.cc",
       "page_content_annotations/content/renderer/paint_stability_monitor_browsertest.cc",
@@ -1269,7 +1274,6 @@ if (use_blink) {
       "//components/network_session_configurator/common",
       "//components/optimization_guide/content/browser",
       "//components/optimization_guide/content/browser:test_support",
-      "//components/optimization_guide/content/renderer",
       "//components/origin_gating/content:browser_tests",
       "//components/page_content_annotations/content",
       "//components/page_content_annotations/content/browser",
@@ -1290,6 +1294,7 @@ if (use_blink) {
       "//components/url_rewrite/browser",
       "//components/wallet/content/renderer:browser_tests",
       "//components/web_distiller/content/browser",
+      "//components/web_distiller/content/renderer:browser_tests",
       "//components/web_distiller/core",
       "//components/web_distiller/core:test_support",
       "//content/public/browser",
@@ -1330,6 +1335,7 @@ if (use_blink) {
         "test:surface_embed_test_bundle_data",
         "test:url_rewrite_test_bundle_data",
         "test:web_distiller_test_bundle_data",
+        "//components/content_extraction/core:annotated_page_content_extraction_test_js_data",
         "//content/test:content_test_bundle_data",
         "//testing/buildbot/filters:components_browsertests_use_blink_filters_bundle_data",
       ]
@@ -1398,19 +1404,6 @@ if (use_blink) {
       device_data_filters = [
         "-//content/test/data/gpu/meet_effects/*",
         "-//content/test/data/gpu/meet_effects_videos/*",
-      ]
-    }
-
-    if (is_chromeos) {
-      sources += [ "feedback/content/content_tracing_manager_browsertest.cc" ]
-      deps += [
-        "//base",
-        "//base/test:test_support",
-        "//components/feedback",
-        "//components/feedback/content",
-        "//services/network:test_support",
-        "//testing/gmock",
-        "//testing/gtest",
       ]
     }
 
@@ -1552,6 +1545,7 @@ if (is_android) {
       "//components/background_task_scheduler:components_background_task_scheduler_junit_tests",
       "//components/browser_ui/adaptive_ui/android:junit",
       "//components/browser_ui/bottomsheet/android/internal:junit_tests",
+      "//components/browser_ui/bubble/android:junit",
       "//components/browser_ui/client_certificate/android:junit",
       "//components/browser_ui/contacts_picker/android:junit",
       "//components/browser_ui/desktop_windowing/android:junit",

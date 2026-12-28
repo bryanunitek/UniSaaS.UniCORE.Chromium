@@ -161,6 +161,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -288,6 +289,7 @@ public class BookmarkManagerMediatorTest {
     private final BookmarkId mPriceTrackedBookmarkId = new BookmarkId(mId++, BookmarkType.NORMAL);
     private final BookmarkId mPartnerBookmarkFolderId = new BookmarkId(mId++, BookmarkType.PARTNER);
 
+    private BookmarkItem mRootFolderItem;
     private BookmarkItem mDesktopFolderItem;
     private BookmarkItem mMobileFolderItem;
     private BookmarkItem mOtherFolderItem;
@@ -346,6 +348,19 @@ public class BookmarkManagerMediatorTest {
                         false,
                         0,
                         false);
+        mRootFolderItem =
+                new BookmarkItem(
+                        mRootFolderId,
+                        "Root",
+                        /* url= */ null,
+                        /* isFolder= */ true,
+                        /* parentId= */ null,
+                        /* isEditable= */ false,
+                        /* isManaged= */ false,
+                        /* dateAdded= */ 0,
+                        /* read= */ false,
+                        /* dateLastOpened= */ 0,
+                        /* isAccountBookmark= */ false);
         mMobileFolderItem =
                 new BookmarkItem(
                         mMobileFolderId,
@@ -503,6 +518,7 @@ public class BookmarkManagerMediatorTest {
         // Setup BookmarkModel.
         doReturn(false).when(mBookmarkModel).areAccountBookmarkFoldersActive();
         doReturn(mRootFolderId).when(mBookmarkModel).getRootFolderId();
+        doReturn(mRootFolderItem).when(mBookmarkModel).getBookmarkById(mRootFolderId);
         doReturn(mRootFolderId).when(mBookmarkModel).getDefaultFolderViewLocation();
         doReturn(mDesktopFolderId).when(mBookmarkModel).getDesktopFolderId();
         doReturn(mDesktopFolderItem).when(mBookmarkModel).getBookmarkById(mDesktopFolderId);
@@ -802,7 +818,7 @@ public class BookmarkManagerMediatorTest {
                                                         1, new String[] {"example.com"}, 1)
                                                 : new LocalDataDescription(0, new String[] {}, 0));
                             }
-                            Callback<HashMap<Integer, LocalDataDescription>> callback =
+                            Callback<Map<Integer, LocalDataDescription>> callback =
                                     args.getArgument(1);
                             callback.onResult(localDataDescription);
                             return null;

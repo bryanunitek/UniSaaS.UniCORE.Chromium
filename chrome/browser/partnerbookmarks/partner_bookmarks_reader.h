@@ -11,6 +11,8 @@
 #include <string>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "chrome/browser/partnerbookmarks/jni_headers/PartnerBookmarksReader_shared_jni.h"
 #include "components/bookmarks/browser/bookmark_node.h"
 #include "components/favicon_base/favicon_types.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -35,25 +37,28 @@ class PartnerBookmarksReader {
 
   ~PartnerBookmarksReader();
 
-  void Destroy(JNIEnv* env);
-  void Reset(JNIEnv* env);
-  int64_t AddPartnerBookmark(JNIEnv* env,
-                             const std::u16string& url,
-                             const std::u16string& title,
-                             bool is_folder,
-                             int64_t parent_id,
-                             jni_zero::JavaRef<jbyteArray> favicon,
-                             jni_zero::JavaRef<jbyteArray> touchicon,
-                             bool fetch_uncached_favicons_from_server,
-                             int32_t desired_favicon_size_px,
-                             // Callback<FaviconFetchResult>
-                             jni_zero::JavaRef<jobject> j_callback);
-  void PartnerBookmarksCreationComplete(JNIEnv* env);
+  void Destroy();
+  void Reset();
+  int64_t AddPartnerBookmark(
+      JNIEnv* env,
+      const std::u16string& url,
+      const std::u16string& title,
+      bool is_folder,
+      int64_t parent_id,
+      jni_zero::JavaRef<JArray<int8_t>> favicon,
+      jni_zero::JavaRef<JArray<int8_t>> touchicon,
+      bool fetch_uncached_favicons_from_server,
+      int32_t desired_favicon_size_px,
+      jni_zero::JavaRef<JPartnerBookmarksReader_FetchFaviconCallback>
+          j_callback);
+  void PartnerBookmarksCreationComplete();
 
   static std::unique_ptr<bookmarks::BookmarkNode>
   CreatePartnerBookmarksRootForTesting();
 
  private:
+  friend class PartnerBookmarksReaderTest;
+
   // These values are persisted to logs. Entries should not be renumbered and
   // numeric values should never be reused.
   // GENERATED_JAVA_ENUM_PACKAGE: org.chromium.chrome.browser.partnerbookmarks
@@ -112,8 +117,10 @@ class PartnerBookmarksReader {
       int desired_favicon_size_px,
       FaviconFetchedCallback callback,
       favicon_base::GoogleFaviconServerRequestStatus status);
-  void OnFaviconFetched(jni_zero::JavaRef<jobject> j_callback,
-                        FaviconFetchResult result);
+  void OnFaviconFetched(
+      jni_zero::JavaRef<JPartnerBookmarksReader_FetchFaviconCallback>
+          j_callback,
+      FaviconFetchResult result);
   // Putting in class in order to set the friend class access for
   // base::ScopedAllowBaseSyncPrimitives.
   static void PrepareAndSetFavicon(const SkBitmap& icon_bitmap,
@@ -130,6 +137,12 @@ class PartnerBookmarksReader {
   // JNI
   std::unique_ptr<bookmarks::BookmarkNode> wip_partner_bookmarks_root_;
   int64_t wip_next_available_id_;
+
+  // Cached on the UI thread during construction so background-thread callers
+  // (AddPartnerBookmark/GetFavicon) can safely copy a WeakPtr for UI-thread
+  // tasks without calling WeakPtrFactory::GetWeakPtr() off-thread.
+  base::WeakPtr<PartnerBookmarksReader> ui_weak_ptr_;
+  base::WeakPtrFactory<PartnerBookmarksReader> weak_ptr_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_PARTNERBOOKMARKS_PARTNER_BOOKMARKS_READER_H_

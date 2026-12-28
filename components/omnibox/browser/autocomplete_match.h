@@ -44,6 +44,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "components/omnibox/browser/jni_headers/AutocompleteMatch_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif
 
@@ -328,7 +329,7 @@ struct AutocompleteMatch {
 #if BUILDFLAG(IS_ANDROID)
   // Returns a corresponding Java object, creating it if necessary.
   // NOTE: Android specific methods are defined in autocomplete_match_android.cc
-  jni_zero::ScopedJavaLocalRef<jobject> GetOrCreateJavaObject(
+  jni_zero::ScopedJavaLocalRef<JAutocompleteMatch> GetOrCreateJavaObject(
       JNIEnv* env,
       const TemplateURLService* template_url_service) const;
 
@@ -345,12 +346,11 @@ struct AutocompleteMatch {
   static jclass GetClazz(JNIEnv* env);
 
   // Update the clipboard match with the current clipboard data.
-  void UpdateWithClipboardContent(JNIEnv* env,
-                                  jni_zero::JavaRef<jobject> j_callback);
+  void UpdateWithClipboardContent(jni_zero::JavaRef<JRunnable> j_callback);
 
   // Called when the match is updated with the clipboard content.
   void OnClipboardSuggestionContentUpdated(
-      jni_zero::JavaRef<jobject> j_callback);
+      jni_zero::JavaRef<JRunnable> j_callback);
 
   // Rasterizes the vector icon resolved for the Java object (see
   // GetOrCreateJavaObject()) into a square bitmap exactly `size_px` physical
@@ -415,12 +415,6 @@ struct AutocompleteMatch {
       ACMatchClassifications* classifications,
       size_t offset,
       int style);
-
-  // Removes invalid characters from |text|. Should be called on strings coming
-  // from external sources (such as extensions) before assigning to |contents|
-  // or |description|.
-  // TODO(b/383296714): Deprecated; use AutocompleteInput::SanitizeString.
-  static std::u16string SanitizeString(std::u16string_view text);
 
   // Convenience function to check if `type` is featured Enterprise search.
   static bool IsFeaturedEnterpriseSearchType(Type type);
@@ -925,10 +919,14 @@ struct AutocompleteMatch {
   // The dominant color can be used to paint an image placeholder while fetching
   // the image. The value is a hex string (for example, "#424242").
   std::string image_dominant_color;
+  // Only trusted sources (e.g., browser-encoded images or Google Suggest
+  // responses) may supply `data:` URIs, as they are rendered directly in WebUI
+  // without passing through SanitizedImageSource.
   GURL image_url;
 
   // Optional icon URL. Providers may set this to override the default icon for
-  // the match.
+  // the match. Only trusted sources may supply `data:` URIs, as they are
+  // rendered directly in WebUI without passing through SanitizedImageSource.
   GURL icon_url;
 
   // Used for document suggestions to show the mime-corresponding icons.
@@ -1166,7 +1164,8 @@ struct AutocompleteMatch {
   // for throw away AutocompleteMatch objects, eg. during Classify() or
   // QualifyPartialUrlQuery() calls.
   // See AutocompleteControllerAndroid for more details.
-  mutable std::unique_ptr<jni_zero::ScopedJavaGlobalRef<jobject>> java_match_;
+  mutable std::unique_ptr<jni_zero::ScopedJavaGlobalRef<JAutocompleteMatch>>
+      java_match_;
 
   // Vector icons (regular and bookmarked variants) resolved for java_match_
   // by GetOrCreateJavaObject(), where the TemplateURL is available. Vector

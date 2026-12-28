@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -36,10 +37,14 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkRRect.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/l10n/test/scoped_application_locale.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/color/color_id.h"
 #include "ui/color/color_mixer.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
@@ -49,17 +54,29 @@
 #include "ui/events/test/event_generator.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/rrect_f.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_unittest_util.h"
+#include "ui/gfx/text_constants.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/image_view.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/test/views_test_base.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/vector_icons.h"
+#include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
+#include "ui/views/view_test_api.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -75,6 +92,11 @@ class MockDelegate : public TabGroupHeaderView::Delegate,
     ON_CALL(*this, GetTabClosingHelper).WillByDefault(testing::Return(nullptr));
     ON_CALL(*this, CanShowEditorBubbleButton)
         .WillByDefault(testing::Return(true));
+    ON_CALL(*this, IsFrameCondensed).WillByDefault(testing::Return(false));
+    ON_CALL(*this, GetLeadingHitMargin).WillByDefault([this]() {
+      return IsGroupFocused() ? TabGroupStyle::GetFocusedHeadersGap()
+                              : TabGroupStyle::GetHeaderHorizontalHitMargin();
+    });
     ON_CALL(*this, GetTabGroupData)
         .WillByDefault(testing::ReturnRef(default_tab_group_data_));
     // Mirror `TabGroupView` for persistent groups: the focused header style
@@ -118,6 +140,8 @@ class MockDelegate : public TabGroupHeaderView::Delegate,
   MOCK_METHOD(bool, ShouldUseFocusedHeaderStyle, (), (const, override));
   MOCK_METHOD(bool, IsUnfocusButtonFocused, (), (const, override));
   MOCK_METHOD(bool, CanShowEditorBubbleButton, (), (const, override));
+  MOCK_METHOD(bool, IsFrameCondensed, (), (const, override));
+  MOCK_METHOD(int, GetLeadingHitMargin, (), (const, override));
   MOCK_METHOD(HorizontalTabClosingHelper*,
               GetTabClosingHelper,
               (),
@@ -1312,6 +1336,49 @@ class TabGroupHeaderViewFocusRadiiTest
     return header->GetBackground()->GetRoundedCornerRadii().value();
   }
 
+  void ExpectHighlightRadii(const views::View* view,
+                            const gfx::RoundedCornersF& expected_radii,
+                            const char* trace) const {
+    SCOPED_TRACE(trace);
+    ASSERT_FALSE(view->GetLocalBounds().IsEmpty());
+    const std::optional<gfx::RRectF> rrect =
+        views::HighlightPathGenerator::GetRoundRectForView(view);
+    ASSERT_TRUE(rrect.has_value());
+    EXPECT_EQ(*rrect,
+              gfx::RRectF(gfx::RectF(view->GetLocalBounds()), expected_radii));
+    EXPECT_EQ(views::GetHighlightPath(view),
+              SkPath::RRect(static_cast<SkRRect>(*rrect)));
+  }
+
+  views::FocusRing* FocusAndVerifyOutsetRing(views::Widget* widget,
+                                             views::View* view) {
+    widget->SetBounds(gfx::Rect(0, 0, 200, 100));
+    widget->Show();
+    widget->GetFocusManager()->SetKeyboardAccessible(true);
+    widget->GetFocusManager()->SetFocusedView(view);
+    views::FocusRing* focus_ring = views::FocusRing::Get(view);
+    if (!focus_ring) {
+      ADD_FAILURE() << "Expected FocusRing on view";
+      return nullptr;
+    }
+    EXPECT_TRUE(view->HasFocus());
+    EXPECT_TRUE(focus_ring->GetVisible());
+    EXPECT_NE(focus_ring->layer(), nullptr);
+    EXPECT_EQ(focus_ring->GetHaloInset(), views::FocusRing::kDefaultHaloInset);
+    EXPECT_FALSE(focus_ring->GetOutsetFocusRingDisabled());
+    views::test::RunScheduledLayout(view);
+    EXPECT_EQ(focus_ring->bounds(),
+              gfx::Rect(-4, -4, view->width() + 8, view->height() + 8));
+    gfx::Canvas canvas(focus_ring->size(), 1.0f, /*is_opaque=*/false);
+    focus_ring->OnPaint(&canvas);
+    const SkBitmap& bitmap = canvas.GetBitmap();
+    EXPECT_NE(bitmap.getColor(focus_ring->width() / 2, 1), SK_ColorTRANSPARENT);
+    EXPECT_EQ(
+        bitmap.getColor(focus_ring->width() / 2, focus_ring->height() / 2),
+        SK_ColorTRANSPARENT);
+    return focus_ring;
+  }
+
  private:
   std::optional<base::i18n::ScopedRTLForTesting> scoped_rtl_;
 };
@@ -1329,6 +1396,151 @@ TEST_P(TabGroupHeaderViewFocusRadiiTest, EndpointsMatchRestingRadii) {
             GetRadii(/*is_focused=*/false, std::nullopt));
   EXPECT_EQ(GetRadii(/*is_focused=*/false, 1.0f),
             GetRadii(/*is_focused=*/true, std::nullopt));
+}
+
+// Verifies that TabGroupHeaderView's FocusRing wraps the 0px-inset outer chip
+// bounds, tracks Focus Mode and animation corner radii dynamically, and only
+// schedules FocusRing repaints when the corner radii actually change
+// (https://crbug.com/584340944).
+TEST_P(TabGroupHeaderViewFocusRadiiTest,
+       FocusRingMatchesBoundsAndDynamicRadii) {
+  MockDelegate delegate;
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault(testing::Return(false));
+  tab_groups::TabGroupVisualData visual_data(
+      u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+      delegate, orientation(), nullptr, &visual_data));
+  header->SetBounds(0, 0, 120, 28);
+  views::FocusRing* focus_ring = FocusAndVerifyOutsetRing(widget.get(), header);
+  ASSERT_NE(focus_ring, nullptr);
+  views::ViewTestApi ring_api(focus_ring);
+
+  ExpectHighlightRadii(header,
+                       TabGroupStyle::GetHeaderCornerRadii(orientation(), 0.0f),
+                       "unfocused");
+
+  // Non-animated Focus Mode entry updates radii and repaints via OnDataChanged.
+  ring_api.ClearNeedsPaint();
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault(testing::Return(true));
+  header->OnDataChanged(delegate.default_tab_group_data_);
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(header,
+                       TabGroupStyle::GetHeaderCornerRadii(orientation(), 1.0f),
+                       "focused");
+
+  // Repeated OnDataChanged() with unchanged radii must not repaint FocusRing.
+  ring_api.ClearNeedsPaint();
+  header->OnDataChanged(delegate.default_tab_group_data_);
+  EXPECT_FALSE(ring_api.needs_paint());
+
+  ring_api.ClearNeedsPaint();
+  header->SetFocusAnimationState({.progress = 0.5f});
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(header,
+                       TabGroupStyle::GetHeaderCornerRadii(orientation(), 0.5f),
+                       "anim_mid");
+
+  ring_api.ClearNeedsPaint();
+  header->SetFocusAnimationState({.progress = 0.25f, .content_opacity = 0.5f});
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(
+      header, TabGroupStyle::GetHeaderCornerRadii(orientation(), 0.25f),
+      "anim_color_and_radii");
+
+  ring_api.ClearNeedsPaint();
+  header->SetFocusAnimationState({});
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(header,
+                       TabGroupStyle::GetHeaderCornerRadii(orientation(), 1.0f),
+                       "reset_to_focused");
+
+  // Opacity-only frames and resets at unchanged radii must skip repaint.
+  ring_api.ClearNeedsPaint();
+  header->SetFocusAnimationState({.progress = 1.0f, .content_opacity = 0.5f});
+  EXPECT_FALSE(ring_api.needs_paint());
+  header->SetFocusAnimationState({});
+  EXPECT_FALSE(ring_api.needs_paint());
+
+  // Ephemeral groups keep focused radii while animating out of focus even
+  // after IsGroupFocused() becomes false.
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault(testing::Return(false));
+  ON_CALL(delegate, ShouldUseFocusedHeaderStyle())
+      .WillByDefault(testing::Return(true));
+  header->OnDataChanged(delegate.default_tab_group_data_);
+  ExpectHighlightRadii(header,
+                       TabGroupStyle::GetHeaderCornerRadii(orientation(), 1.0f),
+                       "ephemeral_focused_style");
+
+  ring_api.ClearNeedsPaint();
+  ON_CALL(delegate, ShouldUseFocusedHeaderStyle())
+      .WillByDefault(testing::Return(false));
+  header->OnDataChanged(delegate.default_tab_group_data_);
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(header,
+                       TabGroupStyle::GetHeaderCornerRadii(orientation(), 0.0f),
+                       "unfocused_exit");
+}
+
+// Verifies that TabGroupUnfocusButton installs a 0px-inset highlight path
+// matching its resting and animated Focus Mode corner radii from construction
+// onward, and only repaints its FocusRing when corner radii change
+// (https://crbug.com/584340944).
+TEST_P(TabGroupHeaderViewFocusRadiiTest,
+       UnfocusButtonFocusRingMatchesBoundsAndDynamicRadii) {
+  MockDelegate delegate;
+  auto unfocus_button =
+      std::make_unique<TabGroupUnfocusButton>(delegate, orientation());
+  unfocus_button->SetBounds(0, 0, 80, 28);
+
+  // Resting radii must be configured at construction before AddedToWidget().
+  ASSERT_NE(views::FocusRing::Get(unfocus_button.get()), nullptr);
+  ExpectHighlightRadii(
+      unfocus_button.get(),
+      TabGroupStyle::GetUnfocusButtonCornerRadii(orientation(), 1.0f),
+      "pre_widget");
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* button = widget->SetContentsView(std::move(unfocus_button));
+  button->SetBounds(0, 0, 80, 28);
+  views::FocusRing* focus_ring = FocusAndVerifyOutsetRing(widget.get(), button);
+  ASSERT_NE(focus_ring, nullptr);
+  views::ViewTestApi ring_api(focus_ring);
+
+  // Horizontal-offset-only frames during focus switch must not repaint.
+  ring_api.ClearNeedsPaint();
+  button->SetFocusAnimationState(
+      {.progress = 1.0f, .content_horizontal_offset = 4});
+  EXPECT_FALSE(ring_api.needs_paint());
+
+  ring_api.ClearNeedsPaint();
+  button->SetFocusAnimationState({.progress = 0.5f});
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(
+      button, TabGroupStyle::GetUnfocusButtonCornerRadii(orientation(), 0.5f),
+      "anim_mid");
+
+  // Opacity-only frames at unchanged progress must not repaint.
+  ring_api.ClearNeedsPaint();
+  button->SetFocusAnimationState({.progress = 0.5f, .content_opacity = 0.5f});
+  EXPECT_FALSE(ring_api.needs_paint());
+
+  ring_api.ClearNeedsPaint();
+  button->SetFocusAnimationState({.progress = 0.0f});
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(
+      button, TabGroupStyle::GetUnfocusButtonCornerRadii(orientation(), 0.0f),
+      "anim_zero");
+
+  // Resetting animation state restores resting 1.0f radii and repaints.
+  ring_api.ClearNeedsPaint();
+  button->SetFocusAnimationState({});
+  EXPECT_TRUE(ring_api.needs_paint());
+  ExpectHighlightRadii(
+      button, TabGroupStyle::GetUnfocusButtonCornerRadii(orientation(), 1.0f),
+      "reset_resting");
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -1714,6 +1926,115 @@ TEST_F(TabGroupHeaderViewTest, StandardHeaderTitleIsCentered) {
   EXPECT_EQ(CenteredTitleX(header), header->title_label_for_testing()->x());
 }
 
+TEST_F(TabGroupHeaderViewTest, FocusedHorizontalHeaderLabelUsesFullChipHeight) {
+  MockDelegate delegate;
+  bool is_focused = false;
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault([&is_focused]() {
+    return is_focused;
+  });
+  tab_groups::TabGroupVisualData visual_data(
+      u"Initial", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* container =
+      widget->SetContentsView(std::make_unique<views::View>());
+  auto* header = container->AddChildView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data));
+  widget->Show();
+
+  constexpr int kExpectedIconSize = 16;
+  const int unfocused_height =
+      TabGroupStyle::GetHeaderHeight(/*in_focused_state=*/false);
+  delegate.default_tab_group_data_.agent_icon =
+      ui::ImageModel::FromVectorIcon(views::kCloseIcon, ui::kColorIcon);
+  SetGroupTitleAndLayout(header, delegate, u"Sprint Planning gyQp");
+
+  EXPECT_EQ(header->GetInteriorMargin(),
+            TabGroupStyle::GetHeaderInsets(TabStripOrientation::kHorizontal,
+                                           /*in_focused_state=*/false));
+  EXPECT_EQ(header->height(), unfocused_height);
+  EXPECT_EQ(header->title_label_for_testing()->y(), 0);
+  EXPECT_EQ(header->title_label_for_testing()->height(), unfocused_height);
+  EXPECT_GT(header->title_label_for_testing()->width(), 0);
+  EXPECT_EQ(header->title_label_for_testing()->GetVerticalAlignment(),
+            gfx::ALIGN_MIDDLE);
+  EXPECT_EQ(header->sync_icon_for_testing()->height(), kExpectedIconSize);
+  EXPECT_EQ(header->sync_icon_for_testing()->y(),
+            (unfocused_height - kExpectedIconSize) / 2);
+
+  is_focused = true;
+  SetGroupTitleAndLayout(header, delegate, u"Sprint Planning gyQp");
+
+  const int focused_height =
+      TabGroupStyle::GetHeaderHeight(/*in_focused_state=*/true);
+  EXPECT_EQ(header->GetInteriorMargin(), gfx::Insets::TLBR(0, 12, 0, 10));
+  EXPECT_EQ(header->height(), focused_height);
+  EXPECT_EQ(header->title_label_for_testing()->y(), 0);
+  EXPECT_EQ(header->title_label_for_testing()->height(), focused_height);
+  EXPECT_GT(header->title_label_for_testing()->width(), 0);
+  EXPECT_EQ(header->title_label_for_testing()->GetVerticalAlignment(),
+            gfx::ALIGN_MIDDLE);
+  EXPECT_TRUE(header->sync_icon_for_testing()->GetVisible());
+  EXPECT_EQ(header->sync_icon_for_testing()->height(), kExpectedIconSize);
+  EXPECT_EQ(header->sync_icon_for_testing()->y(),
+            (focused_height - kExpectedIconSize) / 2);
+}
+
+TEST_F(TabGroupHeaderViewTest,
+       VerticalHeaderLabelStretchesWhileIconsStayCentered) {
+  MockDelegate delegate;
+  bool is_focused = false;
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault([&is_focused]() {
+    return is_focused;
+  });
+  tab_groups::TabGroupVisualData visual_data(
+      u"Sprint Planning gyQp", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* container =
+      widget->SetContentsView(std::make_unique<views::View>());
+  auto* header = container->AddChildView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kVertical, nullptr, &visual_data));
+  widget->Show();
+
+  constexpr int kVerticalHeaderHeight = 26;
+  constexpr int kExpectedIconSize = 16;
+  delegate.default_tab_group_data_.visual_data = visual_data;
+  delegate.default_tab_group_data_.agent_icon =
+      ui::ImageModel::FromVectorIcon(views::kCloseIcon, ui::kColorIcon);
+  header->OnDataChanged(delegate.default_tab_group_data_);
+  header->SetBounds(0, 0, 200, kVerticalHeaderHeight);
+  views::test::RunScheduledLayout(header);
+
+  EXPECT_EQ(header->title_label_for_testing()->y(), 0);
+  EXPECT_EQ(header->title_label_for_testing()->height(), kVerticalHeaderHeight);
+  EXPECT_EQ(header->title_label_for_testing()->GetVerticalAlignment(),
+            gfx::ALIGN_MIDDLE);
+  EXPECT_TRUE(header->sync_icon_for_testing()->GetVisible());
+  EXPECT_EQ(header->sync_icon_for_testing()->height(), kExpectedIconSize);
+  EXPECT_EQ(header->sync_icon_for_testing()->y(),
+            (kVerticalHeaderHeight - kExpectedIconSize) / 2);
+  EXPECT_TRUE(header->collapse_icon_for_testing()->GetVisible());
+  EXPECT_EQ(header->collapse_icon_for_testing()->height(), kExpectedIconSize);
+  EXPECT_EQ(header->collapse_icon_for_testing()->y(),
+            (kVerticalHeaderHeight - kExpectedIconSize) / 2);
+
+  is_focused = true;
+  header->OnDataChanged(delegate.default_tab_group_data_);
+  views::test::RunScheduledLayout(header);
+
+  EXPECT_EQ(header->title_label_for_testing()->y(), 0);
+  EXPECT_EQ(header->title_label_for_testing()->height(), kVerticalHeaderHeight);
+  EXPECT_EQ(header->sync_icon_for_testing()->height(), kExpectedIconSize);
+  EXPECT_EQ(header->sync_icon_for_testing()->y(),
+            (kVerticalHeaderHeight - kExpectedIconSize) / 2);
+  EXPECT_FALSE(header->collapse_icon_for_testing()->GetVisible());
+  EXPECT_TRUE(header->editor_bubble_button()->GetVisible());
+  EXPECT_EQ(header->editor_bubble_button()->height(), kVerticalHeaderHeight);
+}
+
 TEST_F(TabGroupHeaderViewTest, HeaderAccessibilityProperties) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(u"Group Title",
@@ -2011,4 +2332,292 @@ TEST_F(TabGroupHeaderViewTest, UnfocusButtonMatchesAgentGroupColor) {
   EXPECT_EQ(cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart),
             button->background()->color().ResolveToSkColor(cp));
   button->SetFocusAnimationState(TabGroupFocusAnimationState{});
+}
+
+// Verifies that horizontal TabGroupHeaderView extends hit-testing across
+// parent() vertically (below kTabStripPadding when restored, from y=0 when
+// condensed) and across the horizontal separator margin on both sides
+// (https://crbug.com/584340748).
+TEST_F(TabGroupHeaderViewTest,
+       HorizontalHitTestExtendsVerticallyByCondensedState) {
+  MockDelegate delegate;
+  bool frame_condensed = false;
+  ON_CALL(delegate, IsFrameCondensed).WillByDefault([&]() {
+    return frame_condensed;
+  });
+  tab_groups::TabGroupVisualData visual_data(
+      u"Saved", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* parent =
+      widget->SetContentsView(std::make_unique<views::View>());
+  const int strip_height = GetLayoutConstant(LayoutConstant::kTabStripHeight);
+  const int tab_strip_padding =
+      GetLayoutConstant(LayoutConstant::kTabStripPadding);
+  const int horizontal_margin = TabGroupStyle::GetHeaderHorizontalHitMargin();
+  parent->SetBounds(0, 0, 200, strip_height);
+
+  auto* header = parent->AddChildView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data));
+  const int header_y = TabGroupStyle::GetHeaderOffset().y();
+  const int header_height = TabGroupStyle::GetHeaderHeight();
+  header->SetBounds(20, header_y, 60, header_height);
+
+  auto hit_at_parent_y = [header](int x_in_header, int y_in_parent) {
+    return header->HitTestPoint(
+        gfx::Point(x_in_header, y_in_parent - header->y()));
+  };
+  auto hit_center_at_parent_y = [header](int y_in_parent) {
+    return header->HitTestPoint(
+        gfx::Point(header->width() / 2, y_in_parent - header->y()));
+  };
+
+  // Restored frame: top 0..kTabStripPadding is left open for window caption;
+  // kTabStripPadding..strip_height and the horizontal margins hit the header.
+  EXPECT_FALSE(hit_center_at_parent_y(0));
+  EXPECT_FALSE(hit_center_at_parent_y(tab_strip_padding - 1));
+  EXPECT_TRUE(hit_center_at_parent_y(tab_strip_padding));
+  EXPECT_TRUE(hit_center_at_parent_y(header_y + header_height / 2));
+  EXPECT_TRUE(hit_center_at_parent_y(strip_height - 1));
+  EXPECT_FALSE(hit_center_at_parent_y(strip_height));
+  EXPECT_TRUE(hit_at_parent_y(-horizontal_margin, tab_strip_padding));
+  EXPECT_FALSE(hit_at_parent_y(-horizontal_margin - 1, tab_strip_padding));
+  EXPECT_TRUE(hit_at_parent_y(header->width() + horizontal_margin - 1,
+                              strip_height - 1));
+  EXPECT_FALSE(
+      hit_at_parent_y(header->width() + horizontal_margin, strip_height - 1));
+
+  // Condensed frame (maximized/fullscreen): hit area reaches y=0 for Fitts's
+  // law across the full horizontal margin.
+  frame_condensed = true;
+  EXPECT_TRUE(hit_center_at_parent_y(0));
+  EXPECT_TRUE(hit_center_at_parent_y(tab_strip_padding - 1));
+  EXPECT_TRUE(hit_center_at_parent_y(tab_strip_padding));
+  EXPECT_TRUE(hit_center_at_parent_y(strip_height - 1));
+  EXPECT_FALSE(hit_center_at_parent_y(-1));
+  EXPECT_FALSE(hit_center_at_parent_y(strip_height));
+  EXPECT_TRUE(hit_at_parent_y(-horizontal_margin, 0));
+  EXPECT_FALSE(hit_at_parent_y(-horizontal_margin - 1, 0));
+  EXPECT_TRUE(hit_at_parent_y(header->width() + horizontal_margin - 1, 0));
+  EXPECT_FALSE(hit_at_parent_y(header->width() + horizontal_margin, 0));
+
+  // Empty header bounds must never inflate into a non-empty hit rect.
+  header->SetBounds(20, header_y, 0, header_height);
+  EXPECT_FALSE(hit_center_at_parent_y(0));
+  EXPECT_FALSE(hit_center_at_parent_y(header_y));
+
+  header->SetBounds(20, header_y, 60, 0);
+  EXPECT_FALSE(hit_center_at_parent_y(0));
+  EXPECT_FALSE(hit_center_at_parent_y(header_y));
+}
+
+// Verifies rect-based HitTestRect targeting across the kTabStripPadding
+// boundary and that zero available parent height below kTabStripPadding rejects
+// hit-testing (https://crbug.com/584340748).
+TEST_F(TabGroupHeaderViewTest,
+       HorizontalHitTestRectTargetingAndZeroAvailableHeight) {
+  MockDelegate delegate;
+  ON_CALL(delegate, IsFrameCondensed).WillByDefault(testing::Return(false));
+  tab_groups::TabGroupVisualData visual_data(
+      u"Saved", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* parent =
+      widget->SetContentsView(std::make_unique<views::View>());
+  const int strip_height = GetLayoutConstant(LayoutConstant::kTabStripHeight);
+  const int tab_strip_padding =
+      GetLayoutConstant(LayoutConstant::kTabStripPadding);
+  const int header_y = TabGroupStyle::GetHeaderOffset().y();
+  const int header_height = TabGroupStyle::GetHeaderHeight();
+
+  // Parent height equal to kTabStripPadding leaves zero hit height below it.
+  parent->SetBounds(0, 0, 200, tab_strip_padding);
+  auto* header = parent->AddChildView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data));
+  header->SetBounds(20, header_y, 60, header_height);
+  EXPECT_FALSE(header->HitTestPoint(gfx::Point(30, 0)));
+
+  // With full strip height, a rect ending at kTabStripPadding misses while a
+  // rect extending 1 DIP past kTabStripPadding hits.
+  parent->SetBounds(0, 0, 200, strip_height);
+  EXPECT_FALSE(
+      header->HitTestRect(gfx::Rect(25, -header_y, 10, tab_strip_padding)));
+  EXPECT_TRUE(
+      header->HitTestRect(gfx::Rect(25, -header_y, 10, tab_strip_padding + 1)));
+}
+
+// Verifies that horizontal TabGroupHeaderView uses the delegate's leading hit
+// margin (for resting and mid-animation focus gaps) while keeping the full
+// horizontal margin on its trailing side, mirroring both edges in RTL
+// (https://crbug.com/584340748).
+TEST_F(TabGroupHeaderViewTest, HorizontalHitTestFocusModeGapInLTRAndRTL) {
+  MockDelegate delegate;
+  const int horizontal_margin = TabGroupStyle::GetHeaderHorizontalHitMargin();
+  const int focused_gap = TabGroupStyle::GetFocusedHeadersGap();
+  int leading_margin = focused_gap;
+  ON_CALL(delegate, IsFrameCondensed).WillByDefault(testing::Return(false));
+  ON_CALL(delegate, GetLeadingHitMargin).WillByDefault([&]() {
+    return leading_margin;
+  });
+  tab_groups::TabGroupVisualData visual_data(
+      u"Saved", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* parent =
+      widget->SetContentsView(std::make_unique<views::View>());
+  const int strip_height = GetLayoutConstant(LayoutConstant::kTabStripHeight);
+  const int tab_strip_padding =
+      GetLayoutConstant(LayoutConstant::kTabStripPadding);
+  const int header_y = TabGroupStyle::GetHeaderOffset().y();
+  const int header_height = TabGroupStyle::GetHeaderHeight();
+
+  parent->SetBounds(0, 0, 200, strip_height);
+  auto* header = parent->AddChildView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data));
+  header->SetBounds(20, header_y, 60, header_height);
+
+  // LTR with resting 2 DIP focus gap: leading gap on the left, full margin on
+  // the right.
+  EXPECT_TRUE(header->HitTestPoint(
+      gfx::Point(-focused_gap, tab_strip_padding - header_y)));
+  EXPECT_FALSE(header->HitTestPoint(
+      gfx::Point(-focused_gap - 1, tab_strip_padding - header_y)));
+  EXPECT_TRUE(header->HitTestPoint(gfx::Point(
+      header->width() + horizontal_margin - 1, tab_strip_padding - header_y)));
+
+  // LTR with zero leading margin (mid-animation when gap is 0): no bleed past
+  // x=0 into the Unfocus button.
+  leading_margin = 0;
+  EXPECT_TRUE(
+      header->HitTestPoint(gfx::Point(0, tab_strip_padding - header_y)));
+  EXPECT_FALSE(
+      header->HitTestPoint(gfx::Point(-1, tab_strip_padding - header_y)));
+
+  // RTL: leading margin mirrors to the right, trailing margin to the left.
+  base::i18n::ScopedRTLForTesting scoped_rtl(true);
+  leading_margin = focused_gap;
+  EXPECT_TRUE(header->HitTestPoint(
+      gfx::Point(-horizontal_margin, tab_strip_padding - header_y)));
+  EXPECT_TRUE(header->HitTestPoint(gfx::Point(header->width() + focused_gap - 1,
+                                              tab_strip_padding - header_y)));
+  EXPECT_FALSE(header->HitTestPoint(
+      gfx::Point(header->width() + focused_gap, tab_strip_padding - header_y)));
+
+  leading_margin = 0;
+  EXPECT_TRUE(header->HitTestPoint(
+      gfx::Point(header->width() - 1, tab_strip_padding - header_y)));
+  EXPECT_FALSE(header->HitTestPoint(
+      gfx::Point(header->width(), tab_strip_padding - header_y)));
+}
+
+// Verifies that a detached horizontal TabGroupHeaderView with no parent falls
+// back to default local-bounds hit-testing rather than dereferencing parent()
+// (https://crbug.com/584340748).
+TEST_F(TabGroupHeaderViewTest,
+       StandaloneHorizontalHeaderFallsBackToDefaultHitTesting) {
+  MockDelegate delegate;
+  tab_groups::TabGroupVisualData visual_data(
+      u"Saved", tab_groups::TabGroupColorId::kBlue, false);
+  const int header_height = TabGroupStyle::GetHeaderHeight();
+  auto standalone = std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data);
+  standalone->SetBounds(10, 10, 60, header_height);
+
+  EXPECT_TRUE(
+      standalone->DoesIntersectRect(standalone.get(), gfx::Rect(30, 0, 1, 1)));
+  EXPECT_FALSE(
+      standalone->DoesIntersectRect(standalone.get(), gfx::Rect(30, -1, 1, 1)));
+  EXPECT_FALSE(standalone->DoesIntersectRect(
+      standalone.get(), gfx::Rect(30, header_height, 1, 1)));
+}
+
+// Verifies that horizontal TabGroupUnfocusButton extends vertically by
+// condensed state and horizontally only on its leading side (mirrored in RTL),
+// while vertical Unfocus buttons keep their own local bounds
+// (https://crbug.com/584340748).
+TEST_F(TabGroupHeaderViewTest, UnfocusButtonHorizontalHitTest) {
+  MockDelegate delegate;
+  bool frame_condensed = false;
+  ON_CALL(delegate, IsFrameCondensed).WillByDefault([&]() {
+    return frame_condensed;
+  });
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* parent =
+      widget->SetContentsView(std::make_unique<views::View>());
+  const int strip_height = GetLayoutConstant(LayoutConstant::kTabStripHeight);
+  const int tab_strip_padding =
+      GetLayoutConstant(LayoutConstant::kTabStripPadding);
+  const int horizontal_margin = TabGroupStyle::GetHeaderHorizontalHitMargin();
+  parent->SetBounds(0, 0, 200, strip_height);
+
+  auto* button = parent->AddChildView(std::make_unique<TabGroupUnfocusButton>(
+      delegate, TabStripOrientation::kHorizontal));
+  const int button_height = TabGroupStyle::GetUnfocusButtonHeight();
+  const int button_y = TabGroupStyle::GetHeaderOffset(button_height).y();
+  button->SetBounds(20, button_y, 70, button_height);
+
+  // Restored LTR: top caption strip misses; leading left margin hits, trailing
+  // right side stays flush with the button so the header owns the focus gap.
+  EXPECT_FALSE(button->HitTestPoint(gfx::Point(35, -button_y)));
+  EXPECT_TRUE(button->HitTestPoint(
+      gfx::Point(-horizontal_margin, tab_strip_padding - button_y)));
+  EXPECT_FALSE(button->HitTestPoint(
+      gfx::Point(-horizontal_margin - 1, tab_strip_padding - button_y)));
+  EXPECT_TRUE(button->HitTestPoint(
+      gfx::Point(button->width() - 1, strip_height - 1 - button_y)));
+  EXPECT_FALSE(button->HitTestPoint(
+      gfx::Point(button->width(), strip_height - 1 - button_y)));
+
+  // Condensed LTR: hit target extends to y=0 across the leading margin.
+  frame_condensed = true;
+  EXPECT_TRUE(button->HitTestPoint(gfx::Point(-horizontal_margin, -button_y)));
+  EXPECT_TRUE(button->HitTestPoint(gfx::Point(button->width() - 1, -button_y)));
+  EXPECT_FALSE(button->HitTestPoint(gfx::Point(button->width(), -button_y)));
+
+  // Condensed RTL: leading hit margin mirrors to the right side of the button.
+  {
+    base::i18n::ScopedRTLForTesting scoped_rtl(true);
+    EXPECT_FALSE(button->HitTestPoint(gfx::Point(-1, -button_y)));
+    EXPECT_TRUE(button->HitTestPoint(gfx::Point(0, -button_y)));
+    EXPECT_TRUE(button->HitTestPoint(
+        gfx::Point(button->width() + horizontal_margin - 1, -button_y)));
+    EXPECT_FALSE(button->HitTestPoint(
+        gfx::Point(button->width() + horizontal_margin, -button_y)));
+  }
+
+  // Vertical Unfocus buttons must not extend hit-testing outside local bounds.
+  auto* vertical_button =
+      parent->AddChildView(std::make_unique<TabGroupUnfocusButton>(
+          delegate, TabStripOrientation::kVertical));
+  vertical_button->SetBounds(0, 20, 70, 24);
+  EXPECT_FALSE(vertical_button->HitTestPoint(gfx::Point(35, -1)));
+  EXPECT_TRUE(vertical_button->HitTestPoint(gfx::Point(35, 0)));
+  EXPECT_FALSE(vertical_button->HitTestPoint(gfx::Point(35, 24)));
+}
+
+TEST_F(TabGroupHeaderViewTest,
+       VerticalHitTestDoesNotExtendOutsideHeaderBounds) {
+  MockDelegate delegate;
+  ON_CALL(delegate, IsFrameCondensed).WillByDefault(testing::Return(true));
+  tab_groups::TabGroupVisualData visual_data(
+      u"Saved", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* parent =
+      widget->SetContentsView(std::make_unique<views::View>());
+  parent->SetBounds(0, 0, 200, 100);
+  auto* header = parent->AddChildView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kVertical, nullptr, &visual_data));
+  header->SetBounds(0, 20, 120, 24);
+
+  EXPECT_FALSE(header->HitTestPoint(gfx::Point(60, -1)));
+  EXPECT_TRUE(header->HitTestPoint(gfx::Point(60, 0)));
+  EXPECT_TRUE(header->HitTestPoint(gfx::Point(60, 23)));
+  EXPECT_FALSE(header->HitTestPoint(gfx::Point(60, 24)));
 }

@@ -62,7 +62,6 @@ import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.TriState;
 import org.chromium.base.supplier.SupplierUtils;
-import org.chromium.base.test.transit.Triggers;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CloseableOnMainThread;
@@ -108,6 +107,7 @@ import org.chromium.chrome.browser.ui.android.split_view.SplitViewEnabledFn;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.chrome.test.util.browser.contextmenu.ContextMenuUtils;
@@ -999,19 +999,17 @@ public class ContextMenuTest {
     @Test
     @SmallTest
     @Feature({"Browser", "ContextMenu"})
-    @EnableFeatures({
-        ChromeFeatureList.CONTEXT_MENU_COPY_VIDEO_FRAME_ANDROID,
-        ChromeFeatureList.CONTEXT_MENU_DOWNLOAD_VIDEO_FRAME_ANDROID,
-        ChromeFeatureList.CONTEXT_MENU_PICTURE_IN_PICTURE_ANDROID
-    })
+    @EnableFeatures({ChromeFeatureList.CONTEXT_MENU_PICTURE_IN_PICTURE_ANDROID})
     public void testContextMenuRetrievesVideoOptions() throws TimeoutException {
         Tab tab = mActivityTestRule.getActivityTab();
         DOMUtils.clickNode(mActivityTestRule.getWebContents(), "videoDOMElement");
         mMenuCoordinator = ContextMenuUtils.openContextMenu(tab, "videoDOMElement");
 
-        Integer[] expectedItems = {R.id.contextmenu_save_video};
-        expectedItems = maybeAddCopyVideoFrameItem(expectedItems);
-        expectedItems = maybeAddDownloadVideoFrameItem(expectedItems);
+        Integer[] expectedItems = {
+            R.id.contextmenu_save_video,
+            R.id.contextmenu_copy_video_frame,
+            R.id.contextmenu_download_video_frame
+        };
         expectedItems = maybeAddPictureInPictureItem(expectedItems);
         expectedItems = maybeAddInspectElementItem(expectedItems);
         assertMenuItemsAreEqual(mMenuCoordinator, expectedItems);
@@ -1429,9 +1427,8 @@ public class ContextMenuTest {
 
         if (!needsSwitch) return;
 
-        // Switching the user agent reloads the same URL.
-        Triggers.runOnUiThreadTo(() -> TabUtils.switchUserAgent(tab, /* switchToDesktop= */ true))
-                .reach(WebPageStation.at(mTestUrl).loadedIn(tab));
+        ChromeTriggers.switchToDesktopUserAgentTo(tab)
+                .reach(WebPageStation.at(mTestUrl).shownIn(tab));
         mActivityTestRule.assertWaitForPageScaleFactorMatch(PAGE_SCALE_FACTOR);
     }
 
@@ -1521,20 +1518,6 @@ public class ContextMenuTest {
                                                 mActivityTestRule.getActivity())),
                 baseItems,
                 new Integer[] {R.id.contextmenu_inspect_element});
-    }
-
-    private Integer[] maybeAddCopyVideoFrameItem(Integer[] baseItems) {
-        return addItemsIf(
-                ChromeFeatureList.sContextMenuCopyVideoFrame.isEnabled(),
-                baseItems,
-                new Integer[] {R.id.contextmenu_copy_video_frame});
-    }
-
-    private Integer[] maybeAddDownloadVideoFrameItem(Integer[] baseItems) {
-        return addItemsIf(
-                ChromeFeatureList.sContextMenuDownloadVideoFrame.isEnabled(),
-                baseItems,
-                new Integer[] {R.id.contextmenu_download_video_frame});
     }
 
     private void saveMediaFromContextMenu(

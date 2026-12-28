@@ -125,12 +125,8 @@ class AwBrowserContext : public content::BrowserContext,
 
   bool IsDefaultBrowserContext() const;
 
-  jni_zero::ScopedJavaLocalRef<jobjectArray>
-  UpdateServiceWorkerXRequestedWithAllowListOriginMatcher(
-      JNIEnv* env,
-      jni_zero::JavaRef<jobjectArray> rules);
   void SetServiceWorkerIoThreadClient(
-      jni_zero::JavaRef<jobject> io_thread_client);
+      jni_zero::JavaRef<JAwContentsIoThreadClient> io_thread_client);
 
   // Returns the ServiceWorkerWebSettings BlockNetworkLoads value of this
   // context, which also applies to shared workers. Called on the UI thread.
@@ -314,10 +310,6 @@ class AwBrowserContext : public content::BrowserContext,
   // RenderProcessHost has not already been used by this profile.
   bool CanConfigureSiteIsolationPolicy() const;
 
-  // Mirrors content::BrowserContextImpl::HasShards().
-  // TODO(b/597054870): Remove once the //content fix lands.
-  bool has_shards() const { return has_shards_; }
-
   // Returns if an origin is allowed to use APIs that require
   // CrossOriginIsolated. Checks if the origin matches any rule set by
   // AwBrowserContext#SetCrossOriginIsolatedAllowList()
@@ -387,7 +379,7 @@ class AwBrowserContext : public content::BrowserContext,
       content_restriction_blocked_navigation_tracker_;
 
   // The IO thread client that should be used by service workers.
-  jni_zero::ScopedJavaGlobalRef<jobject> sw_io_thread_client_;
+  jni_zero::ScopedJavaGlobalRef<JAwContentsIoThreadClient> sw_io_thread_client_;
 
   // The maximum number of concurrent prerendering attempts that can be
   // triggered by AwContents::StartPrerendering().
@@ -405,9 +397,6 @@ class AwBrowserContext : public content::BrowserContext,
       cross_origin_allow_list_matcher_;
 
   bool site_isolation_configured_ = false;
-  // Mirrors content::BrowserContextImpl::HasShards().
-  // TODO(b/597054870): Remove once the //content fix lands.
-  bool has_shards_ = false;
 
   base::WeakPtrFactory<AwBrowserContext> weak_method_factory_{this};
 };

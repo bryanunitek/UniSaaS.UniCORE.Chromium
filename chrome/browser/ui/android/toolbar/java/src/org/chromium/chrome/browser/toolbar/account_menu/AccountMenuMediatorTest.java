@@ -79,6 +79,7 @@ import org.chromium.chrome.browser.subscription_eligibility.AiSubscriptionTierNa
 import org.chromium.chrome.browser.subscription_eligibility.SubscriptionEligibilityService;
 import org.chromium.chrome.browser.subscription_eligibility.SubscriptionEligibilityServiceFactory;
 import org.chromium.chrome.browser.sync.SyncServiceFactory;
+import org.chromium.chrome.browser.sync.SyncSettingsUtils;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tabmodel.TabCreator;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
@@ -98,6 +99,7 @@ import org.chromium.chrome.browser.ui.signin.SigninAndHistorySyncActivityLaunche
 import org.chromium.chrome.test.util.browser.signin.AccountManagerTestRule;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.SettingsNavigation.SettingsFragment;
+import org.chromium.components.browser_ui.util.CustomTabLauncher;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.base.AccountInfo;
@@ -106,6 +108,7 @@ import org.chromium.components.signin.metrics.SigninPromoAction;
 import org.chromium.components.signin.test.util.AccountCapabilitiesBuilder;
 import org.chromium.components.signin.test.util.FakeAccountManagerFacade;
 import org.chromium.components.signin.test.util.TestAccounts;
+import org.chromium.components.sync.BookmarksLimitExceededHelpClickedSource;
 import org.chromium.components.sync.SyncService;
 import org.chromium.components.sync.SyncService.SyncStateChangedListener;
 import org.chromium.components.sync.UserActionableError;
@@ -114,9 +117,12 @@ import org.chromium.components.trusted_vault.TrustedVaultClient;
 import org.chromium.google_apis.gaia.DeviceManagementErrorDetails;
 import org.chromium.google_apis.gaia.GoogleServiceAuthError;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.modaldialog.ModalDialogManager.ModalDialogType;
+import org.chromium.ui.modaldialog.ModalDialogProperties;
 import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.test.util.modaldialog.FakeModalDialogManager;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
@@ -167,6 +173,7 @@ public class AccountMenuMediatorTest {
     @Mock private TrustedVaultClient.Backend mTrustedVaultBackend;
     @Mock private BottomSheetSigninAndHistorySyncCoordinator mSigninCoordinator;
     @Mock private SigninAndHistorySyncActivityLauncher mSigninLauncher;
+    @Mock private CustomTabLauncher mCustomTabLauncher;
     @Mock private SigninMetricsUtils.Natives mSigninMetricsUtilsNativeMock;
     @Mock private ManagedBrowserUtils.Natives mManagedBrowserUtilsNatives;
     @Mock private ProfileManager.Natives mProfileManagerNatives;
@@ -190,6 +197,7 @@ public class AccountMenuMediatorTest {
     @Before
     public void setUp() {
         mActivity = Robolectric.buildActivity(Activity.class).get();
+        mActivity.setTheme(R.style.Theme_BrowserUI_DayNight);
         ManagedBrowserUtilsJni.setInstanceForTesting(mManagedBrowserUtilsNatives);
         mContext = spy(ApplicationProvider.getApplicationContext());
         SettingsNavigationFactory.setInstanceForTesting(mSettingsNavigation);
@@ -230,6 +238,7 @@ public class AccountMenuMediatorTest {
                         mModelList,
                         mSigninCoordinator,
                         mSigninLauncher,
+                        mCustomTabLauncher,
                         mDismissCallback);
     }
 
@@ -251,7 +260,7 @@ public class AccountMenuMediatorTest {
 
         verify(mDismissCallback).run();
         verify(mSigninLauncher)
-                .createBottomSheetSigninIntentOrShowError(
+                .createBottomSheetSigninIntentOrShowErrorLegacy(
                         eq(mContext),
                         eq(mProfile),
                         any(),
@@ -1234,6 +1243,22 @@ public class AccountMenuMediatorTest {
 
     @Test
     @EnableFeatures(SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_ERROR_CARD)
+    public void testErrorCardClick_bookmarksLimitExceeded() {
+        signInWithSyncError(UserActionableError.BOOKMARKS_LIMIT_EXCEEDED);
+
+        clickErrorCardButton();
+
+        verify(mDismissCallback).run();
+        verify(mSyncService)
+                .acknowledgeBookmarksLimitExceededError(
+                        BookmarksLimitExceededHelpClickedSource.ACCOUNT_MENU);
+        verify(mCustomTabLauncher)
+                .openUrlInCct(
+                        mActivity, SyncSettingsUtils.BOOKMARKS_LIMIT_EXCEEDED_HELP_CENTER_URL);
+    }
+
+    @Test
+    @EnableFeatures(SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_ERROR_CARD)
     public void testErrorCardClick_deviceManagementError() throws Exception {
         PendingIntent pendingIntent =
                 PendingIntent.getActivity(
@@ -1273,6 +1298,36 @@ public class AccountMenuMediatorTest {
 
         verify(mDismissCallback).run();
         verify(mFakeAccountManagerFacade, never()).updateCredentials(any(), any(), any());
+    }
+
+    @Test
+    @EnableFeatures(SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_ERROR_CARD)
+    public void testErrorCardClicked_needsPassphrase_showsPassphraseDialog() {
+        mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
+        mAccountManagerTestRule.getIdentityManager().setPrimaryAccount(TestAccounts.ACCOUNT1);
+        doReturn(UserActionableError.NEEDS_PASSPHRASE).when(mSyncService).getUserActionableError();
+        doReturn(TestAccounts.ACCOUNT1).when(mSyncService).getAccountInfo();
+        doReturn(true).when(mSyncService).isEngineInitialized();
+        doReturn(true).when(mSyncService).isPassphraseRequiredForPreferredDataTypes();
+        doReturn(new WeakReference<>(mActivity)).when(mWindowAndroid).getActivity();
+        FakeModalDialogManager modalDialogManager = new FakeModalDialogManager(ModalDialogType.APP);
+        doReturn(modalDialogManager).when(mWindowAndroid).getModalDialogManager();
+
+        mMediator.syncStateChanged();
+
+        ListItem errorCardItem = mModelList.get(1);
+        assertEquals(ItemType.ERROR_CARD, errorCardItem.type);
+        Runnable clickAction = errorCardItem.model.get(ErrorCardProperties.BUTTON_CLICK_ACTION);
+        assertNotNull(clickAction);
+
+        clickAction.run();
+
+        verify(mDismissCallback).run();
+        PropertyModel dialogModel = modalDialogManager.getShownDialogModel();
+        assertNotNull(dialogModel);
+        assertEquals(
+                mActivity.getString(R.string.sync_enter_passphrase_title),
+                dialogModel.get(ModalDialogProperties.TITLE));
     }
 
     private PropertyModel getIdentityCardModel() {

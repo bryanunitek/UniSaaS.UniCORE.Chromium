@@ -195,7 +195,12 @@ source_set("browser_tests") {
     "payment_request_window_size_browsertest.cc",
     "payment_sheet_view_controller_browsertest.cc",
     "profile_list_view_controller_browsertest.cc",
+    "secure_payment_confirmation_browsertest_base.cc",
+    "secure_payment_confirmation_browsertest_base.h",
     "secure_payment_confirmation_dialog_view_browsertest.cc",
+    "secure_payment_confirmation_lifetime_browsertest.cc",
+    "secure_payment_confirmation_picture_in_picture_occlusion_browsertest.cc",
+    "secure_payment_confirmation_window_size_browsertest.cc",
     "shipping_address_editor_view_controller_browsertest.cc",
     "shipping_option_view_controller_browsertest.cc",
   ]
@@ -208,9 +213,11 @@ source_set("browser_tests") {
     "//chrome/browser/autofill",
     "//chrome/browser/payments",
     "//chrome/browser/permissions",
+    "//chrome/browser/resource_coordinator",
     "//chrome/browser/themes",
     "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui/tabs:tab_enums",
     "//chrome/browser/ui/tabs/alert:tab_alert",
     "//chrome/browser/ui/test:dialog",
     "//chrome/browser/ui/views:bubble_anchor_util_views",
@@ -222,18 +229,23 @@ source_set("browser_tests") {
     "//chrome/test/payments:test_support",
     "//components/application_locale_storage",
     "//components/autofill/core/browser:test_support",
+    "//components/keyed_service/core",
     "//components/payments/content:test_support",
     "//components/payments/content:utils",
     "//components/payments/content/icon",
     "//components/payments/core",
+    "//components/payments/core:error_strings",
     "//components/payments/core:test_support",
     "//components/permissions:test_support",
     "//components/sync:test_support",
     "//components/sync_preferences:test_support",
     "//components/tabs:public",
     "//components/ukm:test_support",
+    "//components/webdata/common",
+    "//components/webdata_services",
     "//content/test:test_support",
     "//net:test_support",
+    "//testing/gmock",
     "//testing/gtest",
     "//third_party/blink/public/common",
     "//ui/base:test_support",
@@ -241,7 +253,7 @@ source_set("browser_tests") {
   ]
 
   if (use_ozone) {
-    # payment_request_window_size_browsertest.cc includes
+    # Window-size and PiP occlusion browsertests include
     # ui/ozone/public/ozone_platform.h behind BUILDFLAG(IS_OZONE).
     deps += [ "//ui/ozone" ]
   }

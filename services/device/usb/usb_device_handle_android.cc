@@ -20,12 +20,12 @@ namespace device {
 scoped_refptr<UsbDeviceHandleAndroid> UsbDeviceHandleAndroid::Create(
     JNIEnv* env,
     scoped_refptr<UsbDevice> device,
-    jni_zero::JavaRef<jobject> usb_connection) {
-  ScopedJavaLocalRef<jobject> wrapper =
-      Java_ChromeUsbConnection_create(env, usb_connection);
+    jni_zero::JavaRef<JUsbDeviceConnection> usb_connection) {
+  ScopedJavaLocalRef<JChromeUsbConnection> wrapper =
+      ChromeUsbConnectionJni::create(env, usb_connection);
   // C++ doesn't own this file descriptor so CloseBlocking() is overridden
   // below to release it without closing it.
-  base::ScopedFD fd(Java_ChromeUsbConnection_getFileDescriptor(env, wrapper));
+  base::ScopedFD fd(wrapper->getFileDescriptor(env));
   return base::WrapRefCounted(
       new UsbDeviceHandleAndroid(device, std::move(fd), wrapper));
 }
@@ -33,7 +33,7 @@ scoped_refptr<UsbDeviceHandleAndroid> UsbDeviceHandleAndroid::Create(
 UsbDeviceHandleAndroid::UsbDeviceHandleAndroid(
     scoped_refptr<UsbDevice> device,
     base::ScopedFD fd,
-    jni_zero::JavaRef<jobject> wrapper)
+    jni_zero::JavaRef<JChromeUsbConnection> wrapper)
     : UsbDeviceHandleUsbfs(
           device,
           std::move(fd),
@@ -51,7 +51,7 @@ void UsbDeviceHandleAndroid::FinishClose() {
 
 void UsbDeviceHandleAndroid::CloseConnection() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_ChromeUsbConnection_close(env, j_object_);
+  j_object_->close(env);
   j_object_.Reset();
 }
 

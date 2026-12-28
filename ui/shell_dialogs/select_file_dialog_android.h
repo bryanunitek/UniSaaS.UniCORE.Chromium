@@ -9,6 +9,7 @@
 
 #include "base/files/file_path.h"
 #include "third_party/jni_zero/jni_zero.h"
+#include "ui/base/select_file_dialog_jni_headers/SelectFileDialog_shared_jni.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 
 namespace ui {
@@ -25,11 +26,12 @@ class SelectFileDialogImpl : public SelectFileDialog {
                       jni_zero::JavaRef<jstring> filepath,
                       jni_zero::JavaRef<jstring> display_name);
 
-  void OnMultipleFilesSelected(JNIEnv* env,
-                               jni_zero::JavaRef<jobjectArray> filepaths,
-                               jni_zero::JavaRef<jobjectArray> display_names);
+  void OnMultipleFilesSelected(
+      JNIEnv* env,
+      jni_zero::JavaRef<JArray<jstring>> filepaths,
+      jni_zero::JavaRef<JArray<jstring>> display_names);
 
-  void OnFileNotSelected(JNIEnv* env);
+  void OnFileNotSelected();
 
   // From SelectFileDialog
   bool IsRunning(gfx::NativeWindow) const override;
@@ -61,7 +63,7 @@ class SelectFileDialogImpl : public SelectFileDialog {
   bool use_media_capture_ = false;
   bool open_writable_ = false;
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_object_;
+  jni_zero::ScopedJavaGlobalRef<JSelectFileDialog> java_object_;
 };
 
 }  // namespace ui

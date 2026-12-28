@@ -61,6 +61,29 @@ BASE_FEATURE(kUseKeychainKeyProvider, base::FEATURE_ENABLED_BY_DEFAULT);
 // unavailable.
 BASE_FEATURE(kKeychainKeyProviderUserDataDirProtection,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Enables importing user data from Safari into Chrome without requiring Full
+// Disk Access. The "SafariMigrationAssistantArm" parameter selects how Chrome
+// gets access to the data.
+BASE_FEATURE(kSafariMigrationAssistant, base::FEATURE_DISABLED_BY_DEFAULT);
+
+constexpr base::FeatureParam<SafariMigrationAssistantArm>::Option
+    kSafariMigrationAssistantArmOptions[] = {
+        {SafariMigrationAssistantArm::kZipOnly, "zip_only"},
+};
+BASE_FEATURE_ENUM_PARAM(SafariMigrationAssistantArm,
+                        kSafariMigrationAssistantArm,
+                        &kSafariMigrationAssistant,
+                        SafariMigrationAssistantArm::kZipOnly,
+                        &kSafariMigrationAssistantArmOptions);
+
+// Temporary. Lets developers exercise the code which gets access to the
+// folders holding Safari's data, before the experiment arms which rely on it
+// exist. Must never be set by a field trial. To be replaced by those arms.
+BASE_FEATURE_PARAM(bool,
+                   kSafariMigrationAssistantFolderPickersForTesting,
+                   &kSafariMigrationAssistant,
+                   false);
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
@@ -126,6 +149,11 @@ BASE_FEATURE(kAgentsOriginGating, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables the <chrome-agent-permission> custom element for agent extensions.
 BASE_FEATURE(kAgentsPermissionElement, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Hosts docked and hidden agent panes that show an HTTPS page (or HTTP on
+// localhost, for unpacked extensions) in a PrivilegedWebContents, which
+// isolates them from other extensions.
+BASE_FEATURE(kAgentsPwcPanes, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables the shared tabs indicator chip and bubble in agent side panel
 // headers.
@@ -1061,10 +1089,6 @@ BASE_FEATURE(kGlicActorAutofillPreClick, base::FEATURE_ENABLED_BY_DEFAULT);
 // This feature is also gated by |autofill::features::kGlicActorAutofill|.
 BASE_FEATURE(kGlicActorAutofillSectionLabel, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kGlicGuestUrlPresets, base::FEATURE_DISABLED_BY_DEFAULT);
-const base::FeatureParam<int> kGlicGuestUrlPresetType{
-    &kGlicGuestUrlPresets, "glic-guest-url-preset-type", 0};
-
 // Enables the `google-chrome://` URI scheme.
 BASE_FEATURE(kGoogleChromeScheme, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1567,6 +1591,11 @@ BASE_FEATURE(kOnConnectNative, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kOomIntervention, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
 
+// When enabled, navigation preconnect is only skipped when an active extension
+// may block or redirect requests, rather than for passive webRequest observers.
+BASE_FEATURE(kOptimizeWebRequestProxyForNavigationPreconnect,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_WIN)
 // Changes behavior of App Launch Prefetch to ignore chrome browser launches
 // after acquiry of the singleton.
@@ -1697,29 +1726,6 @@ BASE_FEATURE(kSafetyHubTrustSafetySentimentSurvey,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-// SCT auditing hashdance allows Chrome clients who are not opted-in to Enhanced
-// Safe Browsing Reporting to perform a k-anonymous query to see if Google knows
-// about an SCT seen in the wild. If it hasn't been seen, then it is considered
-// a security incident and uploaded to Google.
-BASE_FEATURE(kSCTAuditingHashdance, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// An estimated high bound for the time it takes Google to ingest updates to an
-// SCT log. Chrome will wait for at least this time plus the Log's Maximum Merge
-// Delay after an SCT's timestamp before performing a hashdance lookup query.
-const base::FeatureParam<base::TimeDelta> kSCTLogExpectedIngestionDelay{
-    &kSCTAuditingHashdance,
-    "sct_log_expected_ingestion_delay",
-    base::Hours(1),
-};
-
-// A random delay will be added to the expected log ingestion delay between zero
-// and this maximum. This prevents a burst of queries once a new SCT is issued.
-const base::FeatureParam<base::TimeDelta> kSCTLogMaxIngestionRandomDelay{
-    &kSCTAuditingHashdance,
-    "sct_log_max_ingestion_random_delay",
-    base::Hours(1),
-};
-
 #if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY) && \
     (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
 // Controls whether renderer processes load `chrome_renderer.dll` on Windows or
@@ -1762,6 +1768,18 @@ BASE_FEATURE(kServiceWorkerForegroundOnExtensionStartup,
 // (crbug.com/493556675).
 BASE_FEATURE(kExtensionServiceWorkerPriorityVoter,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Lets an extension service worker temporarily inherit the priority of frames
+// that message it, avoiding stalls in background priority
+// (crbug.com/597521283).
+BASE_FEATURE(kExtensionMessagingPriorityVoter,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// How long a worker inherits a messaging frame's priority after each message.
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kExtensionMessagingPriorityBoostDuration,
+                   &kExtensionMessagingPriorityVoter,
+                   base::Seconds(5));
 
 // Alternative to switches::kSitePerProcess, for turning on full site isolation.
 // Launch bug: https://crbug.com/810843.  This is a //chrome-layer feature to
@@ -1905,7 +1923,7 @@ const base::FeatureParam<double>
         &kTrustSafetySentimentSurveyV2, "browsing-data-probability", 0.006};
 const base::FeatureParam<double>
     kTrustSafetySentimentSurveyV2ControlGroupProbability{
-        &kTrustSafetySentimentSurveyV2, "control-group-probability", 0.000025};
+        &kTrustSafetySentimentSurveyV2, "control-group-probability", 0.00025};
 const base::FeatureParam<double>
     kTrustSafetySentimentSurveyV2DownloadWarningUIProbability{
         &kTrustSafetySentimentSurveyV2, "download-warning-ui-probability",

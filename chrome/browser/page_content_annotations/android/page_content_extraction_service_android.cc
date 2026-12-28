@@ -22,7 +22,8 @@ const char kPageContentExtractionServiceBridgeKey[] =
 }  // namespace
 
 // static
-ScopedJavaLocalRef<jobject> PageContentExtractionService::GetJavaObject(
+ScopedJavaLocalRef<JPageContentExtractionService>
+PageContentExtractionServiceAndroid::GetJavaObject(
     PageContentExtractionService* service) {
   if (!service->GetUserData(kPageContentExtractionServiceBridgeKey)) {
     service->SetUserData(
@@ -34,7 +35,7 @@ ScopedJavaLocalRef<jobject> PageContentExtractionService::GetJavaObject(
       static_cast<PageContentExtractionServiceAndroid*>(
           service->GetUserData(kPageContentExtractionServiceBridgeKey));
 
-  return bridge->GetJavaObject();
+  return ScopedJavaLocalRef<JPageContentExtractionService>(bridge->java_obj_);
 }
 
 PageContentExtractionServiceAndroid::PageContentExtractionServiceAndroid(
@@ -42,18 +43,18 @@ PageContentExtractionServiceAndroid::PageContentExtractionServiceAndroid(
     : service_(service) {
   CHECK(service_, base::NotFatalUntil::M161);
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  java_obj_.Reset(env, Java_PageContentExtractionService_create(
+  java_obj_.Reset(env, PageContentExtractionServiceJni::create(
                            env, reinterpret_cast<int64_t>(this)));
 }
 
 PageContentExtractionServiceAndroid::~PageContentExtractionServiceAndroid() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_PageContentExtractionService_clearNativePtr(env, java_obj_);
+  java_obj_->clearNativePtr(env);
 }
 
 void PageContentExtractionServiceAndroid::GetAllCachedTabIds(
     JNIEnv* env,
-    JavaRef<jobject> j_callback) {
+    JavaRef<JCallback<JArray<int64_t>>> j_callback) {
   if (!service_ || !service_->IsOnDiskCacheEnabled()) {
     base::android::RunObjectCallbackAndroid(
         j_callback,
@@ -61,17 +62,13 @@ void PageContentExtractionServiceAndroid::GetAllCachedTabIds(
     return;
   }
   service_->GetOnDiskCachedTabIds(base::BindOnce(
-      [](JavaRef<jobject> callback, std::vector<int64_t> tab_ids) {
+      [](JavaRef<JCallback<JArray<int64_t>>> callback,
+         std::vector<int64_t> tab_ids) {
         JNIEnv* env = jni_zero::AttachCurrentThread();
         base::android::RunObjectCallbackAndroid(
             callback, base::android::ToJavaLongArray(env, tab_ids));
       },
-      jni_zero::ScopedJavaGlobalRef<jobject>(j_callback)));
-}
-
-ScopedJavaLocalRef<jobject>
-PageContentExtractionServiceAndroid::GetJavaObject() {
-  return ScopedJavaLocalRef<jobject>(java_obj_);
+      jni_zero::ScopedJavaGlobalRef<JCallback<JArray<int64_t>>>(j_callback)));
 }
 
 }  // namespace page_content_annotations

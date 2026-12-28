@@ -23,6 +23,7 @@ import type {ComposeboxInputElement} from '//resources/cr_components/composebox/
 import {ComposeboxEmbedderMixin} from '//resources/cr_components/composebox/composebox_mixin.js';
 import {ComposeboxProxyImpl} from '//resources/cr_components/composebox/composebox_proxy.js';
 import {ToolMode} from '//resources/cr_components/composebox/composebox_query.mojom-webui.js';
+import type {ContextUploadErrorType, ContextUploadStatus} from '//resources/cr_components/composebox/composebox_query.mojom-webui.js';
 import type {ContextualEntrypointAndMenuElement} from '//resources/cr_components/composebox/contextual_entrypoint_and_menu.js';
 import type {ComposeboxFileCarouselElement} from '//resources/cr_components/composebox/file_carousel.js';
 import type {GlowAnimationState} from '//resources/cr_components/search/constants.js';
@@ -46,6 +47,7 @@ const RESIZE_EVENT_DEBOUNCE_TIMEOUT_MS = 20;
 // its `#composebox` child.
 export interface ContextualTasksInnerComposeboxInterface {
   animationState: GlowAnimationState;
+  attachedContext: Map<UnguessableToken, ComposeboxFile>;
   canSubmitFilesAndInput: boolean;
   clearAllInputsWhenSubmittingQuery: boolean;
   disableCaretColorAnimation: boolean;
@@ -55,6 +57,8 @@ export interface ContextualTasksInnerComposeboxInterface {
   enableFileHint: boolean;
   energyEffectAnimationEnabled: boolean;
   energyEffectEnabled: boolean;
+  errorMessage: string;
+  fileUploadsComplete: boolean;
   glifAnimationState: GlifAnimationState;
   input: string;
   inputPlaceholderOverride: string;
@@ -80,6 +84,7 @@ export interface ContextualTasksInnerComposeboxInterface {
   getDropTarget(): HTMLElement;
   getHasAutomaticActiveTabChipToken(): boolean;
   hasFiles(): boolean;
+  hasValidQuery(): boolean;
   injectInput(
       title: string, thumbnail: string, fileToken: UnguessableToken,
       supportsUnimodal: boolean, iconName?: string): void;
@@ -295,6 +300,7 @@ export class
 
   override onVoiceSearchButtonClick() {
     if (loadTimeData.getBoolean('isSystemVoiceSearchEnabled')) {
+      this.fire('composebox-system-voice-search-start');
       this.getPageHandler().startPlatformVoiceRecognition();
       return;
     }
@@ -574,6 +580,21 @@ export class
         (fromUserAction === true);
     this.getSearchboxHandler().deleteContext(
         uuidToDelete, fromAutoSuggestedChip);
+  }
+
+  override onContextualInputStatusChanged(
+      token: UnguessableToken, status: ContextUploadStatus,
+      errorType: ContextUploadErrorType|null) {
+    super.onContextualInputStatusChanged(token, status, errorType);
+    // The browser can drop the automatic active tab's context on its own, e.g.
+    // when the task changes. Forget the chip so that the same tab can be
+    // suggested and attached again.
+    if (this.automaticActiveTab_ &&
+        !this.attachedContext.has(this.automaticActiveTab_.uuid)) {
+      this.automaticActiveTab_ = null;
+      this.pendingAutomaticActiveTabUrl_ = '';
+      this.pendingAutomaticActiveTabTitle_ = '';
+    }
   }
 
   override deleteFile(uuidToDelete: UnguessableToken, fromUserAction?: boolean):

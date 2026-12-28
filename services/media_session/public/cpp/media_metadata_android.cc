@@ -15,7 +15,8 @@ using jni_zero::ScopedJavaLocalRef;
 
 namespace media_session {
 
-ScopedJavaLocalRef<jobject> MediaMetadata::CreateJavaObject(JNIEnv* env) const {
+ScopedJavaLocalRef<JMediaMetadata> MediaMetadata::CreateJavaObject(
+    JNIEnv* env) const {
   ScopedJavaLocalRef<jstring> j_title(
       base::android::ConvertUTF16ToJavaString(env, title));
   ScopedJavaLocalRef<jstring> j_artist(
@@ -24,8 +25,8 @@ ScopedJavaLocalRef<jobject> MediaMetadata::CreateJavaObject(JNIEnv* env) const {
       base::android::ConvertUTF16ToJavaString(env, album));
   ScopedJavaLocalRef<jstring> j_source_title(
       base::android::ConvertUTF16ToJavaString(env, source_title));
-  return Java_MediaMetadata_create(env, j_title, j_artist, j_album,
-                                   j_source_title);
+  return MediaMetadataJni::create(env, j_title, j_artist, j_album,
+                                  j_source_title);
 }
 
 }  // namespace media_session

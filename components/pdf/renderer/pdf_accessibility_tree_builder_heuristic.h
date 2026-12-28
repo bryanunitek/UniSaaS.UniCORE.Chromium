@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,18 +15,17 @@
 #include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
-#include "base/memory/raw_span.h"
+#include "components/pdf/renderer/pdf_accessibility_layout_heuristics.h"
+#include "components/pdf/renderer/pdf_accessibility_list_detector.h"
 #include "components/pdf/renderer/pdf_accessibility_table_detector.h"
 #include "pdf/accessibility_structs.h"
 #include "services/screen_ai/buildflags/buildflags.h"
 #include "ui/accessibility/ax_enums.mojom-forward.h"
 
 namespace chrome_pdf {
-struct AccessibilityCharInfo;
 struct AccessibilityHighlightInfo;
 struct AccessibilityImageInfo;
 struct AccessibilityLinkInfo;
-struct AccessibilityTextRunInfo;
 }  // namespace chrome_pdf
 
 namespace ui {
@@ -37,68 +35,6 @@ struct AXNodeData;
 namespace pdf {
 
 class PdfAccessibilityTreeBuilder;
-struct ListMarkerKind;
-
-// The type of an ordered list marker. Markers of different types (e.g. "1." and
-// "(1)") don't join the same list.
-struct OrderedMarkerType {
-  enum class CounterStyle {
-    // "1", "2", "3", ...
-    kDecimal,
-    // ASCII "a", "b", "c", ...
-    kLowerAlpha,
-    // ASCII "i", "ii", "iii", ...
-    kLowerRoman,
-  };
-
-  friend bool operator==(const OrderedMarkerType&,
-                         const OrderedMarkerType&) = default;
-
-  CounterStyle counter_style = CounterStyle::kDecimal;
-  // Whether the marker is wrapped in parentheses, e.g. "(1)".
-  //
-  // If not, the marker ends with a delimiter instead, e.g. "1." or "1)". All
-  // delimiters count as the same type.
-  bool parenthesized = false;
-};
-
-// An ordered list marker.
-struct OrderedMarker {
-  // The marker's position in its list, not its text, e.g. 2 for "2.", "b)" or
-  // "ii.".
-  int value = 0;
-  OrderedMarkerType type;
-};
-
-// One nesting level of the list being built: the top-level list, or a sublist
-// inside an item of the level above. A level stays active, accepting new items,
-// until a marker outdents past it or a non-list block ends the list.
-//
-// Levels are determined only by marker indentation, not by glyph, so a marker
-// whose glyph changes (e.g. "•" to "‣") at the same indent is a sibling item.
-struct ListLevel {
-  raw_ptr<ui::AXNodeData> list;
-  // The x-coordinate, in page pixels, of this level's first marker. Only
-  // markers that start a new line are compared against it; mid-line bullets
-  // stay in the current item's text.
-  float marker_x = 0.0f;
-  // The most recent `kListItem` at this level. A deeper marker opens a
-  // nested list inside it.
-  raw_ptr<ui::AXNodeData> last_item;
-  // The x-coordinate, in page pixels, where `last_item`'s text starts.
-  float item_text_x = 0.0f;
-  // Page character index where `last_item`'s text starts, after its marker.
-  size_t last_item_start_char_index = 0;
-  // Character counts of this level's ended items, excluding markers and
-  // nested lists.
-  std::vector<size_t> item_char_counts;
-  // The most recent item's marker if this is an ordered list; unset for an
-  // unordered list. A marker of another type can't join this level.
-  std::optional<OrderedMarker> last_ordered_marker;
-  // Deepest level count reached under this list, including itself. Only
-  // tracked on the top-level list.
-  size_t max_nesting_depth = 1;
-};
 
 // Heuristic-based accessibility tree building for untagged PDFs.
 //
@@ -127,58 +63,6 @@ struct PageTables {
   base::flat_set<size_t> above_table_text_run_indices;
 };
 
-// Bundles raw page layout data (text runs, characters, start indices) used by
-// the heuristic tree builder.
-struct PageLayoutData {
-  // All the accessibility text runs on the page.
-  const base::raw_span<const chrome_pdf::AccessibilityTextRunInfo> text_runs;
-
-  // All of the character info for the page.
-  const base::raw_span<const chrome_pdf::AccessibilityCharInfo> chars;
-
-  // The starting character index for each text run on the page.
-  const base::raw_span<const uint32_t> text_run_start_indices;
-
-  // Indices of the text runs in detected tables. See
-  // `PageTables::table_text_run_indices`.
-  const raw_ref<const base::flat_set<size_t>> table_text_run_indices;
-
-  // See `PageTables::above_table_text_run_indices`.
-  const raw_ref<const base::flat_set<size_t>> above_table_text_run_indices;
-
-  // Indices of the text runs in the table cell currently being built, in
-  // ascending order, or empty outside a table cell.
-  base::raw_span<const size_t> active_cell_text_run_indices;
-};
-
-// Bundles a text run with its characters and the runs just before and after
-// it. For a run in a table cell, those are the runs before and after it in the
-// same cell.
-struct TextRunContext {
-  // The text run being evaluated.
-  const raw_ref<const chrome_pdf::AccessibilityTextRunInfo> run;
-
-  // The text run just before `run`, or nullptr if `run` is the first run on
-  // the page or in its cell, or the run before it is on the other side of a
-  // table boundary.
-  raw_ptr<const chrome_pdf::AccessibilityTextRunInfo> previous_run = nullptr;
-
-  // The text run just after `run`, or nullptr if `run` is the last run on the
-  // page or in its cell, or the run after it is on the other side of a table
-  // boundary.
-  raw_ptr<const chrome_pdf::AccessibilityTextRunInfo> next_run = nullptr;
-
-  // The characters belonging to `run`.
-  base::raw_span<const chrome_pdf::AccessibilityCharInfo> chars;
-
-  // The characters belonging to `next_run`, or empty if there is none.
-  base::raw_span<const chrome_pdf::AccessibilityCharInfo> next_chars;
-
-  // Whether `run` is just before a table and sits above it, such as the last
-  // line of a table title. `next_run` is nullptr in this case.
-  bool is_above_table = false;
-};
-
 // Tracks the in-progress static text node being accumulated across consecutive
 // text runs with matching style and text position.
 struct StaticTextState {
@@ -199,60 +83,6 @@ struct StaticTextState {
 
   // The language of `node`.
   std::string language;
-};
-
-// Computed page-specific metrics, styling properties, and classification
-// thresholds used as decision factors by the heuristic tree builder.
-//
-// Every length, coordinate, and font size below uses the same units as
-// `chrome_pdf::AccessibilityTextRunInfo::bounds`: page-relative pixels, with
-// the origin at the top-left corner of the page and y increasing downward.
-struct HeuristicPageProperties {
-  // The line spacing threshold above which a paragraph break is identified.
-  float paragraph_spacing_threshold = 0.0f;
-
-  // The median font size on the page.
-  float median_font_size = 0.0f;
-
-  // The minimum font size threshold required for a run to be considered a
-  // heading.
-  float heading_font_size_threshold = 0.0f;
-
-  // The height of the page.
-  float page_height = 0.0f;
-
-  // The vertical offset of the page in document coordinates.
-  float page_offset_y = 0.0f;
-
-  // The maximum width threshold for page numbers. Runs exceeding this width are
-  // disqualified from being considered page numbers.
-  float max_page_number_width = 0.0f;
-
-  // The Y-coordinate threshold for the header margin (top margin). Runs ending
-  // at or above this Y-coordinate are within the top margin.
-  float top_margin = 0.0f;
-
-  // The Y-coordinate threshold for page-number footers (bottom margin). Runs
-  // starting at or below this Y-coordinate are within the page number bottom
-  // margin.
-  float bottom_page_number_margin = 0.0f;
-
-  // The Y-coordinate threshold for non-page-number footers (bottom margin).
-  // Runs starting at or below this Y-coordinate are within the non-page-number
-  // bottom margin.
-  float bottom_non_page_number_margin = 0.0f;
-
-  // X-coordinate thresholds for the left and right side margins.
-  float left_margin = 0.0f;
-  float right_margin = 0.0f;
-
-  // The dominant body text color on the page (in ARGB format), if multiple
-  // colors exist.
-  std::optional<uint32_t> body_text_color;
-
-  // A mapping from a text run's font size to its heading level (ranges from 1
-  // to 6).
-  std::map<float, int> heading_font_size_mapping;
 };
 
 // This class implements the complete heuristic accessibility tree building
@@ -284,6 +114,8 @@ class PdfAccessibilityTreeBuilderHeuristic {
     // Leading characters to skip on `run_index`: the marker and surrounding
     // whitespace, or the whole run for a standalone marker.
     size_t chars_to_skip = 0;
+    // Visual width of `chars_to_skip` for a combined run; 0 for standalone.
+    float prefix_width = 0.0f;
   };
 
   // Tracks which text runs are on the same line.

@@ -5,11 +5,12 @@
 #ifndef CHROME_BROWSER_ANDROID_COMPOSITOR_COMPOSITOR_VIEW_H_
 #define CHROME_BROWSER_ANDROID_COMPOSITOR_COMPOSITOR_VIEW_H_
 
-#include <jni.h>
+#include <stdint.h>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "cc/resources/ui_resource_client.h"
+#include "chrome/android/chrome_jni_headers/CompositorView_shared_jni.h"
 #include "content/public/browser/android/compositor_client.h"
 #include "content/public/browser/browser_child_process_observer.h"
 #include "content/public/browser/gpu_feature_checker.h"
@@ -40,8 +41,7 @@ class TabContentManager;
 class CompositorView : public content::CompositorClient,
                        public content::BrowserChildProcessObserver {
  public:
-  CompositorView(JNIEnv* env,
-                 jni_zero::JavaRef<jobject> obj,
+  CompositorView(jni_zero::JavaRef<JCompositorView> obj,
                  ui::WindowAndroid* window_android,
                  TabContentManager* tab_content_manager);
 
@@ -62,8 +62,8 @@ class CompositorView : public content::CompositorClient,
       int32_t width,
       int32_t height,
       bool can_be_used_with_surface_control,
-      jni_zero::JavaRef<jobject> surface,
-      jni_zero::JavaRef<jobject> browser_input_token);
+      jni_zero::JavaRef<JSurface> surface,
+      jni_zero::JavaRef<JInputTransferToken> browser_input_token);
   void OnPhysicalBackingSizeChanged(content::WebContents* web_contents,
                                     int32_t width,
                                     int32_t height,
@@ -91,7 +91,7 @@ class CompositorView : public content::CompositorClient,
   // CompositorClient implementation:
   void RecreateSurface() override;
   void UpdateLayerTreeHost() override;
-  void DidSwapFrame(int pending_frames) override;
+  void DidSwapFrame() override;
   void DidSwapBuffers(const gfx::Size& swap_size) override;
   base::WeakPtr<ui::UIResourceProvider> GetUIResourceProvider();
 
@@ -110,13 +110,12 @@ class CompositorView : public content::CompositorClient,
   void UpdateBackgroundColor();
 
   // Constructor for testing.
-  CompositorView(JNIEnv* env,
-                 jni_zero::JavaRef<jobject> obj,
+  CompositorView(jni_zero::JavaRef<JCompositorView> obj,
                  ui::WindowAndroid* window_android,
                  TabContentManager* tab_content_manager,
                  std::unique_ptr<content::Compositor> compositor);
 
-  jni_zero::ScopedJavaGlobalRef<jobject> obj_;
+  jni_zero::ScopedJavaGlobalRef<JCompositorView> obj_;
   std::unique_ptr<content::Compositor> compositor_;
 
   // TODO(crbug.com/324196360): One of these is triggering Dangling Pointer

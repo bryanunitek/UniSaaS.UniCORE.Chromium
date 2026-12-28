@@ -79,6 +79,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     private @Nullable PrefObserver mPrefObserver;
     private @Nullable OnSharedPreferenceChangeListener mAddressBarPreferenceListener;
     private @Nullable SharedPreferenceObserver mTabPositionObserver;
+    private @Nullable HomepageManager mHomepageManager;
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
@@ -88,6 +89,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         // This fragment may be used on Desktop or tablets. For Desktop we use the current Profile's
         // UserPrefs. For tablets, we use the local device preference.
         mUseProfileUserPrefs = DeviceInfo.isDesktop();
+        mHomepageManager = HomepageManager.getForProfile(getProfile());
         initBookmarkBarPref();
         initAddressBarPref();
         initToolbarShortcutPref();
@@ -125,8 +127,8 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         updateUiThemePref();
         updateBottomBarPref();
         updateGlicBottomBarButtonPref();
-        if (shouldShowHomepagePref(getContext())) {
-            HomepageManager.getInstance().addListener(this);
+        if (shouldShowHomepagePref(getContext(), getProfile()) && mHomepageManager != null) {
+            mHomepageManager.addListener(this);
             updateHomepagePref();
         }
         updateTabPositionPref();
@@ -138,7 +140,9 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     @Override
     public void onStop() {
         super.onStop();
-        HomepageManager.getInstance().removeListener(this);
+        if (mHomepageManager != null) {
+            mHomepageManager.removeListener(this);
+        }
     }
 
     @Override
@@ -297,18 +301,16 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     }
 
     private void initHomepagePref() {
-        if (!shouldShowHomepagePref(getContext())) {
+        if (!shouldShowHomepagePref(getContext(), getProfile())) {
             removePreference(PREF_HOMEPAGE);
         }
     }
 
     private void updateHomepagePref() {
         Preference homepagePref = findPreference(PREF_HOMEPAGE);
-        if (homepagePref == null) return;
+        if (homepagePref == null || mHomepageManager == null) return;
         homepagePref.setSummary(
-                HomepageManager.getInstance().isHomepageEnabled()
-                        ? R.string.text_on
-                        : R.string.text_off);
+                mHomepageManager.isHomepageEnabled() ? R.string.text_on : R.string.text_off);
     }
 
     /** Initializes the bottom bar switch, or removes it when it should not be offered. */
@@ -489,9 +491,9 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         return BottomBarActionEligibility.shouldShowBottomBarGlicSetting(profile);
     }
 
-    static boolean shouldShowHomepagePref(Context context) {
+    static boolean shouldShowHomepagePref(Context context, Profile profile) {
         return BottomBarConfigUtils.shouldMoveToolbarSettingsToAppearance(context)
-                && HomepageManager.shouldShowHomepageSettings();
+                && HomepageManager.getForProfile(profile).shouldShowHomepageSettings();
     }
 
     static boolean shouldShowBookmarkPref(Context context) {
@@ -544,7 +546,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                         indexData.removeEntryForKey(prefFragment, PREF_BOOKMARK_BAR);
                     }
 
-                    if (!shouldShowHomepagePref(context)) {
+                    if (!shouldShowHomepagePref(context, profile)) {
                         indexData.removeEntryForKey(prefFragment, PREF_HOMEPAGE);
                     }
 

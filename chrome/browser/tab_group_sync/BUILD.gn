@@ -151,8 +151,9 @@ if (is_android) {
       "android/tab_group_sync_delegate_android.h",
     ]
 
+    public_deps = [ ":delegate_jni_headers" ]
+
     deps = [
-      ":delegate_jni_headers",
       "//base",
       "//chrome/browser/profiles:profile",
       "//components/saved_tab_groups/delegate",
@@ -318,7 +319,7 @@ if (is_android) {
 
   generate_jni("jni_headers") {
     sources = [ "android/java/src/org/chromium/chrome/browser/tab_group_sync/TabGroupSyncUtils.java" ]
-    deps = [ "//content/public/android:content_jni_headers" ]
+    deps = [ "//content/public/android:content_public_browser_jni" ]
   }
 
   generate_jni("delegate_jni_headers") {

@@ -601,8 +601,7 @@ void AwBrowserContext::ConfigureNetworkContextParams(
 
   // HTTP cache
   context_params->http_cache_enabled = true;
-  context_params->http_cache_max_size =
-      http_cache_manager_->GetQuotaBytes(/*env=*/nullptr);
+  context_params->http_cache_max_size = http_cache_manager_->GetQuotaBytes();
 
   // WebView should persist and restore cookies between app sessions (including
   // session cookies).
@@ -690,12 +689,10 @@ AwBrowserContext::GetJavaBrowserContext() {
     JNIEnv* env = jni_zero::AttachCurrentThread();
     obj_ = AwBrowserContextJni::create(
         env, jni_zero::MakeRaw(this), name_, relative_path_.value(),
-        GetCookieManager()->GetJavaCookieManager().As<JAwCookieManager>(),
-        http_cache_manager_->GetJavaHttpCacheManager()
-            .As<JAwHttpCacheManager>(),
-        prefetch_manager_->GetJavaPrefetchManager().As<JAwPrefetchManager>(),
-        preconnector_->GetJavaAwPreconnector().As<JAwPreconnector>(),
-        IsDefaultBrowserContext());
+        GetCookieManager()->GetJavaCookieManager(),
+        http_cache_manager_->GetJavaHttpCacheManager(),
+        prefetch_manager_->GetJavaPrefetchManager(),
+        preconnector_->GetJavaAwPreconnector(), IsDefaultBrowserContext());
   }
   return jni_zero::ScopedJavaLocalRef<JAwBrowserContext>(obj_);
 }
@@ -891,9 +888,8 @@ void AwBrowserContext::AddQuicHints(
 }
 
 void AwBrowserContext::SetServiceWorkerIoThreadClient(
-    jni_zero::JavaRef<jobject> io_thread_client) {
-  sw_io_thread_client_ =
-      jni_zero::ScopedJavaGlobalRef<jobject>(io_thread_client);
+    jni_zero::JavaRef<JAwContentsIoThreadClient> io_thread_client) {
+  sw_io_thread_client_.Reset(io_thread_client);
 }
 
 int AwBrowserContext::AllowedPrerenderingCount() const {
@@ -926,8 +922,8 @@ void AwBrowserContext::WarmUpSpareRenderer() {
 
 std::unique_ptr<AwContentsIoThreadClient>
 AwBrowserContext::GetServiceWorkerIoThreadClientThreadSafe() {
-  jni_zero::ScopedJavaLocalRef<jobject> java_delegate =
-      jni_zero::ScopedJavaLocalRef<jobject>(sw_io_thread_client_);
+  jni_zero::ScopedJavaLocalRef<JAwContentsIoThreadClient> java_delegate(
+      sw_io_thread_client_);
   if (java_delegate) {
     return std::make_unique<AwContentsIoThreadClient>(java_delegate);
   }
@@ -1104,7 +1100,6 @@ std::vector<std::string> AwBrowserContext::ConfigureSiteIsolationPolicy(
   if (!schemeful_sites.empty()) {
     SetSitesForEmbedderShard(
         base::flat_set<net::SchemefulSite>(std::move(schemeful_sites)));
-    has_shards_ = true;
   }
   site_isolation_configured_ = true;
   return {};

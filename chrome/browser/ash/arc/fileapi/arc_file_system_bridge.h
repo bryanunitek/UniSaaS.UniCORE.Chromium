@@ -7,28 +7,26 @@
 
 #include <stdint.h>
 
-#include <list>
-#include <map>
 #include <memory>
 #include <string>
 
-#include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
-#include "chrome/browser/ash/arc/fileapi/arc_select_files_handler.h"
-#include "chrome/browser/ash/arc/fileapi/file_stream_forwarder.h"
-#include "chrome/browser/ash/fusebox/fusebox_moniker.h"
 #include "chromeos/ash/experiences/arc/mojom/file_system.mojom-forward.h"
 #include "chromeos/ash/experiences/arc/session/connection_observer.h"
 #include "components/keyed_service/core/keyed_service.h"
-#include "storage/browser/file_system/file_system_operation.h"
 #include "storage/browser/file_system/watcher_manager.h"
+#include "storage/common/file_system/file_system_types.h"
 
 class BrowserContextKeyedServiceFactory;
 class GURL;
 class Profile;
+
+namespace base {
+class FilePath;
+}  // namespace base
 
 namespace content {
 class BrowserContext;
@@ -41,11 +39,8 @@ class ArcBridgeService;
 // This class handles file system related IPC from the ARC container.
 class ArcFileSystemBridge
     : public KeyedService,
-      public ConnectionObserver<mojom::FileSystemInstance>,
-      public mojom::FileSystemHost {
+      public ConnectionObserver<mojom::FileSystemInstance> {
  public:
-  using OpenFileToReadCallback = mojom::FileSystemHost::OpenFileToReadCallback;
-
   class Observer {
    public:
     virtual void OnDocumentChanged(int64_t watcher_id,
@@ -97,96 +92,19 @@ class ArcFileSystemBridge
   // Removes an observer.
   void RemoveObserver(Observer* observer);
 
-  // FileSystemHost overrides:
-  void GetFileName(const std::string& url,
-                   GetFileNameCallback callback) override;
-  void GetFileSize(const std::string& url,
-                   GetFileSizeCallback callback) override;
-  void GetLastModified(const GURL& url,
-                       GetLastModifiedCallback callback) override;
-  void GetFileType(const std::string& url,
-                   GetFileTypeCallback callback) override;
-  void OnDocumentChanged(int64_t watcher_id,
-                         storage::WatcherManager::ChangeType type) override;
-  void OnRootsChanged() override;
-  void GetVirtualFileId(const std::string& url,
-                        GetVirtualFileIdCallback callback) override;
-  void HandleIdReleased(const std::string& id,
-                        HandleIdReleasedCallback callback) override;
-  void OpenFileToRead(const std::string& url,
-                      OpenFileToReadCallback callback) override;
-  void SelectFiles(mojom::SelectFilesRequestPtr request,
-                   SelectFilesCallback callback) override;
-  void OnFileSelectorEvent(mojom::FileSelectorEventPtr event,
-                           OnFileSelectorEventCallback callback) override;
-  void GetFileSelectorElements(
-      mojom::GetFileSelectorElementsRequestPtr request,
-      GetFileSelectorElementsCallback callback) override;
-  void OnMediaStoreUriAdded(const GURL& uri,
-                            mojom::MediaStoreMetadataPtr metadata) override;
-  void CreateMoniker(const GURL& content_uri,
-                     bool read_only,
-                     CreateMonikerCallback callback) override;
-  void DestroyMoniker(const fusebox::Moniker& moniker,
-                      DestroyMonikerCallback callback) override;
+  mojom::FileSystemHost* GetFileSystemHostForTesting();
 
   // ConnectionObserver<mojom::FileSystemInstance> overrides:
   void OnConnectionClosed() override;
 
  private:
+  class FileSystemHostImpl;
+
   FRIEND_TEST_ALL_PREFIXES(ArcFileSystemBridgeTest,
                            GetLinuxVFSPathFromExternalFileURL);
   FRIEND_TEST_ALL_PREFIXES(ArcFileSystemBridgeTest,
                            GetLinuxVFSPathForPathOnFileSystemType);
   FRIEND_TEST_ALL_PREFIXES(ArcFileSystemBridgeTest, MaxNumberOfSharedMonikers);
-
-  using GenerateVirtualFileIdCallback =
-      base::OnceCallback<void(const std::optional<std::string>& id)>;
-
-  // Used to implement GetFileSize().
-  void GetFileSizeInternal(const GURL& url_decoded,
-                           GetFileSizeCallback callback);
-
-  // Used to implement GetFileSize() and GetLastModified().
-  void GetMetadata(const GURL& url_decoded,
-                   storage::FileSystemOperation::GetMetadataFieldSet flags,
-                   storage::FileSystemOperation::GetMetadataCallback callback);
-
-  // Used to implement GetVirtualFileId().
-  void GetVirtualFileIdInternal(const GURL& url_decoded,
-                                GetVirtualFileIdCallback callback);
-
-  // Used to implement GetVirtualFileId().
-  void GenerateVirtualFileId(const GURL& url_decoded,
-                             GenerateVirtualFileIdCallback callback,
-                             int64_t size);
-
-  // Used to implement GetVirtualFileId().
-  void OnGenerateVirtualFileId(const GURL& url_decoded,
-                               GenerateVirtualFileIdCallback callback,
-                               const std::optional<std::string>& id);
-
-  // Used to implement OpenFileToRead().
-  void OpenFileById(const GURL& url_decoded,
-                    OpenFileToReadCallback callback,
-                    const std::optional<std::string>& id);
-
-  // Used to implement OpenFileToRead().
-  void OnOpenFileById(const GURL& url_decoded,
-                      OpenFileToReadCallback callback,
-                      const std::string& id,
-                      base::ScopedFD fd);
-
-  // Called from CreateMoniker() after sharing the new Moniker's path with
-  // ARCVM.
-  void OnShareMonikerPath(CreateMonikerCallback callback,
-                          const fusebox::Moniker& moniker,
-                          const base::FilePath& path,
-                          bool success,
-                          const std::string& failure_reason);
-
-  // Returns true if it's OK to allow ARC apps to read the given URL.
-  bool IsUrlAllowed(const GURL& url);
 
   // Used to implement OpenFileToRead(), needs to be testable.
   //
@@ -209,32 +127,13 @@ class ArcFileSystemBridge
       const base::FilePath& path,
       storage::FileSystemType file_system_type);
 
-  // Called when FileStreamForwarder completes read request.
-  void OnReadRequestCompleted(const std::string& id,
-                              std::list<FileStreamForwarderPtr>::iterator it,
-                              bool result);
-
   void SetMaxNumberOfSharedMonikersForTesting(size_t value);
 
-  const raw_ptr<Profile> profile_;
   const raw_ptr<ArcBridgeService>
       bridge_service_;  // Owned by ArcServiceManager
   base::ObserverList<Observer>::Unchecked observer_list_;
 
-  // Map from file descriptor IDs to requested URLs.
-  std::map<std::string, GURL> id_to_url_;
-
-  // Set of Fusebox Monikers currently shared with ARC, associated with distinct
-  // indices that indicate the order of creation (smaller is older).
-  std::map<fusebox::Moniker, int> shared_monikers_;
-  std::map<int, fusebox::Moniker> moniker_indices_;
-  size_t max_number_of_shared_monikers_;
-
-  std::list<FileStreamForwarderPtr> file_stream_forwarders_;
-
-  std::unique_ptr<ArcSelectFilesHandlersManager> select_files_handlers_manager_;
-
-  base::WeakPtrFactory<ArcFileSystemBridge> weak_ptr_factory_{this};
+  std::unique_ptr<FileSystemHostImpl> file_system_host_;
 };
 
 }  // namespace arc

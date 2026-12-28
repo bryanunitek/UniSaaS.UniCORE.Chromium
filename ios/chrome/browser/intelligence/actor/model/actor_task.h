@@ -44,6 +44,10 @@ class Browser;
 class BrowserList;
 class WebStateList;
 
+namespace TabInsertion {
+struct Params;
+}  // namespace TabInsertion
+
 namespace web {
 class NavigationContext;
 class WebState;
@@ -160,7 +164,13 @@ class ActorTask : public web::WebStateObserver,
   //   requesting direct takeover similarly holds the reply in `kPausedByActor`
   //   until the user hands control back and replies `kTaskPaused` + a fresh
   //   observation (or the tool's fallback error if no supporting intervention
-  //   delegate is available).
+  //   delegate is available);
+  // - for a non-empty `actions` list, with a single `kFrameWentAway` result and
+  //   a fresh observation without executing the actions (once loading
+  //   controlled `WebState`s finish or the ordinary page-load timeout expires),
+  //   if a controlled `WebState` reloaded for sustained page mode since the
+  //   last observation and no pause notice applies. An empty batch consumes
+  //   the notice by requesting a new observation.
   void Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
            const std::string& task_update,
            PerformActionsCallback callback);
@@ -181,6 +191,11 @@ class ActorTask : public web::WebStateObserver,
   CreateActorWebStateResult CreateActorWebState(
       web::WebState* initiator_web_state,
       CreateActorWebStateOptions options);
+
+  // Synchronously forwards background entry in tab acquisition order.
+  // `get_status` reports whether this task is active and the profile is
+  // still in the background.
+  void OnProfileEnteredBackground(TaskBackgroundStatusQuery get_status);
 
   // Stops the task, cancels any pending actions or observations, and runs
   // `on_stopped`. No-op if the task is already stopped.
@@ -221,7 +236,7 @@ class ActorTask : public web::WebStateObserver,
 
   // Returns whether this task's underlying engine is actively controlling
   // or observing the given WebState.
-  bool IsControllingWebState(web::WebState* web_state) const;
+  bool IsControllingWebState(web::WebState* web_state) const override;
 
   // Returns the journal used for logging.
   AggregatedJournal& GetJournal() const;
@@ -263,11 +278,18 @@ class ActorTask : public web::WebStateObserver,
       const url::Origin& navigation_origin,
       NavigationConfirmationDecisionCallback callback);
 
-  // Prompts the user via `intervention_delegate_` to confirm navigating to
-  // `navigation_origin`. Transitions the task from `kActing` to
-  // `kWaitingOnUser` while waiting for the user's response.
+  // Requests user confirmation to navigate to `navigation_origin`. When the
+  // task is in `kActing`, `for_blocklisted_origin` is true,
+  // `kActorSkipPreapprovedSensitiveSiteConfirmation` is enabled, and
+  // `navigation_origin` matches `preapproved_sensitive_sites()`, invokes
+  // `callback` immediately with `kAutoApproved` without prompting or leaving
+  // `kActing`. Otherwise, prompts via the intervention delegate and transitions
+  // from `kActing` to `kWaitingOnUser` until the user responds
+  // (`kApprovedByUser` or `kDenied`), or fails closed immediately with
+  // `kDenied` if the task is not in `kActing` or has no intervention delegate.
   void RequestUserConfirmationForNavigation(
       const url::Origin& navigation_origin,
+      bool for_blocklisted_origin,
       UserConfirmationDialogDecisionCallback callback);
 
   // web::WebStateObserver overrides.
@@ -279,6 +301,20 @@ class ActorTask : public web::WebStateObserver,
  private:
   friend class ActorServiceTest;
   friend class ActorTaskTest;
+
+  // Why the client's last observation is stale and what the task owes it
+  // until a reply provides a fresh observation.
+  enum class PendingNotice {
+    // No pause or reload notice is due.
+    kNone,
+    // Reports `kTaskPaused` for `Act()` or `kPausedAndResumed` for
+    // `Interrupt()`. A pause supersedes a reload because both invalidate
+    // the client's view.
+    kPause,
+    // Skips the next non-empty `Act()` with `kFrameWentAway` unless another
+    // operation returns a fresh observation first.
+    kReload,
+  };
 
   // State of the task while it waits on the user (`kWaitingOnUser`, or
   // `kPausedByActor` while the user takes over).
@@ -303,7 +339,7 @@ class ActorTask : public web::WebStateObserver,
 
   // Returns whether the next `Act()` replies `kTaskPaused` without executing
   // its actions, as the user paused the task since the last reply.
-  bool WillSkipNextActions() const;
+  bool HasPendingPauseNotice() const;
 
   // Removes a WebState from the set of controlled WebStates. No-op if the task
   // does not control `web_state`.
@@ -387,6 +423,10 @@ class ActorTask : public web::WebStateObserver,
   const std::string& GetTaskTitle() const override;
   const std::string& GetLastTaskUpdate() const override;
 
+  // Stops stale actions and restarts any pending observation. Ignores tabs
+  // outside the task and tasks that are complete or owe a pause notice.
+  void OnControlledWebStateReloaded(web::WebState* web_state) override;
+
   // Returns the Browser associated with the given `window_id`.
   Browser* GetBrowserForWindowId(int32_t window_id) const;
 
@@ -400,6 +440,12 @@ class ActorTask : public web::WebStateObserver,
   void ControlWebState(WebStateList* web_state_list,
                        web::WebState* web_state,
                        bool in_background);
+
+  // Configures `params` for a task-created tab, placing it next to
+  // `anchor_web_state` when it belongs to `web_state_list`.
+  static void ConfigureTabInsertion(const WebStateList& web_state_list,
+                                    const web::WebState* anchor_web_state,
+                                    TabInsertion::Params& params);
 
   // Inserts a new WebState with `load_params` in `browser`, next to
   // `anchor_web_state` if it is in `browser`, and makes the task control it.
@@ -600,9 +646,8 @@ class ActorTask : public web::WebStateObserver,
   // Token of the active `InterruptForTool()` wait, if any.
   std::optional<uint64_t> tool_wait_id_;
 
-  // Whether the user paused the task since the last reply. The next reply then
-  // tells the caller the task was paused, as the pages may have changed.
-  bool owes_pause_notice_ = false;
+  // Notice owed until the next reply with a new observation.
+  PendingNotice pending_notice_ = PendingNotice::kNone;
 
   // Run once by `Stop()`.
   base::OnceClosure on_stopped_;

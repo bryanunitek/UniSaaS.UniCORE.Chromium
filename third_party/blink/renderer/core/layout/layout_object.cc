@@ -2053,7 +2053,7 @@ bool LayoutObject::ComputeIsFixedContainer(const ComputedStyle& style) const {
   }
   // Backdrop-filter creates a containing block for fixed and absolute
   // positioned elements:
-  // https://drafts.fxtf.org/filter-effects-2/#backdrop-filter-operation
+  // https://drafts.csswg.org/filter-effects-2/#backdrop-filter-operation
   if (!is_document_element && style.HasNonInitialBackdropFilter()) {
     return true;
   }
@@ -3799,13 +3799,17 @@ void LayoutObject::ApplyPseudoElementStyleChanges(
 
 void LayoutObject::ApplyFirstLineChanges(const ComputedStyle* old_style) {
   NOT_DESTROYED();
+  if (!CanHaveFirstLineOrLetter()) {
+    return;
+  }
+
   bool has_old_first_line_style =
       old_style && old_style->HasPseudoElementStyle(kPseudoIdFirstLine);
   bool has_new_first_line_style =
       Style().HasPseudoElementStyle(kPseudoIdFirstLine);
   const LayoutBlock* ancestor_first_line_block = nullptr;
   if (!has_old_first_line_style && !has_new_first_line_style && old_style &&
-      Parent() && ChildrenInline() && CanHaveFirstLineOrLetter() &&
+      Parent() && ChildrenInline() &&
       GetDocument().GetStyleEngine().UsesFirstLineRules() &&
       RuntimeEnabledFeatures::FirstLineBoxDecorationInkOverflowEnabled()) {
     for (const LayoutBlock* block =
@@ -3862,9 +3866,8 @@ void LayoutObject::ApplyFirstLineChanges(const ComputedStyle* old_style) {
     diff.SetNeedsFullLayout();
   }
 
-  if (CanHaveFirstLineOrLetter() &&
-      (diff.NeedsNormalPaintInvalidation() ||
-       diff.text_decoration_or_color_changed || first_line_highlight_changed)) {
+  if (diff.NeedsNormalPaintInvalidation() ||
+      diff.text_decoration_or_color_changed || first_line_highlight_changed) {
     if (auto* first_line_container =
             To<LayoutBlock>(this)->NearestInnerBlockWithFirstLine())
       first_line_container->SetShouldDoFullPaintInvalidationForFirstLine();
@@ -5553,13 +5556,16 @@ void LayoutObject::SetShouldCheckForPaintInvalidation() {
   should_check_for_paint_invalidation_ = true;
   should_check_layout_for_paint_invalidation_ = true;
 
-  // This is not a good place to be during pre-paint. Marking the the ancestry
-  // for paint invalidation checking during pre-paint is bad, since we may
-  // already be done with those objects, and never get to visit them again in
-  // the pre-paint phase. LayoutObject ancestors as they may be, the structure
-  // of the physical fragment tree could be different.
-  DCHECK(GetDocument().Lifecycle().GetState() !=
-         DocumentLifecycle::kInPrePaint);
+  // This is not a good place to be during pre-paint tree walk. Marking the
+  // ancestry for paint invalidation checking during pre-paint tree walk is bad,
+  // since we may already be done with those objects, and never get to visit
+  // them again in the pre-paint phase. LayoutObject ancestors as they may be,
+  // the structure of the physical fragment tree could be different. Marking
+  // ancestors is still allowed during the initial bottom-up pass of kInPrePaint
+  // before PrePaintTreeWalk begins.
+  CHECK(GetDocument().Lifecycle().GetState() !=
+            DocumentLifecycle::kInPrePaint ||
+        GetFrameView()->IsUpdatingDescendantDependentFlags());
 
   for (LayoutObject* ancestor = Parent();
        ancestor && !ancestor->DescendantShouldCheckLayoutForPaintInvalidation();

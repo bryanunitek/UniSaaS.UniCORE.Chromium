@@ -828,7 +828,6 @@ css_properties("make_core_generated_computed_style_base") {
     "../build/scripts/templates/fields/field.tmpl",
     "../build/scripts/templates/fields/group.tmpl",
     "../build/scripts/templates/fields/keyword.tmpl",
-    "../build/scripts/templates/fields/monotonic_flag.tmpl",
     "../build/scripts/templates/fields/multi_keyword.tmpl",
     "../build/scripts/templates/fields/pointer.tmpl",
     "../build/scripts/templates/fields/primitive.tmpl",
@@ -1453,9 +1452,6 @@ target(core_generated_target_type, "core_generated") {
     "//url",
     "//v8",
   ]
-
-  allow_circular_includes_from =
-      [ "//third_party/blink/renderer/core/probe:probe" ]
 
   configs += [ ":core_include_dirs" ]
 

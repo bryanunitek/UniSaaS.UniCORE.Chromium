@@ -5,10 +5,15 @@
 #ifndef CHROME_BROWSER_UI_TABS_TAB_STRIP_API_TAB_STRIP_MODEL_IMPL_CONVERTERS_EVENT_TRANSFORMATION_H_
 #define CHROME_BROWSER_UI_TABS_TAB_STRIP_API_TAB_STRIP_MODEL_IMPL_CONVERTERS_EVENT_TRANSFORMATION_H_
 
+#include <optional>
+#include <vector>
+
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/browser_apis/tab_strip/adapters/tab_strip_model_adapter.h"
 #include "components/browser_apis/tab_strip/events/event.h"
 #include "components/browser_apis/tab_strip/tab_strip_api.mojom.h"
+#include "components/browser_apis/tab_strip/tab_strip_api_events.mojom.h"
+#include "components/browser_apis/tab_strip/types/path.h"
 #include "components/tab_groups/tab_group_id.h"
 
 namespace tabs_api::events {
@@ -23,20 +28,29 @@ mojom::OnTabsCreatedEventPtr ToEvent(
     const tabs::TabCollection::Position& position,
     const tabs_api::TabStripModelAdapter& adapter);
 
+// Converts a collection creation into an event. When `detached_collection` is
+// non-null (for insertions from a detached collection), it is used directly as
+// the event's subtree without a Data::Window wrapper.
 mojom::OnCollectionCreatedEventPtr ToEvent(
     const tabs::TabCollectionHandle& handle,
     const tabs::TabCollection::Position& position,
     const tabs_api::TabStripModelAdapter& adapter,
-    bool insert_from_detached);
+    mojom::ContainerPtr detached_collection);
+
+struct ClosedNodeInfo {
+  tabs::TabCollection::NodeHandle handle;
+  mojom::NodeCloseReason reason = mojom::NodeCloseReason::kUnknown;
+};
 
 mojom::OnNodesClosedEventPtr ToEvent(
-    const tabs::TabCollectionNodes& removed_handles);
+    const std::vector<ClosedNodeInfo>& closed_nodes);
 
 mojom::OnNodeMovedEventPtr ToEvent(
     const tabs::TabCollection::Position& to_position,
     const tabs::TabCollection::Position& from_position,
     const tabs::TabCollection::NodeHandle node_handle,
-    const tabs_api::TabStripModelAdapter& adapter);
+    const tabs_api::TabStripModelAdapter& adapter,
+    std::optional<Path> from_path_override);
 
 mojom::OnDataChangedEventPtr ToEvent(
     const tabs_api::TabStripModelAdapter& adapter,
@@ -55,6 +69,10 @@ mojom::OnDataChangedEventPtr ToEvent(
     const SplitTabChange& split_tab_change,
     const tabs_api::TabStripModelAdapter& adapter);
 
+mojom::OnDataChangedEventPtr ToTabStripChangedEvent(
+    const tabs_api::TabStripModelAdapter& adapter,
+    bool is_closing);
+
 std::vector<Event> ToEvent(const TabStripSelectionChange& selection,
                            const tabs_api::TabStripModelAdapter& adapter);
 
@@ -62,7 +80,8 @@ std::vector<Event> ToEvent(const TabStripSelectionChange& selection,
 // as changed. This is used to refresh theme-dependent favicons (e.g. the
 // default favicon) after the color provider changes.
 std::vector<Event> ToFaviconChangedEvents(
-    const tabs_api::TabStripModelAdapter& adapter);
+    const tabs_api::TabStripModelAdapter& adapter,
+    bool default_favicons_only = false);
 
 }  // namespace tabs_api::events
 

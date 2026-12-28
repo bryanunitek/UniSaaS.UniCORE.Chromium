@@ -239,6 +239,24 @@ class GraphBuilderOrt {
       base::span<const uint32_t> shape,
       std::string_view label) const;
 
+  // If `ep_workarounds_` requires it, returns a NotSupportedError when none of
+  // `input_ids` is computed from a graph input, i.e. the ONNX Not node emitted
+  // for a logicalNot or notEqual would have an input computed only from
+  // constants. Must be called before the Not node is emitted.
+  base::expected<void, mojom::ErrorPtr> ValidateLogicalNotInputs(
+      base::span<const OperandId> input_ids,
+      std::string_view label) const;
+
+  // If `ep_workarounds_` requires it, returns a NotSupportedError when
+  // `operation` is one the EP doesn't support with inputs computed only from
+  // constants and none of its inputs is computed from a graph input. Must be
+  // called before `operation` is emitted.
+  base::expected<void, mojom::ErrorPtr> ValidateConstantOnlyOpInputs(
+      const mojom::Operation& operation) const;
+
+  // Returns whether any of `input_ids` is computed from a graph input.
+  bool DependsOnGraphInput(base::span<const OperandId> input_ids) const;
+
   void EmulateWithIdentityNode(base::cstring_view label,
                                base::cstring_view input,
                                base::cstring_view output);

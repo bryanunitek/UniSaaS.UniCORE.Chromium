@@ -18,6 +18,7 @@
 #include "components/viz/common/surfaces/parent_local_surface_id_allocator.h"
 #include "content/browser/android/android_surface_control_compositor.h"
 #include "third_party/jni_zero/jni_zero.h"
+#include "ui/gl/surface_jni_headers/Surface_shared_jni.h"
 
 namespace content {
 
@@ -26,7 +27,7 @@ class WebContentsImpl;
 class MagnifierSurfaceControl : public cc::slim::LayerTreeClient {
  public:
   MagnifierSurfaceControl(WebContentsImpl* web_contents,
-                          jni_zero::JavaRef<jobject> j_surface_control,
+                          jni_zero::JavaRef<JSurfaceControl> j_surface_control,
                           float device_scale,
                           int width,
                           int height,
@@ -37,8 +38,8 @@ class MagnifierSurfaceControl : public cc::slim::LayerTreeClient {
                           int bottom_shadow_width_reduction);
   ~MagnifierSurfaceControl() override;
 
-  void SetReadbackOrigin(JNIEnv* env, float x, float y);
-  void ChildLocalSurfaceIdChanged(JNIEnv* env);
+  void SetReadbackOrigin(float x, float y);
+  void ChildLocalSurfaceIdChanged();
 
   // cc::slim::LayerTreeClient implementation:
   void BeginFrame(const viz::BeginFrameArgs& args) override {}

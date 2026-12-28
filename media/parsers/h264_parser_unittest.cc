@@ -176,7 +176,7 @@ TEST(H264ParserTest, ParseNALUsFromStreamFile) {
 
 // Verify that GetCurrentSubsamples works.
 TEST(H264ParserTest, GetCurrentSubsamplesNormal) {
-  const uint8_t kStream[] = {
+  constexpr auto kStream = std::to_array<uint8_t>({
       // First NALU.
       // Clear bytes = 4.
       0x00, 0x00, 0x01,  // start code.
@@ -198,7 +198,7 @@ TEST(H264ParserTest, GetCurrentSubsamplesNormal) {
       0x06,              // nalu type = 6, SEI.
       // Bogus data.
       0xff, 0xfe, 0xfd, 0xee, 0x12, 0x33,
-  };
+  });
   std::vector<SubsampleEntry> subsamples;
   subsamples.emplace_back(4u, 15u);
   subsamples.emplace_back(5u, 20u);
@@ -229,7 +229,7 @@ TEST(H264ParserTest, GetCurrentSubsamplesNormal) {
 
 // Verify that subsamples starting at non-NALU boundary also works.
 TEST(H264ParserTest, GetCurrentSubsamplesSubsampleNotStartingAtNaluBoundary) {
-  const uint8_t kStream[] = {
+  constexpr auto kStream = std::to_array<uint8_t>({
       // First NALU.
       // Clear bytes = 4.
       0x00, 0x00, 0x01,  // start code.
@@ -246,7 +246,7 @@ TEST(H264ParserTest, GetCurrentSubsamplesSubsampleNotStartingAtNaluBoundary) {
       0x06,              // nalu type = 6, SEI.
       // Bogus data.
       0xff, 0xfe, 0xfd, 0xee, 0x12, 0x33,
-  };
+  });
 
   std::vector<SubsampleEntry> subsamples;
   subsamples.emplace_back(4u, 24u);
@@ -279,9 +279,56 @@ TEST(H264ParserTest, GetCurrentSubsamplesSubsampleNotStartingAtNaluBoundary) {
   EXPECT_EQ(0u, nalu_subsamples[0].cypher_bytes);
 }
 
+// Verify that a cypher_bytes value running past the end of the stream is
+// clamped to the end of the stream, i.e. the rest of the stream is encrypted.
+TEST(H264ParserTest, GetCurrentSubsamplesCypherBytesExceedStream) {
+  constexpr auto kStream = std::to_array<uint8_t>({
+      // Start code and NALU header (type = 5, IDR slice). Clear bytes = 4.
+      0x00, 0x00, 0x01, 0x65,
+      // Bogus encrypted data. The stream ends before the cypher bytes do.
+      0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19});
+  std::vector<SubsampleEntry> subsamples;
+  subsamples.emplace_back(4u, std::numeric_limits<uint32_t>::max());
+  H264Parser parser;
+  parser.SetEncryptedStream(kStream, subsamples);
+
+  H264NALU nalu;
+  ASSERT_EQ(H264Parser::kOk, parser.AdvanceToNextNALU(&nalu));
+  EXPECT_EQ(H264NALU::kIDRSlice, nalu.nal_unit_type);
+  auto nalu_subsamples = parser.GetCurrentSubsamples();
+  ASSERT_EQ(1u, nalu_subsamples.size());
+  EXPECT_EQ(1u, nalu_subsamples[0].clear_bytes);
+  EXPECT_EQ(10u, nalu_subsamples[0].cypher_bytes);
+
+  EXPECT_EQ(H264Parser::kEOStream, parser.AdvanceToNextNALU(&nalu));
+}
+
+// Verify that a clear_bytes value running past the end of the stream leaves
+// the rest of the stream clear.
+TEST(H264ParserTest, GetCurrentSubsamplesClearBytesExceedStream) {
+  constexpr auto kStream = std::to_array<uint8_t>({
+      // Start code and NALU header (type = 5, IDR slice).
+      0x00, 0x00, 0x01, 0x65,
+      // Bogus data.
+      0x10, 0x11, 0x12, 0x13});
+  std::vector<SubsampleEntry> subsamples;
+  subsamples.emplace_back(std::numeric_limits<uint32_t>::max(),
+                          std::numeric_limits<uint32_t>::max());
+  H264Parser parser;
+  parser.SetEncryptedStream(kStream, subsamples);
+
+  H264NALU nalu;
+  ASSERT_EQ(H264Parser::kOk, parser.AdvanceToNextNALU(&nalu));
+  EXPECT_EQ(H264NALU::kIDRSlice, nalu.nal_unit_type);
+  auto nalu_subsamples = parser.GetCurrentSubsamples();
+  ASSERT_EQ(1u, nalu_subsamples.size());
+  EXPECT_EQ(5u, nalu_subsamples[0].clear_bytes);
+  EXPECT_EQ(0u, nalu_subsamples[0].cypher_bytes);
+}
+
 // Verify recovery point SEI is correctly parsed.
 TEST(H264ParserTest, RecoveryPointSEIParsing) {
-  constexpr uint8_t kStream[] = {
+  constexpr auto kStream = std::to_array<uint8_t>({
       // First NALU Start code.
       0x00,
       0x00,
@@ -312,7 +359,7 @@ TEST(H264ParserTest, RecoveryPointSEIParsing) {
       0x04,
       // RBSP trailing bits.
       0x80,
-  };
+  });
 
   H264Parser parser;
   parser.SetStream(kStream);
@@ -349,7 +396,7 @@ TEST(H264ParserTest, RecoveryPointSEIParsing) {
 
 // Verify T35 SEI is correctly parsed.
 TEST(H264ParserTest, T35SEIParsing) {
-  constexpr uint8_t kStream[] = {
+  constexpr auto kStream = std::to_array<uint8_t>({
       // Start code.
       0x00,
       0x00,
@@ -370,7 +417,7 @@ TEST(H264ParserTest, T35SEIParsing) {
       0x04,
       // RBSP trailing bits.
       0x80,
-  };
+  });
 
   H264Parser parser;
   parser.SetStream(kStream);
@@ -396,7 +443,7 @@ TEST(H264ParserTest, T35SEIParsing) {
 // Verify both MDCV and CLLI message can be correctly parsed in the same SEI
 // NALU.
 TEST(H264ParserTest, RecursiveSEIParsing) {
-  constexpr uint8_t kStream[] = {
+  constexpr auto kStream = std::to_array<uint8_t>({
       // Start code.
       0x00,
       0x00,
@@ -443,7 +490,7 @@ TEST(H264ParserTest, RecursiveSEIParsing) {
       0xe8,
       0x00,
       0xc8,
-  };
+  });
 
   H264Parser parser;
   parser.SetStream(kStream);

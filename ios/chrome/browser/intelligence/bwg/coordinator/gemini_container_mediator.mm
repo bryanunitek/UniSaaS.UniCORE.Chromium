@@ -431,6 +431,9 @@ class GeminiContainerMediatorTabHelperObserver
 
 - (void)prepareForPresentation {
   [self cancelPendingPresentation];
+  // Attach before the early return so non-auto-submit launches also observe
+  // account changes while waiting on cross-window dismissal.
+  [self attachIdentityManagerObserver];
 
   if (!IsAutoSubmitStartupState(self.startupState)) {
     [self notifyReadyForPresentationWithPageContext:nil];
@@ -469,11 +472,6 @@ class GeminiContainerMediatorTabHelperObserver
   }
   _initialPageContext = nil;
   [self onFloatyInvoked];
-
-  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
-    [self.snackbarManager
-        showSnackbarIfAccountMismatchedForStartupState:_startupState];
-  }
 }
 
 - (void)onFloatyInvoked {
@@ -508,6 +506,7 @@ class GeminiContainerMediatorTabHelperObserver
   [self cancelPageContextGeneration];
   _lastAppliedUIState = std::nullopt;
   [_stateManager reset];
+  [self.snackbarManager reset];
   [self detachObservers];
   gemini::UpdateGeminiLiveIconVisibility(_profile, /*in_live_mode=*/false);
   ios::provider::ResetGemini();
@@ -588,18 +587,26 @@ class GeminiContainerMediatorTabHelperObserver
   ios::provider::SetBlockQuerySubmissionWhileLoading(
       [self shouldBlockQuerySubmissionWhileLoadingForEntryPoint:entryPoint]);
 
+  const bool isBottomSheetMigrationEnabled =
+      IsIOSGeminiBottomSheetMigrationEnabled();
   ios::provider::SetShowPageLoadingSnackbarOnOpeningInvocation(
-      [self shouldShowPageLoadingSnackbarOnOpeningInvocationForEntryPoint:
-                entryPoint]);
+      isBottomSheetMigrationEnabled
+          ? false
+          : [self shouldShowPageLoadingSnackbarOnOpeningInvocationForEntryPoint:
+                      entryPoint]);
 
-  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
+  if (isBottomSheetMigrationEnabled) {
+    [self exitFullscreen];
+    // Expanding the container might cause queued snackbars to be displayed, so
+    // call `showSnackbarsForStartupState:` first to drop already queued
+    // snackbars and enqueue snackbars for the new invocation before expanding
+    // the container. Runs after `exitFullscreen` so `SnackbarCoordinator`
+    // computes the bottom offset against the non-fullscreen toolbar.
+    [self.snackbarManager showSnackbarsForStartupState:startupState];
     if (!IsAutoSubmitStartupState(startupState)) {
-      [self exitFullscreen];
       // Assumes it's minimized.
       [_containerHandler animateAssistantContainerToDetent:kMedium];
     }
-    [self.snackbarManager
-        showSnackbarIfAccountMismatchedForStartupState:startupState];
   } else if (startupState.isMismatchedAccount &&
              IsAppSwitcherAISummarizationEnabled()) {
     ios::provider::ShowAccountSnackbar();
@@ -701,6 +708,7 @@ class GeminiContainerMediatorTabHelperObserver
 
   [_stateManager updateDetent:newDetent];
   [_sessionMetricsManager didChangeDetent:newDetent];
+  [self.snackbarManager setContainerExpanded:!minimized];
 
   // TODO(crbug.com/574081190): Move setHasPadding to didChangeUIState
   [self.consumer setHasPadding:!minimized];
@@ -1016,11 +1024,13 @@ class GeminiContainerMediatorTabHelperObserver
           startupState.entryPoint];
   RecordBlockQuerySubmissionWhileLoading(
       config.blockQuerySubmissionWhileLoading);
-  config.showPageLoadingSnackbarOnOpeningInvocation =
+  BOOL shouldShowPageLoadingSnackbar =
       [self shouldShowPageLoadingSnackbarOnOpeningInvocationForEntryPoint:
-          startupState.entryPoint];
+                startupState.entryPoint];
+  config.showPageLoadingSnackbarOnOpeningInvocation =
+      isBottomSheetMigrationEnabled ? NO : shouldShowPageLoadingSnackbar;
   RecordShowPageLoadingSnackbarOnOpeningInvocation(
-      config.showPageLoadingSnackbarOnOpeningInvocation);
+      shouldShowPageLoadingSnackbar);
   config.imageRemixIPHShouldShow =
       startupState.entryPoint == gemini::EntryPoint::ImageRemixIPH;
 
@@ -1257,10 +1267,11 @@ class GeminiContainerMediatorTabHelperObserver
   [self.consumer setWorklogDisplayMode:*mode];
 }
 
-// Forces the Gemini UI to be dismissed.
+// Forces the Gemini UI to be dismissed immediately.
 - (void)forceDismiss {
   if (IsIOSGeminiBottomSheetMigrationEnabled()) {
-    [self.geminiHandler dismissGeminiFlowWithCompletion:nil];
+    [self cancelPendingPresentation];
+    [self.geminiHandler forceDismissGeminiFlow];
     return;
   }
   if (_eventHandler) {
@@ -1318,6 +1329,17 @@ class GeminiContainerMediatorTabHelperObserver
   if (!config) {
     return;
   }
+
+  // Update page-context state and enqueue startup snackbars before
+  // `_stateManager` setup below triggers container expansion
+  // (`didChangeDetent:` -> `setContainerExpanded:YES`), so any queued "Page is
+  // loading" snackbar is ready to present as the container expands.
+  BOOL isPageContextPending =
+      config.pageContext &&
+      config.pageContext.geminiPageContextComputationState ==
+          ios::provider::GeminiPageContextComputationState::kPending;
+  [self.snackbarManager setPageContextPending:isPageContextPending];
+  [self.snackbarManager showSnackbarsForStartupState:startupState];
 
   UIViewController* geminiViewController =
       ios::provider::GetFloatyViewControllerWithConfiguration(config);
@@ -1417,6 +1439,10 @@ class GeminiContainerMediatorTabHelperObserver
 
 - (void)propagatePageContext:(GeminiPageContext*)pageContext {
   [self updatePageContextState:pageContext];
+  [self.snackbarManager
+      setPageContextPending:
+          (pageContext.geminiPageContextComputationState ==
+           ios::provider::GeminiPageContextComputationState::kPending)];
   if (_sharedTabsManager) {
     _sharedTabsManager->SaveActivePageContextToSharedTabs(pageContext);
   }
@@ -1466,8 +1492,13 @@ class GeminiContainerMediatorTabHelperObserver
     [self.geminiHandler dismissGeminiFlowWithCompletion:nil];
     return;
   }
-  if (oldActive && newActive && oldActive != newActive) {
-    [_sessionMetricsManager activeTabSwitched];
+  if (oldActive && oldActive != newActive) {
+    // Drop any deferred "Page is loading" snackbar for `oldActive` when
+    // switching tabs or closing the last tab.
+    [self.snackbarManager setPageContextPending:NO];
+    if (newActive) {
+      [_sessionMetricsManager activeTabSwitched];
+    }
   }
   if (oldActive) {
     GeminiTabHelper* oldTabHelper = GeminiTabHelper::FromWebState(oldActive);
@@ -1540,6 +1571,16 @@ class GeminiContainerMediatorTabHelperObserver
   _webStateList->AddObserver(_webStateListObserver.get());
 }
 
+- (void)attachIdentityManagerObserver {
+  signin::IdentityManager* identityManager =
+      _profile ? IdentityManagerFactory::GetForProfile(_profile) : nullptr;
+  if (identityManager && !_identityManagerObserverBridge) {
+    _identityManagerObserverBridge =
+        std::make_unique<signin::IdentityManagerObserverBridge>(identityManager,
+                                                                self);
+  }
+}
+
 - (void)attachObservers {
   if (!_webStateList || _tabHelperObserver) {
     return;
@@ -1551,13 +1592,7 @@ class GeminiContainerMediatorTabHelperObserver
     activeTabHelper->AddObserver(_tabHelperObserver.get());
   }
   [_incognitoState addObserver:self];
-  signin::IdentityManager* identityManager =
-      _profile ? IdentityManagerFactory::GetForProfile(_profile) : nullptr;
-  if (identityManager && !_identityManagerObserverBridge) {
-    _identityManagerObserverBridge =
-        std::make_unique<signin::IdentityManagerObserverBridge>(identityManager,
-                                                                self);
-  }
+  [self attachIdentityManagerObserver];
   if (_profile && !_prefChangeRegistrar) {
     _prefChangeRegistrar = std::make_unique<PrefChangeRegistrar>();
     _prefChangeRegistrar->Init(_profile->GetPrefs());

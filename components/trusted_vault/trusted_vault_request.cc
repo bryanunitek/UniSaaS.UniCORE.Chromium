@@ -52,7 +52,7 @@ constexpr net::BackoffEntry::Policy kRetryPolicy = {
     // When to discard an entry: never.
     -1,
 
-    // |always_use_initial_delay|; false means that the initial delay is
+    // `always_use_initial_delay`; false means that the initial delay is
     // applied after the first error, and starts backing off from there.
     false,
 };
@@ -124,7 +124,8 @@ TrustedVaultRequest::TrustedVaultRequest(
     base::TimeDelta max_retry_duration,
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
     std::unique_ptr<TrustedVaultAccessTokenFetcher> access_token_fetcher,
-    RecordFetchStatusCallback record_fetch_status_callback)
+    RecordFetchStatusCallback record_fetch_status_callback,
+    bool retry_on_network_change)
     : account_id_(account_id),
       http_method_(http_method),
       request_url_(request_url),
@@ -133,6 +134,7 @@ TrustedVaultRequest::TrustedVaultRequest(
       access_token_fetcher_(std::move(access_token_fetcher)),
       record_fetch_status_callback_(record_fetch_status_callback),
       max_retry_time_(base::TimeTicks::Now() + max_retry_duration),
+      retry_on_network_change_(retry_on_network_change),
       backoff_entry_(&kRetryPolicy) {
   DCHECK(url_loader_factory_);
   DCHECK(http_method == HttpMethod::kPost ||
@@ -174,7 +176,7 @@ void TrustedVaultRequest::OnAccessTokenFetched(
   }
 
   url_loader_ = CreateURLLoader(access_token_info_or_error->token);
-  // Destroying |this| object will cancel the request, so use of Unretained() is
+  // Destroying `this` object will cancel the request, so use of Unretained() is
   // safe here.
   url_loader_->DownloadToStringOfUnboundedSizeUntilCrashAndDie(
       url_loader_factory_.get(),
@@ -255,11 +257,14 @@ std::unique_ptr<network::SimpleURLLoader> TrustedVaultRequest::CreateURLLoader(
       network::SimpleURLLoader::Create(std::move(request),
                                        CreateTrafficAnnotationTag());
 
-  // Fetchers are sometimes cancelled because a network change was detected,
-  // especially at startup and after sign-in on ChromeOS. Still (despite of more
-  // advanced retry logic) use basic retry option for network change errors.
-  url_loader->SetRetryOptions(
-      3, network::SimpleURLLoader::RETRY_ON_NETWORK_CHANGE);
+  if (retry_on_network_change_) {
+    // Fetchers are sometimes cancelled because a network change was detected,
+    // especially at startup and after sign-in on ChromeOS. Still (despite of
+    // more advanced retry logic) use basic retry option for network change
+    // errors.
+    url_loader->SetRetryOptions(
+        3, network::SimpleURLLoader::RETRY_ON_NETWORK_CHANGE);
+  }
   url_loader->SetAllowHttpErrorResults(true);
 
   if (serialized_request_proto_.has_value()) {

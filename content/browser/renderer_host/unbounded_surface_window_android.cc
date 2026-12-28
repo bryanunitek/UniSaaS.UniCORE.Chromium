@@ -113,8 +113,7 @@ void UnboundedSurfaceWindowAndroid::UpdatePosition() {
   float dsf = parent_view_->GetDeviceScaleFactor();
   gfx::Point origin_pixels = ComputeOriginInParentViewPixels(
       parent_view_->GetNativeView(), bounds_in_dips_.origin(), dsf);
-  Java_UnboundedSurfacePopupWindow_updatePosition(
-      env, j_popup_window_, origin_pixels.x(), origin_pixels.y());
+  j_popup_window_->updatePosition(env, origin_pixels.x(), origin_pixels.y());
 }
 
 void UnboundedSurfaceWindowAndroid::SetBounds(const gfx::Rect& bounds_in_dips) {
@@ -246,7 +245,7 @@ void UnboundedSurfaceWindowAndroid::TeardownAndDestroy() {
   window_android_ = nullptr;
   if (!j_popup_window_.is_null()) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_UnboundedSurfacePopupWindow_dismissPopup(env, j_popup_window_);
+    j_popup_window_->dismissPopup(env);
     j_popup_window_.Reset();
   }
   if (parent_view_) {
@@ -277,8 +276,8 @@ bool UnboundedSurfaceWindowAndroid::InitWindow(
       parent_view_->GetNativeView(), bounds_in_dips.origin(), dsf);
   gfx::Size size_pixels = gfx::ScaleToRoundedSize(bounds_in_dips.size(), dsf);
 
-  jni_zero::ScopedJavaLocalRef<jobject> java_window =
-      Java_UnboundedSurfacePopupWindow_create(
+  jni_zero::ScopedJavaLocalRef<JUnboundedSurfacePopupWindow> java_window =
+      UnboundedSurfacePopupWindowJni::create(
           env, parent_window_android->GetJavaObject(),
           parent_view_->GetNativeView()->GetContainerView(), origin_pixels.x(),
           origin_pixels.y());
@@ -286,17 +285,17 @@ bool UnboundedSurfaceWindowAndroid::InitWindow(
   if (java_window.is_null()) {
     return false;
   }
-  j_popup_window_ = jni_zero::ScopedJavaGlobalRef<jobject>(java_window);
+  j_popup_window_.Reset(env, java_window);
 
-  jni_zero::ScopedJavaLocalRef<jobject> j_window_android =
-      Java_UnboundedSurfacePopupWindow_getWindowAndroid(env, j_popup_window_);
+  jni_zero::ScopedJavaLocalRef<JWindowAndroid> j_window_android =
+      j_popup_window_->getWindowAndroid(env);
   window_android_ = ui::WindowAndroid::FromJavaWindowAndroid(j_window_android);
   if (!window_android_) {
     return false;
   }
 
-  jni_zero::ScopedJavaLocalRef<jobject> j_surface_control =
-      Java_UnboundedSurfacePopupWindow_getSurfaceControl(env, j_popup_window_);
+  jni_zero::ScopedJavaLocalRef<JSurfaceControl> j_surface_control =
+      j_popup_window_->getSurfaceControl(env);
   if (j_surface_control.is_null()) {
     return false;
   }

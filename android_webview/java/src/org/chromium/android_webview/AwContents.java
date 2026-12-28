@@ -78,6 +78,7 @@ import org.chromium.android_webview.common.SafeModeController;
 import org.chromium.android_webview.gfx.AwDrawFnImpl;
 import org.chromium.android_webview.gfx.AwPicture;
 import org.chromium.android_webview.http_headers.AwHeaderInterceptorStore;
+import org.chromium.android_webview.metrics.AwAutofillProviderSyntheticTrial;
 import org.chromium.android_webview.metrics.AwOriginVisitLogger;
 import org.chromium.android_webview.metrics.BackForwardCacheNotRestoredReason;
 import org.chromium.android_webview.permission.AwGeolocationCallback;
@@ -438,6 +439,8 @@ public class AwContents implements SmartClipProvider {
     private WebContents mWebContents;
     private final AwHeaderInterceptorStore mHeaderInterceptorStore =
             new AwHeaderInterceptorStore(this::supplyNativeHeaderInterceptorStore);
+    private final AwMediaCaptureController mMediaCaptureController =
+            new AwMediaCaptureController(this::supplyNativeMediaCaptureController);
     private ViewEventSink mViewEventSink;
     private WebContentsInternalsHolder mWebContentsInternalsHolder;
     private NavigationController mNavigationController;
@@ -1374,6 +1377,8 @@ public class AwContents implements SmartClipProvider {
                             mContainerView,
                             mWebContents,
                             "Android WebView");
+            mAutofillProvider.setServicePackageNameCallback(
+                    AwAutofillProviderSyntheticTrial::registerForPackageName);
         } else {
             mAutofillProvider.setWebContents(mWebContents);
         }
@@ -1902,11 +1907,6 @@ public class AwContents implements SmartClipProvider {
             AwContentsJni.get()
                     .moveHeaderInterceptorsToNewAwContents(mNativeAwContents, newAwContentsPtr);
             destroyNatives();
-            mWebContents = null;
-            mWebContentsInternalsHolder = null;
-            mWebContentsInternals = null;
-            mNavigationController = null;
-            mJavascriptInjector = null;
         }
 
         assert mNativeAwContents == null && mCleanupReference == null && mWebContents == null;
@@ -1946,7 +1946,8 @@ public class AwContents implements SmartClipProvider {
                         mContentsClientBridge,
                         mIoThreadClient,
                         mInterceptNavigationDelegate,
-                        mNavigationClient);
+                        mNavigationClient,
+                        mMediaCaptureController);
         GestureListenerManager.fromWebContents(mWebContents)
                 .addListener(new AwGestureStateListener());
 
@@ -2270,6 +2271,8 @@ public class AwContents implements SmartClipProvider {
             mAwDarkMode = null;
         }
 
+        mStylusWritingController.destroy();
+
         // Remove pending messages
         mContentsClient.getCallbackHelper().removeCallbacksAndMessages();
 
@@ -2280,6 +2283,7 @@ public class AwContents implements SmartClipProvider {
         }
         mIsDestroyed = true;
         PostTask.postTask(TaskTraits.UI_DEFAULT, () -> destroyNatives());
+        mMediaCaptureController.destroy();
     }
 
     /** Deletes the native counterpart of this object. */
@@ -2293,16 +2297,25 @@ public class AwContents implements SmartClipProvider {
             mNativeAwContents = null;
             mSafePointers = null;
             mWebContents = null;
-            mWebContentsInternals = null;
             mNavigationController = null;
+            mJavascriptInjector = null;
 
+            // Keep mWebContentsInternals reachable during cleanupNow() so
+            // WebContentsImpl.clearNativePtr() can destroy its UserDataHost.
             mCleanupReference.cleanupNow();
+            mWebContentsInternals = null;
+            mWebContentsInternalsHolder = null;
+            mDestroyConsumer = null;
             mCleanupReference = null;
         }
 
         assert mWebContents == null;
+        assert mWebContentsInternals == null;
+        assert mWebContentsInternalsHolder == null;
         assert mNavigationController == null;
+        assert mJavascriptInjector == null;
         assert mNativeAwContents == null;
+        assert mDestroyConsumer == null;
 
         onDestroyed();
     }
@@ -2343,11 +2356,22 @@ public class AwContents implements SmartClipProvider {
         return mHeaderInterceptorStore;
     }
 
+    public AwMediaCaptureController getMediaCaptureController() {
+        return mMediaCaptureController;
+    }
+
     private @Nullable JniRawPtr<AwHeaderInterceptorStore.Native>
             supplyNativeHeaderInterceptorStore() {
         return mNativeAwContents == null
                 ? null
                 : AwContentsJni.get().getHeaderInterceptorStoreFromJava(mNativeAwContents);
+    }
+
+    private @Nullable JniRawPtr<AwMediaCaptureController.Native>
+            supplyNativeMediaCaptureController() {
+        return mNativeAwContents == null
+                ? null
+                : AwContentsJni.get().getMediaCaptureControllerFromJava(mNativeAwContents);
     }
 
     public AwWebContentsObserver getWebContentsObserverForTesting() {
@@ -4613,7 +4637,9 @@ public class AwContents implements SmartClipProvider {
             @JniType("std::string") String suggestedFilename,
             boolean isExplicitDownload,
             boolean isForMainFrame,
-            boolean hasGesture) {
+            boolean hasGesture,
+            @JniType("::android_webview::AwWebDownload::DangerType") @AwWebDownloadDangerType
+                    int dangerType) {
         AwWebDownload download =
                 new AwWebDownload(
                         nativeAwWebDownload,
@@ -4629,9 +4655,11 @@ public class AwContents implements SmartClipProvider {
             download.cancel();
             return;
         }
-        // TODO(crbug.com/41474845): Block dangerous downloads by default instead of routing them
-        // to the embedder's handler.
-        handler.onDownloadRequested(download);
+        if (dangerType == AwWebDownloadDangerType.NONE) {
+            handler.onDownloadRequested(download);
+        } else {
+            handler.onDangerousDownloadRequested(download, dangerType);
+        }
     }
 
     @CalledByNative
@@ -5640,7 +5668,8 @@ public class AwContents implements SmartClipProvider {
                 AwContentsClientBridge contentsClientBridge,
                 AwContentsIoThreadClient ioThreadClient,
                 InterceptNavigationDelegate navigationInterceptionDelegate,
-                AwNavigationClient navigationClient);
+                AwNavigationClient navigationClient,
+                AwMediaCaptureController mediaCaptureController);
 
         void moveHeaderInterceptorsToNewAwContents(
                 JniPtr<NativeAwContents> self, JniPtr<NativeAwContents> newAwContents);
@@ -5654,6 +5683,9 @@ public class AwContents implements SmartClipProvider {
         AwBrowserContext getBrowserContext(JniPtr<NativeAwContents> self);
 
         JniRawPtr<AwHeaderInterceptorStore.Native> getHeaderInterceptorStoreFromJava(
+                JniPtr<NativeAwContents> self);
+
+        JniRawPtr<AwMediaCaptureController.Native> getMediaCaptureControllerFromJava(
                 JniPtr<NativeAwContents> self);
 
         void setCompositorFrameConsumer(

@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "content/browser/speech/tts_platform_impl.h"
+#include "content/public/android/content_jni_headers/TtsPlatformImpl_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace content {
@@ -33,10 +34,10 @@ class TtsPlatformImplAndroid : public TtsPlatformImpl {
   void GetVoices(std::vector<VoiceData>* out_voices) override;
 
   // Methods called from Java via JNI.
-  void VoicesChanged(JNIEnv* env);
-  void OnEndEvent(JNIEnv* env, int32_t utterance_id);
-  void OnErrorEvent(JNIEnv* env, int32_t utterance_id);
-  void OnStartEvent(JNIEnv* env, int32_t utterance_id);
+  void VoicesChanged();
+  void OnEndEvent(int32_t utterance_id);
+  void OnErrorEvent(int32_t utterance_id);
+  void OnStartEvent(int32_t utterance_id);
 
   // Static functions.
   static TtsPlatformImplAndroid* GetInstance();
@@ -73,7 +74,7 @@ class TtsPlatformImplAndroid : public TtsPlatformImpl {
   // Called when TtsEnvironmentAndroid::CanSpeakNow() may have changed.
   void OnCanSpeakNowChanged();
 
-  jni_zero::ScopedJavaGlobalRef<jobject> java_ref_;
+  jni_zero::ScopedJavaGlobalRef<JTtsPlatformImpl> java_ref_;
   int utterance_id_;
   std::string utterance_;
   std::unique_ptr<TtsEnvironmentAndroid> environment_android_;

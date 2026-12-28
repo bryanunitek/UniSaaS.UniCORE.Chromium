@@ -4,6 +4,8 @@
 
 #include "chrome/browser/android/httpclient/http_client_bridge.h"
 
+#include <jni.h>
+
 #include "base/android/callback_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
@@ -26,7 +28,6 @@ namespace httpclient {
 
 // static
 static jni_zero::JniUniquePtr<HttpClientBridge> JNI_SimpleHttpClient_Init(
-    JNIEnv* env,
     Profile* profile) {
   return jni_zero::MakeUnique<HttpClientBridge>(profile);
 }
@@ -40,13 +41,12 @@ HttpClientBridge::HttpClientBridge(Profile* profile) {
 HttpClientBridge::~HttpClientBridge() = default;
 
 void HttpClientBridge::SendNetworkRequest(
-    JNIEnv* env,
     const GURL& gurl,
     const std::string& request_type,
     std::vector<uint8_t>&& request_body,
     std::map<std::string, std::string>&& headers,
     int32_t j_network_annotation_hashcode,
-    JavaRef<jobject> j_callback) {
+    JavaRef<JCallback<JSimpleHttpClient_HttpResponse>> j_callback) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
   CHECK(gurl.is_valid(), base::NotFatalUntil::M161);
   net::NetworkTrafficAnnotationTag tag =
@@ -55,22 +55,24 @@ void HttpClientBridge::SendNetworkRequest(
 
   HttpClient::ResponseCallback callback = base::BindOnce(
       &HttpClientBridge::OnResult, weak_ptr_factory_.GetWeakPtr(),
-      ScopedJavaGlobalRef<jobject>(env, j_callback));
+      ScopedJavaGlobalRef<JCallback<JSimpleHttpClient_HttpResponse>>(
+          j_callback));
 
   http_client_->Send(gurl, request_type, std::move(request_body),
                      std::move(headers), tag, std::move(callback));
 }
 
 void HttpClientBridge::OnResult(
-    const ScopedJavaGlobalRef<jobject>& j_callback,
+    const ScopedJavaGlobalRef<JCallback<JSimpleHttpClient_HttpResponse>>&
+        j_callback,
     int32_t http_code,
     int32_t net_error_code,
     std::vector<uint8_t>&& response_bytes,
     std::map<std::string, std::string>&& response_headers) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> j_http_response =
-      Java_SimpleHttpClient_createHttpResponse(
-          env, http_code, net_error_code, response_bytes, response_headers);
+  ScopedJavaLocalRef<JSimpleHttpClient_HttpResponse> j_http_response =
+      SimpleHttpClientJni::createHttpResponse(env, http_code, net_error_code,
+                                              response_bytes, response_headers);
   base::android::RunObjectCallbackAndroid(j_callback, j_http_response);
 }
 

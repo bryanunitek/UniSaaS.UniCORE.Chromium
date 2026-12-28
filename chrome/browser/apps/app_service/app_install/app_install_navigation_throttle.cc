@@ -10,19 +10,14 @@
 
 #include "base/functional/callback.h"
 #include "base/strings/string_util.h"
-#include "base/unguessable_token.h"
 #include "chrome/browser/apps/app_service/app_install/app_install_service.h"
 #include "chrome/browser/apps/app_service/app_service_proxy.h"
 #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chromeos/constants/chromeos_features.h"
 #include "chromeos/constants/url_constants.h"
-#include "components/services/app_service/public/cpp/app_types.h"
-#include "components/services/app_service/public/cpp/package_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/web_contents.h"
-#include "ui/gfx/native_ui_types.h"
 #include "url/url_util.h"
 
 static_assert(BUILDFLAG(IS_CHROMEOS));
@@ -60,13 +55,6 @@ AppInstallSurface SourceParamToAppInstallSurface(std::string_view source) {
     return AppInstallSurface::kAppInstallUriPeripherals;
   }
   return AppInstallSurface::kAppInstallUriUnknown;
-}
-
-// Retrieves an identifier to the window we are anchoring to.
-std::optional<AppInstallService::WindowIdentifier> GetAnchorWindow(
-    content::WebContents* web_contents,
-    AppServiceProxy* proxy) {
-  return web_contents->GetTopLevelNativeWindow();
 }
 
 bool IsNavigationUserInitiated(content::NavigationThrottleRegistry& registry) {
@@ -192,12 +180,10 @@ ThrottleCheckResult AppInstallNavigationThrottle::HandleRequest() {
       Profile::FromBrowserContext(web_contents->GetBrowserContext());
   auto* proxy = AppServiceProxyFactory::GetForProfile(profile);
 
-  std::optional<AppInstallService::WindowIdentifier> anchor_window =
-      GetAnchorWindow(web_contents, proxy);
-
   proxy->AppInstallService().InstallAppWithFallback(
       query_params.source,
-      std::move(query_params.serialized_package_id).value(), anchor_window,
+      std::move(query_params.serialized_package_id).value(),
+      /*anchor_window=*/web_contents->GetTopLevelNativeWindow(),
       base::DoNothing());
 
   if (!web_contents->GetLastCommittedURL().is_valid()) {

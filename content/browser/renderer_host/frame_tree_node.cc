@@ -22,6 +22,7 @@
 #include "base/timer/elapsed_timer.h"
 #include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/network/cross_origin_embedder_policy_reporter.h"
+#include "content/browser/persistent_widgets/persistent_widget_page_holder.h"
 #include "content/browser/renderer_host/frame_tree.h"
 #include "content/browser/renderer_host/navigation_controller_impl.h"
 #include "content/browser/renderer_host/navigation_request.h"
@@ -42,6 +43,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/frame/fenced_frame_sandbox_flags.h"
 #include "third_party/blink/public/common/loader/loader_constants.h"
+#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/frame/user_activation_update_types.mojom.h"
 #include "third_party/blink/public/mojom/security_context/insecure_request_policy.mojom.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
@@ -176,6 +178,15 @@ void FrameTreeNode::DestroyInnerFrameTreeIfExists() {
       break;
     case FrameType::kGuestMainFrame:
       parent()->DestroyGuestPage(this);
+      break;
+    case FrameType::kPersistentWidgetMainFrame:
+      // The outer delegate node is going away, e.g. because the
+      // <persistentwidget> element was removed from its document or its
+      // document was destroyed, so destroy the widget.
+      if (auto* holder = static_cast<PersistentWidgetPageHolder*>(
+              inner_tree_main_frame_tree_node->frame_tree().delegate())) {
+        holder->Destroy();
+      }
       break;
   }
 }
@@ -328,14 +339,15 @@ RenderFrameHostImpl* FrameTreeNode::GetParentOrOuterDocumentHelper(
   }
 
   if (!escape_guest_view) {
-    // If we are not a fenced frame root then return early.
-    // This code does not escape GuestViews.
-    if (!IsFencedFrameRoot()) {
+    // If we are not a fenced frame root or persistent widget root then return
+    // early. This code does not escape GuestViews.
+    if (!IsFencedFrameRoot() && !IsPersistentWidgetRoot()) {
       return nullptr;
     }
   }
 
-  // Find the parent in the outer embedder (GuestView or Fenced Frame).
+  // Find the parent in the outer embedder (GuestView, Fenced Frame, or
+  // Persistent Widget).
   FrameTreeNode* frame_in_embedder = render_manager()->GetOuterDelegateNode();
   if (frame_in_embedder) {
     return frame_in_embedder->current_frame_host()->GetParent();
@@ -366,6 +378,8 @@ FrameType FrameTreeNode::GetFrameType() const {
       return FrameType::kPrerenderMainFrame;
     case FrameTree::Type::kGuest:
       return FrameType::kGuestMainFrame;
+    case FrameTree::Type::kPersistentWidget:
+      return FrameType::kPersistentWidgetMainFrame;
   }
 }
 
@@ -417,7 +431,8 @@ void FrameTreeNode::SetOriginalOpener(FrameTreeNode* opener) {
 }
 
 void FrameTreeNode::SetCollapsed(bool collapsed) {
-  CHECK(!IsMainFrame() || IsFencedFrameRoot(), base::NotFatalUntil::M152);
+  CHECK(!IsMainFrame() || IsFencedFrameRoot() || IsPersistentWidgetRoot(),
+        base::NotFatalUntil::M152);
   if (is_collapsed_ == collapsed)
     return;
 
@@ -1044,64 +1059,12 @@ bool FrameTreeNode::IsFencedFrameRoot() const {
   return false;
 }
 
+bool FrameTreeNode::IsPersistentWidgetRoot() const {
+  return IsMainFrame() && frame_tree().is_persistent_widget();
+}
+
 bool FrameTreeNode::IsInFencedFrameTree() const {
   return false;
-}
-
-FrameTreeNode* FrameTreeNode::GetClosestAncestorWithFencedFrameProperties() {
-  FrameTreeNode* node = this;
-  while (node) {
-    if (node->fenced_frame_properties_.has_value()) {
-      return node;
-    }
-    node = node->parent() ? node->parent()->frame_tree_node() : nullptr;
-  }
-
-  return nullptr;
-}
-
-std::optional<FencedFrameProperties>& FrameTreeNode::GetFencedFrameProperties(
-    FencedFramePropertiesNodeSource node_source) {
-  if (node_source == FencedFramePropertiesNodeSource::kFrameTreeRoot) {
-    return frame_tree().root()->fenced_frame_properties_;
-  }
-
-  // The only other option is `kClosestAncestor`. In this case the fenced frame
-  // properties are obtained by a bottom-up traversal.
-  CHECK_EQ(node_source, FencedFramePropertiesNodeSource::kClosestAncestor);
-
-  FrameTreeNode* node = GetClosestAncestorWithFencedFrameProperties();
-
-  return node ? node->fenced_frame_properties_ : fenced_frame_properties_;
-}
-
-std::optional<base::UnguessableToken> FrameTreeNode::GetFencedFrameNonce() {
-  // For partition nonce, all nested frame inside a fenced frame tree should
-  // operate on the partition nonce of the frame tree root.
-  auto& root_fenced_frame_properties = GetFencedFrameProperties(
-      /*node_source=*/FencedFramePropertiesNodeSource::kFrameTreeRoot);
-  if (!root_fenced_frame_properties.has_value()) {
-    return std::nullopt;
-  }
-  if (root_fenced_frame_properties->partition_nonce().has_value()) {
-    return root_fenced_frame_properties->partition_nonce()
-        ->GetValueIgnoringVisibility();
-  }
-  // It is only possible for there to be `FencedFrameProperties` but no
-  // partition nonce in urn iframes (when not nested inside a fenced frame).
-  CHECK(blink::features::IsAllowURNsInIframeEnabled());
-  CHECK(!IsInFencedFrameTree());
-  return std::nullopt;
-}
-
-void FrameTreeNode::SetFencedFramePropertiesIfNeeded() {
-  if (!IsFencedFrameRoot()) {
-    return;
-  }
-
-  // The fenced frame properties are set only on the fenced frame root.
-  // In the future, they will be set on the FrameTree instead.
-  fenced_frame_properties_ = FencedFrameProperties();
 }
 
 bool FrameTreeNode::IsErrorPageIsolationEnabled() const {

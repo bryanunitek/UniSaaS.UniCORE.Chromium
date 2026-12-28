@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "url/origin.h"
@@ -27,6 +28,11 @@ enum class PrivilegedComponent {
   // rather than PrivilegedWebContents; registered here to claim a distinct
   // feature_id.
   kBidiMapper,
+  // Panes of extension-backed agents (see //chrome/browser/agents). Agents are
+  // isolated from each other, so each one has its own feature_id: policies for
+  // this component must have an `isolation_key`.
+  kAgent,
+  kMaxValue = kAgent,
 };
 
 // Supplies a component's origin allowlists. Implemented by the blessed
@@ -76,16 +82,23 @@ class PwcPolicyDelegate {
 // tests and for components whose allowlists do not change at runtime.
 class FixedPwcPolicyDelegate : public PwcPolicyDelegate {
  public:
-  FixedPwcPolicyDelegate(std::vector<url::Origin> navigation_allowlist,
-                         std::vector<url::Origin> capability_allowlist);
+  // `insecure_localhost_allowlist` lists the HTTP origins in
+  // `navigation_allowlist` that may be used for local development (see
+  // AllowsInsecureDevOrigin()). Origins that are not on localhost are ignored.
+  FixedPwcPolicyDelegate(
+      std::vector<url::Origin> navigation_allowlist,
+      std::vector<url::Origin> capability_allowlist,
+      std::vector<url::Origin> insecure_localhost_allowlist = {});
   ~FixedPwcPolicyDelegate() override;
 
   bool IsNavigationAllowed(const url::Origin& origin) const override;
   bool IsCapabilityOrigin(const url::Origin& origin) const override;
+  bool AllowsInsecureDevOrigin(const url::Origin& origin) const override;
 
  private:
   const std::vector<url::Origin> navigation_allowlist_;
   const std::vector<url::Origin> capability_allowlist_;
+  const std::vector<url::Origin> insecure_localhost_allowlist_;
 };
 
 // The policy a PrivilegedWebContents enforces: the component identity and
@@ -102,8 +115,14 @@ class PwcComponentPolicy {
     kOpenAsUnrelatedTab,
   };
 
+  // `isolation_key` separates instances of a component that must be isolated
+  // from each other. Policies with different keys have different feature_ids,
+  // so their WebContents never share a renderer process, even on the same
+  // origin. It is required for kAgent (the extension ID), and must be empty for
+  // all other components.
   PwcComponentPolicy(PrivilegedComponent component,
-                     std::unique_ptr<PwcPolicyDelegate> delegate);
+                     std::unique_ptr<PwcPolicyDelegate> delegate,
+                     std::string_view isolation_key = {});
   PwcComponentPolicy(const PwcComponentPolicy&) = delete;
   PwcComponentPolicy& operator=(const PwcComponentPolicy&) = delete;
   ~PwcComponentPolicy();
@@ -118,8 +137,8 @@ class PwcComponentPolicy {
   // downgrade, so they live in this security-reviewed file rather than at the
   // creation site.
   //
-  // Opaque per-component process-grouping id, derived from the
-  // PrivilegedComponent value so it is distinct per component by
+  // Opaque process-grouping id, derived from the PrivilegedComponent value and
+  // the isolation key so it is distinct for each combination of them by
   // construction. WebContents with the same id may share a renderer process
   // with each other -- still subject to site isolation, so only different
   // instances of the same site actually coalesce -- but never share a process
@@ -156,7 +175,8 @@ class PwcComponentPolicy {
   };
 
   static ContentEnforcement ContentEnforcementForComponent(
-      PrivilegedComponent component);
+      PrivilegedComponent component,
+      std::string_view isolation_key);
 
   const PrivilegedComponent component_;
   const std::unique_ptr<PwcPolicyDelegate> delegate_;

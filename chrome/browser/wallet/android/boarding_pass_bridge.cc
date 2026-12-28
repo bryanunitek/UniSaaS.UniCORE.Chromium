@@ -18,16 +18,17 @@ namespace wallet {
 
 namespace {
 base::OnceCallback<void(const std::vector<std::string>&)> AdaptCallbackForJava(
-    JavaRef<jobject> jcallback) {
-  auto adaptor = [](JavaRef<jobject> jcallback,
+    JavaRef<JCallback<JArray<jstring>>> jcallback) {
+  auto adaptor = [](JavaRef<JCallback<JArray<jstring>>> jcallback,
                     const std::vector<std::string>& result) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
     base::android::RunObjectCallbackAndroid(
-        jcallback, base::android::ToJavaArrayOfStrings(env, std::move(result)));
+        jcallback, base::android::ToJavaArrayOfStrings(env, result));
   };
 
-  return base::BindOnce(adaptor,
-                        jni_zero::ScopedJavaGlobalRef<jobject>(jcallback));
+  return base::BindOnce(
+      adaptor,
+      jni_zero::ScopedJavaGlobalRef<JCallback<JArray<jstring>>>(jcallback));
 }
 }  // namespace
 
@@ -37,7 +38,7 @@ static bool JNI_BoardingPassBridge_ShouldDetect(const std::string& url) {
 
 static void JNI_BoardingPassBridge_DetectBoardingPass(
     content::WebContents* web_contents,
-    JavaRef<jobject> jcallback) {
+    JavaRef<JCallback<JArray<jstring>>> jcallback) {
   // BoardingPassDetector is auto deleting.
   BoardingPassDetector* detector = new BoardingPassDetector();
   auto callback = AdaptCallbackForJava(jcallback);

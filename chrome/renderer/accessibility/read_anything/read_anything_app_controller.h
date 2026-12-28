@@ -16,6 +16,7 @@
 #include "base/scoped_observation.h"
 #include "base/timer/timer.h"
 #include "chrome/common/read_anything/read_anything.mojom.h"
+#include "chrome/common/read_anything/read_anything_webui_enums.mojom-shared.h"
 #include "chrome/renderer/accessibility/read_anything/read_aloud_app_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_anything_app_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_anything_distiller.h"
@@ -153,6 +154,7 @@ class ReadAnythingAppController
       read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner) override;
   void OnTabWillDetach() override;
   void OnTabMuteStateChange(bool muted) override;
+  void OnTabTitleChanged(const std::string& title) override;
   void UpdateContent(const std::string& title,
                      const std::string& content) override;
   void OnReadabilityDistillationStateChanged(
@@ -217,8 +219,7 @@ class ReadAnythingAppController
   int UnexpectedUpdateContentStopSource() const;
   int MaxLineWidth() const;
   int WebUiOwner() const;
-  int DistillationTypeScreen2x() const;
-  int DistillationTypeReadability() const;
+  std::string TabTitle() const;
   bool IsInSelectionMode() const;
   std::string GetStoredVoice() const;
   const std::vector<std::string>& GetLanguagesEnabledInPref() const;
@@ -264,6 +265,7 @@ class ReadAnythingAppController
   void OnRenderedTextBlocksAvailable(const std::vector<std::u16string>& blocks);
   v8::Local<v8::Value> GetAXMapping(int index);
   bool IsGoogleDocs() const;
+  bool HasActiveTree() const;
   bool IsPdf() const;
   bool IsContentTranslated() const;
   // The model's TranslationState, as an int for the WebUI.
@@ -347,7 +349,7 @@ class ReadAnythingAppController
 
   void SetLanguageForTesting(const std::string& language_code);
   void set_forced_distillation_method_for_testing(
-      ReadAnythingAppModel::DistillationMethod method) {
+      read_anything::mojom::DistillationMethod method) {
     forced_distillation_method_for_testing_ = method;
     model_.set_current_content_distillation_method(method);
   }
@@ -413,7 +415,7 @@ class ReadAnythingAppController
 
   // Returns the initial distillation method based on feature flags and the
   // active tree's page type (e.g. if it's a PDF).
-  ReadAnythingAppModel::DistillationMethod GetInitialDistillationMethod() const;
+  read_anything::mojom::DistillationMethod GetInitialDistillationMethod() const;
 
   void ExecuteJavaScript(const std::string& script);
 
@@ -535,6 +537,10 @@ class ReadAnythingAppController
   mojo::Remote<read_anything::mojom::UntrustedPageHandler> page_handler_;
   mojo::Receiver<read_anything::mojom::UntrustedPage> receiver_{this};
 
+  // The title of the tab that Reading Mode is reading, from
+  // `UntrustedPage::OnTabTitleChanged()`.
+  std::string tab_title_;
+
   std::map<ui::AXNodeID, SkBitmap> downloaded_images_;
 
   // Model that holds Read Aloud state for this controller.
@@ -621,7 +627,7 @@ class ReadAnythingAppController
   // navigation has already been recorded.
   bool has_logged_distillation_status_ = false;
 
-  std::optional<ReadAnythingAppModel::DistillationMethod>
+  std::optional<read_anything::mojom::DistillationMethod>
       forced_distillation_method_for_testing_;
 
   // The last selection that the side panel asked the main page to set, or

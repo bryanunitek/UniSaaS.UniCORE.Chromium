@@ -5,11 +5,11 @@
 #ifndef COMPONENTS_PAGE_INFO_ANDROID_CONNECTION_INFO_VIEW_ANDROID_H_
 #define COMPONENTS_PAGE_INFO_ANDROID_CONNECTION_INFO_VIEW_ANDROID_H_
 
-#include <jni.h>
-
 #include <memory>
 
 #include "base/memory/raw_ptr.h"
+#include "components/page_info/android/jni_headers/ConnectionInfoView_shared_jni.h"
+#include "components/page_info/page_info.h"
 #include "components/page_info/page_info_ui.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -25,9 +25,10 @@ class PageInfoClient;
 // connection and certificate information for the website.
 class ConnectionInfoViewAndroid : public PageInfoUI {
  public:
-  ConnectionInfoViewAndroid(JNIEnv* env,
-                            jni_zero::JavaRef<jobject> java_page_info,
-                            content::WebContents* web_contents);
+  ConnectionInfoViewAndroid(
+      jni_zero::JavaRef<JConnectionInfoView> java_page_info,
+      content::WebContents* web_contents,
+      PageInfo::Surface surface = PageInfo::Surface::kDefault);
 
   ConnectionInfoViewAndroid(const ConnectionInfoViewAndroid&) = delete;
   ConnectionInfoViewAndroid& operator=(const ConnectionInfoViewAndroid&) =
@@ -37,8 +38,7 @@ class ConnectionInfoViewAndroid : public PageInfoUI {
 
   // Revokes any current user exceptions for bypassing SSL error interstitials
   // on this page.
-  void ResetCertDecisions(JNIEnv* env,
-                          jni_zero::JavaRef<jobject> java_web_contents);
+  void ResetCertDecisions(jni_zero::JavaRef<JWebContents> java_web_contents);
 
   // PageInfoUI implementations.
   void SetIdentityInfo(const IdentityInfo& identity_info) override;
@@ -51,7 +51,7 @@ class ConnectionInfoViewAndroid : public PageInfoUI {
   raw_ptr<page_info::PageInfoClient> page_info_client_;
 
   // The java prompt implementation.
-  jni_zero::ScopedJavaGlobalRef<jobject> popup_jobject_;
+  jni_zero::ScopedJavaGlobalRef<JConnectionInfoView> popup_jobject_;
 };
 
 #endif  // COMPONENTS_PAGE_INFO_ANDROID_CONNECTION_INFO_VIEW_ANDROID_H_

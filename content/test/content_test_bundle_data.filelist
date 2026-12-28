@@ -841,12 +841,16 @@ data/accessibility/aria/annotation-roles-expected-blink.txt
 data/accessibility/aria/annotation-roles-expected-mac.txt
 data/accessibility/aria/annotation-roles-expected-uia-win.txt
 data/accessibility/aria/annotation-roles-expected-win.txt
+data/accessibility/aria/annotation-roles-new-class-feature-expected-android-external.txt
+data/accessibility/aria/annotation-roles-new-class-feature-expected-android.txt
 data/accessibility/aria/annotation-roles.html
 data/accessibility/aria/apg-patterns-thirdparty/accordion-expected-android-external.txt
 data/accessibility/aria/apg-patterns-thirdparty/accordion-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/accordion-expected-blink.txt
 data/accessibility/aria/apg-patterns-thirdparty/accordion-expected-mac.txt
 data/accessibility/aria/apg-patterns-thirdparty/accordion-expected-win.txt
+data/accessibility/aria/apg-patterns-thirdparty/accordion-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns-thirdparty/accordion-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/advanced-data-grid-expected-android-external.txt
 data/accessibility/aria/apg-patterns-thirdparty/advanced-data-grid-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/advanced-data-grid-expected-blink.txt
@@ -882,11 +886,15 @@ data/accessibility/aria/apg-patterns-thirdparty/carousel-1-prev-next-expected-an
 data/accessibility/aria/apg-patterns-thirdparty/carousel-1-prev-next-expected-blink.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-1-prev-next-expected-mac.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-1-prev-next-expected-win.txt
+data/accessibility/aria/apg-patterns-thirdparty/carousel-1-prev-next-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns-thirdparty/carousel-1-prev-next-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-expected-android-external.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-expected-blink.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-expected-mac.txt
 data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-expected-win.txt
+data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns-thirdparty/carousel-2-tablist-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/checkbox-expected-android-external.txt
 data/accessibility/aria/apg-patterns-thirdparty/checkbox-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/checkbox-expected-blink.txt
@@ -971,6 +979,8 @@ data/accessibility/aria/apg-patterns-thirdparty/disclosure-navigation-hybrid-exp
 data/accessibility/aria/apg-patterns-thirdparty/disclosure-navigation-hybrid-expected-win.txt
 data/accessibility/aria/apg-patterns-thirdparty/disclosure-navigation-hybrid-new-class-feature-expected-android-external.txt
 data/accessibility/aria/apg-patterns-thirdparty/disclosure-navigation-hybrid-new-class-feature-expected-android.txt
+data/accessibility/aria/apg-patterns-thirdparty/disclosure-navigation-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns-thirdparty/disclosure-navigation-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/feed-display-expected-android-external.txt
 data/accessibility/aria/apg-patterns-thirdparty/feed-display-expected-android.txt
 data/accessibility/aria/apg-patterns-thirdparty/feed-display-expected-blink.txt
@@ -1164,6 +1174,8 @@ data/accessibility/aria/apg-patterns/aria-accordion-expected-android.txt
 data/accessibility/aria/apg-patterns/aria-accordion-expected-blink.txt
 data/accessibility/aria/apg-patterns/aria-accordion-expected-mac.txt
 data/accessibility/aria/apg-patterns/aria-accordion-expected-win.txt
+data/accessibility/aria/apg-patterns/aria-accordion-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns/aria-accordion-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns/aria-accordion.html
 data/accessibility/aria/apg-patterns/aria-alertdialog-expected-android-assist-data.txt
 data/accessibility/aria/apg-patterns/aria-alertdialog-expected-android-external.txt
@@ -1184,12 +1196,16 @@ data/accessibility/aria/apg-patterns/aria-carousel-buttons-expected-android.txt
 data/accessibility/aria/apg-patterns/aria-carousel-buttons-expected-blink.txt
 data/accessibility/aria/apg-patterns/aria-carousel-buttons-expected-mac.txt
 data/accessibility/aria/apg-patterns/aria-carousel-buttons-expected-win.txt
+data/accessibility/aria/apg-patterns/aria-carousel-buttons-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns/aria-carousel-buttons-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns/aria-carousel-buttons.html
 data/accessibility/aria/apg-patterns/aria-carousel-tabs-expected-android-external.txt
 data/accessibility/aria/apg-patterns/aria-carousel-tabs-expected-android.txt
 data/accessibility/aria/apg-patterns/aria-carousel-tabs-expected-blink.txt
 data/accessibility/aria/apg-patterns/aria-carousel-tabs-expected-mac.txt
 data/accessibility/aria/apg-patterns/aria-carousel-tabs-expected-win.txt
+data/accessibility/aria/apg-patterns/aria-carousel-tabs-new-class-feature-expected-android-external.txt
+data/accessibility/aria/apg-patterns/aria-carousel-tabs-new-class-feature-expected-android.txt
 data/accessibility/aria/apg-patterns/aria-carousel-tabs.html
 data/accessibility/aria/apg-patterns/aria-listbox-grouped-expected-android-external.txt
 data/accessibility/aria/apg-patterns/aria-listbox-grouped-expected-android.txt
@@ -1428,6 +1444,8 @@ data/accessibility/aria/aria-code-expected-blink.txt
 data/accessibility/aria/aria-code-expected-mac.txt
 data/accessibility/aria/aria-code-expected-uia-win.txt
 data/accessibility/aria/aria-code-expected-win.txt
+data/accessibility/aria/aria-code-new-class-feature-expected-android-external.txt
+data/accessibility/aria/aria-code-new-class-feature-expected-android.txt
 data/accessibility/aria/aria-code.html
 data/accessibility/aria/aria-col-attr-expected-android-assist-data.txt
 data/accessibility/aria/aria-col-attr-expected-android-external.txt
@@ -1717,6 +1735,8 @@ data/accessibility/aria/aria-form-expected-auralinux.txt
 data/accessibility/aria/aria-form-expected-blink.txt
 data/accessibility/aria/aria-form-expected-mac.txt
 data/accessibility/aria/aria-form-expected-win.txt
+data/accessibility/aria/aria-form-new-class-feature-expected-android-external.txt
+data/accessibility/aria/aria-form-new-class-feature-expected-android.txt
 data/accessibility/aria/aria-form.html
 data/accessibility/aria/aria-generic-expected-android-assist-data.txt
 data/accessibility/aria/aria-generic-expected-android-external.txt
@@ -1917,6 +1937,8 @@ data/accessibility/aria/aria-label-with-tabindex-expected-blink.txt
 data/accessibility/aria/aria-label-with-tabindex-expected-mac.txt
 data/accessibility/aria/aria-label-with-tabindex-expected-uia-win.txt
 data/accessibility/aria/aria-label-with-tabindex-expected-win.txt
+data/accessibility/aria/aria-label-with-tabindex-new-class-feature-expected-android-external.txt
+data/accessibility/aria/aria-label-with-tabindex-new-class-feature-expected-android.txt
 data/accessibility/aria/aria-label-with-tabindex.html
 data/accessibility/aria/aria-label-with-visual-content-expected-android-external.txt
 data/accessibility/aria/aria-label-with-visual-content-expected-android.txt
@@ -2354,6 +2376,8 @@ data/accessibility/aria/aria-region-expected-auralinux.txt
 data/accessibility/aria/aria-region-expected-blink.txt
 data/accessibility/aria/aria-region-expected-mac.txt
 data/accessibility/aria/aria-region-expected-win.txt
+data/accessibility/aria/aria-region-new-class-feature-expected-android-external.txt
+data/accessibility/aria/aria-region-new-class-feature-expected-android.txt
 data/accessibility/aria/aria-region.html
 data/accessibility/aria/aria-relevant-expected-android-assist-data.txt
 data/accessibility/aria/aria-relevant-expected-android-external.txt
@@ -2536,6 +2560,8 @@ data/accessibility/aria/aria-subscript-expected-blink.txt
 data/accessibility/aria/aria-subscript-expected-mac.txt
 data/accessibility/aria/aria-subscript-expected-uia-win.txt
 data/accessibility/aria/aria-subscript-expected-win.txt
+data/accessibility/aria/aria-subscript-new-class-feature-expected-android-external.txt
+data/accessibility/aria/aria-subscript-new-class-feature-expected-android.txt
 data/accessibility/aria/aria-subscript.html
 data/accessibility/aria/aria-superscript-expected-android-assist-data.txt
 data/accessibility/aria/aria-superscript-expected-android-external.txt
@@ -2545,6 +2571,8 @@ data/accessibility/aria/aria-superscript-expected-blink.txt
 data/accessibility/aria/aria-superscript-expected-mac.txt
 data/accessibility/aria/aria-superscript-expected-uia-win.txt
 data/accessibility/aria/aria-superscript-expected-win.txt
+data/accessibility/aria/aria-superscript-new-class-feature-expected-android-external.txt
+data/accessibility/aria/aria-superscript-new-class-feature-expected-android.txt
 data/accessibility/aria/aria-superscript.html
 data/accessibility/aria/aria-switch-expected-android-assist-data.txt
 data/accessibility/aria/aria-switch-expected-android-external.txt
@@ -2912,6 +2940,8 @@ data/accessibility/aria/supplemental-description-region-expected-android-assist-
 data/accessibility/aria/supplemental-description-region-expected-android-external.txt
 data/accessibility/aria/supplemental-description-region-expected-android.txt
 data/accessibility/aria/supplemental-description-region-expected-blink.txt
+data/accessibility/aria/supplemental-description-region-new-class-feature-expected-android-external.txt
+data/accessibility/aria/supplemental-description-region-new-class-feature-expected-android.txt
 data/accessibility/aria/supplemental-description-region.html
 data/accessibility/aria/supplemental-description-select-expected-android-assist-data.txt
 data/accessibility/aria/supplemental-description-select-expected-android-external.txt
@@ -4307,6 +4337,8 @@ data/accessibility/html/accordion-expected-blink.txt
 data/accessibility/html/accordion-expected-mac.txt
 data/accessibility/html/accordion-expected-uia-win.txt
 data/accessibility/html/accordion-expected-win.txt
+data/accessibility/html/accordion-new-class-feature-expected-android-external.txt
+data/accessibility/html/accordion-new-class-feature-expected-android.txt
 data/accessibility/html/accordion.html
 data/accessibility/html/action-verbs-expected-android-assist-data.txt
 data/accessibility/html/action-verbs-expected-android-external.txt
@@ -4454,7 +4486,11 @@ data/accessibility/html/blockquote-levels-expected-fuchsia.txt
 data/accessibility/html/blockquote-levels-expected-mac.txt
 data/accessibility/html/blockquote-levels-expected-uia-win.txt
 data/accessibility/html/blockquote-levels-expected-win.txt
+data/accessibility/html/blockquote-levels-new-class-feature-expected-android-external.txt
+data/accessibility/html/blockquote-levels-new-class-feature-expected-android.txt
 data/accessibility/html/blockquote-levels.html
+data/accessibility/html/blockquote-new-class-feature-expected-android-external.txt
+data/accessibility/html/blockquote-new-class-feature-expected-android.txt
 data/accessibility/html/blockquote.html
 data/accessibility/html/body-expected-android-assist-data.txt
 data/accessibility/html/body-expected-android-external.txt
@@ -4623,6 +4659,8 @@ data/accessibility/html/code-expected-fuchsia.txt
 data/accessibility/html/code-expected-mac.txt
 data/accessibility/html/code-expected-uia-win.txt
 data/accessibility/html/code-expected-win.txt
+data/accessibility/html/code-new-class-feature-expected-android-external.txt
+data/accessibility/html/code-new-class-feature-expected-android.txt
 data/accessibility/html/code.html
 data/accessibility/html/col-expected-android-assist-data.txt
 data/accessibility/html/col-expected-android-external.txt
@@ -4999,6 +5037,8 @@ data/accessibility/html/em-expected-fuchsia.txt
 data/accessibility/html/em-expected-mac.txt
 data/accessibility/html/em-expected-uia-win.txt
 data/accessibility/html/em-expected-win.txt
+data/accessibility/html/em-new-class-feature-expected-android-external.txt
+data/accessibility/html/em-new-class-feature-expected-android.txt
 data/accessibility/html/em.html
 data/accessibility/html/embed-expected-android-assist-data.txt
 data/accessibility/html/embed-expected-android-external.txt
@@ -5082,6 +5122,8 @@ data/accessibility/html/form-expected-fuchsia.txt
 data/accessibility/html/form-expected-mac.txt
 data/accessibility/html/form-expected-uia-win.txt
 data/accessibility/html/form-expected-win.txt
+data/accessibility/html/form-new-class-feature-expected-android-external.txt
+data/accessibility/html/form-new-class-feature-expected-android.txt
 data/accessibility/html/form-validation-message-expected-auralinux.txt
 data/accessibility/html/form-validation-message-expected-blink.txt
 data/accessibility/html/form-validation-message-expected-fuchsia.txt
@@ -6568,6 +6610,8 @@ data/accessibility/html/section-expected-fuchsia.txt
 data/accessibility/html/section-expected-mac.txt
 data/accessibility/html/section-expected-uia-win.txt
 data/accessibility/html/section-expected-win.txt
+data/accessibility/html/section-new-class-feature-expected-android-external.txt
+data/accessibility/html/section-new-class-feature-expected-android.txt
 data/accessibility/html/section.html
 data/accessibility/html/select-disabled-expected-android.txt
 data/accessibility/html/select-disabled-expected-blink.txt
@@ -6723,6 +6767,8 @@ data/accessibility/html/strong-expected-fuchsia.txt
 data/accessibility/html/strong-expected-mac.txt
 data/accessibility/html/strong-expected-uia-win.txt
 data/accessibility/html/strong-expected-win.txt
+data/accessibility/html/strong-new-class-feature-expected-android-external.txt
+data/accessibility/html/strong-new-class-feature-expected-android.txt
 data/accessibility/html/strong.html
 data/accessibility/html/style-expected-android.txt
 data/accessibility/html/style-expected-auralinux.txt
@@ -6740,6 +6786,8 @@ data/accessibility/html/sub-expected-fuchsia.txt
 data/accessibility/html/sub-expected-mac.txt
 data/accessibility/html/sub-expected-uia-win.txt
 data/accessibility/html/sub-expected-win.txt
+data/accessibility/html/sub-new-class-feature-expected-android-external.txt
+data/accessibility/html/sub-new-class-feature-expected-android.txt
 data/accessibility/html/sub.html
 data/accessibility/html/summary-as-heading-expected-android.txt
 data/accessibility/html/summary-as-heading-expected-auralinux.txt
@@ -6769,6 +6817,8 @@ data/accessibility/html/sup-expected-fuchsia.txt
 data/accessibility/html/sup-expected-mac.txt
 data/accessibility/html/sup-expected-uia-win.txt
 data/accessibility/html/sup-expected-win.txt
+data/accessibility/html/sup-new-class-feature-expected-android-external.txt
+data/accessibility/html/sup-new-class-feature-expected-android.txt
 data/accessibility/html/sup.html
 data/accessibility/html/svg-and-math-elements-expected-auralinux.txt
 data/accessibility/html/svg-and-math-elements-expected-blink.txt
@@ -6909,6 +6959,7 @@ data/accessibility/html/tabindex-with-link-children-expected-win.txt
 data/accessibility/html/tabindex-with-link-children.html
 data/accessibility/html/tabindex-with-list-child-expected-android.txt
 data/accessibility/html/tabindex-with-list-child-expected-blink.txt
+data/accessibility/html/tabindex-with-list-child-new-class-feature-expected-android.txt
 data/accessibility/html/tabindex-with-list-child.html
 data/accessibility/html/table-canvas-fallback-expected-blink.txt
 data/accessibility/html/table-canvas-fallback.html
@@ -9125,6 +9176,8 @@ data/permissions-policy2.html.mock-http-headers
 data/permissions-policy3.html
 data/permissions-policy3.html.mock-http-headers
 data/permissions-policy4.html
+data/persistent_widgets/basic.html
+data/persistent_widgets/widget.html
 data/plain.txt
 data/plain.txt.mock-http-headers
 data/pointerlock_on_dropped_elem.html

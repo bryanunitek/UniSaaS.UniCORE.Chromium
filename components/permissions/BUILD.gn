@@ -46,6 +46,8 @@ source_set("permissions") {
     "contexts/clipboard_sanitized_write_permission_context.h",
     "contexts/geolocation_permission_context.cc",
     "contexts/geolocation_permission_context.h",
+    "contexts/gpu_permission_context.cc",
+    "contexts/gpu_permission_context.h",
     "contexts/keyboard_lock_permission_context.cc",
     "contexts/keyboard_lock_permission_context.h",
     "contexts/local_fonts_permission_context.cc",
@@ -227,7 +229,6 @@ source_set("permissions") {
       "//components/location/android:settings",
       "//components/messages/android",
       "//components/permissions/android:core_jni",
-      "//components/permissions/android:jni_headers",
       "//components/permissions/android:native",
       "//components/prefs",
       "//components/resources:android_resources",
@@ -279,6 +280,9 @@ source_set("permissions") {
     "//ui/base/unowned_user_data",
     "//ui/gfx/geometry",
   ]
+  if (is_android) {
+    public_deps += [ "//components/permissions/android:jni_headers" ]
+  }
 }
 
 source_set("permission_prompt_observer") {
@@ -390,6 +394,9 @@ source_set("unit_tests") {
     sources += [
       "bluetooth_chooser_controller_unittest.cc",
       "bluetooth_scanning_prompt_controller_unittest.cc",
+
+      # The GPU content setting is only registered on desktop.
+      "contexts/gpu_permission_context_unittest.cc",
     ]
   }
   if (is_android) {

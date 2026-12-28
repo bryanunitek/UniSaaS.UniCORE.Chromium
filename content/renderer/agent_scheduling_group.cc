@@ -226,13 +226,14 @@ blink::WebView* AgentSchedulingGroup::CreateWebView(
 
   blink::WebView* web_view = blink::WebView::Create(
       new SelfOwnedWebViewClient(), params->hidden,
-      std::move(params->prerender_param), /*fenced_frame_mode=*/std::nullopt,
+      std::move(params->prerender_param),
       /*compositing_enabled=*/true, params->never_composited,
       opener_frame ? opener_frame->View() : nullptr,
       std::move(params->blink_page_broadcast), agent_group_scheduler(),
       params->session_storage_namespace_id, params->base_background_color,
       params->browsing_context_group_token, &params->color_provider_colors,
-      params->history_index, params->history_length);
+      params->history_index, params->history_length,
+      params->type == mojom::ViewWidgetType::kPersistentWidget);
 
   web_view->SetRendererPreferences(params->renderer_preferences);
   web_view->SetWebPreferences(params->web_preferences);

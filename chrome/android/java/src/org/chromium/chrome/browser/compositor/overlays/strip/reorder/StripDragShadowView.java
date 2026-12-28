@@ -45,6 +45,7 @@ import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tasks.tab_management.TabGridCardUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
+import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataProvider;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper.DefaultFaviconHelper;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupColorPickerUtils;
@@ -98,6 +99,7 @@ public class StripDragShadowView extends FrameLayout {
     private BrowserControlsStateProvider mBrowserControlStateProvider;
     private TabModelSelector mTabModelSelector;
     private ShadowUpdateHost mShadowUpdateHost;
+    private @Nullable TabListDataProvider mDataProvider;
     private @Nullable DefaultFaviconHelper mDefaultFaviconHelper;
 
     // Thumbnail Providers
@@ -143,6 +145,7 @@ public class StripDragShadowView extends FrameLayout {
      * @param tabContentManager Manager providing tab thumbnail snapshots.
      * @param tabModelSelector The {@link TabModelSelector} to use.
      * @param shadowUpdateHost The host to push updates to.
+     * @param dataProvider Optional {@link TabListDataProvider} for tab group metadata.
      */
     @Initializer
     public void initialize(
@@ -150,10 +153,12 @@ public class StripDragShadowView extends FrameLayout {
             MultiThumbnailCardProvider multiThumbnailCardProvider,
             TabContentManager tabContentManager,
             TabModelSelector tabModelSelector,
-            ShadowUpdateHost shadowUpdateHost) {
+            ShadowUpdateHost shadowUpdateHost,
+            @Nullable TabListDataProvider dataProvider) {
         mBrowserControlStateProvider = browserControlsStateProvider;
         mTabModelSelector = tabModelSelector;
         mShadowUpdateHost = shadowUpdateHost;
+        mDataProvider = dataProvider;
 
         mMultiThumbnailCardProvider = multiThumbnailCardProvider;
         mSingleThumbnailCardProvider = new TabContentManagerThumbnailProvider(tabContentManager);
@@ -273,14 +278,27 @@ public class StripDragShadowView extends FrameLayout {
         clear();
         Context context = getContext();
         boolean isIncognito = tab.isIncognitoBranded();
-        TabModel tabModel = mTabModelSelector.getModel(tab.isOffTheRecord());
-        if (tabModel == null) return;
-
-        // Background color.
         TabGroupId tabGroupId = tab.getTabGroupId();
         assert tabGroupId != null : "The tab group ID should be non-null";
-        @TabGroupColorId int colorId = tabModel.getTabGroupColorWithFallback(tabGroupId);
 
+        @TabGroupColorId int colorId;
+        String defaultGroupTitle;
+        if (mDataProvider != null) {
+            TabListDataProvider dataProvider = mDataProvider;
+            colorId = dataProvider.getTabGroupColor(tabGroupId);
+            defaultGroupTitle =
+                    TabGroupTitleUtils.getDisplayableTitle(
+                            context,
+                            dataProvider.getTabGroupTitle(tabGroupId),
+                            () -> dataProvider.getTabsInGroup(tabGroupId));
+        } else {
+            TabModel tabModel = mTabModelSelector.getModel(tab.isOffTheRecord());
+            colorId = tabModel.getTabGroupColorWithFallback(tabGroupId);
+            defaultGroupTitle =
+                    TabGroupTitleUtils.getDisplayableTitle(context, tabModel, tabGroupId);
+        }
+
+        // Background color.
         @ColorInt
         int groupColor =
                 TabGroupColorPickerUtils.getTabGroupColorPickerItemColor(
@@ -288,8 +306,6 @@ public class StripDragShadowView extends FrameLayout {
         mCardView.setBackgroundTintList(ColorStateList.valueOf(groupColor));
 
         // Group title text.
-        String defaultGroupTitle =
-                TabGroupTitleUtils.getDisplayableTitle(context, tabModel, tabGroupId);
         mTitleView.setText(defaultGroupTitle);
         mTitleView.setTextColor(
                 TabGroupColorPickerUtils.getTabGroupColorPickerItemTextColor(
@@ -330,10 +346,7 @@ public class StripDragShadowView extends FrameLayout {
         mHeightPx = isMultiTabDrag ? mSourceHeightPx : cardSize.getHeight();
 
         updateLayoutParams(mWidthPx, mHeightPx);
-        measure(
-                View.MeasureSpec.makeMeasureSpec(mWidthPx, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(mHeightPx, View.MeasureSpec.EXACTLY));
-        layout(0, 0, mWidthPx, mHeightPx);
+        measureAndLayout(mWidthPx, mHeightPx);
 
         if (isMultiTabDrag) return;
         assert metadata != null;
@@ -378,8 +391,8 @@ public class StripDragShadowView extends FrameLayout {
     public void expand() {
         if (mRunningAnimator != null && mRunningAnimator.isRunning()) mRunningAnimator.end();
 
-        setProgress(0.f);
-        mRunningAnimator = ObjectAnimator.ofFloat(this, PROGRESS, 1.f);
+        mProgress = 0.f;
+        mRunningAnimator = ObjectAnimator.ofFloat(this, PROGRESS, 0.f, 1.f);
         mRunningAnimator.setInterpolator(Interpolators.STANDARD_DEFAULT_EFFECTS);
         mRunningAnimator.setDuration(ANIM_EXPAND_MS);
         mRunningAnimator.start();
@@ -396,6 +409,13 @@ public class StripDragShadowView extends FrameLayout {
         setLayoutParams(layoutParams);
     }
 
+    private void measureAndLayout(int width, int height) {
+        measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        layout(0, 0, width, height);
+    }
+
     private void setProgress(float progress) {
         assert progress >= 0.f && progress <= 1.f : "Invalid animation progress value.";
         mProgress = progress;
@@ -403,7 +423,10 @@ public class StripDragShadowView extends FrameLayout {
         int width = (int) lerp(mSourceWidthPx, mWidthPx, progress);
         int height = (int) lerp(mSourceHeightPx, mHeightPx, progress);
         updateLayoutParams(width, height);
-        post(() -> mShadowUpdateHost.requestUpdate());
+        measureAndLayout(width, height);
+        if (width > 0 && height > 0) {
+            mShadowUpdateHost.requestUpdate();
+        }
     }
 
     private float getProgress() {
@@ -465,7 +488,7 @@ public class StripDragShadowView extends FrameLayout {
         // Ignore stale results, e.g. if the drag has ended or another tab is now being dragged.
         if (mTab != tab) return;
         mFaviconView.setImageBitmap(favicon);
-        mShadowUpdateHost.requestUpdate();
+        relayoutAndRequestUpdate();
     }
 
     private TabObserver getFaviconUpdateTabObserver() {
@@ -479,9 +502,18 @@ public class StripDragShadowView extends FrameLayout {
                     }
                 }
                 mFaviconView.setImageBitmap(icon);
-                mShadowUpdateHost.requestUpdate();
+                relayoutAndRequestUpdate();
             }
         };
+    }
+
+    private void relayoutAndRequestUpdate() {
+        // Off-tree ImageView updates do not propagate requestLayout() to a parent, so re-measure
+        // and re-layout at the current shadow dimensions before redrawing the drag shadow.
+        if (getWidth() > 0 && getHeight() > 0) {
+            measureAndLayout(getWidth(), getHeight());
+        }
+        mShadowUpdateHost.requestUpdate();
     }
 
     protected @Nullable Tab getTabForTesting() {

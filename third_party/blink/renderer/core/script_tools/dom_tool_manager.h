@@ -7,31 +7,24 @@
 
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/core/core_export.h"
-#include "third_party/blink/renderer/core/dom/events/event_target.h"
 #include "third_party/blink/renderer/core/script_tools/model_context.h"
+#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 
 namespace blink {
 
-class Document;
 class ExceptionState;
-class ToolManagerRegisterToolOptions;
 class ToolManagerTool;
 class V8ToolExecuteCallback;
 
 // Implements the `ToolManager` Web IDL interface (`window.toolManager`).
-class CORE_EXPORT DOMToolManager final : public EventTarget {
+class CORE_EXPORT DOMToolManager final : public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  DOMToolManager(Document& document, ModelContext& model_context);
+  explicit DOMToolManager(ModelContext& model_context);
 
-  DEFINE_ATTRIBUTE_EVENT_LISTENER(toolactivated, kToolactivated)
-  DEFINE_ATTRIBUTE_EVENT_LISTENER(toolcancel, kToolcancel)
-
-  ScriptPromise<IDLUndefined> registerTool(
-      ScriptState* script_state,
-      ToolManagerTool* tool,
-      ToolManagerRegisterToolOptions* options);
+  ScriptPromise<IDLUndefined> registerTool(ScriptState* script_state,
+                                           ToolManagerTool* tool);
   ScriptPromise<IDLUndefined> resumeTool(ScriptState* script_state,
                                          const String& token,
                                          V8ToolExecuteCallback* callback);
@@ -42,11 +35,6 @@ class CORE_EXPORT DOMToolManager final : public EventTarget {
   void Trace(Visitor*) const override;
 
  private:
-  // EventTarget:
-  const AtomicString& InterfaceName() const override;
-  ExecutionContext* GetExecutionContext() const override;
-
-  Member<Document> document_;
   Member<ModelContext> model_context_;
 };
 

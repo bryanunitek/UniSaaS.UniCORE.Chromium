@@ -1013,7 +1013,9 @@ public class WebContentsAccessibilityTest {
         setupTestFromFile("content/test/data/android/type_window_content_changed_events.html");
 
         // Determine the current max events to fire.
-        int maxEvents = mActivityTestRule.mWcax.getMaxContentChangedEventsToFireForTesting();
+        int maxEvents =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> mActivityTestRule.mWcax.getMaxContentChangedEventsToFireForTesting());
 
         // Find the button node.
         int vvid = waitForNodeMatching(sClassNameMatcher, "android.widget.Button");
@@ -1050,7 +1052,10 @@ public class WebContentsAccessibilityTest {
         setupTestFromFile("content/test/data/android/type_window_content_changed_events.html");
 
         // "Disable" event suppression by setting an arbitrarily high max events value.
-        mActivityTestRule.mWcax.setMaxContentChangedEventsToFireForTesting(Integer.MAX_VALUE);
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mActivityTestRule.mWcax.setMaxContentChangedEventsToFireForTesting(
+                                Integer.MAX_VALUE));
 
         // Find the button node.
         int vvid = waitForNodeMatching(sClassNameMatcher, "android.widget.Button");
@@ -1109,7 +1114,8 @@ public class WebContentsAccessibilityTest {
         setupTestWithHTML(html);
 
         // To avoid targeting root node
-        mActivityTestRule.mWcax.setMaxContentChangedEventsToFireForTesting(10);
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mActivityTestRule.mWcax.setMaxContentChangedEventsToFireForTesting(10));
 
         int label1Vvid = waitForNodeMatching(sViewIdResourceNameMatcher, "label1");
         int infoPanel1Vvid = waitForNodeMatching(sViewIdResourceNameMatcher, "info_panel_1");
@@ -4096,6 +4102,7 @@ public class WebContentsAccessibilityTest {
         // Set hover state to true so handleHover can process events.
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
+                    AccessibilityStateTestHelper.setIsTouchExplorationEnabledForTesting(true);
                     mActivityTestRule.mWcax.onHoverEventNoRenderer(
                             android.view.MotionEvent.obtain(
                                     0, 0, android.view.MotionEvent.ACTION_HOVER_ENTER, 0, 0, 0));
@@ -4113,7 +4120,9 @@ public class WebContentsAccessibilityTest {
         mTestData.setReceivedHoverEvent(false);
 
         // Hover another node to clear mLastHoverId
-        int rootId = mActivityTestRule.mWcax.getRootIdForTesting();
+        int rootId =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> mActivityTestRule.mWcax.getRootIdForTesting());
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mActivityTestRule.mWcax.handleHover(rootId);
@@ -8185,6 +8194,59 @@ public class WebContentsAccessibilityTest {
                     Criteria.checkThat(
                             containerInfo.getExtras().getInt(EXTRAS_KEY_UNCLIPPED_TOP),
                             Matchers.lessThan(0));
+                });
+    }
+
+    /**
+     * Test that hover events are only consumed by accessibility when touch exploration is enabled
+     * and running services listen for TYPE_VIEW_HOVER_ENTER (when AccessibilityState is
+     * initialized), while preserving hover consumption when AccessibilityState is not initialized.
+     */
+    @Test
+    @SmallTest
+    public void testOnHoverEvent_requiresTouchExplorationEnabled() throws Throwable {
+        setupTestWithHTMLForBasicMode("<button id=\"button1\">Button 1</button>", true);
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    AccessibilityStateTestHelper.setIsInitializedForTesting(true);
+                    AccessibilityStateTestHelper.setIsTouchExplorationEnabledForTesting(true);
+                    AccessibilityStateTestHelper.setEventMaskForTesting(
+                            AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+                    Assert.assertTrue(
+                            "Hover enter should be consumed when touch exploration and"
+                                    + " TYPE_VIEW_HOVER_ENTER are enabled.",
+                            mActivityTestRule.mWcax.onHoverEvent(
+                                    android.view.MotionEvent.ACTION_HOVER_ENTER));
+                    Assert.assertTrue(
+                            "Hover exit should be consumed when touch exploration and"
+                                    + " TYPE_VIEW_HOVER_ENTER are enabled.",
+                            mActivityTestRule.mWcax.onHoverEvent(
+                                    android.view.MotionEvent.ACTION_HOVER_EXIT));
+
+                    AccessibilityStateTestHelper.setIsTouchExplorationEnabledForTesting(false);
+                    Assert.assertFalse(
+                            "Hover events should not be consumed when touch exploration is"
+                                    + " disabled.",
+                            mActivityTestRule.mWcax.onHoverEvent(
+                                    android.view.MotionEvent.ACTION_HOVER_ENTER));
+
+                    AccessibilityStateTestHelper.setIsInitializedForTesting(false);
+                    Assert.assertTrue(
+                            "Hover events should still be consumed when AccessibilityState is not"
+                                    + " initialized.",
+                            mActivityTestRule.mWcax.onHoverEvent(
+                                    android.view.MotionEvent.ACTION_HOVER_ENTER));
+
+                    AccessibilityStateTestHelper.setIsInitializedForTesting(true);
+                    AccessibilityStateTestHelper.setIsTouchExplorationEnabledForTesting(true);
+                    AccessibilityStateTestHelper.setEventMaskForTesting(
+                            AccessibilityEvent.TYPE_VIEW_CLICKED);
+                    Assert.assertFalse(
+                            "Hover events should not be consumed when TYPE_VIEW_HOVER_ENTER is"
+                                    + " not relevant.",
+                            mActivityTestRule.mWcax.onHoverEvent(
+                                    android.view.MotionEvent.ACTION_HOVER_ENTER));
                 });
     }
 }

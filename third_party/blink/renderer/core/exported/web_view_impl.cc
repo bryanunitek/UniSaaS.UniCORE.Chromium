@@ -440,8 +440,6 @@ WebView* WebView::Create(
     WebViewClient* client,
     bool is_hidden,
     blink::mojom::PrerenderParamPtr prerender_param,
-    std::optional<blink::FencedFrame::DeprecatedFencedFrameMode>
-        fenced_frame_mode,
     bool compositing_enabled,
     bool widgets_never_composited,
     WebView* opener,
@@ -453,24 +451,23 @@ WebView* WebView::Create(
     const base::UnguessableToken& browsing_context_group_token,
     const ColorProviderColorMaps* color_provider_colors,
     int32_t history_index,
-    int32_t history_length) {
+    int32_t history_length,
+    bool is_persistent_widget) {
   return WebViewImpl::Create(
       client,
       is_hidden ? mojom::blink::PageVisibilityState::kHidden
                 : mojom::blink::PageVisibilityState::kVisible,
-      std::move(prerender_param), fenced_frame_mode, compositing_enabled,
-      widgets_never_composited, To<WebViewImpl>(opener), std::move(page_handle),
-      agent_group_scheduler, session_storage_namespace_id,
-      std::move(page_base_background_color), browsing_context_group_token,
-      color_provider_colors, history_index, history_length);
+      std::move(prerender_param), compositing_enabled, widgets_never_composited,
+      To<WebViewImpl>(opener), std::move(page_handle), agent_group_scheduler,
+      session_storage_namespace_id, std::move(page_base_background_color),
+      browsing_context_group_token, color_provider_colors, history_index,
+      history_length, is_persistent_widget);
 }
 
 WebViewImpl* WebViewImpl::Create(
     WebViewClient* client,
     mojom::blink::PageVisibilityState visibility,
     blink::mojom::PrerenderParamPtr prerender_param,
-    std::optional<blink::FencedFrame::DeprecatedFencedFrameMode>
-        fenced_frame_mode,
     bool compositing_enabled,
     bool widgets_never_composited,
     WebViewImpl* opener,
@@ -481,14 +478,15 @@ WebViewImpl* WebViewImpl::Create(
     const base::UnguessableToken& browsing_context_group_token,
     const ColorProviderColorMaps* color_provider_colors,
     int32_t history_index,
-    int32_t history_length) {
-  return new WebViewImpl(
-      client, visibility, std::move(prerender_param), fenced_frame_mode,
-      compositing_enabled, widgets_never_composited, opener,
-      std::move(page_handle), agent_group_scheduler,
-      session_storage_namespace_id, std::move(page_base_background_color),
-      browsing_context_group_token, color_provider_colors, history_index,
-      history_length);
+    int32_t history_length,
+    bool is_persistent_widget) {
+  return new WebViewImpl(client, visibility, std::move(prerender_param),
+                         compositing_enabled, widgets_never_composited, opener,
+                         std::move(page_handle), agent_group_scheduler,
+                         session_storage_namespace_id,
+                         std::move(page_base_background_color),
+                         browsing_context_group_token, color_provider_colors,
+                         history_index, history_length, is_persistent_widget);
 }
 
 size_t WebView::GetWebViewCount() {
@@ -528,8 +526,6 @@ WebViewImpl::WebViewImpl(
     WebViewClient* client,
     mojom::blink::PageVisibilityState visibility,
     blink::mojom::PrerenderParamPtr prerender_param,
-    std::optional<blink::FencedFrame::DeprecatedFencedFrameMode>
-        fenced_frame_mode,
     bool does_composite,
     bool widgets_never_composited,
     WebViewImpl* opener,
@@ -540,7 +536,8 @@ WebViewImpl::WebViewImpl(
     const base::UnguessableToken& browsing_context_group_token,
     const ColorProviderColorMaps* color_provider_colors,
     int32_t history_index,
-    int32_t history_length)
+    int32_t history_length,
+    bool is_persistent_widget)
     : widgets_never_composited_(widgets_never_composited),
       web_view_client_(client),
       chrome_client_(MakeGarbageCollected<ChromeClientImpl>(this)),
@@ -592,13 +589,8 @@ WebViewImpl::WebViewImpl(
         prerender_param->should_pause_javascript_execution);
   }
 
-  if (fenced_frame_mode && features::IsFencedFramesEnabled()) {
-    page_->SetIsMainFrameFencedFrameRoot();
-    page_->SetDeprecatedFencedFrameMode(*fenced_frame_mode);
-  } else {
-    // `fenced_frame_mode` should only be set if creating an MPArch
-    // fenced frame.
-    DCHECK(!fenced_frame_mode);
+  if (is_persistent_widget) {
+    page_->SetIsMainFramePersistentWidgetRoot();
   }
 
   dev_tools_emulator_ = MakeGarbageCollected<DevToolsEmulator>(this);
@@ -4040,13 +4032,14 @@ void WebViewImpl::UpdateWebPreferences(
     const blink::web_pref::WebPreferences& preferences) {
   web_preferences_ = preferences;
 
-  if (IsFencedFrameRoot()) {
-    // The main frame of a fenced frame should not behave like a top level
-    // frame in terms of viewport behavior. i.e. It shouldn't allow zooming,
-    // either explicitly or to fit content, and it should not interpret the
-    // viewport <meta> tag. Text autosizing is disabled since it is only
-    // determined by the outermost page and having the outermost page pass
-    // it into the fenced frame can create a communication channel.
+  if (IsFencedFrameRoot() || IsPersistentWidgetRoot()) {
+    // The main frame of a fenced frame or persistent widget should not behave
+    // like a top level frame in terms of viewport behavior. i.e. It shouldn't
+    // allow zooming, either explicitly or to fit content, and it should not
+    // interpret the viewport <meta> tag. Text autosizing is disabled since it
+    // is only determined by the outermost page and having the outermost page
+    // pass it into the fenced frame or persistent widget can create a
+    // communication channel.
     web_preferences_.viewport_enabled = false;
     web_preferences_.viewport_meta_enabled = false;
     web_preferences_.default_minimum_page_scale_factor = 1.f;
@@ -4055,15 +4048,17 @@ void WebViewImpl::UpdateWebPreferences(
     web_preferences_.main_frame_resizes_are_orientation_changes = false;
     web_preferences_.text_size_adjust_enabled = false;
 
-    // Insecure content should not be allowed in a fenced frame.
-    web_preferences_.allow_running_insecure_content = false;
-
 #if BUILDFLAG(IS_ANDROID)
     // Reusing the global for unowned main frame is only used for
-    // Android WebView. Since this is a fenced frame it is not the
-    // outermost main frame so we can safely disable this feature.
+    // Android WebView. Since this is a fenced frame or persistent widget it is
+    // not the outermost main frame so we can safely disable this feature.
     web_preferences_.reuse_global_for_unowned_main_frame = false;
 #endif
+  }
+
+  if (IsFencedFrameRoot()) {
+    // Insecure content should not be allowed in a fenced frame.
+    web_preferences_.allow_running_insecure_content = false;
   }
 
   if (MainFrameImpl()) {
@@ -4490,6 +4485,10 @@ const SessionStorageNamespaceId& WebViewImpl::GetSessionStorageNamespaceId() {
 
 bool WebViewImpl::IsFencedFrameRoot() const {
   return GetPage()->IsMainFrameFencedFrameRoot();
+}
+
+bool WebViewImpl::IsPersistentWidgetRoot() const {
+  return GetPage()->IsMainFramePersistentWidgetRoot();
 }
 
 void WebViewImpl::SetSupportsDraggableRegions(bool supports_draggable_regions) {

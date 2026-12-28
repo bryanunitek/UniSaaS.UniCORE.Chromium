@@ -14,8 +14,10 @@
 #include <vector>
 
 #include "base/byte_size.h"
+#include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
@@ -131,7 +133,8 @@ class ManifestAssetManager : public UsageTracker::Observer,
   // Constructs a ManifestAssetManager, and begins providing assets for the
   // given `manifest_state`. `ledger`, `disk_space_status`, `model_observers`,
   // and other referenced objects are retained and must outlive
-  // `ManifestAssetManager`.
+  // `ManifestAssetManager`. `on_capabilities_changed` is invoked after state
+  // updates that can affect `GetCapabilities()`.
   ManifestAssetManager(
       PrefService& local_state,
       UsageTracker& usage_tracker,
@@ -140,7 +143,8 @@ class ManifestAssetManager : public UsageTracker::Observer,
       ManifestAssetManagerDelegate& delegate,
       component_updater::ComponentUpdateService* component_update_service,
       base::ObserverList<OnDeviceModelControl::Observer>& model_observers,
-      std::unique_ptr<PerManifestState> manifest_state);
+      std::unique_ptr<PerManifestState> manifest_state,
+      base::RepeatingClosure on_capabilities_changed);
   ~ManifestAssetManager() override;
 
   ManifestAssetManager(const ManifestAssetManager&) = delete;
@@ -185,11 +189,17 @@ class ManifestAssetManager : public UsageTracker::Observer,
   std::vector<std::pair<OnDeviceModelControl::ModelInfo, base::FilePath>>
   GetCapabilities() const;
 
+  // Returns whether any manifest capability with a known model ID and valid UI
+  // metadata has an in-flight registration whose on-disk state has not yet
+  // settled (`is_registering()`).
+  bool HasPendingCapabilityRegistrations() const;
+
   // ManifestAssetManagerDelegate::AssetManager:
   void OnAssetReady(const std::string& public_key,
                     const base::Version& version,
                     const base::FilePath& install_dir) override;
-  void OnAssetUninstalled(const std::string& public_key) override;
+  void OnAssetUninstalled(const std::string& public_key,
+                          bool files_remaining) override;
   void InstallerRegistered(const std::string& public_key,
                            const std::string& version) override;
   void OnUpdateRequestComplete(const std::string& public_key,
@@ -220,7 +230,6 @@ class ManifestAssetManager : public UsageTracker::Observer,
   void UninstallCapability(OnDeviceBaseModel base_model);
 
  private:
-  using ComponentState = AssetLedger::ComponentState;
   using ComponentContext = AssetLedger::ComponentContext;
 
   struct UseCaseProgressManager {
@@ -298,14 +307,15 @@ class ManifestAssetManager : public UsageTracker::Observer,
   bool ShouldRequestForegroundDownload(const ComponentContext& context) const;
   bool AnyAssetIsUserBlockingAndNotReady() const;
   void MaybeStartForegroundDownload(const std::string& public_key,
-                                    ComponentContext& context);
+                                    const ComponentContext& context);
   void UpdateRetryTimer();
   void OnRetryTimerFired();
 
   bool IsEvictionEnabled() const;
 
-  void RecordRegistrationMode(ComponentContext& context,
-                              RegistrationMode mode) const;
+  void RecordRegistrationMode(const std::string& public_key,
+                              const ComponentContext& context,
+                              RegistrationMode mode);
   void RecordEvictableAssetsCount() const;
   Manifest::UninstallReason RecordUninstallReason(
       const ComponentContext& context,
@@ -318,6 +328,24 @@ class ManifestAssetManager : public UsageTracker::Observer,
 
   // Begins the process of uninstalling the component with the given public key.
   void UninstallComponent(const std::string& public_key);
+
+  struct UninstallRetryState {
+    UninstallRetryState();
+    UninstallRetryState(UninstallRetryState&&) noexcept;
+    UninstallRetryState& operator=(UninstallRetryState&&) noexcept;
+    ~UninstallRetryState();
+
+    int retry_count = 0;
+    bool suppress_uninstall = false;
+    std::unique_ptr<base::OneShotTimer> timer;
+  };
+
+  // Schedules another uninstall attempt for `public_key` after a delay, or
+  // suppresses further attempts this session once the retry limit is reached.
+  void ScheduleUninstallRetry(const std::string& public_key);
+
+  // Clears the retry delay for `public_key` and re-evaluates registrations.
+  void RetryUninstall(const std::string& public_key);
 
   // Notifies the factory about the current state of the component with the
   // given public key.
@@ -351,6 +379,8 @@ class ManifestAssetManager : public UsageTracker::Observer,
   raw_ptr<component_updater::ComponentUpdateService> component_update_service_;
   const raw_ref<base::ObserverList<OnDeviceModelControl::Observer>>
       model_observers_ GUARDED_BY_CONTEXT(sequence_checker_);
+  base::RepeatingClosure on_capabilities_changed_
+      GUARDED_BY_CONTEXT(sequence_checker_);
 
   // Tracks the state of all components known to the broker, owned by
   // `ManifestBrokerState`. Keyed by the component public key hex and computed
@@ -400,6 +430,13 @@ class ManifestAssetManager : public UsageTracker::Observer,
 
   bool logged_insufficient_disk_space_ GUARDED_BY_CONTEXT(sequence_checker_) =
       false;
+
+  // Per-session uninstall retry state for components with leftover files,
+  // keyed by public key. While `suppress_uninstall` is true, immediate
+  // uninstall attempts are skipped (either waiting for `timer` to fire or
+  // after exhausting per-session retries).
+  base::flat_map<std::string, UninstallRetryState> uninstall_retries_
+      GUARDED_BY_CONTEXT(sequence_checker_);
   PrefChangeRegistrar pref_change_registrar_;
   base::ScopedObservation<UsageTracker, UsageTracker::Observer>
       usage_tracker_observation_{this};

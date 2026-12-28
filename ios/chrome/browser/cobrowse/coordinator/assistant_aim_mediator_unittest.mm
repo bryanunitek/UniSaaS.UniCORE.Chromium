@@ -4,10 +4,13 @@
 
 #import "ios/chrome/browser/cobrowse/coordinator/assistant_aim_mediator.h"
 
+#import <optional>
+
 #import "base/functional/callback_helpers.h"
 #import "base/location.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/scoped_refptr.h"
+#import "base/memory/weak_ptr.h"
 #import "base/run_loop.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/task/sequenced_task_runner.h"
@@ -334,7 +337,8 @@ TEST_F(AssistantAIMMediatorTest, AllowsGoogleAIMSearchURL) {
                              /*target_frame_is_cross_origin=*/false,
                              /*target_window_is_cross_origin=*/false,
                              /*is_user_initiated=*/true,
-                             /*user_tapped_recently=*/true)
+                             /*user_tapped_recently=*/true,
+                             /*source_frame_origin=*/std::nullopt)
          decisionHandler:^(
              web::WebStatePolicyDecider::PolicyDecision decision) {
            allowed_decision = decision;
@@ -364,7 +368,8 @@ TEST_F(AssistantAIMMediatorTest,
                              /*target_frame_is_cross_origin=*/true,
                              /*target_window_is_cross_origin=*/false,
                              /*is_user_initiated=*/true,
-                             /*user_tapped_recently=*/true)
+                             /*user_tapped_recently=*/true,
+                             /*source_frame_origin=*/std::nullopt)
          decisionHandler:^(
              web::WebStatePolicyDecider::PolicyDecision decision) {
            blocked_decision = decision;
@@ -397,7 +402,8 @@ TEST_F(AssistantAIMMediatorTest, InterceptsThirdPartyURLAndOpensInNewTab) {
                              /*target_frame_is_cross_origin=*/true,
                              /*target_window_is_cross_origin=*/true,
                              /*is_user_initiated=*/true,
-                             /*user_tapped_recently=*/true)
+                             /*user_tapped_recently=*/true,
+                             /*source_frame_origin=*/std::nullopt)
          decisionHandler:^(
              web::WebStatePolicyDecider::PolicyDecision decision) {
            blocked_decision = decision;
@@ -441,7 +447,8 @@ TEST_F(AssistantAIMMediatorTest, CancelsNonHttpOrHttpsURLWithoutOpeningNewTab) {
                                /*target_frame_is_cross_origin=*/true,
                                /*target_window_is_cross_origin=*/false,
                                /*is_user_initiated=*/true,
-                               /*user_tapped_recently=*/true)
+                               /*user_tapped_recently=*/true,
+                               /*source_frame_origin=*/std::nullopt)
            decisionHandler:base::CallbackToBlock(future.GetCallback())];
     EXPECT_TRUE(future.Get().ShouldCancelNavigation());
     EXPECT_EQ(url_loader_->load_new_tab_call_count, 0);
@@ -470,7 +477,8 @@ TEST_F(AssistantAIMMediatorTest, AllowsAuthorizedGoogleRedirection) {
                      /*target_frame_is_cross_origin=*/false,
                      /*target_window_is_cross_origin=*/false,
                      /*is_user_initiated=*/true,
-                     /*user_tapped_recently=*/true)
+                     /*user_tapped_recently=*/true,
+                     /*source_frame_origin=*/std::nullopt)
          decisionHandler:^(
              web::WebStatePolicyDecider::PolicyDecision decision) {
            allowed_decision = decision;
@@ -501,7 +509,8 @@ TEST_F(AssistantAIMMediatorTest, CancelsUnauthorizedGoogleRedirection) {
                      /*target_frame_is_cross_origin=*/false,
                      /*target_window_is_cross_origin=*/false,
                      /*is_user_initiated=*/true,
-                     /*user_tapped_recently=*/true)
+                     /*user_tapped_recently=*/true,
+                     /*source_frame_origin=*/std::nullopt)
          decisionHandler:^(
              web::WebStatePolicyDecider::PolicyDecision decision) {
            blocked_decision = decision;
@@ -1006,7 +1015,8 @@ TEST_F(AssistantAIMMediatorTest, AllowsGoogleAIMZeroStateURL) {
                              /*target_frame_is_cross_origin=*/false,
                              /*target_window_is_cross_origin=*/false,
                              /*is_user_initiated=*/true,
-                             /*user_tapped_recently=*/true)
+                             /*user_tapped_recently=*/true,
+                             /*source_frame_origin=*/std::nullopt)
          decisionHandler:^(
              web::WebStatePolicyDecider::PolicyDecision decision) {
            allowed_decision = decision;
@@ -1325,7 +1335,8 @@ TEST_F(AssistantAIMMediatorTest, InterceptedThirdPartyLinkRecordsLinkClick) {
                              /*target_frame_is_cross_origin=*/true,
                              /*target_window_is_cross_origin=*/false,
                              /*is_user_initiated=*/true,
-                             /*user_tapped_recently=*/true)
+                             /*user_tapped_recently=*/true,
+                             /*source_frame_origin=*/std::nullopt)
          decisionHandler:base::CallbackToBlock(future.GetCallback())];
 
   EXPECT_TRUE(future.Get().ShouldCancelNavigation());
@@ -1501,7 +1512,8 @@ TEST_F(AssistantAIMMediatorTest,
                                /*target_frame_is_cross_origin=*/false,
                                /*target_window_is_cross_origin=*/false,
                                /*is_user_initiated=*/true,
-                               /*user_tapped_recently=*/true)
+                               /*user_tapped_recently=*/true,
+                               /*source_frame_origin=*/std::nullopt)
            decisionHandler:base::CallbackToBlock(future.GetCallback())];
     EXPECT_TRUE(future.Get().ShouldAllowNavigation());
   }
@@ -1626,7 +1638,8 @@ TEST_F(AssistantAIMMediatorTest,
                              /*target_frame_is_cross_origin=*/true,
                              /*target_window_is_cross_origin=*/false,
                              /*is_user_initiated=*/true,
-                             /*user_tapped_recently=*/true)
+                             /*user_tapped_recently=*/true,
+                             /*source_frame_origin=*/std::nullopt)
          decisionHandler:base::CallbackToBlock(future.GetCallback())];
 
   EXPECT_TRUE(future.Get().ShouldCancelNavigation());
@@ -1679,4 +1692,30 @@ TEST_F(AssistantAIMMediatorTest,
   EXPECT_FALSE(agent->IsSessionActive());
   EXPECT_OCMOCK_VERIFY(mock_scene_handler_);
   EXPECT_OCMOCK_VERIFY(mock_container_handler_);
+}
+
+// Tests that `CloseWebState()` notifies the delegate to close and handles
+// synchronous disconnect without crashing.
+TEST_F(AssistantAIMMediatorTest, CloseWebState_RequestsDelegateToClose) {
+  web::WebState* web_state = fake_web_state_.get();
+  base::WeakPtr<web::WebState> weak_web_state = web_state->GetWeakPtr();
+  web::WebStateDelegate* delegate = web_state->GetDelegate();
+  ASSERT_TRUE(delegate);
+  // Clear `fake_web_state_` before `CloseWebState()` so the `.andDo` block does
+  // not capture `this` to release the `raw_ptr` ahead of `-disconnect`.
+  fake_web_state_ = nullptr;
+  __weak AssistantAIMMediator* weak_mediator = mediator_;
+
+  OCMExpect([mock_delegate_ assistantAIMMediator:mediator_
+                       didRequestCloseWithReason:AssistantAimDismissalReason::
+                                                     kWebStateClosed])
+      .andDo(^(NSInvocation* invocation) {
+        [weak_mediator disconnect];
+      });
+
+  delegate->CloseWebState(web_state);
+
+  EXPECT_FALSE(weak_web_state);
+  EXPECT_EQ(mediator_.loadedURL, GURL());
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
 }

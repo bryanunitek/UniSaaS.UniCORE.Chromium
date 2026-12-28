@@ -102,6 +102,7 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     private boolean mStartForegroundCalled;
 
     private @Nullable ActorKeyedService mKeyedService;
+    private @Nullable Profile mKeyedServiceProfile;
     private @Nullable ActorNotificationService mNotificationService;
     private @Nullable ActorTaskTimeoutManager mTimeoutManager;
     private int mPinnedNotificationId = INVALID_NOTIFICATION_ID;
@@ -144,21 +145,21 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
                         }
                         ActorKeyedService service = ActorKeyedServiceFactory.getForProfile(profile);
                         if (service != null) {
-                            setKeyedService(service);
+                            setKeyedService(service, profile);
                         }
                     }
 
                     @Override
                     public void onProfileDestroyed(Profile profile) {
                         if (profile.isOffTheRecord()) return;
-                        if (mKeyedService != null) {
-                            setKeyedService(null);
+                        if (profile == mKeyedServiceProfile) {
+                            setKeyedService(/* service= */ null, /* profile= */ null);
                         }
                     }
                 };
     }
 
-    private void setKeyedService(@Nullable ActorKeyedService service) {
+    private void setKeyedService(@Nullable ActorKeyedService service, @Nullable Profile profile) {
         if (mKeyedService != null) {
             NotificationPermissionChangeNotifier.removeObserver(mNotificationPermissionObserver);
             mKeyedService.removeObserver(this);
@@ -172,8 +173,24 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
             if (mNotificationService != null) {
                 mNotificationService.clearAll();
             }
+            if (service != mKeyedService) {
+                // These read tasks from the service they were created for, so they can't be
+                // reused for another profile's service. They are created again below for a
+                // non-null service.
+                mNotificationService = null;
+                if (mTimeoutManager != null) {
+                    mTimeoutManager.destroy();
+                    mTimeoutManager = null;
+                }
+                // The pinned notification belongs to a task of the old service. Forget it, so
+                // that its ID is not passed to the new service's notification service. Task IDs
+                // start at 1 in every profile, so it could match another task there.
+                mPinnedNotificationId = INVALID_NOTIFICATION_ID;
+                mPinnedNotification = null;
+            }
         }
         mKeyedService = service;
+        mKeyedServiceProfile = profile;
         if (mKeyedService != null) {
             // ActorMetrics must be registered before `this` because it needs to observe
             // onTaskStopped and onTaskStateChanged before ActorForegroundServiceManager
@@ -190,9 +207,6 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
                     && ChromeFeatureList.isEnabled(ChromeFeatureList.ANDROID_ACTOR_TASK_TIMEOUT)) {
                 mTimeoutManager = new ActorTaskTimeoutManager(mKeyedService, this);
             }
-        } else {
-            mNotificationService = null;
-            mTimeoutManager = null;
         }
         processTaskUpdateQueue();
     }
@@ -208,11 +222,7 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
         if (hasOptInNotification()) {
             cancelOptInNotification();
         }
-        setKeyedService(null);
-        mHandler.removeCallbacks(mMaybeStopServiceRunnable);
-        if (mIsServiceBound) {
-            stopAndUnbindService();
-        }
+        setKeyedService(/* service= */ null, /* profile= */ null);
     }
 
     /**
@@ -444,7 +454,12 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     /** Process the current task state and initiate any needed service actions. */
     @VisibleForTesting
     void processTaskUpdateQueue() {
-        if (mKeyedService == null || mNotificationService == null) return;
+        if (mKeyedService == null || mNotificationService == null) {
+            mHandler.removeCallbacks(mMaybeStopServiceRunnable);
+            mStopServiceDelayed = false;
+            stopAndUnbindService();
+            return;
+        }
 
         if (!mIsServiceBound) {
             if (!hasActiveOrPendingTasks() && !hasOptInNotification()) return;
@@ -628,14 +643,35 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
 
     /**
      * Stops and unbinds the service, removing the pinned notification so that it does not retain
-     * foreground service flags, and reposting it as a regular notification.
+     * foreground service flags, and reposting it as a regular notification. A service that has not
+     * connected yet stays bound, and is stopped once it connects unless new work needs it.
      */
     @VisibleForTesting
     void stopAndUnbindService() {
         if (!mIsServiceBound) return;
+        // A service that has not connected yet can't be promoted below. Stay bound, because the
+        // callback that runs processTaskUpdateQueue() on connection stops the service then.
+        if (!mStartForegroundCalled && !getServiceController().isConnected()) return;
         mIsServiceBound = false;
 
         int pinnedNotificationId = mPinnedNotificationId;
+        if (!mStartForegroundCalled) {
+            // Android crashes the app when a service that was started with
+            // startForegroundService() stops before it has called startForeground(). That state
+            // is reached when the task ended before the service connected, or when no
+            // notification was available to pin. Promote the service with a placeholder, which
+            // the stop below removes again.
+            try {
+                getServiceController()
+                        .startOrUpdateForegroundService(
+                                ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID,
+                                ActorNotificationFactory.buildTaskStartsSoonNotification(
+                                                /* isSilent= */ true)
+                                        .getNotification());
+            } catch (IllegalStateException e) {
+                Log.e(TAG, "Failed to start foreground service before stopping it.", e);
+            }
+        }
         getServiceController().stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
         getServiceController().unbindService();
 
@@ -722,7 +758,7 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
                 () -> {
                     if (sInstance != null) {
                         ProfileManager.removeObserver(sInstance.mProfileObserver);
-                        sInstance.setKeyedService(null);
+                        sInstance.setKeyedService(/* service= */ null, /* profile= */ null);
                         sInstance = null;
                     }
                 });
@@ -799,7 +835,7 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     }
 
     void setKeyedServiceForTesting(ActorKeyedService service) {
-        setKeyedService(service);
+        setKeyedService(service, /* profile= */ null);
     }
 
     void setTimeoutManagerForTesting(ActorTaskTimeoutManager timeoutManager) {

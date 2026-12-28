@@ -7,8 +7,8 @@
 #include <vector>
 
 #include "base/android/jni_string.h"
+#include "base/check.h"
 #include "base/functional/bind.h"
-#include "base/logging.h"
 #include "base/time/time.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
@@ -21,9 +21,7 @@
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/tab_list/tab_list_interface.h"
 #include "components/tabs/public/tab_interface.h"
-#include "content/public/browser/android/browser_context_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "url/android/gurl_android.h"
@@ -33,32 +31,31 @@
 #include "chrome/browser/glic/android/jni_headers/GlicKeyedServiceImpl_jni.h"
 
 using jni_zero::AttachCurrentThread;
-
 using jni_zero::ScopedJavaLocalRef;
 
 namespace glic {
 namespace {
 const char kGlicKeyedServiceAndroidKey[] = "glic_keyed_service_android";
-}  // namespace
 
-// static
-ScopedJavaLocalRef<jobject> GlicKeyedService::GetJavaObject(
-    GlicKeyedService* service) {
-  if (!service->GetUserData(kGlicKeyedServiceAndroidKey)) {
-    service->SetUserData(kGlicKeyedServiceAndroidKey,
-                         std::make_unique<GlicKeyedServiceAndroid>(service));
+// Returns the handles of the non-null tabs in `tabs`.
+std::vector<tabs::TabHandle> ToTabHandles(
+    const std::vector<TabAndroid*>& tabs) {
+  std::vector<tabs::TabHandle> tab_handles;
+  tab_handles.reserve(tabs.size());
+  for (TabAndroid* tab : tabs) {
+    if (tab) {
+      tab_handles.push_back(tab->GetHandle());
+    }
   }
-
-  GlicKeyedServiceAndroid* bridge = static_cast<GlicKeyedServiceAndroid*>(
-      service->GetUserData(kGlicKeyedServiceAndroidKey));
-
-  return bridge->GetJavaObject();
+  return tab_handles;
 }
+
+}  // namespace
 
 GlicKeyedServiceAndroid::GlicKeyedServiceAndroid(GlicKeyedService* service)
     : service_(service) {
   JNIEnv* env = AttachCurrentThread();
-  java_obj_.Reset(env, Java_GlicKeyedServiceImpl_create(
+  java_obj_.Reset(env, GlicKeyedServiceImplJni::create(
                            env, reinterpret_cast<int64_t>(this)));
   global_show_hide_subscription_ =
       service_->instance_coordinator().AddGlobalShowHideCallback(
@@ -81,15 +78,23 @@ GlicKeyedServiceAndroid::GlicKeyedServiceAndroid(GlicKeyedService* service)
 
 GlicKeyedServiceAndroid::~GlicKeyedServiceAndroid() {
   JNIEnv* env = AttachCurrentThread();
-  Java_GlicKeyedServiceImpl_onNativeDestroyed(env, java_obj_);
+  java_obj_->onNativeDestroyed(env);
 }
 
-ScopedJavaLocalRef<jobject> GlicKeyedServiceAndroid::GetJavaObject() {
-  return ScopedJavaLocalRef<jobject>(java_obj_);
+// static
+ScopedJavaLocalRef<JGlicKeyedServiceImpl>
+GlicKeyedServiceAndroid::GetJavaObject(GlicKeyedService* service) {
+  if (!service->GetUserData(kGlicKeyedServiceAndroidKey)) {
+    service->SetUserData(kGlicKeyedServiceAndroidKey,
+                         std::make_unique<GlicKeyedServiceAndroid>(service));
+  }
+
+  auto* bridge = static_cast<GlicKeyedServiceAndroid*>(
+      service->GetUserData(kGlicKeyedServiceAndroidKey));
+  return ScopedJavaLocalRef<JGlicKeyedServiceImpl>(bridge->java_obj_);
 }
 
-void GlicKeyedServiceAndroid::ToggleUI(JNIEnv* env,
-                                       BrowserWindowInterface* browser_window,
+void GlicKeyedServiceAndroid::ToggleUI(BrowserWindowInterface* browser_window,
                                        bool prevent_close,
                                        Profile* profile,
                                        int32_t source) {
@@ -99,8 +104,7 @@ void GlicKeyedServiceAndroid::ToggleUI(JNIEnv* env,
                      static_cast<mojom::InvocationSource>(source));
 }
 
-bool GlicKeyedServiceAndroid::InvokeWithPrompt(JNIEnv* env,
-                                               TabAndroid* tab,
+bool GlicKeyedServiceAndroid::InvokeWithPrompt(TabAndroid* tab,
                                                content::RenderFrameHost* frame,
                                                std::string text,
                                                int32_t source) {
@@ -121,9 +125,7 @@ bool GlicKeyedServiceAndroid::InvokeWithPrompt(JNIEnv* env,
   return !!service_->Invoke(std::move(options));
 }
 
-void GlicKeyedServiceAndroid::Invoke(JNIEnv* env,
-                                     TabAndroid* tab,
-                                     int32_t source) {
+void GlicKeyedServiceAndroid::Invoke(TabAndroid* tab, int32_t source) {
   if (!tab) {
     return;
   }
@@ -134,7 +136,6 @@ void GlicKeyedServiceAndroid::Invoke(JNIEnv* env,
 }
 
 void GlicKeyedServiceAndroid::InvokeWithConversation(
-    JNIEnv* env,
     TabAndroid* tab,
     std::string glic_conversation_id,
     int32_t source) {
@@ -150,7 +151,6 @@ void GlicKeyedServiceAndroid::InvokeWithConversation(
 }
 
 void GlicKeyedServiceAndroid::ShowExperimentalOptInDialogForTesting(
-    JNIEnv* env,
     TabAndroid* tab) {
   if (!tab || !tab->GetContents()) {
     return;
@@ -159,8 +159,7 @@ void GlicKeyedServiceAndroid::ShowExperimentalOptInDialogForTesting(
       tab->GetContents());  // IN-TEST
 }
 
-void GlicKeyedServiceAndroid::ShareContextImage(JNIEnv* env,
-                                                TabAndroid* tab,
+void GlicKeyedServiceAndroid::ShareContextImage(TabAndroid* tab,
                                                 content::RenderFrameHost* frame,
                                                 const GURL& src_url) {
   if (!tab || !frame || !src_url.is_valid()) {
@@ -175,32 +174,28 @@ void GlicKeyedServiceAndroid::ShareContextImage(JNIEnv* env,
 }
 
 bool GlicKeyedServiceAndroid::IsPanelShowingForBrowser(
-    JNIEnv* env,
     BrowserWindowInterface* browser_window) {
   CHECK(browser_window);
   return service_->IsPanelShowingForBrowser(*browser_window);
 }
 
-bool GlicKeyedServiceAndroid::GetUserEnabledActuationOnWeb(JNIEnv* env) {
+bool GlicKeyedServiceAndroid::GetUserEnabledActuationOnWeb() {
   return service_->enabling().GetUserEnabledActuationOnWeb();
 }
 
-void GlicKeyedServiceAndroid::SetUserEnabledActuationOnWeb(JNIEnv* env,
-                                                           bool enabled) {
+void GlicKeyedServiceAndroid::SetUserEnabledActuationOnWeb(bool enabled) {
   service_->enabling().SetUserEnabledActuationOnWeb(enabled);
 }
 
-bool GlicKeyedServiceAndroid::GetExperimentalTriggeringEnabled(JNIEnv* env) {
+bool GlicKeyedServiceAndroid::GetExperimentalTriggeringEnabled() {
   return service_->enabling().GetExperimentalTriggeringEnabled();
 }
 
-void GlicKeyedServiceAndroid::SetExperimentalTriggeringEnabled(JNIEnv* env,
-                                                               bool enabled) {
+void GlicKeyedServiceAndroid::SetExperimentalTriggeringEnabled(bool enabled) {
   service_->enabling().SetExperimentalTriggeringEnabled(enabled);
 }
 
-void GlicKeyedServiceAndroid::ShareTabs(JNIEnv* env,
-                                        std::vector<TabAndroid*> tabs,
+void GlicKeyedServiceAndroid::ShareTabs(std::vector<TabAndroid*> tabs,
                                         std::string instance_id,
                                         bool new_conversation,
                                         int32_t source) {
@@ -217,13 +212,7 @@ void GlicKeyedServiceAndroid::ShareTabs(JNIEnv* env,
           : GlicInvokeOptions(Target(*target_tab, InstanceId(instance_id)),
                               invocation_source);
 
-  std::vector<tabs::TabHandle> tab_handles;
-  tab_handles.reserve(tabs.size());
-  for (TabAndroid* tab : tabs) {
-    if (tab) {
-      tab_handles.push_back(tab->GetHandle());
-    }
-  }
+  std::vector<tabs::TabHandle> tab_handles = ToTabHandles(tabs);
 
   GlicMetricReporter metric_reporter(service_->profile());
   if (new_conversation) {
@@ -239,15 +228,8 @@ void GlicKeyedServiceAndroid::ShareTabs(JNIEnv* env,
   service_->instance_coordinator().Invoke(std::move(options));
 }
 
-void GlicKeyedServiceAndroid::UnshareTabs(JNIEnv* env,
-                                          std::vector<TabAndroid*> tabs) {
-  std::vector<tabs::TabHandle> tab_handles;
-  tab_handles.reserve(tabs.size());
-  for (TabAndroid* tab : tabs) {
-    if (tab) {
-      tab_handles.push_back(tab->GetHandle());
-    }
-  }
+void GlicKeyedServiceAndroid::UnshareTabs(std::vector<TabAndroid*> tabs) {
+  std::vector<tabs::TabHandle> tab_handles = ToTabHandles(tabs);
   if (tab_handles.empty()) {
     return;
   }
@@ -256,7 +238,6 @@ void GlicKeyedServiceAndroid::UnshareTabs(JNIEnv* env,
 }
 
 bool GlicKeyedServiceAndroid::IsTabPinnedToAnyInstance(
-    JNIEnv* env,
     std::vector<TabAndroid*> tabs) {
   for (TabAndroid* tab : tabs) {
     if (tab && service_->instance_coordinator().IsTabPinnedToAnyInstance(
@@ -268,7 +249,6 @@ bool GlicKeyedServiceAndroid::IsTabPinnedToAnyInstance(
 }
 
 std::vector<std::string> GlicKeyedServiceAndroid::GetRecentlyActiveInstances(
-    JNIEnv* env,
     int32_t limit) {
   std::vector<ConversationInfo> infos =
       service_->instance_coordinator().GetRecentlyActiveInstances(
@@ -284,46 +264,44 @@ std::vector<std::string> GlicKeyedServiceAndroid::GetRecentlyActiveInstances(
 
 void GlicKeyedServiceAndroid::OnGlobalShowHide() {
   JNIEnv* env = AttachCurrentThread();
-  Java_GlicKeyedServiceImpl_onGlobalShowHide(env, java_obj_);
+  java_obj_->onGlobalShowHide(env);
 }
 
 void GlicKeyedServiceAndroid::OnUserEnabledActuationOnWebChanged() {
   JNIEnv* env = AttachCurrentThread();
   bool enabled = service_->enabling().GetUserEnabledActuationOnWeb();
-  Java_GlicKeyedServiceImpl_onUserEnabledActuationOnWebChanged(env, java_obj_,
-                                                               enabled);
+  java_obj_->onUserEnabledActuationOnWebChanged(env, enabled);
 }
 
 void GlicKeyedServiceAndroid::OnExperimentalTriggeringEnabledChanged() {
   JNIEnv* env = AttachCurrentThread();
   bool enabled = service_->enabling().GetExperimentalTriggeringEnabled();
-  Java_GlicKeyedServiceImpl_onExperimentalTriggeringEnabledChanged(
-      env, java_obj_, enabled);
+  java_obj_->onExperimentalTriggeringEnabledChanged(env, enabled);
 }
 
 void GlicKeyedServiceAndroid::OnAllowedStateChanged() {
   JNIEnv* env = AttachCurrentThread();
-  Java_GlicKeyedServiceImpl_onAllowedStateChanged(env, java_obj_);
+  java_obj_->onAllowedStateChanged(env);
 }
 
 bool GlicKeyedService::IsGlicShortcutActive() {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> java_service = GetJavaObject(this);
+  ScopedJavaLocalRef<JGlicKeyedServiceImpl> java_service =
+      GlicKeyedServiceAndroid::GetJavaObject(this);
   if (!java_service) {
     return false;
   }
-  return Java_GlicKeyedServiceImpl_isGlicShortcutActive(
-      env, java_service, profile_->GetJavaObject());
+  return java_service->isGlicShortcutActive(env, profile_->GetJavaObject());
 }
 
 bool GlicKeyedService::IsBottomBarEnabled() {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> java_service = GetJavaObject(this);
+  ScopedJavaLocalRef<JGlicKeyedServiceImpl> java_service =
+      GlicKeyedServiceAndroid::GetJavaObject(this);
   if (!java_service) {
     return false;
   }
-  return Java_GlicKeyedServiceImpl_isBottomBarEnabled(
-      env, java_service, profile_->GetJavaObject());
+  return java_service->isBottomBarEnabled(env, profile_->GetJavaObject());
 }
 
 }  // namespace glic

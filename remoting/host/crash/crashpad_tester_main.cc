@@ -32,6 +32,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "remoting/base/crash/crashpad_database_posix.h"
 #endif
 
 namespace remoting {
@@ -403,7 +405,8 @@ bool PrintCrashpadDatabaseStatus(std::string_view label,
 #if BUILDFLAG(IS_LINUX)
   if (geteuid() == 0 &&
       (!HasTrustedCrashpadDatabaseAncestors(normalized_db_path, st.st_uid) ||
-       (st.st_uid == 0 && (st.st_mode & (S_IWGRP | S_IWOTH)) != 0))) {
+       !IsTrustedCrashpadDatabaseOwnerAndMode(st.st_uid, st.st_gid,
+                                              st.st_mode))) {
     std::cerr << "  ERROR: Refusing to inspect crash database with untrusted "
                  "path or permissions as root.\n";
     return false;

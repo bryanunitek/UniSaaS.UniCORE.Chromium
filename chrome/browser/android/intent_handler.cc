@@ -18,14 +18,13 @@ namespace chrome {
 namespace android {
 
 static bool JNI_IntentHandler_IsCorsSafelistedHeader(
-    JNIEnv* env,
     const std::string& header_name,
     const std::string& header_value) {
   return network::cors::IsCorsSafelistedHeader(header_name, header_value);
 }
 
 static bool JNI_ExternalIntentUrlChecker_ValidateUrl(JNIEnv* env,
-                                                     JavaRef<jobject> url) {
+                                                     JavaRef<JGURL> url) {
   return startup::ValidateLaunchUrlWebUnsafe(
       url::GURLAndroid::ToNativeGURL(env, url));
 }

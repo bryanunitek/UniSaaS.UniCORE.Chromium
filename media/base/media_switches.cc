@@ -86,14 +86,12 @@ const char kCastStreamingForceDisableHardwareHevc[] =
     "cast-streaming-force-disable-hardware-hevc";
 
 // If enabled, completely disables use of VP8 hardware encoding for Cast
-// Streaming sessions. Takes precedence over
-// kCastStreamingForceEnableHardwareVp8.
+// Streaming sessions.
 const char kCastStreamingForceDisableHardwareVp8[] =
     "cast-streaming-force-disable-hardware-vp8";
 
 // If enabled, completely disables use of VP9 hardware encoding for Cast
-// Streaming sessions. Takes precedence over
-// kCastStreamingForceEnableHardwareVp9.
+// Streaming sessions.
 const char kCastStreamingForceDisableHardwareVp9[] =
     "cast-streaming-force-disable-hardware-vp9";
 
@@ -117,20 +115,6 @@ const char kCastStreamingForceEnableHardwareH264[] =
 // to take effect.
 const char kCastStreamingForceEnableHardwareHevc[] =
     "cast-streaming-force-enable-hardware-hevc";
-
-// If enabled, allows use of VP8 hardware encoding for Cast Streaming sessions,
-// even on platforms where it is disabled due to performance and reliability
-// issues. kCastStreamingForceDisableHardwareVp8 must be disabled for this flag
-// to take effect.
-const char kCastStreamingForceEnableHardwareVp8[] =
-    "cast-streaming-force-enable-hardware-vp8";
-
-// If enabled, allows use of VP9 hardware encoding for Cast Streaming sessions,
-// even on platforms where it is disabled due to performance and reliability
-// issues. kCastStreamingForceDisableHardwareVp9 must be disabled for this flag
-// to take effect.
-const char kCastStreamingForceEnableHardwareVp9[] =
-    "cast-streaming-force-enable-hardware-vp9";
 
 // Specifies the path to the Clear Key CDM for testing, which is necessary to
 // support External Clear Key key system when library CDM is enabled. Note that
@@ -369,9 +353,6 @@ const char kHardwareVideoDevicePath[] = "hardware-video-device-path";
 
 namespace media {
 
-// Whether we should allow color space changes to flush AcceleratedVideoDecoder.
-BASE_FEATURE(kAVDColorSpaceChanges, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables flash to be ducked by audio focus. This is enabled on Chrome OS which
 // has audio focus enabled.
 BASE_FEATURE(kAudioFocusDuckFlash,
@@ -405,19 +386,11 @@ BASE_FEATURE(kAutoPictureInPictureOnWindowOccluded,
 #endif
 );
 
-// Enables showing auto picture-in-picture permission details in page info.
-BASE_FEATURE(kAutoPictureInPicturePageInfoDetails,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables Happiness Tracking Surveys for Auto Picture-in-Picture.
 BASE_FEATURE(kAutoPictureInPictureSurveys, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Whether we should show a setting to disable autoplay policy.
 BASE_FEATURE(kAutoplayDisableSettings, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Enables the Enterprise Autoplay policies (AutoplayAllowed and
-// AutoplayAllowlist) on Android.
-BASE_FEATURE(kAutoplayPoliciesAndroid, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables Browser Initiated Automatic Picture-in-Picture (ChAP) in dry run
 // mode.
@@ -434,6 +407,10 @@ BASE_FEATURE(kBrowserInitiatedAutomaticPictureInPictureDryRun,
 //
 // NOTE: currently only software AV1 encoding is supported.
 // TODO(crbug.com/40246079): hardware AV1 encoding should be added.
+//
+// This feature is intentionally kept, disabled by default, so that software
+// AV1 encoding for Cast Streaming can still be tried out. Flag cleanups should
+// not remove it.
 BASE_FEATURE(kCastStreamingAv1, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCastStreamingHardwareHevc, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -447,23 +424,8 @@ const base::FeatureParam<int> kCastStreamingMaxVideoBitrateMbps{
 BASE_FEATURE(kCastStreamingPerformanceOverlay,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Controls whether mirroring negotiations will include the VP8 codec for video
-// encoding.
-//
-// NOTE: this is the default codec for Cast Streaming. Be careful when
-// disabling.
-BASE_FEATURE(kCastStreamingVp8, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Controls whether mirroring negotiations will include the VP9 codec for video
-// encoding.
-BASE_FEATURE(kCastStreamingVp9, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // A video encoder is allowed to drop a frame in cast mirroring.
 BASE_FEATURE(kCastVideoEncoderFrameDrop, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// CDM host verification is enabled by default. Can be disabled for testing.
-// Has no effect if ENABLE_CDM_HOST_VERIFICATION buildflag is false.
-BASE_FEATURE(kCdmHostVerification, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Elevates the CDM service process' priority to improve media playback
 // performance.
@@ -484,23 +446,9 @@ BASE_FEATURE(kCdmVp8Support,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
 
-// Safety switch to allow us to revert to the previous behavior of using the
-// cached bounds when the permission prompt is visible. If this feature is
-// enabled (the default), we will clear the cached bounds, whenever the
-// permission prompt is visible.
-BASE_FEATURE(kClearPipCachedBoundsWhenPermissionPromptVisible,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Killswitch for coarsening CurrentMediaTime() to prevent high-resolution
 // timing attacks (crbug.com/562970433). Remove after M157 reaches stable.
 BASE_FEATURE(kCoarseWallClockTimeSource, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Enables the "Copy Video Frame" context menu item.
-BASE_FEATURE(kContextMenuCopyVideoFrame, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Enables the "Save Video Frame As" context menu item.
-// On Android, this is "Download Video Frame" context menu item.
-BASE_FEATURE(kContextMenuSaveVideoFrameAs, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables the "Search Video Frame with <Search Provider>" context menu item.
 BASE_FEATURE(kContextMenuSearchForVideoFrame, base::FEATURE_ENABLED_BY_DEFAULT);

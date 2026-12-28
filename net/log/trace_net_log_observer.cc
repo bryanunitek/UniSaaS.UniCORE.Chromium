@@ -7,7 +7,9 @@
 #include <stdio.h>
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/check.h"
@@ -15,9 +17,12 @@
 #include "base/strings/string_view_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/trace_event/trace_event.h"
+#include "base/tracing/protos/chrome_track_event.pbzero.h"
 #include "base/values.h"
+#include "net/base/net_errors.h"
 #include "net/log/net_log_entry.h"
 #include "net/log/net_log_event_type.h"
+#include "third_party/perfetto/include/perfetto/tracing/internal/track_event_interned_fields.h"
 #include "third_party/perfetto/include/perfetto/tracing/track_event.h"
 
 namespace net {
@@ -88,6 +93,63 @@ perfetto::StaticString SourceTypeToStaticString(NetLogSourceType source_type) {
   return perfetto::StaticString(NetLog::SourceTypeToString(source_type));
 }
 
+// Interns and attaches the event name to TYPE_SLICE_END via `name_iid` so
+// Perfetto's SliceTracker matches END events by name instead of blindly
+// popping the top of the track stack on unbalanced NetLog spans. Uses
+// `perfetto::internal::InternedEventName` to share TRACE_EVENT_BEGIN's
+// interning table without repeating uninterned strings via `set_name()`.
+void SetEndEventName(perfetto::EventContext& event_context,
+                     perfetto::StaticString entry_type_string) {
+  CHECK(entry_type_string.value);
+  event_context.event()->set_name_iid(
+      perfetto::internal::InternedEventName::Get(&event_context,
+                                                 entry_type_string.value));
+}
+
+void WriteChromeNetLogEvent(perfetto::EventContext& event_context,
+                            const NetLogEntry& entry) {
+  if (entry.params.empty()) {
+    return;
+  }
+  using Event = perfetto::protos::pbzero::ChromeNetLogEvent;
+  Event* net_log_event = nullptr;
+  const auto set_if_present = [&](auto value, auto setter) {
+    if (!value.has_value()) {
+      return;
+    }
+    if (!net_log_event) {
+      net_log_event =
+          event_context.event<perfetto::protos::pbzero::ChromeTrackEvent>()
+              ->set_chrome_net_log_event();
+    }
+    (net_log_event->*setter)(*value);
+  };
+
+  const auto set_if_nonzero = [&](std::string_view key, auto setter) {
+    if (std::optional<int> value = entry.params.FindInt(key);
+        value && *value != 0) {
+      set_if_present(value, setter);
+    }
+  };
+
+  // Only integer-encoded error parameters are extracted; emitters that log
+  // stringified error codes are not parsed here.
+  static_assert(OK == 0);
+  set_if_nonzero("net_error", &Event::set_net_error);
+  set_if_present(entry.params.FindInt("quic_error"), &Event::set_quic_error);
+  set_if_present(entry.params.FindInt("quic_rst_stream_error"),
+                 &Event::set_quic_rst_stream_error);
+  set_if_present(entry.params.FindInt("os_error"), &Event::set_os_error);
+  set_if_nonzero("ssl_error", &Event::set_ssl_error);
+  set_if_nonzero("cert_status", &Event::set_cert_status);
+  set_if_nonzero("get_address_net_error", &Event::set_get_address_net_error);
+  set_if_nonzero("resolve_error", &Event::set_resolve_error);
+  if (entry.type == NetLogEventType::QUIC_SESSION_CLOSED) {
+    set_if_present(entry.params.FindBool("from_peer"),
+                   &Event::set_quic_close_from_peer);
+  }
+}
+
 }  // namespace
 
 TraceNetLogObserver::TraceNetLogObserver(Options options)
@@ -137,19 +199,27 @@ void TraceNetLogObserver::AddEntry(const NetLogEntry& entry,
                                    base::DictValue params) {
   const perfetto::Track track(track_id_base_ + entry.source.id,
                               MaybeSetUpAndGetRootTrack());
+  const auto set_event_fields = [&](perfetto::EventContext& event_context) {
+    if (entry.phase == NetLogEventPhase::END) {
+      SetEndEventName(event_context, entry_type_string);
+    }
+    WriteChromeNetLogEvent(event_context, entry);
+  };
   switch (entry.phase) {
     case NetLogEventPhase::BEGIN:
       TRACE_EVENT_BEGIN(kNetLogTracingCategory, entry_type_string, track,
-                        "source_type", source_type_string, "params",
+                        set_event_fields, "source_type", source_type_string,
+                        "params",
                         std::make_unique<TracedValue>(std::move(params)));
       break;
     case NetLogEventPhase::END:
-      TRACE_EVENT_END(kNetLogTracingCategory, track, "params",
+      TRACE_EVENT_END(kNetLogTracingCategory, track, set_event_fields, "params",
                       std::make_unique<TracedValue>(std::move(params)));
       break;
     case NetLogEventPhase::NONE:
       TRACE_EVENT_INSTANT(kNetLogTracingCategory, entry_type_string, track,
-                          "source_type", source_type_string, "params",
+                          set_event_fields, "source_type", source_type_string,
+                          "params",
                           std::make_unique<TracedValue>(std::move(params)));
       break;
   }
@@ -162,8 +232,8 @@ void TraceNetLogObserver::AddEntryVerbose(
     base::DictValue params) {
   const auto get_source_track = [&](uint32_t source_id,
                                     perfetto::StaticString source_type_string) {
-    return SourceTrack(track_id_base_ + entry.source.id,
-                       MaybeSetUpAndGetRootTrack(), source_type_string);
+    return SourceTrack(track_id_base_ + source_id, MaybeSetUpAndGetRootTrack(),
+                       source_type_string);
   };
   const auto track = get_source_track(entry.source.id, source_type_string);
 
@@ -188,21 +258,6 @@ void TraceNetLogObserver::AddEntryVerbose(
   // This will work as long as a given Track doesn't have two NetLog events that
   // are the same type *and* overlap in time. If this assumption breaks, we will
   // need to revisit this approach; we may need to track additional state.
-  // Note: the separate variable is load-bearing, as DynamicString will not
-  // retain the std::string. See https://crbug.com/417982839.
-  std::string thread_event_name_str = base::StringPrintf(
-      "%s: %s%s/%s", root_track_name_.value,
-      [&] {
-        switch (entry.phase) {
-          case NetLogEventPhase::BEGIN:
-            return "BEGIN ";
-          case NetLogEventPhase::END:
-            return "END ";
-          case NetLogEventPhase::NONE:
-            return "";
-        }
-      }(),
-      source_type_string.value, entry_type_string.value);
   const uint64_t thread_flow_id =
       entry.phase == NetLogEventPhase::NONE
           ? base::RandUint64()
@@ -210,12 +265,11 @@ void TraceNetLogObserver::AddEntryVerbose(
                              base::byte_span_from_ref(entry.type)));
 
   if (entry.phase != NetLogEventPhase::END) {
-    TRACE_EVENT_INSTANT(kNetLogTracingCategory,
-                        perfetto::DynamicString(thread_event_name_str),
+    TRACE_EVENT_INSTANT(kNetLogTracingCategory, entry_type_string,
                         perfetto::Flow::ProcessScoped(thread_flow_id));
   } else {
     TRACE_EVENT_INSTANT(
-        kNetLogTracingCategory, perfetto::DynamicString(thread_event_name_str),
+        kNetLogTracingCategory, entry_type_string,
         perfetto::TerminatingFlow::ProcessScoped(thread_flow_id));
   }
   const auto add_thread_flow = [&](perfetto::EventContext& event_context) {
@@ -258,12 +312,16 @@ void TraceNetLogObserver::AddEntryVerbose(
     const std::optional<int> source_dependency_type =
         source_dependency->FindInt("type");
     if (source_dependency_id.has_value() &&
-        source_dependency_type.has_value()) {
+        source_dependency_type.has_value() && *source_dependency_type >= 0 &&
+        *source_dependency_type < static_cast<int>(NetLogSourceType::COUNT)) {
       source_dependency_flow_id = base::RandUint64();
+      // NetLogSource::AddToEventParameters() encodes uint32_t IDs as int, so
+      // partitioned IDs >= 2^31 appear negative; cast back to uint32_t to match
+      // `entry.source.id`.
       CALL_TRACE_EVENT(
           TRACE_EVENT_INSTANT, entry_type_string,
           get_source_track(
-              *source_dependency_id,
+              static_cast<uint32_t>(*source_dependency_id),
               SourceTypeToStaticString(
                   static_cast<NetLogSourceType>(*source_dependency_type))),
           perfetto::Flow::ProcessScoped(*source_dependency_flow_id));
@@ -280,6 +338,10 @@ void TraceNetLogObserver::AddEntryVerbose(
   const auto set_event_fields = [&](perfetto::EventContext& event_context) {
     add_thread_flow(event_context);
     maybe_add_source_dependency_flow(event_context);
+    if (entry.phase == NetLogEventPhase::END) {
+      SetEndEventName(event_context, entry_type_string);
+    }
+    WriteChromeNetLogEvent(event_context, entry);
   };
 
   switch (entry.phase) {

@@ -30,6 +30,7 @@
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/tabs/model/inactive_tabs/features.h"
+#import "ios/web/common/features.h"
 #import "ui/base/device_form_factor.h"
 
 BASE_FEATURE(kEnhancedCalendar, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -660,12 +661,6 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    kActorPageStabilityLcpDelay,
                    &kActorTools,
                    base::Seconds(1));
-// LINT.IfChange(kActorPageStabilityAutofillPredictionsTimeout)
-BASE_FEATURE_PARAM(base::TimeDelta,
-                   kActorPageStabilityAutofillPredictionsTimeout,
-                   &kActorTools,
-                   base::Seconds(1));
-// LINT.ThenChange(//components/actor/core/actor_features.cc:kActorObservationDelayAutofillPredictionsTimeout)
 
 const char kActorToolsDisableInputDuringActuationParam[] =
     "DisableInputDuringActuation";
@@ -717,11 +712,6 @@ base::TimeDelta GetActorPageStabilityWindowDuration() {
 base::TimeDelta GetActorPageStabilityLcpDelay() {
   CHECK(IsPageStabilityEnabled());
   return kActorPageStabilityLcpDelay.Get();
-}
-
-base::TimeDelta GetActorPageStabilityAutofillPredictionsTimeout() {
-  CHECK(IsPageStabilityEnabled());
-  return kActorPageStabilityAutofillPredictionsTimeout.Get();
 }
 
 bool IsToolDisabled(optimization_guide::proto::Action::ActionCase tool) {
@@ -867,11 +857,45 @@ bool ShouldPromptUserForActorNavigationToNewOrigins() {
          kActorOriginGatingPromptUserForNavigationToNewOrigins.Get();
 }
 
+BASE_FEATURE(kActorSkipPreapprovedSensitiveSiteConfirmation,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsActorSkipPreapprovedSensitiveSiteConfirmationEnabled() {
+  return base::FeatureList::IsEnabled(
+      kActorSkipPreapprovedSensitiveSiteConfirmation);
+}
+
 BASE_FEATURE(kActorSustainedPageMode, base::FEATURE_DISABLED_BY_DEFAULT);
 
+constexpr base::FeatureParam<ActorSustainedPageModeEntryTiming>::Option
+    kActorSustainedPageModeEntryTimingOptions[] = {
+        {ActorSustainedPageModeEntryTiming::kOnSceneBackground,
+         kActorSustainedPageModeEntryTimingOnSceneBackground},
+        {ActorSustainedPageModeEntryTiming::kNever,
+         kActorSustainedPageModeEntryTimingNever},
+};
+
+BASE_FEATURE_ENUM_PARAM(ActorSustainedPageModeEntryTiming,
+                        kActorSustainedPageModeEntryTiming,
+                        &kActorSustainedPageMode,
+                        kActorSustainedPageModeEntryTimingParam,
+                        ActorSustainedPageModeEntryTiming::kOnSceneBackground,
+                        &kActorSustainedPageModeEntryTimingOptions);
+
 bool IsActorSustainedPageModeEnabled() {
+  // The web feature is checked last so that only clients with the actor
+  // features enabled activate its field trial.
   return IsActorEnabled() &&
-         base::FeatureList::IsEnabled(kActorSustainedPageMode);
+         base::FeatureList::IsEnabled(kActorSustainedPageMode) &&
+         web::features::IsSustainedPageModeEnabled();
+}
+
+ActorSustainedPageModeEntryTiming GetActorSustainedPageModeEntryTiming() {
+  if (!IsActorSustainedPageModeEnabled()) {
+    return ActorSustainedPageModeEntryTiming::kNever;
+  }
+
+  return kActorSustainedPageModeEntryTiming.Get();
 }
 
 BASE_FEATURE(kModelBasedPageClassification, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1107,6 +1131,15 @@ bool IsAppSwitcherAISummarizationEnabled() {
     return false;
   }
   return base::FeatureList::IsEnabled(kAppSwitcherAISummarization);
+}
+
+BASE_FEATURE(kAppSwitcherAISummarizationV2, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsAppSwitcherAISummarizationV2Enabled() {
+  if (!IsPageActionMenuEnabled()) {
+    return false;
+  }
+  return base::FeatureList::IsEnabled(kAppSwitcherAISummarizationV2);
 }
 
 #pragma mark - Debugging Features
@@ -1346,4 +1379,12 @@ BASE_FEATURE(kGeminiHideContainerOnDismiss, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsGeminiHideContainerOnDismissEnabled() {
   return IsIOSGeminiBottomSheetMigrationEnabled() &&
          base::FeatureList::IsEnabled(kGeminiHideContainerOnDismiss);
+}
+
+BASE_FEATURE(kGeminiZeroStateAlternativeChips,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsGeminiZeroStateAlternativeChipsEnabled() {
+  return IsIOSGeminiBottomSheetMigrationEnabled() &&
+         base::FeatureList::IsEnabled(kGeminiZeroStateAlternativeChips);
 }

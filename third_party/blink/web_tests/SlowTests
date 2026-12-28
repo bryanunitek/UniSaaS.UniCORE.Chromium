@@ -724,8 +724,6 @@ crbug.com/1043310 [ Release Win ] external/wpt/css/cssom-view/idlharness.html [ 
 crbug.com/1043454 [ Linux Release ] http/tests/devtools/console-xhr-logging-async.js [ Slow ]
 crbug.com/1043454 [ Release Win ] http/tests/devtools/console-xhr-logging-async.js [ Slow ]
 crbug.com/1043792 [ Release Win ] http/tests/devtools/template-content-inspect-crash.js [ Slow ]
-crbug.com/1044415 [ Linux Release ] http/tests/devtools/runtime/evaluate-without-side-effects.js [ Slow ]
-crbug.com/1044415 [ Release Win ] http/tests/devtools/runtime/evaluate-without-side-effects.js [ Slow ]
 crbug.com/1044429 [ Linux Release ] http/tests/devtools/oopif/oopif-navigator.js [ Slow ]
 crbug.com/1044429 [ Release Win ] http/tests/devtools/oopif/oopif-navigator.js [ Slow ]
 crbug.com/1044459 [ Linux Release ] inspector-protocol/dom/set-outer-html-for-xhtml.js [ Slow ]
@@ -733,8 +731,6 @@ crbug.com/1044459 [ Release Win ] inspector-protocol/dom/set-outer-html-for-xhtm
 crbug.com/1044516 [ Linux Release ] inspector-protocol/dom/undo-set-outer-html-2.js [ Slow ]
 crbug.com/1044516 [ Release Win ] inspector-protocol/dom/undo-set-outer-html-2.js [ Slow ]
 crbug.com/1044518 [ Release Win ] http/tests/devtools/bindings/suspendtarget-navigator.js [ Slow ]
-crbug.com/1044544 [ Linux Release ] http/tests/devtools/network/network-disable-cache-preloads-twice.js [ Slow ]
-crbug.com/1044544 [ Release Win ] http/tests/devtools/network/network-disable-cache-preloads-twice.js [ Slow ]
 crbug.com/1044562 [ Release Win ] http/tests/devtools/modify-cross-domain-rule.js [ Slow ]
 crbug.com/1044823 [ Linux ] http/tests/devtools/extensions/extensions-resources.js [ Slow ]
 crbug.com/1044823 [ Release Win ] http/tests/devtools/extensions/extensions-resources.js [ Slow ]
@@ -992,9 +988,6 @@ crbug.com/40284969 external/wpt/performance-timeline/navigation-id-reset.tentati
 
 # Gardener 2026-05-07
 crbug.com/443229243 inspector-protocol/page/reload-with-script.js [ Slow ]
-
-# Gardener 2026-06-09
-crbug.com/517936094 external/wpt/wasm/core/simd/simd_f64x2_arith.wast.js.html [ Slow ]
 
 # Multi-case wdspec tests that exceed the 25s normal timeout on Chromium bots
 crbug.com/576968891 external/wpt/webdriver/tests/bidi/browser/create_user_context/invalid.py [ Slow ]

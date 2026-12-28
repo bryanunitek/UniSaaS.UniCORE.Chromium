@@ -7,7 +7,6 @@
 
 #include <memory>
 #include <optional>
-#include <string_view>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -167,12 +166,14 @@ class OmniboxPopupPresenterBase
   // one.
   std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> ReleaseWebUIContents()
       override;
+  std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+  ReleaseWebUIContentsForClose() override;
 
-  // Returns whether `ReleaseWebUIContents()` may move the popup to another
-  // browser window now. Errs toward false: the popup must have loaded content,
-  // be hidden, hold no deactivation blocker or permission prompt, and its
-  // content must hold no work for this window; see
-  // `OmniboxPopupWebUIBaseContent::CanReleaseContentsWrapper()`.
+  // Returns whether `ReleaseWebUIContents()` or
+  // `ReleaseWebUIContentsForClose()` may move the popup now. Errs toward false:
+  // the popup must have loaded content, be hidden, hold no deactivation blocker
+  // or permission prompt, and its content must hold no work for this window;
+  // see `OmniboxPopupWebUIBaseContent::CanReleaseContentsWrapper()`.
   bool CanReleaseWebUIContents() override;
 
   // Returns the kind of popup that this presenter shares with the other
@@ -191,6 +192,9 @@ class OmniboxPopupPresenterBase
   // Prevents `CanReleaseWebUIContents()` from returning true until the returned
   // runner is destroyed, so tests can pin a popup to its window.
   base::ScopedClosureRunner BlockReleaseForTesting();
+
+  // Returns whether the current show has presented a frame on screen.
+  bool IsWidgetPresentedForTesting() const;
 
   // Called when the browser window that hosts this popup presents a frame
   // after `CreateWebUIContentAfterWindowPresentation()`. If the WebUI content
@@ -289,13 +293,6 @@ class OmniboxPopupPresenterBase
     // Never ahead of time.
     kOnDemand,
   };
-
-  inline static constexpr std::string_view kWebUIPopupMetricPrefix =
-      "Omnibox.Popup.WebUI";
-  inline static constexpr std::string_view kAimPopupMetricPrefix =
-      "Omnibox.Popup.Aim";
-  inline static constexpr std::string_view kFullWebUIPopupMetricPrefix =
-      "Omnibox.Popup.FullWebUI";
 
   // The container for the WebUI WebView.
   views::View* GetUIContainer() const;
@@ -469,6 +466,11 @@ class OmniboxPopupPresenterBase
   // popup from closing due to activation loss while focus is being restored.
   bool is_handling_prompt_dismissal_ = false;
 
+  // Releases the loaded WebContents and removes the content view. Calls
+  // `OnWebUIContentsReleased()` only when `notify_delegate` is true.
+  std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>>
+  ReleaseWebUIContentsInternal(bool notify_delegate);
+
   void OnWidgetClosed(views::Widget::ClosedReason closed_reason);
 
   // Shows the popup widget immediately, called after stale frame fix deferral
@@ -543,6 +545,10 @@ class OmniboxPopupPresenterBase
   // widget without the presenter's knowledge. In which case, the widget must be
   // discarded rather than cached so it is not re-shown later.
   bool is_open_ = false;
+
+  // Whether the current show has already painted a frame on screen. Used so
+  // detached spare preloading waits until after the visible popup presents.
+  bool is_widget_presented_ = false;
 
   // True only for the duration of the deliberate widget teardown performed by
   // `Hide()` when `ShouldDestroyWidgetOnHide()` holds or the widget was hidden

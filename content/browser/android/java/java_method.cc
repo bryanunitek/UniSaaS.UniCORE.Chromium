@@ -27,7 +27,7 @@ std::string BinaryNameToJNISignature(const std::string& binary_name,
 
 }  // namespace
 
-JavaMethod::JavaMethod(jni_zero::JavaRef<jobject> method)
+JavaMethod::JavaMethod(jni_zero::JavaRef<JMethod> method)
     : java_method_(method), have_calculated_num_parameters_(false), id_(NULL) {
   JNIEnv* env = AttachCurrentThread();
   // On construction, we do nothing except get the name. Everything else is
@@ -73,7 +73,7 @@ void JavaMethod::EnsureNumParametersIsSetUp() const {
   // whether to call this method. We don't get the ID etc until actually
   // required.
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobjectArray> parameters(
+  ScopedJavaLocalRef<JArray<jclass>> parameters(
       GetMethodParameterTypes(env, java_method_));
   num_parameters_ = env->GetArrayLength(parameters.obj());
 }
@@ -85,7 +85,7 @@ void JavaMethod::EnsureTypesAndIDAreSetUp() const {
 
   // Get the parameters
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobjectArray> parameters(
+  ScopedJavaLocalRef<JArray<jclass>> parameters(
       GetMethodParameterTypes(env, java_method_));
   // Usually, this will already have been called.
   EnsureNumParametersIsSetUp();

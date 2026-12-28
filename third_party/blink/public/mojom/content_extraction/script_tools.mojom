@@ -8,13 +8,34 @@ import "third_party/blink/public/mojom/tokens/tokens.mojom";
 import "url/mojom/origin.mojom";
 import "mojo/public/mojom/base/unguessable_token.mojom";
 
-// See ToolAnnotations in model_context_tool.idl for details of this
+// See ToolEffect in tool_manager_tool.idl.
+enum ToolEffect {
+  kUnknown,
+  kNone,
+  kModifies,
+  kConsequential,
+};
+
+// See ToolOutputTrust in tool_manager_tool.idl.
+enum ToolOutputTrust {
+  kUnknown,
+  kTrusted,
+  kUntrusted,
+};
+
+// See ToolAudience in tool_manager_tool.idl.
+enum ToolAudience {
+  kUnknown,
+  kUser,
+  kDeveloper,
+};
+
+// See ToolAnnotations in tool_manager_tool.idl for details of this
 // data structure.
 struct ScriptToolAnnotations {
-  bool read_only;
-  bool untrusted_content;
-  bool consequential;
-  bool debugging;
+  ToolEffect effect;
+  ToolOutputTrust output_trust;
+  ToolAudience audience;
 };
 
 // The properties of a `ScriptTool` that describe it in natural language, e.g.
@@ -108,6 +129,13 @@ enum ExecuteRemoteScriptToolError {
   kDataError,
   kOperationError,
   kAbortError,
+  // The tool's `execute()` callback rejected. Accompanied by a
+  // `ScriptToolRejection` (see `model_context.mojom`).
+  kToolExecutionError,
+  // The tool's document could not deserialize the structured input (see
+  // `ScriptToolData`), e.g., because it holds values that only a same-origin
+  // document may receive.
+  kDataCloneError,
 };
 
 // The `ModelContextHost` and `ModelContext` interfaces that exchange these

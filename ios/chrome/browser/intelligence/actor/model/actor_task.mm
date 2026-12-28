@@ -12,6 +12,7 @@
 #import "base/check_op.h"
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
+#import "base/functional/function_ref.h"
 #import "base/ios/block_types.h"
 #import "base/location.h"
 #import "base/notreached.h"
@@ -44,6 +45,7 @@
 #import "ios/chrome/browser/intelligence/actor/tools/public/actor_tool_types.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/logging_util.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/profile_context_resolver.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list.h"
 #import "ios/chrome/browser/shared/model/web_state_list/browser_util.h"
@@ -51,6 +53,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/tab_insertion/model/tab_insertion_browser_agent.h"
 #import "ios/web/public/navigation/navigation_context.h"
+#import "ios/web/public/sustained_page_mode.h"
 #import "ios/web/public/web_state.h"
 #import "url/gurl.h"
 #import "url/url_constants.h"
@@ -192,6 +195,15 @@ InterventionError ToInterventionError(InterventionDelegateError error) {
   NOTREACHED();
 }
 
+// Returns the action failure reported when a controlled tab reloads to enter
+// the sustained page mode.
+ActionResult MakeReloadActionResult() {
+  return ActionResult(ToolExecutionResult(
+      mojom::ActionResultCode::kFrameWentAway,
+      /*requires_page_stabilization=*/false,
+      "The page reloaded; retry with the updated observation."));
+}
+
 // Sends `observer` the snapshot of a task taken when it registered.
 void SendRegistrationSnapshot(
     id<ActorTaskUpdatesObserver> observer,
@@ -214,7 +226,6 @@ void SendRegistrationSnapshot(
                               currentState:state
                                  webStates:web_states];
 }
-
 }  // namespace
 
 #pragma mark - ActorTask::WaitingOnUser
@@ -352,19 +363,31 @@ void ActorTask::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
     return;
   }
 
+  active_operation_ = ActorTaskOperation::ForAct(std::move(callback));
   // Held without executing the actions: the reply tells the caller the task
   // was paused once the user resumes it.
   if (state_ == ActorTaskState::kPausedByUser) {
-    active_operation_ = ActorTaskOperation::ForAct(std::move(callback));
     return;
   }
-  if (owes_pause_notice_) {
-    active_operation_ = ActorTaskOperation::ForAct(std::move(callback));
-    CompleteWithPauseNotice();
-    return;
+  switch (pending_notice_) {
+    case PendingNotice::kNone:
+      break;
+    case PendingNotice::kPause:
+      CompleteWithPauseNotice();
+      return;
+    case PendingNotice::kReload: {
+      // An empty batch already requests a new observation.
+      if (actions.empty()) {
+        break;
+      }
+      std::vector<ActionResult> results;
+      results.push_back(MakeReloadActionResult());
+      active_operation_->SetActResults(std::move(results));
+      WaitForLoadsOrObserve();
+      return;
+    }
   }
 
-  active_operation_ = ActorTaskOperation::ForAct(std::move(callback));
   if (!task_update.empty()) {
     last_task_update_ = task_update;
   }
@@ -375,8 +398,9 @@ void ActorTask::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
                               operation_weak_ptr_factory_.GetWeakPtr()));
 }
 
-bool ActorTask::WillSkipNextActions() const {
-  return state_ == ActorTaskState::kPausedByUser || owes_pause_notice_;
+bool ActorTask::HasPendingPauseNotice() const {
+  return state_ == ActorTaskState::kPausedByUser ||
+         pending_notice_ == PendingNotice::kPause;
 }
 
 bool ActorTask::HasPendingOperation() const {
@@ -437,6 +461,48 @@ void ActorTask::RemoveControlledWebState(web::WebState* web_state) {
   ReleaseWebState(web_state);
 }
 
+void ActorTask::OnProfileEnteredBackground(
+    TaskBackgroundStatusQuery get_status) {
+  background_worker_->OnProfileEnteredBackground(controlled_web_states_,
+                                                 get_status);
+}
+
+void ActorTask::OnControlledWebStateReloaded(web::WebState* web_state) {
+  const bool should_ignore = IsCompleted() || HasPendingPauseNotice() ||
+                             !IsControllingWebState(web_state);
+  if (should_ignore) {
+    return;
+  }
+
+  // An interrupt can fail without returning a new observation. Keep the
+  // notice until the next observation in that case.
+  pending_notice_ = PendingNotice::kReload;
+  if (!active_operation_) {
+    return;
+  }
+
+  if (!active_operation_->HasReplyPayload()) {
+    engine_->FailActiveBatch(mojom::ActionResultCode::kFrameWentAway);
+    return;
+  }
+
+  if (active_operation_->IsObserving()) {
+    active_operation_->CancelObservation();
+    WaitForLoadsOrObserve();
+    return;
+  }
+
+  // Join an existing wait without extending its deadline. If resumption after
+  // a user decision is still queued, it will check for loads itself.
+  // TODO(crbug.com/587358758): Also cover reloads that have not yet surfaced
+  // in `IsLoading()` when deciding whether to start observation.
+  const bool join_wait =
+      !pending_loading_web_states_.empty() && web_state->IsLoading();
+  if (join_wait) {
+    pending_loading_web_states_.insert(web_state->GetUniqueIdentifier());
+  }
+}
+
 void ActorTask::Stop(ActorTaskStoppedReason stop_reason) {
   if (IsCompleted()) {
     return;
@@ -453,6 +519,7 @@ void ActorTask::Stop(ActorTaskStoppedReason stop_reason) {
   scoped_web_state_observations_.RemoveAllObservations();
   SetInterventionDelegate(nil);
   navigation_confirmation_callback_.Reset();
+  preapproved_sensitive_sites_.clear();
   // `SetState` also clears cached observations and transitions the web states
   // to `kInactive` control state.
   SetState(TerminalStateForStopReason(stop_reason));
@@ -471,7 +538,7 @@ void ActorTask::Pause() {
   if (!CanBePaused()) {
     return;
   }
-  owes_pause_notice_ = true;
+  pending_notice_ = PendingNotice::kPause;
   AbortOperationWork();
   SetState(ActorTaskState::kPausedByUser);
 }
@@ -518,7 +585,7 @@ void ActorTask::Interrupt(
         base::unexpected(InterventionError::kTaskRejected));
     return;
   }
-  if (owes_pause_notice_) {
+  if (pending_notice_ == PendingNotice::kPause) {
     active_operation_ =
         ActorTaskOperation::ForInterrupt(std::move(on_response));
     CompleteWithPauseNotice();
@@ -569,7 +636,7 @@ bool ActorTask::CanBeInterrupted() const {
 
 bool ActorTask::CanObserveAct() const {
   return state_ == ActorTaskState::kActing && active_operation_ &&
-         active_operation_->HasDeferredActResults() &&
+         active_operation_->HasReplyPayload() &&
          !active_operation_->IsObserving();
 }
 
@@ -852,6 +919,35 @@ web::WebState* ActorTask::InsertWebState(
       GetFirstLiveControlledWebState(controlled_web_states_));
 }
 
+// static
+void ActorTask::ConfigureTabInsertion(const WebStateList& web_state_list,
+                                      const web::WebState* anchor_web_state,
+                                      TabInsertion::Params& params) {
+  // `ControlWebState()` activates the tab once the task controls it.
+  params.in_background = true;
+  if (IsActorSustainedPageModeEnabled()) {
+    params.sustained_page_mode = web::SustainedPageMode::kActive;
+  }
+
+  if (!anchor_web_state) {
+    return;
+  }
+
+  const int anchor_index = web_state_list.GetIndexOfWebState(anchor_web_state);
+  if (anchor_index == WebStateList::kInvalidIndex) {
+    return;
+  }
+
+  // A tab inserted after the last tab of a group would otherwise be left out.
+  if (const TabGroup* group =
+          web_state_list.GetGroupOfWebStateAt(anchor_index)) {
+    params.insert_in_group = true;
+    params.tab_group = group->GetWeakPtr();
+  }
+  // An unpinned tab can't go among the pinned tabs.
+  params.index = std::max(anchor_index + 1, web_state_list.pinned_tabs_count());
+}
+
 web::WebState* ActorTask::InsertWebStateInBrowser(
     Browser* browser,
     const web::NavigationManager::WebLoadParams& load_params,
@@ -865,28 +961,7 @@ web::WebState* ActorTask::InsertWebStateInBrowser(
 
   WebStateList* web_state_list = browser->GetWebStateList();
   TabInsertion::Params insertion_params;
-  // The tab is activated by `ControlWebState()`, once the task controls it.
-  insertion_params.in_background = true;
-
-  if (anchor_web_state) {
-    const int anchor_index =
-        web_state_list->GetIndexOfWebState(anchor_web_state);
-    if (anchor_index != WebStateList::kInvalidIndex) {
-      // The new tab joins the tab group of `anchor_web_state`. This must be
-      // explicit, as a tab inserted after the last tab of a group is otherwise
-      // left out of the group.
-      if (const TabGroup* group =
-              web_state_list->GetGroupOfWebStateAt(anchor_index)) {
-        insertion_params.insert_in_group = true;
-        insertion_params.tab_group = group->GetWeakPtr();
-      }
-      // The new tab is not pinned, so it cannot go among the pinned tabs: it
-      // would otherwise be moved to the end of the list.
-      insertion_params.index =
-          std::max(anchor_index + 1, web_state_list->pinned_tabs_count());
-    }
-  }
-
+  ConfigureTabInsertion(*web_state_list, anchor_web_state, insertion_params);
   web::WebState* web_state =
       insertion_agent->InsertWebState(load_params, insertion_params);
   if (!web_state) {
@@ -911,7 +986,7 @@ CreateActorWebStateResult ActorTask::CreateActorWebState(
     return base::unexpected(
         mojom::ActionResultCode::kExecutionEngineExistingAction);
   }
-  if (WillSkipNextActions()) {
+  if (HasPendingPauseNotice()) {
     return base::unexpected(mojom::ActionResultCode::kTaskPaused);
   }
   // No Browser means that `initiator_web_state` was closed, or that it is in
@@ -1133,10 +1208,8 @@ void ActorTask::OnToolTakeoverResolved(
 
 void ActorTask::CompleteWithPauseNotice() {
   CHECK(active_operation_);
-  CHECK(owes_pause_notice_);
-  // The reply carries an observation taken after resuming, which supersedes
-  // the pause notice.
-  owes_pause_notice_ = false;
+  CHECK_EQ(pending_notice_, PendingNotice::kPause);
+  pending_notice_ = PendingNotice::kNone;
   // Like Desktop, the reply reports the pause instead of any pre-pause results,
   // as the user may have changed the page.
   active_operation_->SetPausedPayload();
@@ -1194,6 +1267,10 @@ void ActorTask::ObserveForOperation() {
   CHECK(active_operation_);
   CHECK(!waiting_on_user_);
   CHECK(!active_operation_->IsObserving());
+
+  // An observation for either `Act()` or `Interrupt()` supersedes the page
+  // context invalidated by a reload between operations.
+  pending_notice_ = PendingNotice::kNone;
 
   // Like Desktop, the task observes the tab in `kReflecting`.
   if (state_ != ActorTaskState::kReflecting) {
@@ -1343,11 +1420,31 @@ void ActorTask::ConfirmNavigationToOrigin(
 
 void ActorTask::RequestUserConfirmationForNavigation(
     const url::Origin& navigation_origin,
+    bool for_blocklisted_origin,
     UserConfirmationDialogDecisionCallback callback) {
-  if (state_ != ActorTaskState::kActing || !intervention_delegate_) {
-    std::move(callback).Run(false);
+  if (state_ != ActorTaskState::kActing) {
+    std::move(callback).Run(UserConfirmationDialogDecision::kDenied);
     return;
   }
+  // TODO(crbug.com/587946751): Move pre-approved sensitive-site handling into
+  // `EvaluateSensitiveUrl()` after crrev.com/c/9020425 lands so uncached
+  // redirects still flow through Origin Critic.
+  if (for_blocklisted_origin &&
+      std::ranges::any_of(preapproved_sensitive_sites_,
+                          [&](const HostSuffix& suffix) {
+                            return suffix.Matches(navigation_origin);
+                          }) &&
+      IsActorSkipPreapprovedSensitiveSiteConfirmationEnabled()) {
+    LogJournalEvent(*journal_, navigation_origin.GetURL(), task_id_,
+                    "ActorTask::AutoApprovePreapprovedSensitiveSite", {});
+    std::move(callback).Run(UserConfirmationDialogDecision::kAutoApproved);
+    return;
+  }
+  if (!intervention_delegate_) {
+    std::move(callback).Run(UserConfirmationDialogDecision::kDenied);
+    return;
+  }
+
   CHECK(!pending_navigation_confirmation_callback_);
 
   pending_navigation_confirmation_callback_ = std::move(callback);
@@ -1389,7 +1486,9 @@ void ActorTask::OnNavigationUserConfirmationResolved(
   const bool permission_granted = result.value_or(false);
 
   const ActorTaskState resumed_state = weak_self->ExitWaitingOnUser(wait_id);
-  std::move(decision_callback).Run(permission_granted);
+  std::move(decision_callback)
+      .Run(permission_granted ? UserConfirmationDialogDecision::kApprovedByUser
+                              : UserConfirmationDialogDecision::kDenied);
   if (!weak_self) {
     return;
   }
@@ -1408,7 +1507,7 @@ void ActorTask::CancelPendingNavigationConfirmation() {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(std::move(pending_navigation_confirmation_callback_),
-                     false));
+                     UserConfirmationDialogDecision::kDenied));
 }
 
 #pragma mark - ActorTaskBackgroundWorker::TaskStateDelegate

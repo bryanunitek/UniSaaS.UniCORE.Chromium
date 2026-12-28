@@ -28,7 +28,7 @@
 
 #if (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_ROBOLECTRIC)) && \
     !BUILDFLAG(CRONET_BUILD)
-#include "base/android/jni_android.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/url_jni_headers/Origin_shared_jni.h"
 #endif
 
@@ -348,14 +348,7 @@ class CRUBIT_UNSAFE_BITWISE_RELOCATABLE COMPONENT_EXPORT(URL) Origin {
     !BUILDFLAG(CRONET_BUILD)
   jni_zero::ScopedJavaLocalRef<JOrigin> ToJavaObject(JNIEnv* env) const;
   static Origin FromJavaObject(JNIEnv* env,
-                               jni_zero::JavaRef<jobject> java_origin);
-  static int64_t CreateNative(JNIEnv* env,
-                              jni_zero::JavaRef<jstring> java_scheme,
-                              jni_zero::JavaRef<jstring> java_host,
-                              uint16_t port,
-                              bool is_opaque,
-                              uint64_t tokenHighBits,
-                              uint64_t tokenLowBits);
+                               jni_zero::JavaRef<JOrigin> java_origin);
 #endif
 
   void WriteIntoTrace(perfetto::TracedValue context) const;
@@ -386,8 +379,6 @@ class CRUBIT_UNSAFE_BITWISE_RELOCATABLE COMPONENT_EXPORT(URL) Origin {
   friend struct mojo::UrlOriginAdapter;
   friend struct mojo::StructTraits<url::mojom::OriginDataView, url::Origin>;
   friend IPC::ParamTraits<url::Origin>;
-  friend COMPONENT_EXPORT(URL) std::ostream& operator<<(std::ostream& out,
-                                                        const Origin& origin);
   friend class blink::StorageKeyTest;
   friend class optimization_guide::SecurityOriginSerializer;
 
@@ -442,14 +433,12 @@ class CRUBIT_UNSAFE_BITWISE_RELOCATABLE COMPONENT_EXPORT(URL) Origin {
     }
 
    private:
-    friend class OriginTest;
-
     // mutable to support lazy generation.
     mutable base::UnguessableToken token_;
   };
 
-  // This needs to be friended within Origin as well, since Nonce is a private
-  // nested class of Origin.
+  // This needs to be friended within Origin, since Nonce is a private nested
+  // class of Origin.
   friend COMPONENT_EXPORT(URL) std::ostream& operator<<(std::ostream& out,
                                                         const Nonce& nonce);
 
@@ -490,18 +479,13 @@ class CRUBIT_UNSAFE_BITWISE_RELOCATABLE COMPONENT_EXPORT(URL) Origin {
   const base::UnguessableToken* GetNonceForSerialization() const;
 
   // Serializes this Origin, including its nonce if it is opaque. If an opaque
-  // origin's |tuple_| is invalid nullopt is returned. If the nonce is not
-  // initialized, a nonce of 0 is used. Use of this method should be limited as
-  // an opaque origin will never be matchable in future browser sessions.
+  // origin's nonce is not yet initialized, this lazily initializes it first.
+  // Returns std::nullopt if this is a non-opaque origin with an invalid tuple.
+  // Use of this method should be limited as an opaque origin will never be
+  // matchable in future browser sessions.
   std::optional<std::string> SerializeWithNonce() const;
 
-  // Like SerializeWithNonce(), but forces |nonce_| to be initialized prior to
-  // serializing.
-  std::optional<std::string> SerializeWithNonceAndInitIfNeeded();
-
-  std::optional<std::string> SerializeWithNonceImpl() const;
-
-  // Deserializes an origin from |ToValueWithNonce|. Returns nullopt if the
+  // Deserializes an origin from `SerializeWithNonce()`. Returns nullopt if the
   // value was invalid in any way.
   static std::optional<Origin> Deserialize(std::string_view value);
 

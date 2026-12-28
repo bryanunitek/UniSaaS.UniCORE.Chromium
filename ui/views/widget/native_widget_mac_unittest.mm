@@ -6,6 +6,7 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -34,6 +35,7 @@
 #import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
 #import "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
 #import "components/remote_cocoa/app_shim/window_occlusion_checker_mac.h"
+#include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #import "testing/gtest_mac.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -76,6 +78,7 @@
 #include "ui/views/test/test_widget_observer.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/test/widget_test.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/views_features.h"
 #include "ui/views/widget/native_widget_mac.h"
 #include "ui/views/widget/native_widget_private.h"
@@ -229,6 +232,24 @@ class TestWindowNativeWidgetMac : public NativeWidgetMac {
                     backing:NSBackingStoreBuffered
                       defer:NO];
     GetNSWindowHost()->CreateInProcessNSWindowBridge(window);
+  }
+};
+
+class BrowserWindowNativeWidgetMac : public NativeWidgetMac {
+ public:
+  explicit BrowserWindowNativeWidgetMac(Widget* delegate)
+      : NativeWidgetMac(delegate) {}
+
+  BrowserWindowNativeWidgetMac(const BrowserWindowNativeWidgetMac&) = delete;
+  BrowserWindowNativeWidgetMac& operator=(const BrowserWindowNativeWidgetMac&) =
+      delete;
+
+ protected:
+  void PopulateCreateWindowParams(
+      const Widget::InitParams& widget_params,
+      remote_cocoa::mojom::CreateWindowParams* params) override {
+    NativeWidgetMac::PopulateCreateWindowParams(widget_params, params);
+    params->window_class = remote_cocoa::mojom::WindowClass::kBrowser;
   }
 };
 
@@ -2923,6 +2944,39 @@ TEST_F(NativeWidgetMacTest, NativeWindowChildModalShowHide) {
   }
 }
 
+// Verifies that the window wants mouse emulation for touchscreen touches where
+// a child modal window blocks its content.
+TEST_F(NativeWidgetMacTest,
+       WantsMouseEmulationForDirectTouchBlockedByChildModal) {
+  Widget* parent = CreateTopLevelPlatformWidget();
+  parent->SetBounds(gfx::Rect(100, 100, 400, 300));
+  // The left half of the window is content that a child modal window blocks,
+  // such as a tab's web content while it shows a dialog.
+  View* blocked_view = parent->GetContentsView()->AddChildView(
+      std::make_unique<NativeViewHost>());
+  blocked_view->SetBounds(0, 0, 200, 300);
+  blocked_view->SetProperty(kIsBlockedByModalKey, true);
+  parent->Show();
+
+  NativeWidgetMacNSWindow* window =
+      base::apple::ObjCCastStrict<NativeWidgetMacNSWindow>(
+          parent->GetNativeWindow().GetNativeNSWindow());
+  const NSPoint blocked_point =
+      [window.contentView convertPoint:NSMakePoint(100, 150) toView:nil];
+  const NSPoint other_point =
+      [window.contentView convertPoint:NSMakePoint(300, 150) toView:nil];
+
+  // Nothing is blocked until a child modal window is showing.
+  EXPECT_FALSE([window wantsMouseEmulationForDirectTouchAtPoint:blocked_point]);
+
+  Widget* modal = ShowChildModalWidgetAndWait(window);
+  EXPECT_TRUE([window wantsMouseEmulationForDirectTouchAtPoint:blocked_point]);
+  EXPECT_FALSE([window wantsMouseEmulationForDirectTouchAtPoint:other_point]);
+
+  modal->CloseNow();
+  parent->CloseNow();
+}
+
 // Tests that the first call into SetVisibilityState() restores the window state
 // for windows that start off miniaturized in the dock.
 TEST_F(NativeWidgetMacTest, ConfirmMinimizedWindowRestoration) {
@@ -4546,6 +4600,78 @@ TEST_F(NativeWidgetMacTest, ImmersiveFullscreenWithTransparentTitlebar) {
   EXPECT_EQ(accessory_count, window.titlebarAccessoryViewControllers.count);
 
   widget->CloseNow();
+}
+
+// Verifies that UpdateImmersiveFullscreenTabWidget() detaches on 0, ignores
+// unknown non-zero widget IDs without detaching an active tab widget, and
+// attaches on valid widget IDs.
+TEST_F(NativeWidgetMacTest,
+       UpdateImmersiveFullscreenTabWidgetIgnoresUnknownId) {
+  Widget::InitParams browser_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  auto browser_widget = std::make_unique<Widget>();
+  browser_params.native_widget =
+      new BrowserWindowNativeWidgetMac(browser_widget.get());
+  browser_params.bounds = gfx::Rect(0, 0, 400, 300);
+  browser_widget->Init(std::move(browser_params));
+  browser_widget->Show();
+
+  Widget::InitParams overlay_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_POPUP);
+  overlay_params.parent = browser_widget->GetNativeView();
+  overlay_params.is_overlay = true;
+  overlay_params.bounds = gfx::Rect(0, 0, 400, 100);
+  auto overlay_widget = std::make_unique<Widget>();
+  overlay_widget->Init(std::move(overlay_params));
+  overlay_widget->Show();
+
+  Widget::InitParams tab_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_POPUP);
+  tab_params.parent = overlay_widget->GetNativeView();
+  tab_params.is_overlay = true;
+  tab_params.bounds = gfx::Rect(0, 0, 400, 40);
+  auto tab_widget = std::make_unique<Widget>();
+  tab_widget->Init(std::move(tab_params));
+  tab_widget->Show();
+
+  NativeWidgetMacNSWindowHost* browser_host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          browser_widget->GetNativeWindow());
+  NativeWidgetMacNSWindowHost* overlay_host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          overlay_widget->GetNativeWindow());
+  NativeWidgetMacNSWindowHost* tab_host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          tab_widget->GetNativeWindow());
+  remote_cocoa::NativeWidgetNSWindowBridge* bridge =
+      browser_host->GetInProcessNSWindowBridge();
+  const uint64_t overlay_id = overlay_host->bridged_native_widget_id();
+  const uint64_t tab_id = tab_host->bridged_native_widget_id();
+  uint64_t unknown_id = tab_id + 1;
+  while (remote_cocoa::NativeWidgetNSWindowBridge::GetFromId(unknown_id)) {
+    ++unknown_id;
+  }
+  base::ScopedClosureRunner disable_immersive(base::BindOnce(
+      &remote_cocoa::NativeWidgetNSWindowBridge::DisableImmersiveFullscreen,
+      bridge->GetWeakPtr()));
+  bridge->EnableImmersiveFullscreen(overlay_id, tab_id);
+  ASSERT_TRUE(bridge->ShouldUseCustomTitlebarHeightForFullscreen());
+
+  bridge->UpdateImmersiveFullscreenTabWidget(unknown_id);
+
+  EXPECT_TRUE(bridge->ShouldUseCustomTitlebarHeightForFullscreen());
+
+  bridge->UpdateImmersiveFullscreenTabWidget(0);
+
+  EXPECT_FALSE(bridge->ShouldUseCustomTitlebarHeightForFullscreen());
+
+  bridge->UpdateImmersiveFullscreenTabWidget(unknown_id);
+
+  EXPECT_FALSE(bridge->ShouldUseCustomTitlebarHeightForFullscreen());
+
+  bridge->UpdateImmersiveFullscreenTabWidget(tab_id);
+
+  EXPECT_TRUE(bridge->ShouldUseCustomTitlebarHeightForFullscreen());
 }
 
 TEST_F(NativeWidgetMacTest, SetAspectRatioResetsWhenEmpty) {

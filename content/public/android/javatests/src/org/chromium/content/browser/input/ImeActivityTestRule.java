@@ -17,12 +17,14 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
 import androidx.annotation.RequiresApi;
+import androidx.test.runner.lifecycle.Stage;
 
 import org.hamcrest.Matchers;
 import org.junit.Assert;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
@@ -31,6 +33,7 @@ import org.chromium.content.browser.ViewEventSinkImpl;
 import org.chromium.content.browser.selection.SelectionPopupControllerImpl;
 import org.chromium.content.browser.webcontents.WebContentsImpl;
 import org.chromium.content_public.browser.ImeAdapter;
+import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.RenderFrameHostTestExt;
 import org.chromium.content_public.browser.test.util.DOMUtils;
 import org.chromium.content_public.browser.test.util.JavaScriptUtils;
@@ -40,12 +43,12 @@ import org.chromium.content_public.browser.test.util.TestInputMethodManagerWrapp
 import org.chromium.content_public.browser.test.util.WebContentsUtils;
 import org.chromium.content_shell_apk.ContentShellActivityTestRule;
 import org.chromium.ui.base.Clipboard;
-import org.chromium.ui.base.ime.TextInputType;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /** Integration tests for text input for Android L (or above) features. */
@@ -67,6 +70,7 @@ class ImeActivityTestRule extends ContentShellActivityTestRule {
 
     public void setUpForUrl(String url) throws Exception {
         launchContentShellWithUrlSync(url);
+        waitForContainerViewFocus();
         mSelectionPopupController = getSelectionPopupController();
 
         final ImeAdapter imeAdapter = getImeAdapter();
@@ -121,15 +125,34 @@ class ImeActivityTestRule extends ContentShellActivityTestRule {
         mConnection = getInputConnection();
         mImeAdapter = getImeAdapter();
 
-        waitForKeyboardStates(1, 0, 1, new Integer[] {TextInputType.TEXT});
+        Assert.assertNotNull(mConnection);
+        Assert.assertNotNull(mConnectionFactory.getOutAttrs());
         Assert.assertEquals(0, mConnectionFactory.getOutAttrs().initialSelStart);
         Assert.assertEquals(0, mConnectionFactory.getOutAttrs().initialSelEnd);
 
+        waitForFocusedElement("input_text");
         waitForEventLogState("selectionchange");
         clearEventLogs();
 
         waitAndVerifyUpdateSelection(0, 0, 0, -1, -1);
         resetAllStates();
+    }
+
+    private void waitForContainerViewFocus() throws TimeoutException {
+        ApplicationTestUtils.waitForActivityState(getActivity(), Stage.RESUMED);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    View containerView = getContainerView();
+                    Criteria.checkThat(containerView, Matchers.notNullValue());
+                    Criteria.checkThat(containerView.isAttachedToWindow(), Matchers.is(true));
+                    Criteria.checkThat(containerView.hasFocus(), Matchers.is(true));
+                    Criteria.checkThat(containerView.hasWindowFocus(), Matchers.is(true));
+                });
+        WebContents webContents = getWebContents();
+        WebContentsUtils.waitForCopyableViewInWebContents(
+                webContents, WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        WebContentsUtils.waitForReadyForInput(
+                webContents, WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     TestCallbackHelperContainer getTestCallBackHelperContainer() {
@@ -156,7 +179,12 @@ class ImeActivityTestRule extends ContentShellActivityTestRule {
                     getActivity().getActiveShell().loadUrl(url);
                 });
         waitForActiveShellToBeDoneLoading();
-        done.waitForCallback(currentCallCount);
+        done.waitForCallback(
+                currentCallCount, 1, WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        WebContentsUtils.waitForCopyableViewInWebContents(
+                getWebContents(), WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        WebContentsUtils.waitForReadyForInput(
+                getWebContents(), WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     void clearEventLogs() throws Exception {
@@ -706,16 +734,41 @@ class ImeActivityTestRule extends ContentShellActivityTestRule {
     }
 
     /**
-     * Waits for layout bounds, simulates the end of paint holding, and clicks the node.
+     * Waits for layout bounds, compositor surface readiness, and input readiness, then clicks the
+     * node.
      *
      * @param id ID of the element to click.
      */
     void clickNode(final String id) throws TimeoutException {
         WebContentsImpl webContents = (WebContentsImpl) getWebContents();
         DOMUtils.waitForNonZeroNodeBounds(webContents, id);
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> WebContentsUtils.simulateEndOfPaintHolding(webContents));
+        WebContentsUtils.waitForCopyableViewInWebContents(
+                webContents, WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        WebContentsUtils.waitForReadyForInput(
+                webContents, WAIT_PAGE_LOADING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         Assert.assertTrue("Failed to dispatch touch event.", DOMUtils.clickNode(webContents, id));
+    }
+
+    void longPressEditableElement(final String id, boolean shouldShowKeyboard)
+            throws TimeoutException {
+        boolean focusChanged = !id.equals(DOMUtils.getFocusedNode(getWebContents()));
+        int previousRestartCount =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> mInputMethodManagerWrapper.getRestartInputCounter());
+        DOMUtils.longPressNode(getWebContents(), id);
+        waitForFocusedElement(id);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    Criteria.checkThat(getInputConnection(), Matchers.notNullValue());
+                    if (focusChanged) {
+                        Criteria.checkThat(
+                                mInputMethodManagerWrapper.getRestartInputCounter(),
+                                Matchers.greaterThan(previousRestartCount));
+                    }
+                });
+        assertWaitForKeyboardStatus(shouldShowKeyboard);
+        // Long-pressing an editable element focuses it and may recreate the input connection.
+        mConnection = getInputConnection();
     }
 
     static class TestInputConnectionFactory implements ChromiumBaseInputConnection.Factory {

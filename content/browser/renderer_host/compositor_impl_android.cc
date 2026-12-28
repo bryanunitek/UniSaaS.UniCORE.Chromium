@@ -302,9 +302,9 @@ void CompositorImpl::SetRootLayer(scoped_refptr<cc::slim::Layer> root_layer) {
 }
 
 std::optional<gpu::SurfaceHandle> CompositorImpl::SetSurface(
-    jni_zero::JavaRef<jobject> surface,
+    jni_zero::JavaRef<JSurface> surface,
     bool can_be_used_with_surface_control,
-    jni_zero::JavaRef<jobject> host_input_token) {
+    jni_zero::JavaRef<JInputTransferToken> host_input_token) {
   CHECK(!is_offscreen_rendering_);
   gpu::GpuSurfaceTracker* tracker = gpu::GpuSurfaceTracker::Get();
 
@@ -663,13 +663,13 @@ void CompositorImpl::DidReceiveCompositorFrameAck() {
   TRACE_EVENT0("compositor", "CompositorImpl::DidReceiveCompositorFrameAck");
   CHECK_GT(pending_frames_, 0U, base::NotFatalUntil::M153);
   pending_frames_--;
-  client_->DidSwapFrame(pending_frames_);
+  client_->DidSwapFrame();
 }
 
 void CompositorImpl::DidLoseLayerTreeFrameSink() {
   TRACE_EVENT0("compositor", "CompositorImpl::DidLoseLayerTreeFrameSink");
   raster_context_provider_.reset();
-  client_->DidSwapFrame(0);
+  client_->DidSwapFrame();
 }
 
 ui::WindowAndroidCompositor::ScopedKeepSurfaceAliveCallback
@@ -838,7 +838,6 @@ void CompositorImpl::InitializeVizLayerTreeFrameSink(
   viz::RendererSettings renderer_settings;
   renderer_settings.partial_swap_enabled = true;
   renderer_settings.allow_antialiasing = false;
-  renderer_settings.highp_threshold_min = 2048;
   renderer_settings.requires_alpha_channel = requires_alpha_channel_;
   if (base::FeatureList::IsEnabled(features::kDisableAutoResizeOutputSurface)) {
     renderer_settings.auto_resize_output_surface = false;

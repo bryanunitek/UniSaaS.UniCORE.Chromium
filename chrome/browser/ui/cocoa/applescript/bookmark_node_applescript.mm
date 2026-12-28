@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 
 #include <cstddef>
+#include <optional>
 
 #include "base/check.h"
 #include "base/check_op.h"
@@ -22,6 +23,27 @@
 
 using bookmarks::BookmarkModel;
 using bookmarks::BookmarkNode;
+
+namespace AppleScript {
+
+bookmarks::BookmarkModel* GetLoadedBookmarkModel() {
+  Profile* last_profile = AppController.sharedController.lastProfile;
+  if (!last_profile) {
+    SetError(Error::kGetProfile);
+    return nullptr;
+  }
+
+  bookmarks::BookmarkModel* model =
+      BookmarkModelFactory::GetForBrowserContext(last_profile);
+  if (!model || !model->loaded()) {
+    SetError(Error::kBookmarkModelLoad);
+    return nullptr;
+  }
+
+  return model;
+}
+
+}  // namespace AppleScript
 
 @interface BookmarkNodeAppleScript ()
 
@@ -39,26 +61,25 @@ using bookmarks::BookmarkNode;
 
 @synthesize tempTitle = _tempTitle;
 
-- (instancetype)init {
+- (instancetype)initWithBookmarkGUID:(const base::Uuid&)bookmarkGUID {
   if ((self = [super init])) {
-    _bookmarkGUID = base::Uuid::GenerateRandomV4();
+    _bookmarkGUID = bookmarkGUID;
     self.uniqueID = base::SysUTF8ToNSString(_bookmarkGUID.AsLowercaseString());
     self.tempTitle = @"";
   }
   return self;
 }
 
+- (instancetype)init {
+  return [self initWithBookmarkGUID:base::Uuid::GenerateRandomV4()];
+}
+
 - (instancetype)initWithBookmarkNode:(const BookmarkNode*)bookmarkNode {
   if (!bookmarkNode) {
-    self = nil;
     return nil;
   }
 
-  if ((self = [super init])) {
-    _bookmarkGUID = bookmarkNode->uuid();
-    self.uniqueID = base::SysUTF8ToNSString(_bookmarkGUID.AsLowercaseString());
-  }
-  return self;
+  return [self initWithBookmarkGUID:bookmarkNode->uuid()];
 }
 
 - (base::Uuid)bookmarkGUID {
@@ -73,6 +94,10 @@ using bookmarks::BookmarkNode;
 }
 
 - (const bookmarks::BookmarkNode*)bookmarkNode {
+  if (!self.bookmarkModel) {
+    return nullptr;
+  }
+
   return self.bookmarkModel->GetNodeByUuid(
       _bookmarkGUID,
       bookmarks::BookmarkModel::NodeTypeForUuidLookup::kLocalOrSyncableNodes);
@@ -88,24 +113,25 @@ using bookmarks::BookmarkNode;
 }
 
 - (void)setTitle:(NSString*)title {
+  if (!self.bookmarkModel) {
+    return;
+  }
+
   // If the scripter enters:
   //
   //   make new bookmarks folder with properties {title:"foo"}
   //
   // the node has not yet been created so title is stored in the temp title.
-  const BookmarkNode* bookmarkNode = self.bookmarkNode;
+  const BookmarkNode* bookmarkNode = self.bookmarkModel->GetNodeByUuid(
+      _bookmarkGUID,
+      bookmarks::BookmarkModel::NodeTypeForUuidLookup::kLocalOrSyncableNodes);
   if (!bookmarkNode) {
     self.tempTitle = title;
     return;
   }
 
-  BookmarkModel* model = self.bookmarkModel;
-  if (!model) {
-    return;
-  }
-
-  model->SetTitle(bookmarkNode, base::SysNSStringToUTF16(title),
-                  bookmarks::metrics::BookmarkEditSource::kOther);
+  self.bookmarkModel->SetTitle(bookmarkNode, base::SysNSStringToUTF16(title),
+                               bookmarks::metrics::BookmarkEditSource::kOther);
 }
 
 - (NSNumber*)index {
@@ -119,26 +145,16 @@ using bookmarks::BookmarkNode;
     return nil;
   }
 
-  size_t index = parent->GetIndexOf(bookmarkNode).value();
+  std::optional<size_t> index = parent->GetIndexOf(bookmarkNode);
+  if (!index) {
+    return nil;
+  }
   // NOTE: AppleScript is 1-Based.
-  return @(index + 1);
+  return @(*index + 1);
 }
 
 - (BookmarkModel*)bookmarkModel {
-  Profile* lastProfile = AppController.sharedController.lastProfile;
-  if (!lastProfile) {
-    AppleScript::SetError(AppleScript::Error::kGetProfile);
-    return nullptr;
-  }
-
-  BookmarkModel* model =
-      BookmarkModelFactory::GetForBrowserContext(lastProfile);
-  if (!model->loaded()) {
-    AppleScript::SetError(AppleScript::Error::kBookmarkModelLoad);
-    return nullptr;
-  }
-
-  return model;
+  return AppleScript::GetLoadedBookmarkModel();
 }
 
 @end

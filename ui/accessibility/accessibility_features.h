@@ -55,6 +55,8 @@ AX_BASE_EXPORT bool IsAccessibilityPruneRedundantInlineConnectivityEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityCheckAXNodeIDs);
 AX_BASE_EXPORT bool IsAccessibilityCheckAXNodeIDsEnabled();
 
+// Compute word boundaries lazily across inline text boxes in live desktop
+// accessibility trees instead of serializing per-box word offsets in Blink.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(
     kAccessibilityBrowserContextualWordBoundaries);
 AX_BASE_EXPORT bool IsAccessibilityBrowserContextualWordBoundariesEnabled();
@@ -96,11 +98,13 @@ AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityMapToNewLandmarkClassNames);
 AX_BASE_EXPORT bool IsAccessibilityMapToNewLandmarkClassNamesEnabled();
 
 // When enabled alongside kAccessibilityMapToNewLandmarkClassNames, stops
-// populating the role string in roleDescription for landmark roles that use the
-// new Android className mappings (author-specified aria-roledescription is
-// preserved). Use ShouldDeprecateLandmarkRoleDescriptions() to check whether
-// deprecation is active, as it also requires
-// kAccessibilityMapToNewLandmarkClassNames to be enabled.
+// populating the role string in roleDescription for landmark roles with
+// Android className mappings (including navigation and search, whose Android
+// className mappings are already enabled; author-specified
+// aria-roledescription is preserved). Use
+// ShouldDeprecateLandmarkRoleDescriptions() to check whether deprecation is
+// active, as it also requires kAccessibilityMapToNewLandmarkClassNames to be
+// enabled.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(
     kAccessibilityDeprecateLandmarkRoleDescriptions);
 AX_BASE_EXPORT bool ShouldDeprecateLandmarkRoleDescriptions();
@@ -122,6 +126,24 @@ AX_BASE_EXPORT bool IsAccessibilityMapToNewDocumentStructureClassNamesEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(
     kAccessibilityDeprecateDocumentStructureRoleDescriptions);
 AX_BASE_EXPORT bool ShouldDeprecateDocumentStructureRoleDescriptions();
+
+// When enabled, uses new Android API className mappings for text formatting
+// roles while continuing to populate the role string in roleDescription until
+// deprecated.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(
+    kAccessibilityMapToNewTextFormattingClassNames);
+AX_BASE_EXPORT bool IsAccessibilityMapToNewTextFormattingClassNamesEnabled();
+
+// When enabled alongside kAccessibilityMapToNewTextFormattingClassNames, stops
+// populating the role string in roleDescription for text formatting roles that
+// use the new Android className mappings (author-specified
+// aria-roledescription is preserved). Use
+// ShouldDeprecateTextFormattingRoleDescriptions() to check whether deprecation
+// is active, as it also requires kAccessibilityMapToNewTextFormattingClassNames
+// to be enabled.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(
+    kAccessibilityDeprecateTextFormattingRoleDescriptions);
+AX_BASE_EXPORT bool ShouldDeprecateTextFormattingRoleDescriptions();
 
 // Expose the accessibility tree for views via an AXTree of AXNodes.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityTreeForViews);

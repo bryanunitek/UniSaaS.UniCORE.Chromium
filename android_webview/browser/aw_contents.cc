@@ -19,6 +19,7 @@
 #include "android_webview/browser/aw_browser_permission_request_delegate.h"
 #include "android_webview/browser/aw_contents_client_bridge.h"
 #include "android_webview/browser/aw_contents_io_thread_client.h"
+#include "android_webview/browser/aw_media_capture_controller.h"
 #include "android_webview/browser/aw_navigation_ui_data.h"
 #include "android_webview/browser/aw_pdf_exporter.h"
 #include "android_webview/browser/aw_render_process.h"
@@ -344,6 +345,8 @@ AwContents::AwContents(std::unique_ptr<WebContents> web_contents)
 
   permission_request_handler_ =
       std::make_unique<PermissionRequestHandler>(this, web_contents_.get());
+  media_capture_controller_ =
+      std::make_unique<AwMediaCaptureController>(web_contents_.get());
 
   if (base::FeatureList::IsEnabled(
           payments::features::kThreeDSecureTelemetry)) {
@@ -391,23 +394,22 @@ void AwContents::UpdateAwRenderProcessAssociation() {
   }
 
   if (rph) {
-    // TODO(b/597054870): Drop has_shards() plumbing once the //content fix
-    // lands.
     AwRenderProcessKeepAlive::GetInstanceForRenderProcessHost(rph)
-        ->AddAwContents(AwBrowserContext::FromWebContents(web_contents_.get())
-                            ->has_shards());
+        ->AddAwContents();
   }
 
   associated_rph_id_ = new_id;
 }
 
-void AwContents::SetJavaPeers(JNIEnv* env,
-                              JavaRef<jobject> aw_contents,
-                              JavaRef<jobject> web_contents_delegate,
-                              JavaRef<jobject> contents_client_bridge,
-                              JavaRef<jobject> io_thread_client,
-                              JavaRef<jobject> intercept_navigation_delegate,
-                              JavaRef<jobject> navigation_client) {
+void AwContents::SetJavaPeers(
+    JNIEnv* env,
+    JavaRef<JAwContents> aw_contents,
+    JavaRef<JAwWebContentsDelegate> web_contents_delegate,
+    JavaRef<JAwContentsClientBridge> contents_client_bridge,
+    JavaRef<JAwContentsIoThreadClient> io_thread_client,
+    JavaRef<JInterceptNavigationDelegate> intercept_navigation_delegate,
+    JavaRef<JAwNavigationClient> navigation_client,
+    JavaRef<JAwMediaCaptureController> media_capture_controller) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   // The |aw_content| param is technically spurious as it duplicates |obj| but
   // is passed over anyway to make the binding more explicit.
@@ -430,10 +432,10 @@ void AwContents::SetJavaPeers(JNIEnv* env,
 
   navigation_client_ =
       std::make_unique<AwNavigationClient>(env, navigation_client);
+  media_capture_controller_->SetJavaPeer(env, media_capture_controller);
 }
 
 void AwContents::MoveHeaderInterceptorsToNewAwContents(
-    JNIEnv* env,
     AwContents* new_aw_contents) {
   CHECK_CURRENTLY_ON(BrowserThread::UI);
   CHECK(new_aw_contents);
@@ -443,7 +445,7 @@ void AwContents::MoveHeaderInterceptorsToNewAwContents(
       std::move(header_interceptor_store_);
 }
 
-void AwContents::InitializeAndroidAutofill(JNIEnv* env) {
+void AwContents::InitializeAndroidAutofill() {
   DCHECK(autofill::AutofillProvider::FromWebContents(web_contents_.get()));
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   if (autofill::ContentAutofillClient::FromWebContents(web_contents_.get())) {
@@ -468,7 +470,7 @@ void AwContents::InitializeAndroidAutofill(JNIEnv* env) {
       ->MaybeInitKeyboardSuppressor();
 }
 
-void AwContents::InitSensitiveContentClient(JNIEnv* env) {
+void AwContents::InitSensitiveContentClient() {
   sensitive_content::AndroidSensitiveContentClient::CreateForWebContents(
       web_contents_.get(), "SensitiveContent.WebView.");
 }
@@ -529,69 +531,72 @@ void AwContents::OnGoogleAccountsRequest(
     bool is_navigation_request) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  jni_zero::ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  jni_zero::ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContents_onGoogleAccountsRequest(
-      env, obj, static_cast<int>(params.service_type), params.continue_url,
-      is_outermost_main_frame, is_navigation_request);
+  obj->onGoogleAccountsRequest(env, static_cast<int>(params.service_type),
+                               params.continue_url, is_outermost_main_frame,
+                               is_navigation_request);
 }
 
 std::string AwContents::GetGaiaId() {
   return gaia_id_;
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> AwContents::GetWebContents(JNIEnv* env) {
+jni_zero::ScopedJavaLocalRef<JWebContents> AwContents::GetWebContents() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   DCHECK(web_contents_);
   if (!web_contents_) {
-    return jni_zero::ScopedJavaLocalRef<jobject>();
+    return nullptr;
   }
 
   return web_contents_->GetJavaWebContents();
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> AwContents::GetBrowserContext(
-    JNIEnv* env) {
+jni_zero::ScopedJavaLocalRef<JAwBrowserContext>
+AwContents::GetBrowserContext() {
   if (!web_contents_) {
-    return jni_zero::ScopedJavaLocalRef<jobject>();
+    return nullptr;
   }
   return AwBrowserContext::FromWebContents(web_contents_.get())
       ->GetJavaBrowserContext();
 }
 
 jni_zero::JniRawPtr<AwHeaderInterceptorStore>
-AwContents::GetHeaderInterceptorStoreFromJava(JNIEnv* env) {
+AwContents::GetHeaderInterceptorStoreFromJava() {
   return jni_zero::MakeRaw(&header_interceptor_store_);
 }
 
-void AwContents::SetCompositorFrameConsumer(JNIEnv* env,
-                                            int64_t compositor_frame_consumer) {
+jni_zero::JniRawPtr<AwMediaCaptureController>
+AwContents::GetMediaCaptureControllerFromJava() {
+  return jni_zero::MakeRaw(media_capture_controller_.get());
+}
+
+void AwContents::SetCompositorFrameConsumer(int64_t compositor_frame_consumer) {
   browser_view_renderer_.SetCurrentCompositorFrameConsumer(
       reinterpret_cast<CompositorFrameConsumer*>(compositor_frame_consumer));
 }
 
-ScopedJavaLocalRef<jobject> AwContents::GetRenderProcess(JNIEnv* env) {
+ScopedJavaLocalRef<JAwRenderProcess> AwContents::GetRenderProcess() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   content::RenderProcessHost* host =
       web_contents_->GetPrimaryMainFrame()->GetProcess();
   if (host->run_renderer_in_process()) {
-    return ScopedJavaLocalRef<jobject>();
+    return nullptr;
   }
   AwRenderProcess* render_process =
       AwRenderProcess::GetInstanceForRenderProcessHost(host);
   return render_process->GetJavaObject();
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> AwContents::GetJavaObject() {
+jni_zero::ScopedJavaLocalRef<JAwContents> AwContents::GetJavaObject() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   return java_ref_.get(env);
 }
 
 static jni_zero::JniUniquePtr<AwContents> JNI_AwContents_Init(
-    JNIEnv* env,
     int64_t browser_context_pointer) {
   AwBrowserContext* browser_context =
       reinterpret_cast<AwBrowserContext*>(browser_context_pointer);
@@ -602,7 +607,7 @@ static jni_zero::JniUniquePtr<AwContents> JNI_AwContents_Init(
   return jni_zero::MakeUnique<AwContents>(std::move(web_contents));
 }
 
-static bool JNI_AwContents_HasRequiredHardwareExtensions(JNIEnv* env) {
+static bool JNI_AwContents_HasRequiredHardwareExtensions() {
   ScopedAllowInitGLBindings scoped_allow_init_gl_bindings;
   // Make sure GPUInfo is collected. This will initialize GL bindings,
   // collect GPUInfo, and compute GpuFeatureInfo if they have not been
@@ -612,14 +617,12 @@ static bool JNI_AwContents_HasRequiredHardwareExtensions(JNIEnv* env) {
       .can_support_threaded_texture_mailbox;
 }
 
-static void JNI_AwContents_SetAwDrawSWFunctionTable(JNIEnv* env,
-                                                    int64_t function_table) {
+static void JNI_AwContents_SetAwDrawSWFunctionTable(int64_t function_table) {
   RasterHelperSetAwDrawSWFunctionTable(
       reinterpret_cast<AwDrawSWFunctionTable*>(function_table));
 }
 
 static int64_t JNI_AwContents_CreateNavigationUIData(
-    JNIEnv* env,
     int32_t navigation_initiator_id) {
   std::optional<page_load_metrics::NavigationInitiator> navigation_initiator =
       aw_navigation_initiator::FromId(navigation_initiator_id);
@@ -631,7 +634,7 @@ static int64_t JNI_AwContents_CreateNavigationUIData(
 }
 
 // static
-static int32_t JNI_AwContents_GetNativeInstanceCount(JNIEnv* env) {
+static int32_t JNI_AwContents_GetNativeInstanceCount() {
   return g_instance_count.load(std::memory_order_relaxed);
 }
 
@@ -641,10 +644,9 @@ JNI_AwContents_GetSafeBrowsingLocaleForTesting() {
   return base::i18n::GetDefaultIcuLocale();
 }
 
-static ScopedJavaLocalRef<jobject> JNI_AwContents_FromWebContents(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents) {
-  jni_zero::ScopedJavaLocalRef<jobject> jaw_contents;
+static ScopedJavaLocalRef<JAwContents> JNI_AwContents_FromWebContents(
+    jni_zero::JavaRef<JWebContents> jweb_contents) {
+  jni_zero::ScopedJavaLocalRef<JAwContents> jaw_contents;
 
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
@@ -657,31 +659,28 @@ static ScopedJavaLocalRef<jobject> JNI_AwContents_FromWebContents(
 }
 
 namespace {
-void DocumentHasImagesCallback(const ScopedJavaGlobalRef<jobject>& message,
+void DocumentHasImagesCallback(const ScopedJavaGlobalRef<JMessage>& message,
                                bool has_images) {
-  Java_AwContents_onDocumentHasImagesResponse(AttachCurrentThread(), has_images,
-                                              message);
+  AwContentsJni::onDocumentHasImagesResponse(AttachCurrentThread(), has_images,
+                                             message);
 }
 }  // namespace
 
-void AwContents::DocumentHasImages(JNIEnv* env, JavaRef<jobject> message) {
+void AwContents::DocumentHasImages(JavaRef<JMessage> message) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  ScopedJavaGlobalRef<jobject> j_message;
-  j_message.Reset(env, message);
-  render_view_host_ext_->DocumentHasImages(
-      base::BindOnce(&DocumentHasImagesCallback, j_message));
+  render_view_host_ext_->DocumentHasImages(base::BindOnce(
+      &DocumentHasImagesCallback, ScopedJavaGlobalRef<JMessage>(message)));
 }
 
 void AwContents::PostSharedArrayBufferMessageToMainFrame(
     JNIEnv* env,
-    JavaRef<jobject> payload_obj,
+    JavaRef<JMessagePayload> payload_obj,
     const std::u16string& target_origin,
-    JavaRef<jobjectArray> ports) {
+    JavaRef<JArray<JMessagePort>> ports) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   blink::WebMessagePayload payload =
-      content::android::ConvertToWebMessagePayloadFromJava(
-          ScopedJavaLocalRef<jobject>(payload_obj));
+      content::android::ConvertToWebMessagePayloadFromJava(payload_obj);
   auto* region = std::get_if<base::UnsafeSharedMemoryRegion>(&payload);
 
   // Take the ports back from Java regardless of whether the message survives:
@@ -717,45 +716,46 @@ void AwContents::PostSharedArrayBufferMessageToMainFrame(
 }
 
 namespace {
-void GenerateMHTMLCallback(JavaRef<jobject> callback,
+void GenerateMHTMLCallback(JavaRef<JCallback<jstring>> callback,
                            const base::FilePath& path,
                            int64_t size) {
   JNIEnv* env = AttachCurrentThread();
   // Android files are UTF8, so the path conversion below is safe.
-  Java_AwContents_generateMHTMLCallback(env, path.AsUTF8Unsafe(), size,
-                                        callback);
+  AwContentsJni::generateMHTMLCallback(env, path.AsUTF8Unsafe(), size,
+                                       callback);
 }
 }  // namespace
 
-void AwContents::GenerateMHTML(JNIEnv* env,
-                               const std::string& path,
-                               JavaRef<jobject> callback) {
+void AwContents::GenerateMHTML(const std::string& path,
+                               JavaRef<JCallback<jstring>> callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   base::FilePath target_path(path);
   web_contents_->GenerateMHTML(
       content::MHTMLGenerationParams(target_path),
       base::BindOnce(&GenerateMHTMLCallback,
-                     ScopedJavaGlobalRef<jobject>(env, callback), target_path));
+                     ScopedJavaGlobalRef<JCallback<jstring>>(callback),
+                     target_path));
 }
 
-void AwContents::CreatePdfExporter(JNIEnv* env, JavaRef<jobject> pdfExporter) {
+void AwContents::CreatePdfExporter(JNIEnv* env,
+                                   JavaRef<JAwPdfExporter> pdfExporter) {
   pdf_exporter_ =
       std::make_unique<AwPdfExporter>(env, pdfExporter, web_contents_.get());
 }
 
-bool AwContents::OnReceivedHttpAuthRequest(JavaRef<jobject> handler,
+bool AwContents::OnReceivedHttpAuthRequest(JavaRef<JAwHttpAuthHandler> handler,
                                            const std::string& host,
                                            const std::string& realm) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return false;
   }
 
   devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
       "onReceivedHttpAuthRequest");
-  Java_AwContents_onReceivedHttpAuthRequest(env, obj, handler, host, realm);
+  obj->onReceivedHttpAuthRequest(env, handler, host, realm);
   return true;
 }
 
@@ -788,12 +788,11 @@ void ShowGeolocationPromptHelperTask(
     const jni_zero::ScopedJavaGlobalWeakRef& java_ref,
     const GURL& origin) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> j_ref = java_ref.get(env);
+  ScopedJavaLocalRef<JAwContents> j_ref = java_ref.get(env);
   if (j_ref.obj()) {
     devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
         "onGeolocationPermissionsShowPrompt");
-    Java_AwContents_onGeolocationPermissionsShowPrompt(env, j_ref,
-                                                       origin.spec());
+    j_ref->onGeolocationPermissionsShowPrompt(env, origin.spec());
   }
 }
 
@@ -859,11 +858,11 @@ void AwContents::HideGeolocationPrompt(const GURL& origin) {
 
   if (removed_current_outstanding_callback) {
     JNIEnv* env = AttachCurrentThread();
-    ScopedJavaLocalRef<jobject> j_ref = java_ref_.get(env);
+    ScopedJavaLocalRef<JAwContents> j_ref = java_ref_.get(env);
     if (j_ref.obj()) {
       devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
           "onGeolocationPermissionsHidePrompt");
-      Java_AwContents_onGeolocationPermissionsHidePrompt(env, j_ref);
+      j_ref->onGeolocationPermissionsHidePrompt(env);
     }
     if (!pending_geolocation_prompts_.empty()) {
       ShowGeolocationPromptHelper(java_ref_,
@@ -877,29 +876,29 @@ base::WeakPtr<AwPermissionRequest> AwContents::OnPermissionRequest(
   DCHECK(permission_request);
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> j_ref = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> j_ref = java_ref_.get(env);
   if (!j_ref) {
     return nullptr;
   }
 
   base::WeakPtr<AwPermissionRequest> weak_request;
   // The Create method also assigns the `weak_request` ptr.
-  jni_zero::ScopedJavaLocalRef<jobject> j_request =
+  jni_zero::ScopedJavaLocalRef<JAwPermissionRequest> j_request =
       AwPermissionRequest::Create(std::move(permission_request), &weak_request);
 
-  Java_AwContents_onPermissionRequest(env, j_ref, j_request);
+  j_ref->onPermissionRequest(env, j_request);
   return weak_request;
 }
 
 void AwContents::OnPermissionRequestCanceled(AwPermissionRequest* request) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> j_request = request->GetJavaObject();
-  ScopedJavaLocalRef<jobject> j_ref = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwPermissionRequest> j_request = request->GetJavaObject();
+  ScopedJavaLocalRef<JAwContents> j_ref = java_ref_.get(env);
   if (!j_request || !j_ref) {
     return;
   }
 
-  Java_AwContents_onPermissionRequestCanceled(env, j_ref, j_request);
+  j_ref->onPermissionRequestCanceled(env, j_request);
 }
 
 void AwContents::PreauthorizePermission(const std::string& origin,
@@ -924,7 +923,7 @@ void AwContents::CancelProtectedMediaIdentifierPermissionRequests(
 void AwContents::RequestGeolocationPermission(const GURL& origin,
                                               PermissionCallback callback) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
@@ -935,7 +934,7 @@ void AwContents::RequestGeolocationPermission(const GURL& origin,
 
 void AwContents::CancelGeolocationPermissionRequests(const GURL& origin) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
@@ -961,17 +960,17 @@ void AwContents::FindAllAsync(const std::u16string& search_string) {
   GetFindHelper()->FindAllAsync(search_string);
 }
 
-void AwContents::FindNext(JNIEnv* env, bool forward) {
+void AwContents::FindNext(bool forward) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   GetFindHelper()->FindNext(forward);
 }
 
-void AwContents::ClearMatches(JNIEnv* env) {
+void AwContents::ClearMatches() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   GetFindHelper()->ClearMatches();
 }
 
-void AwContents::ClearCache(JNIEnv* env, bool include_disk_files) {
+void AwContents::ClearCache(bool include_disk_files) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   content::BrowserContext* browser_context = web_contents_->GetBrowserContext();
@@ -1019,13 +1018,12 @@ void AwContents::OnFindResultReceived(int active_ordinal,
                                       bool finished) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContents_onFindResultReceived(env, obj, active_ordinal, match_count,
-                                       finished);
+  obj->onFindResultReceived(env, active_ordinal, match_count, finished);
 }
 
 bool AwContents::ShouldDownloadFavicon() {
@@ -1042,7 +1040,7 @@ bool AwContents::ShouldDownloadFavicon() {
 void AwContents::OnReceivedIcon(const GURL& icon_url, const SkBitmap& bitmap) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
@@ -1053,38 +1051,38 @@ void AwContents::OnReceivedIcon(const GURL& icon_url, const SkBitmap& bitmap) {
   entry->GetFavicon().url = icon_url;
   entry->GetFavicon().image = gfx::Image::CreateFrom1xBitmap(bitmap);
 
-  Java_AwContents_onReceivedIcon(env, obj, bitmap);
+  obj->onReceivedIcon(env, bitmap);
 }
 
 void AwContents::OnReceivedTouchIconUrl(const std::string& url,
                                         bool precomposed) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
-  Java_AwContents_onReceivedTouchIconUrl(env, obj, url, precomposed);
+  obj->onReceivedTouchIconUrl(env, url, precomposed);
 }
 
 void AwContents::PostInvalidate(bool inside_vsync) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (obj) {
-    Java_AwContents_postInvalidate(env, obj, inside_vsync);
+    obj->postInvalidate(env, inside_vsync);
   }
 }
 
 void AwContents::OnNewPicture() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (obj) {
     devtools_instrumentation::ScopedEmbedderCallbackTask embedder_callback(
         "onNewPicture");
-    Java_AwContents_onNewPicture(env, obj);
+    obj->onNewPicture(env);
   }
 }
 
@@ -1102,20 +1100,20 @@ void AwContents::SetPreferredFrameInterval(
   }
   preferred_frame_interval_ = preferred_frame_interval;
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (obj) {
-    Java_AwContents_onPreferredFrameIntervalChanged(
-        env, obj, preferred_frame_interval.InNanoseconds());
+    obj->onPreferredFrameIntervalChanged(
+        env, preferred_frame_interval.InNanoseconds());
   }
 }
 
-jni_zero::ScopedJavaLocalRef<jbyteArray> AwContents::GetCertificate(
+jni_zero::ScopedJavaLocalRef<JArray<int8_t>> AwContents::GetCertificate(
     JNIEnv* env) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   content::NavigationEntry* entry =
       web_contents_->GetController().GetLastCommittedEntry();
   if (entry->IsInitialEntry() || !entry->GetSSL().certificate) {
-    return ScopedJavaLocalRef<jbyteArray>();
+    return ScopedJavaLocalRef<JArray<int8_t>>();
   }
 
   // Convert the certificate and return it
@@ -1127,7 +1125,7 @@ jni_zero::ScopedJavaLocalRef<jbyteArray> AwContents::GetCertificate(
 void AwContents::UpdateLastHitTestData(JNIEnv* env) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
@@ -1159,12 +1157,11 @@ void AwContents::UpdateLastHitTestData(JNIEnv* env) {
     img_src = data->img_src.spec();
   }
 
-  Java_AwContents_updateHitTestData(env, obj, static_cast<int32_t>(data->type),
-                                    extra_data_for_type, href, anchor_text,
-                                    img_src);
+  obj->updateHitTestData(env, static_cast<int32_t>(data->type),
+                         extra_data_for_type, href, anchor_text, img_src);
 }
 
-void AwContents::OnSizeChanged(JNIEnv* env, int w, int h, int ow, int oh) {
+void AwContents::OnSizeChanged(int w, int h, int ow, int oh) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   gfx::Size size(w, h);
   web_contents_->GetNativeView()->OnPhysicalBackingSizeChanged(size);
@@ -1175,7 +1172,7 @@ void AwContents::OnSizeChanged(JNIEnv* env, int w, int h, int ow, int oh) {
       ->ClientVisibilityChanged(this);
 }
 
-void AwContents::OnTopControlsLayoutChanged(JNIEnv* env) {
+void AwContents::OnTopControlsLayoutChanged() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   ui::ViewAndroid* view = web_contents_->GetNativeView();
   const gfx::Size size = browser_view_renderer_.size();
@@ -1183,7 +1180,7 @@ void AwContents::OnTopControlsLayoutChanged(JNIEnv* env) {
   view->OnBrowserControlsHeightChanged();
 }
 
-void AwContents::SetTopControlsVisibleHeight(JNIEnv* env, int visible_height) {
+void AwContents::SetTopControlsVisibleHeight(int visible_height) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.SetTopControlsVisibleHeight(visible_height);
 }
@@ -1200,7 +1197,7 @@ int AwContents::GetLayoutHeight(int view_height) const {
                   view_height - web_contents_delegate_->GetTopControlsHeight());
 }
 
-void AwContents::SetViewVisibility(JNIEnv* env, bool visible) {
+void AwContents::SetViewVisibility(bool visible) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.SetViewVisibility(visible);
   AwBrowserProcess::GetInstance()
@@ -1208,7 +1205,7 @@ void AwContents::SetViewVisibility(JNIEnv* env, bool visible) {
       ->ClientVisibilityChanged(this);
 }
 
-void AwContents::SetWindowVisibility(JNIEnv* env, bool visible) {
+void AwContents::SetWindowVisibility(bool visible) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.SetWindowVisibility(visible);
   if (visible) {
@@ -1221,12 +1218,12 @@ void AwContents::SetWindowVisibility(JNIEnv* env, bool visible) {
       ->ClientVisibilityChanged(this);
 }
 
-void AwContents::SetIsPaused(JNIEnv* env, bool paused) {
+void AwContents::SetIsPaused(bool paused) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.SetIsPaused(paused);
 }
 
-void AwContents::OnAttachedToWindow(JNIEnv* env, int w, int h) {
+void AwContents::OnAttachedToWindow(int w, int h) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.OnAttachedToWindow(w, h);
   AwContentsLifecycleNotifier::GetInstance().OnWebViewAttachedToWindow(this);
@@ -1235,7 +1232,7 @@ void AwContents::OnAttachedToWindow(JNIEnv* env, int w, int h) {
       ->ClientVisibilityChanged(this);
 }
 
-void AwContents::OnDetachedFromWindow(JNIEnv* env) {
+void AwContents::OnDetachedFromWindow() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.OnDetachedFromWindow();
   AwContentsLifecycleNotifier::GetInstance().OnWebViewDetachedFromWindow(this);
@@ -1244,11 +1241,11 @@ void AwContents::OnDetachedFromWindow(JNIEnv* env) {
       ->ClientVisibilityChanged(this);
 }
 
-bool AwContents::IsVisible(JNIEnv* env) {
+bool AwContents::IsVisible() {
   return browser_view_renderer_.IsClientVisible();
 }
 
-bool AwContents::IsDisplayingInterstitialForTesting(JNIEnv* env) {
+bool AwContents::IsDisplayingInterstitialForTesting() {
   security_interstitials::SecurityInterstitialTabHelper*
       security_interstitial_tab_helper = security_interstitials::
           SecurityInterstitialTabHelper::FromWebContents(web_contents_.get());
@@ -1256,7 +1253,7 @@ bool AwContents::IsDisplayingInterstitialForTesting(JNIEnv* env) {
          security_interstitial_tab_helper->IsDisplayingInterstitial();
 }
 
-jni_zero::ScopedJavaLocalRef<jbyteArray> AwContents::GetOpaqueState(
+jni_zero::ScopedJavaLocalRef<JArray<int8_t>> AwContents::GetOpaqueState(
     JNIEnv* env,
     int32_t max_size,
     bool include_forward_state) {
@@ -1280,7 +1277,7 @@ jni_zero::ScopedJavaLocalRef<jbyteArray> AwContents::GetOpaqueState(
 }
 
 bool AwContents::RestoreFromOpaqueState(JNIEnv* env,
-                                        JavaRef<jbyteArray> state) {
+                                        JavaRef<JArray<int8_t>> state) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   // TODO(boliu): This copy can be optimized out if this is a performance
   // problem.
@@ -1292,8 +1289,7 @@ bool AwContents::RestoreFromOpaqueState(JNIEnv* env,
   return RestoreFromPickle(&iterator, web_contents_.get());
 }
 
-bool AwContents::OnDraw(JNIEnv* env,
-                        JavaRef<jobject> canvas,
+bool AwContents::OnDraw(JavaRef<JCanvas> canvas,
                         bool is_hardware_accelerated,
                         int32_t scroll_x,
                         int32_t scroll_y,
@@ -1333,11 +1329,11 @@ bool AwContents::OnDraw(JNIEnv* env,
   return browser_view_renderer_.OnDrawSoftware(canvas_holder->GetCanvas());
 }
 
-float AwContents::GetVelocityInPixelsPerSecond(JNIEnv* env) {
+float AwContents::GetVelocityInPixelsPerSecond() {
   return browser_view_renderer_.GetVelocityInPixelsPerSecond();
 }
 
-bool AwContents::NeedToDrawBackgroundColor(JNIEnv* env) {
+bool AwContents::NeedToDrawBackgroundColor() {
   return browser_view_renderer_.NeedToDrawBackgroundColor();
 }
 
@@ -1356,29 +1352,28 @@ void AwContents::SetPendingWebContentsForPopup(
   pending_contents_->SetDipScaleInternal(browser_view_renderer_.dip_scale());
 }
 
-void AwContents::FocusFirstNode(JNIEnv* env) {
+void AwContents::FocusFirstNode() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   web_contents_->FocusThroughTabTraversal(false);
 }
 
-void AwContents::SetBackgroundColor(JNIEnv* env, int32_t color) {
+void AwContents::SetBackgroundColor(int32_t color) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   web_contents_->SetPageBaseBackgroundColor(color);
 }
 
-void AwContents::ZoomBy(JNIEnv* env, float delta) {
+void AwContents::ZoomBy(float delta) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.ZoomBy(delta);
 }
 
-void AwContents::OnComputeScroll(JNIEnv* env, int64_t animation_time_millis) {
+void AwContents::OnComputeScroll(int64_t animation_time_millis) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.OnComputeScroll(
       base::TimeTicks() + base::Milliseconds(animation_time_millis));
 }
 
-jni_zero::JniUniquePtr<AwContents> AwContents::ReleasePopupAwContents(
-    JNIEnv* env) {
+jni_zero::JniUniquePtr<AwContents> AwContents::ReleasePopupAwContents() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   return jni_zero::MakeUnique(std::move(pending_contents_));
 }
@@ -1386,24 +1381,23 @@ jni_zero::JniUniquePtr<AwContents> AwContents::ReleasePopupAwContents(
 gfx::Point AwContents::GetLocationOnScreen() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return gfx::Point();
   }
   std::vector<int> location;
-  JavaIntArrayToIntVector(env, Java_AwContents_getLocationOnScreen(env, obj),
-                          &location);
+  JavaIntArrayToIntVector(env, obj->getLocationOnScreen(env), &location);
   return gfx::Point(location[0], location[1]);
 }
 
 void AwContents::ScrollContainerViewTo(const gfx::Point& new_value) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
-  Java_AwContents_scrollContainerViewTo(env, obj, new_value.x(), new_value.y());
+  obj->scrollContainerViewTo(env, new_value.x(), new_value.y());
 }
 
 void AwContents::UpdateScrollState(const gfx::Point& max_scroll_offset,
@@ -1413,14 +1407,14 @@ void AwContents::UpdateScrollState(const gfx::Point& max_scroll_offset,
                                    float max_page_scale_factor) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
-  Java_AwContents_updateScrollState(
-      env, obj, max_scroll_offset.x(), max_scroll_offset.y(),
-      contents_size_dip.width(), contents_size_dip.height(), page_scale_factor,
-      min_page_scale_factor, max_page_scale_factor);
+  obj->updateScrollState(env, max_scroll_offset.x(), max_scroll_offset.y(),
+                         contents_size_dip.width(), contents_size_dip.height(),
+                         page_scale_factor, min_page_scale_factor,
+                         max_page_scale_factor);
 }
 
 void AwContents::DidOverscroll(const gfx::Vector2d& overscroll_delta,
@@ -1428,30 +1422,30 @@ void AwContents::DidOverscroll(const gfx::Vector2d& overscroll_delta,
                                bool inside_vsync) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
-  Java_AwContents_didOverscroll(env, obj, overscroll_delta.x(),
-                                overscroll_delta.y(), overscroll_velocity.x(),
-                                overscroll_velocity.y(), inside_vsync);
+  obj->didOverscroll(env, overscroll_delta.x(), overscroll_delta.y(),
+                     overscroll_velocity.x(), overscroll_velocity.y(),
+                     inside_vsync);
 }
 
 ui::TouchHandleDrawable* AwContents::CreateDrawable() {
   JNIEnv* env = AttachCurrentThread();
-  const ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  const ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return nullptr;
   }
-  ScopedJavaLocalRef<jobject> java_drawable =
-      Java_AwContents_onCreateTouchHandle(env, obj);
+  ScopedJavaLocalRef<JPopupTouchHandleDrawable> java_drawable =
+      obj->onCreateTouchHandle(env);
   if (!java_drawable) {
     return nullptr;
   }
   return new PopupTouchHandleDrawable(env, java_drawable);
 }
 
-void AwContents::SetDipScale(JNIEnv* env, float dip_scale) {
+void AwContents::SetDipScale(float dip_scale) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   SetDipScaleInternal(dip_scale);
 }
@@ -1460,7 +1454,7 @@ std::string AwContents::GetScheme() {
   return scheme_;
 }
 
-void AwContents::OnInputEvent(JNIEnv* env) {
+void AwContents::OnInputEvent() {
   browser_view_renderer_.OnInputEvent();
 }
 
@@ -1468,20 +1462,17 @@ void AwContents::SetDipScaleInternal(float dip_scale) {
   browser_view_renderer_.SetDipScale(dip_scale);
 }
 
-void AwContents::ScrollTo(JNIEnv* env, int32_t x, int32_t y) {
+void AwContents::ScrollTo(int32_t x, int32_t y) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.ScrollTo(gfx::Point(x, y));
 }
 
-void AwContents::RestoreScrollAfterTransition(JNIEnv* env,
-                                              int32_t x,
-                                              int32_t y) {
+void AwContents::RestoreScrollAfterTransition(int32_t x, int32_t y) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.RestoreScrollAfterTransition(gfx::Point(x, y));
 }
 
-void AwContents::SmoothScroll(JNIEnv* env,
-                              int32_t target_x,
+void AwContents::SmoothScroll(int32_t target_x,
                               int32_t target_y,
                               int64_t duration_ms) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -1496,26 +1487,25 @@ void AwContents::SmoothScroll(JNIEnv* env,
 void AwContents::OnWebLayoutPageScaleFactorChanged(float page_scale_factor) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
-  Java_AwContents_onWebLayoutPageScaleFactorChanged(env, obj,
-                                                    page_scale_factor);
+  obj->onWebLayoutPageScaleFactorChanged(env, page_scale_factor);
 }
 
 void AwContents::OnWebLayoutContentsSizeChanged(
     const gfx::Size& contents_size) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
   gfx::Size contents_size_css =
       ScaleToRoundedSize(contents_size, 1 / browser_view_renderer_.dip_scale());
-  Java_AwContents_onWebLayoutContentsSizeChanged(
-      env, obj, contents_size_css.width(), contents_size_css.height());
+  obj->onWebLayoutContentsSizeChanged(env, contents_size_css.width(),
+                                      contents_size_css.height());
 }
 
 jni_zero::JniUniquePtr<AwPicture> AwContents::CapturePicture(int width,
@@ -1525,7 +1515,7 @@ jni_zero::JniUniquePtr<AwPicture> AwContents::CapturePicture(int width,
       browser_view_renderer_.CapturePicture(width, height));
 }
 
-void AwContents::EnableOnNewPicture(JNIEnv* env, bool enabled) {
+void AwContents::EnableOnNewPicture(bool enabled) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.EnableOnNewPicture(enabled);
 }
@@ -1534,27 +1524,28 @@ namespace {
 void InvokeVisualStateCallback(
     const jni_zero::ScopedJavaGlobalWeakRef& java_ref,
     int64_t request_id,
-    JavaRef<jobject> callback,
+    JavaRef<JAwContents_VisualStateCallback> callback,
     bool result) {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref.get(env);
   if (!obj) {
     return;
   }
-  Java_AwContents_invokeVisualStateCallback(env, obj, callback, request_id);
+  obj->invokeVisualStateCallback(env, callback, request_id);
 }
 }  // namespace
 
-void AwContents::InsertVisualStateCallback(JNIEnv* env,
-                                           int64_t request_id,
-                                           JavaRef<jobject> callback) {
+void AwContents::InsertVisualStateCallback(
+    int64_t request_id,
+    JavaRef<JAwContents_VisualStateCallback> callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   web_contents_->GetPrimaryMainFrame()->InsertVisualStateCallback(
-      base::BindOnce(&InvokeVisualStateCallback, java_ref_, request_id,
-                     ScopedJavaGlobalRef<jobject>(env, callback)));
+      base::BindOnce(
+          &InvokeVisualStateCallback, java_ref_, request_id,
+          ScopedJavaGlobalRef<JAwContents_VisualStateCallback>(callback)));
 }
 
-int32_t AwContents::GetEffectivePriority(JNIEnv* env) {
+int32_t AwContents::GetEffectivePriority() {
   switch (web_contents_->GetPrimaryMainFrame()
               ->GetProcess()
               ->GetEffectiveImportance()) {
@@ -1599,13 +1590,13 @@ int32_t AwContents::AddPersistentJavaScript(
   return result.script_id.value();
 }
 
-void AwContents::RemovePersistentJavaScript(JNIEnv* env, int32_t script_id) {
+void AwContents::RemovePersistentJavaScript(int32_t script_id) {
   web_contents()->CancelAllPrerendering();
   GetJsCommunicationHost()->RemovePersistentJavaScript(script_id);
 }
 
 std::u16string AwContents::AddWebMessageListener(
-    jni_zero::JavaRef<jobject> listener,
+    jni_zero::JavaRef<JWebMessageListenerHolder> listener,
     const std::u16string& js_object_name,
     const std::vector<std::string>& allowed_origin_rules,
     int32_t world_id) {
@@ -1614,15 +1605,14 @@ std::u16string AwContents::AddWebMessageListener(
       allowed_origin_rules, world_id);
 }
 
-void AwContents::RemoveWebMessageListener(JNIEnv* env,
-                                          const std::u16string& js_object_name,
+void AwContents::RemoveWebMessageListener(const std::u16string& js_object_name,
                                           int32_t world_id) {
   GetJsCommunicationHost()->RemoveWebMessageHostFactory(js_object_name,
                                                         world_id);
 }
 
-std::vector<ScopedJavaLocalRef<jobject>> AwContents::GetWebMessageListenerInfos(
-    JNIEnv* env) {
+std::vector<ScopedJavaLocalRef<JWebMessageListenerInfo>>
+AwContents::GetWebMessageListenerInfos(JNIEnv* env) {
   if (js_communication_host_.get()) {
     return AwWebMessageHostFactory::GetWebMessageListenerInfo(
         GetJsCommunicationHost(), env);
@@ -1630,8 +1620,8 @@ std::vector<ScopedJavaLocalRef<jobject>> AwContents::GetWebMessageListenerInfos(
   return {};
 }
 
-std::vector<ScopedJavaLocalRef<jobject>> AwContents::GetPersistentJavascripts(
-    JNIEnv* env) {
+std::vector<ScopedJavaLocalRef<JPersistentJavascriptInfo>>
+AwContents::GetPersistentJavascripts(JNIEnv* env) {
   if (!js_communication_host_.get()) {
     return {};
   }
@@ -1639,11 +1629,11 @@ std::vector<ScopedJavaLocalRef<jobject>> AwContents::GetPersistentJavascripts(
   const std::vector<js_injection::JavaScriptExecutable>& scripts =
       GetJsCommunicationHost()->GetPersistentJavaScripts();
 
-  std::vector<ScopedJavaLocalRef<jobject>> script_objects;
+  std::vector<ScopedJavaLocalRef<JPersistentJavascriptInfo>> script_objects;
   for (const auto& script : scripts) {
     const std::vector<std::string> rules =
         script.allowed_origin_rules_.Serialize();
-    script_objects.push_back(Java_PersistentJavascriptInfo_create(
+    script_objects.push_back(PersistentJavascriptInfoJni::create(
         env, script.script_, rules, script.world_identifier_,
         script.event_type_));
   }
@@ -1651,7 +1641,7 @@ std::vector<ScopedJavaLocalRef<jobject>> AwContents::GetPersistentJavascripts(
   return script_objects;
 }
 
-void AwContents::FlushBackForwardCache(JNIEnv* env, int32_t reason) {
+void AwContents::FlushBackForwardCache(int32_t reason) {
   web_contents()->GetController().GetBackForwardCache().Flush(
       static_cast<NotRestoredReason>(reason));
 }
@@ -1705,7 +1695,7 @@ void AwContents::PrerenderInfo::OnLifecycleStateChanged(
 int64_t AwContents::StartPrerendering(
     JNIEnv* env,
     const std::string& prerendering_url,
-    jni_zero::JavaRef<jobject> j_prefetch_params,
+    jni_zero::JavaRef<JAwPrefetchParameters> j_prefetch_params,
     base::OnceClosure&& activation_callback,
     base::OnceClosure&& error_callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -1805,7 +1795,7 @@ int64_t AwContents::StartPrerendering(
   return host_id;
 }
 
-void AwContents::CancelPrerendering(JNIEnv* env, int64_t prerender_id) {
+void AwContents::CancelPrerendering(int64_t prerender_id) {
   content::PrerenderHostId host_id =
       content::PrerenderHostId::FromUnsafeValue(prerender_id);
   base::EraseIf(prerender_infos_,
@@ -1815,12 +1805,12 @@ void AwContents::CancelPrerendering(JNIEnv* env, int64_t prerender_id) {
                 });
 }
 
-void AwContents::CancelAllPrerendering(JNIEnv* env) {
+void AwContents::CancelAllPrerendering() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   web_contents()->CancelAllPrerendering();
 }
 
-void AwContents::ClearView(JNIEnv* env) {
+void AwContents::ClearView() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   browser_view_renderer_.ClearView();
 }
@@ -1832,7 +1822,7 @@ void AwContents::SetExtraHeadersForUrl(const std::string& url,
   browser_context->SetExtraHeadersForUrl(GURL(url), extra_headers);
 }
 
-void AwContents::SetJsOnlineProperty(JNIEnv* env, bool network_up) {
+void AwContents::SetJsOnlineProperty(bool network_up) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   AwRenderProcess* aw_render_process =
       AwRenderProcess::GetInstanceForRenderProcessHost(
@@ -1844,8 +1834,8 @@ void AwContents::SetJsOnlineProperty(JNIEnv* env, bool network_up) {
 bool AwContents::HasDownloadHandler() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
-  return obj && Java_AwContents_hasDownloadHandler(env, obj);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
+  return obj && obj->hasDownloadHandler(env);
 }
 
 void AwContents::OnDownloadRequested(std::unique_ptr<AwWebDownload> download,
@@ -1855,23 +1845,24 @@ void AwContents::OnDownloadRequested(std::unique_ptr<AwWebDownload> download,
                                      const std::string& suggested_filename,
                                      bool is_explicit_download,
                                      bool is_for_main_frame,
-                                     bool has_gesture) {
+                                     bool has_gesture,
+                                     AwWebDownload::DangerType danger_type) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
   // The Java AwWebDownload owns the native object from here on and destroys it
   // once the download is over, or once it is garbage collected. The Java peer
   // cancels the download if the handler was cleared in the meantime.
-  Java_AwContents_onDownloadRequested(
-      env, obj, jni_zero::MakeUnique(std::move(download)), url.spec(),
-      mime_type, content_length, suggested_filename, is_explicit_download,
-      is_for_main_frame, has_gesture);
+  obj->onDownloadRequested(env, jni_zero::MakeUnique(std::move(download)),
+                           url.spec(), mime_type, content_length,
+                           suggested_filename, is_explicit_download,
+                           is_for_main_frame, has_gesture, danger_type);
 }
 
-void AwContents::TrimMemory(JNIEnv* env, int32_t level, bool visible) {
+void AwContents::TrimMemory(int32_t level, bool visible) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   // Constants from Android ComponentCallbacks2.
   enum {
@@ -1896,7 +1887,7 @@ void AwContents::TrimMemory(JNIEnv* env, int32_t level, bool visible) {
   browser_view_renderer_.TrimMemory();
 }
 
-void AwContents::GrantLocalSchemeAccessToChildProcess(JNIEnv* env) {
+void AwContents::GrantLocalSchemeAccessToChildProcess() {
   auto* policy = content::ChildProcessSecurityPolicy::GetInstance();
   const int child_id =
       web_contents_->GetPrimaryMainFrame()->GetProcess()->GetDeprecatedID();
@@ -1907,7 +1898,7 @@ void AwContents::GrantLocalSchemeAccessToChildProcess(JNIEnv* env) {
   }
 }
 
-void AwContents::ResumeLoadingCreatedPopupWebContents(JNIEnv* env) {
+void AwContents::ResumeLoadingCreatedPopupWebContents() {
   web_contents_->ResumeLoadingCreatedWebContents();
 }
 
@@ -1921,25 +1912,12 @@ void LogSiteVisitOnBackgroundThread(int64_t site_hash) {
       FROM_HERE, base::BindOnce(
                      [](int64_t site_hash) {
                        JNIEnv* env = AttachCurrentThread();
-                       Java_AwSiteVisitLogger_logVisit(env, site_hash);
+                       AwSiteVisitLoggerJni::logVisit(env, site_hash);
                      },
                      site_hash));
 }
 
 }  // namespace
-
-void AwContents::RenderFrameHostChanged(content::RenderFrameHost* old_host,
-                                        content::RenderFrameHost* new_host) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  if (old_host || !new_host || new_host->GetParent() ||
-      new_host->GetLifecycleState() !=
-          content::RenderFrameHost::LifecycleState::kPrerendering) {
-    return;
-  }
-  AwRenderProcessKeepAlive::MarkUnusedHostAsDefaultShardIfNeeded(
-      new_host->GetProcess(),
-      AwBrowserContext::FromWebContents(web_contents_.get())->has_shards());
-}
 
 void AwContents::PrimaryPageChanged(content::Page& page) {
   UpdateAwRenderProcessAssociation();
@@ -1962,7 +1940,7 @@ void AwContents::PrimaryPageChanged(content::Page& page) {
 
   if (scheme == url::kHttpsScheme || scheme == url::kHttpScheme) {
     JNIEnv* env = AttachCurrentThread();
-    ScopedJavaLocalRef<jobject> j_ref = java_ref_.get(env);
+    ScopedJavaLocalRef<JAwContents> j_ref = java_ref_.get(env);
     if (j_ref) {
       uint32_t origin_hash = base::PersistentHash(origin.Serialize());
       uint32_t etld_plus1_hash = base::PersistentHash(etld_plus1);
@@ -1970,7 +1948,7 @@ void AwContents::PrimaryPageChanged(content::Page& page) {
       int64_t j_origin_hash = static_cast<int64_t>(origin_hash);
       int64_t j_etld_plus1_hash = static_cast<int64_t>(etld_plus1_hash);
 
-      Java_AwContents_logOriginVisit(env, j_ref, j_origin_hash);
+      j_ref->logOriginVisit(env, j_origin_hash);
 
       LogSiteVisitOnBackgroundThread(j_etld_plus1_hash);
     }
@@ -2084,20 +2062,20 @@ void AwContents::RenderViewReady() {
 
 bool AwContents::CanShowInterstitial() {
   JNIEnv* env = AttachCurrentThread();
-  const ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  const ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return false;
   }
-  return Java_AwContents_canShowInterstitial(env, obj);
+  return obj->canShowInterstitial(env);
 }
 
 int AwContents::GetErrorUiType() {
   JNIEnv* env = AttachCurrentThread();
-  const ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  const ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return false;
   }
-  return Java_AwContents_getErrorUiType(env, obj);
+  return obj->getErrorUiType(env);
 }
 
 VisibilityMetricsLogger::VisibilityInfo AwContents::GetVisibilityInfo() {
@@ -2112,30 +2090,28 @@ void AwContents::RendererUnresponsive(
     content::RenderProcessHost* render_process_host) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
   AwRenderProcess* aw_render_process =
       AwRenderProcess::GetInstanceForRenderProcessHost(render_process_host);
-  Java_AwContents_onRendererUnresponsive(env, obj,
-                                         aw_render_process->GetJavaObject());
+  obj->onRendererUnresponsive(env, aw_render_process->GetJavaObject());
 }
 
 void AwContents::RendererResponsive(
     content::RenderProcessHost* render_process_host) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
 
   AwRenderProcess* aw_render_process =
       AwRenderProcess::GetInstanceForRenderProcessHost(render_process_host);
-  Java_AwContents_onRendererResponsive(env, obj,
-                                       aw_render_process->GetJavaObject());
+  obj->onRendererResponsive(env, aw_render_process->GetJavaObject());
 }
 
 AwContents::RenderProcessGoneResult AwContents::OnRenderProcessGone(
@@ -2143,13 +2119,12 @@ AwContents::RenderProcessGoneResult AwContents::OnRenderProcessGone(
     bool crashed) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  ScopedJavaLocalRef<JAwContents> obj = java_ref_.get(env);
   if (!obj) {
     return RenderProcessGoneResult::kHandled;
   }
 
-  bool result =
-      Java_AwContents_onRenderProcessGone(env, obj, child_process_id, crashed);
+  bool result = obj->onRenderProcessGone(env, child_process_id, crashed);
 
   if (HasException(env)) {
     return RenderProcessGoneResult::kException;

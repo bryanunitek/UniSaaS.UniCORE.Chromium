@@ -912,10 +912,6 @@ BASE_FEATURE(kSnoopingProtection, base::FEATURE_ENABLED_BY_DEFAULT);
 // Enables or disables the split keyboard refactor cleanup.
 BASE_FEATURE(kSplitKeyboardRefactor, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// If enabled, used to configure the heuristic rules for some advanced IME
-// features (e.g. auto-correct).
-BASE_FEATURE(kImeRuleConfig, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables IME downloader experiment logic.
 BASE_FEATURE(kImeDownloaderExperiment, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1282,6 +1278,13 @@ BASE_FEATURE(kFeatureManagementScanner, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enable support for multiple scheduler configurations.
 BASE_FEATURE(kSchedulerConfiguration, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Kill-switch for disabling the legacy PIN-to-password fallback on the Lock
+// Screen. When enabled, a failed PIN attempt fails directly instead of
+// retrying against the password auth factor (which consumes a PinWeaver
+// password attempt). TODO(b/513495366): Remove once rolled out cleanly.
+BASE_FEATURE(kScreenLockerDisablePinToPasswordFallback,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables sea pen feature in the personalization app.
 BASE_FEATURE(kFeatureManagementSeaPen, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1352,10 +1355,6 @@ BASE_FEATURE(kShimlessRMAHideGoogleSKU, base::FEATURE_ENABLED_BY_DEFAULT);
 // Enables or disables a toggle to enable Bluetooth debug logs.
 BASE_FEATURE(kShowBluetoothDebugLogToggle, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Shows live caption in the video conference tray.
-BASE_FEATURE(kShowLiveCaptionInVideoConferenceTray,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Whether sharing user name should be shown in the continue section for drive
 // files shown because they have been recently shared with the user.
 BASE_FEATURE(kShowSharingUserInLauncherContinueSection,
@@ -1385,9 +1384,6 @@ BASE_FEATURE(kSendDeviceInfoToDemoServer, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Whether or not to show the notification based on experiment.
 BASE_FEATURE(kShowFrozenUpdateNotification, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Uses experimental component version for smart dim.
-BASE_FEATURE(kSmartDimExperimentalComponent, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Replaces uses of `SystemNudge` with the new `AnchoredNudge` component.
 BASE_FEATURE(kSystemNudgeMigration, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1487,9 +1483,6 @@ BASE_FEATURE(kBirchVideoConferenceSuggestions,
 
 // Whether to resize thumbnail in VcBackgroundApp.
 BASE_FEATURE(kVcResizeThumbnail, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// This is only used as a way to disable portrait relighting.
-BASE_FEATURE(kVcPortraitRelight, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enable or disable the fake effects for ChromeOS video conferencing controls
 // UI. Only meaningful in the emulator.
@@ -2520,11 +2513,6 @@ bool IsBirchVideoConferenceSuggestionsEnabled() {
 
 bool IsVcResizeThumbnailEnabled() {
   return base::FeatureList::IsEnabled(kVcResizeThumbnail);
-}
-
-bool IsVcPortraitRelightEnabled() {
-  return base::FeatureList::IsEnabled(kVcPortraitRelight) &&
-         IsVideoConferenceEnabled();
 }
 
 bool IsVcControlsUiFakeEffectsEnabled() {

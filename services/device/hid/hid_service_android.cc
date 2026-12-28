@@ -36,9 +36,9 @@ constexpr int kTransportUhid = 6;       // TRANSPORT_UHID
 HidServiceAndroid::HidServiceAndroid() {
   task_runner_ = base::SequencedTaskRunner::GetCurrentDefault();
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  obj_ = Java_ChromeHidManager_create(env, reinterpret_cast<intptr_t>(this));
+  obj_ = ChromeHidManagerJni::create(env, reinterpret_cast<intptr_t>(this));
   if (obj_) {
-    Java_ChromeHidManager_enumerateDevices(env, obj_);
+    obj_->enumerateDevices(env);
   } else {
     FirstEnumerationComplete();
   }
@@ -47,12 +47,12 @@ HidServiceAndroid::HidServiceAndroid() {
 HidServiceAndroid::~HidServiceAndroid() {
   if (obj_) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_ChromeHidManager_shutdown(env, obj_);
+    obj_->shutdown(env);
   }
 
   auto pending_connects = std::move(pending_connects_);
   for (auto& [id, callback] : pending_connects) {
-    std::move(callback).Run(jni_zero::ScopedJavaLocalRef<jobject>());
+    std::move(callback).Run(nullptr);
   }
 }
 
@@ -82,12 +82,12 @@ void HidServiceAndroid::Connect(const std::string& device_guid,
       allow_fido_reports, std::move(callback));
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_ChromeHidManager_openDevice(env, obj_, it_java->second, callback_id);
+  obj_->openDevice(env, it_java->second, callback_id);
 }
 
 void HidServiceAndroid::OnConnectComplete(
     int32_t callback_id,
-    jni_zero::JavaRef<jobject> j_connection) {
+    jni_zero::JavaRef<JChromeHidConnection> j_connection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto it = pending_connects_.find(callback_id);
   if (it == pending_connects_.end()) {
@@ -97,9 +97,7 @@ void HidServiceAndroid::OnConnectComplete(
   ConnectHelperCallback helper = std::move(it->second);
   pending_connects_.erase(it);
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  jni_zero::ScopedJavaGlobalRef<jobject> j_connection_ref(env, j_connection);
-  std::move(helper).Run(std::move(j_connection_ref));
+  std::move(helper).Run(j_connection);
 }
 
 void HidServiceAndroid::CreateConnectionAndRunCallback(
@@ -107,7 +105,7 @@ void HidServiceAndroid::CreateConnectionAndRunCallback(
     bool allow_protected_reports,
     bool allow_fido_reports,
     ConnectCallback callback,
-    jni_zero::JavaRef<jobject> j_connection) {
+    jni_zero::JavaRef<JChromeHidConnection> j_connection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   if (!j_connection) {
@@ -115,8 +113,8 @@ void HidServiceAndroid::CreateConnectionAndRunCallback(
     return;
   }
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  jni_zero::ScopedJavaGlobalRef<jobject> j_connection_ref(env, j_connection);
+  jni_zero::ScopedJavaGlobalRef<JChromeHidConnection> j_connection_ref(
+      j_connection);
   auto connection = base::MakeRefCounted<HidConnectionAndroid>(
       std::move(device_info), allow_protected_reports, allow_fido_reports,
       std::move(j_connection_ref));
@@ -129,7 +127,7 @@ base::WeakPtr<HidService> HidServiceAndroid::GetWeakPtr() {
 }
 
 void HidServiceAndroid::OnDeviceAdded(
-    jni_zero::JavaRef<jobject> j_device,
+    jni_zero::JavaRef<JHidDevice> j_device,
     int32_t device_id,
     int32_t vendor_id,
     int32_t product_id,
@@ -184,7 +182,7 @@ void HidServiceAndroid::OnDeviceAdded(
       /*serial_number=*/serial_number, bus_type, report_descriptor);
 
   java_devices_by_guid_[device_info->device_guid()] =
-      jni_zero::ScopedJavaGlobalRef<jobject>(j_device);
+      jni_zero::ScopedJavaGlobalRef<JHidDevice>(j_device);
   AddDevice(device_info);
 }
 

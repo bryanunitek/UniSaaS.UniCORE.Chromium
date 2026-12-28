@@ -22,6 +22,7 @@
 <translation id="1049743911850919806">Modo anônimo</translation>
 <translation id="1053651653201045802">Conta desconectada. Faça login novamente para acessar os favoritos, as senhas e outros recursos da sua conta.</translation>
 <translation id="1054745118061919935">Ao continuar, você concorda com os <ph name="BEGIN_LINK" />Termos de Serviço<ph name="END_LINK" />.</translation>
+<translation id="1058710515475358002">Remover <ph name="USER_EMAIL" /> deste dispositivo</translation>
 <translation id="10614374240317010">Nunca salvas</translation>
 <translation id="1062138828266376352">O PIN não foi alterado. Confira sua conexão de Internet e tente de novo.</translation>
 <translation id="1063070031224282617">Escolha onde salvar "<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)</translation>
@@ -246,6 +247,7 @@
 <translation id="1676102443145105381">Desenhe, destaque ou toque na tela para pesquisar o que quiser</translation>
 <translation id="1678855624321223424">De acordo com as políticas da sua organização, este arquivo pode conter informações sensíveis</translation>
 <translation id="1689333818294560261">Apelido</translation>
+<translation id="1689639016934054624">Devolver</translation>
 <translation id="169048873465870056">Remover guia e excluir grupo?</translation>
 <translation id="1692115862433274081">Usar outra conta</translation>
 <translation id="1692775886887472370">Analise o plano de navegação automática</translation>
@@ -441,6 +443,7 @@
 <translation id="2287614783861766820">{count,plural, =1{O endereço vai ser excluído deste dispositivo.}one{O endereço vai ser excluído deste dispositivo.}other{Os endereços vão ser excluídos deste dispositivo.}}</translation>
 <translation id="2297989278479054870">Depois que você sair, os favoritos, as senhas e outros itens da sua Conta do Google serão removidos deste dispositivo.</translation>
 <translation id="2299218006564889602">Suas senhas são criptografadas no dispositivo antes de serem salvas no Gerenciador de senhas do Google.</translation>
+<translation id="2306203494839222173">Devolver tarefa</translation>
 <translation id="2306265833370324042">Mostrar detalhes de <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="2309265394777270359">Fechar guia</translation>
 <translation id="2310789833878085574">Salvar e preencher automaticamente</translation>
@@ -495,7 +498,6 @@
 <translation id="2470654816840674524">O que posso fazer com o Gemini no Chrome?</translation>
 <translation id="2473876017985765807">Você já salvou uma senha em <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Você pode definir um lembrete para rever esta página mais tarde</translation>
-<translation id="2476554421818031422">Você está ajudando a melhorar o preenchimento automático aprimorado</translation>
 <translation id="2479148705183875116">Ir para configurações</translation>
 <translation id="2482878487686419369">Notificações</translation>
 <translation id="2484459871750294497">Como posso ativar esse recurso?</translation>
@@ -646,6 +648,7 @@
 <translation id="2957817184363338604">Suas conversas serão salvas no Histórico do Gemini. Ele inclui vídeos e compartilhamentos de tela do Gemini Live, seus áudios e conteúdo compartilhado com o Gemini (como comandos, <ph name="BEGIN_LINK" />anexos<ph name="END_LINK" /> e <ph name="BEGIN_LINK" />telas<ph name="END_LINK" />), assim como as respostas, tarefas e chamadas de ferramentas do Gemini, feedback, informações de sites acessados com o Gemini, dados de uso do produto, a região do seu dispositivo, o endereço IP e os endereços de casa ou do trabalho na sua Conta do Google. Ele também pode incluir dados de apps que você conecta ao Gemini.</translation>
 <translation id="2962516096219646456">Mostrar todos os dados de preenchimento automático</translation>
 <translation id="2965594942405840553">Não é possível desfazer essa ação</translation>
+<translation id="2966390291095181124">{count,plural, =1{Grupo de guias, {title}, 1 guia. O Gemini está trabalhando neste grupo.}one{Grupo de guias, {title}, {count} guia. O Gemini está trabalhando neste grupo.}other{Grupo de guias, {title}, {count} guias. O Gemini está trabalhando neste grupo.}}</translation>
 <translation id="2969979262385602596">Falha durante o login. Tente novamente mais tarde.</translation>
 <translation id="2975761176769946178">É obrigatório informar um URL</translation>
 <translation id="2976021065742004496">Compre, planeje e pergunte sobre qualquer coisa na sua página</translation>
@@ -777,7 +780,6 @@
 <translation id="3407832712016477396">O Gemini pode usar o Gerenciador de Senhas do Google para fazer login por você</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">25 outubro de 2023</translation>
-<translation id="3419787211763835342">Ajude a melhorar o preenchimento automático aprimorado</translation>
 <translation id="3422958112451181446">Toque e pressione para fixar sua ferramenta favorita aqui</translation>
 <translation id="3430407169377889553">Use o Gemini com cuidado e assuma o controle se necessário. Você é responsável pelas ações do Gemini durante as tarefas.</translation>
 <translation id="3432601291244612633">Fechar página</translation>
@@ -846,6 +848,7 @@
 <translation id="3616161326314492065">Tire fotos e compartilhe com o Gemini para criar e fazer montagens de imagens.</translation>
 <translation id="3622175633937495219">Pesquisar no histórico (<ph name="COUNT" /> encontrados)</translation>
 <translation id="3622367523017909177">O Gemini precisa da sua ajuda com esta etapa</translation>
+<translation id="3623571857570510177">Adicionar</translation>
 <translation id="3625008969091706597">Deslize a borda da tela para voltar.</translation>
 <translation id="362709345066740529">Personalize os cards, o feed e muito mais</translation>
 <translation id="3630104167004786843">Não receber atualizações</translation>
@@ -950,7 +953,6 @@
 <translation id="3955740319737378355">OK</translation>
 <translation id="3955822496205734389">Você tem senhas fracas.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, assinatura do Google.</translation>
-<translation id="3958312024468322930">Arraste até o Dock na parte de baixo da tela inicial</translation>
 <translation id="3962326069546168954">Salvar</translation>
 <translation id="3967327056943561740">Favoritos</translation>
 <translation id="3967822245660637423">Download concluído</translation>
@@ -1495,6 +1497,7 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="565364728543769472">Gravar vídeo</translation>
 <translation id="5656431592348714536">Agenda aprimorada</translation>
 <translation id="5659593005791499971">E-mail</translation>
+<translation id="5662313186118174711">Você está assumindo o controle</translation>
 <translation id="5666313630530585305">Faça login em um site.</translation>
 <translation id="5669335982068190158">A conta foi desconectada como parte da redefinição do iPhone. Toque em "Continuar" abaixo para fazer login.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1739,6 +1742,7 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="6406506848690869874">Sincronização</translation>
 <translation id="6410390304316730527">O "Navegação segura" protege contra invasores que podem levar você a fazer algo perigoso, como instalar um software malicioso ou revelar informações pessoais como senhas, números de telefone ou cartões de crédito. Se desativá-lo, tenha cuidado ao navegar em sites desconhecidos ou com má reputação.</translation>
 <translation id="6410883413783534063">Abra guias para acessar mais páginas ao mesmo tempo</translation>
+<translation id="6411025555607159333">Continuar tarefa</translation>
 <translation id="6412195388778525440">Remover guia</translation>
 <translation id="6417468503703810114">Comportamento padrão</translation>
 <translation id="6418346271604475326">Preparando PDF</translation>
@@ -2517,6 +2521,7 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="8739546376441802490">Este site já está fixado</translation>
 <translation id="8741627442233023406">{count,plural, =1{Conferir a guia…}one{Conferir a guia…}other{Conferir todas as guias…}}</translation>
 <translation id="8741995161408053644">Sua Conta do Google pode ter outras formas de histórico de navegação em <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">Resposta</translation>
 <translation id="8748678031495824833">Abrir ferramentas de IA na página</translation>
 <translation id="8750037785291841318">Suas guias aparecem aqui</translation>
 <translation id="8751126814549746156">Seu histórico é excluído de forma automática depois de 18 meses. Você pode mudar esse período nas Configurações. As conversas revisadas por provedores de serviços são separadas da sua conta e mantidas por até 3 anos. Você pode <ph name="BEGIN_LINK" />desativar<ph name="END_LINK" /> a configuração do Histórico quando quiser.</translation>

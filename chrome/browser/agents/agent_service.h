@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_AGENTS_AGENT_SERVICE_H_
 #define CHROME_BROWSER_AGENTS_AGENT_SERVICE_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -14,7 +16,8 @@
 #include "base/callback_list.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
-#include "base/functional/callback_forward.h"
+#include "base/containers/lru_cache.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -24,13 +27,14 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/agents/agent.h"
+#include "chrome/browser/agents/agent_navigation_review.h"
 #include "components/keyed_service/core/keyed_service.h"
-#include "components/origin_gating/core/decision.h"
-#include "components/origin_gating/core/origin_gating_checker.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_interface.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
+#include "extensions/browser/uninstall_reason.h"
 #include "extensions/common/extension_id.h"
 
 class GURL;
@@ -43,27 +47,45 @@ namespace gfx {
 class Image;
 }  // namespace gfx
 
-namespace origin_gating {
-class GateableEvent;
-class GatingDecisionContext;
-class OriginGatingRegistration;
-}  // namespace origin_gating
+#if !BUILDFLAG(IS_ANDROID)
+namespace views {
+class Widget;
+}  // namespace views
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 namespace agents {
 
 class AgentPermissionsManager;
 #if !BUILDFLAG(IS_ANDROID)
 class AgentPaneManager;
-class AgentTabGroupCoordinator;
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+// Maximum number of entries permitted in a single per-agent allow or disallow
+// origin list stored in `extensions::ExtensionPrefs`.
+inline constexpr size_t kMaxPerAgentOriginListSize = 500;
+
+// Per-agent always-allowed and always-disallowed HTTP(S) origin lists stored
+// in `extensions::ExtensionPrefs` (automatically cleaned up on uninstall).
+struct AgentOriginSettings {
+  AgentOriginSettings();
+  AgentOriginSettings(const AgentOriginSettings&);
+  AgentOriginSettings& operator=(const AgentOriginSettings&);
+  AgentOriginSettings(AgentOriginSettings&&) noexcept;
+  AgentOriginSettings& operator=(AgentOriginSettings&&) noexcept;
+  ~AgentOriginSettings();
+
+  bool operator==(const AgentOriginSettings&) const = default;
+
+  std::vector<url::Origin> always_allowed_origins;
+  std::vector<url::Origin> always_disallowed_origins;
+};
 
 // Profile-scoped service that tracks enabled extensions declaring the `agent`
 // manifest key, exposing one `Agent` per extension and notifying observers when
 // agents are added, removed, or updated. Disabled, blocked, and uninstalled
 // extensions are omitted.
 class AgentService : public KeyedService,
-                     public extensions::ExtensionRegistryObserver,
-                     public origin_gating::OriginGatingChecker::Delegate {
+                     public extensions::ExtensionRegistryObserver {
  public:
   // Partial update to an existing conversation. Omitted fields are left
   // unchanged.
@@ -99,6 +121,27 @@ class AgentService : public KeyedService,
     std::optional<int> tab_id;
   };
 
+  // An entry-point action the user took on an agent's toolbar/tabstrip icon,
+  // dispatched to `chrome.agent.action.onEntryPointAction`.
+  struct EntryPointAction {
+    enum class Type {
+      kClick,
+      kNewConversation,
+      kChatAboutTab,
+    };
+
+    friend bool operator==(const EntryPointAction&,
+                           const EntryPointAction&) = default;
+
+    Type type = Type::kClick;
+    // Serialized `SessionID` of the browser window whose agent icon was
+    // clicked.
+    int window_id = -1;
+    // The extension API ID of the active tab for `kChatAboutTab` (unset if
+    // none or for other types).
+    std::optional<int> tab_id;
+  };
+
   class Observer : public base::CheckedObserver {
    public:
     // Called when an agent is added, removed, or updated.
@@ -108,6 +151,11 @@ class AgentService : public KeyedService,
     // `extension_id`.
     virtual void OnFlyoutAction(const extensions::ExtensionId& extension_id,
                                 const FlyoutAction& action) {}
+
+    // Called when the user triggers `action` on the toolbar/tabstrip icon of
+    // the agent backed by `extension_id`.
+    virtual void OnEntryPointAction(const extensions::ExtensionId& extension_id,
+                                    const EntryPointAction& action) {}
   };
 
   explicit AgentService(content::BrowserContext* context);
@@ -123,12 +171,27 @@ class AgentService : public KeyedService,
   // on `Shutdown()`.
   const Agent* GetAgent(const extensions::ExtensionId& extension_id) const;
 
-  // Returns the agent owning a conversation linked to `group_handle`, or
-  // nullptr if `group_handle` is null or not associated with any conversation.
+  // Returns the agent associated with `group_handle`, or nullptr if
+  // `group_handle` is null or not associated with any agent.
   // The returned pointer is invalidated when an agent is added or removed, or
   // on `Shutdown()`.
   const Agent* GetAgentForTabGroup(
       tabs::TabCollectionHandle group_handle) const;
+
+  // Associates a live, newly created tab group (`group_handle`) with the agent
+  // backed by `extension_id` (for example, when the agent creates a group via
+  // `chrome.tabs.group()`), prunes handles for already-closed groups, and
+  // notifies observers if the set changed. Returns false if `group_handle` is
+  // null or no longer refers to a live collection, or if there is no such
+  // agent.
+  //
+  // Registrations are in-memory only and are cleared on extension unload/update
+  // and browser restart, leaving the underlying tab group unbranded.
+  // TODO(crbug.com/593046030): Decide whether an existing group should be able
+  // to regain agent branding after unload/restart (e.g., when the agent adds a
+  // tab to it or via persistence).
+  bool RegisterTabGroup(const extensions::ExtensionId& extension_id,
+                        tabs::TabCollectionHandle group_handle);
 
   // Returns the permissions manager of the agent backed by `extension_id`, or
   // nullptr if there is none. The returned pointer is invalidated when the
@@ -145,10 +208,9 @@ class AgentService : public KeyedService,
 
   // Replaces the conversations for the agent backed by `extension_id`, and
   // notifies observers if they changed. For each incoming conversation,
-  // preserves any existing `active_task`, `tab_group_handle`,
-  // `standalone_tabs`, and `done_tabs` from the previously stored conversation
-  // with the same ID when left unset/empty, and prunes any `standalone_tabs`
-  // without active write access. Completed (`kFinished`) and failed (`kFailed`)
+  // preserves any existing `active_task`, `last_task_allowed_origins`, and
+  // `done_tabs` from the previously stored conversation with the same ID when
+  // left unset/empty. Completed (`kFinished`) and failed (`kFailed`)
   // conversations are marked unseen unless an existing conversation with the
   // same ID, status, and `last_activity_time` was already seen. Returns false
   // if there is no such agent.
@@ -181,10 +243,10 @@ class AgentService : public KeyedService,
 
   // Replaces the permissions of the active task on the conversation identified
   // by `conversation_id` for the agent backed by `extension_id`, prunes any
-  // `tab_states` and `standalone_tabs` entries no longer permitted by the new
-  // permissions, and notifies observers if the permissions changed. The task's
-  // title and description stay unchanged. Returns false if there is no such
-  // agent or conversation, or if the conversation has no active task.
+  // `tab_states` entries no longer permitted by the new permissions, and
+  // notifies observers if the permissions changed. The task's title and
+  // description stay unchanged. Returns false if there is no such agent or
+  // conversation, or if the conversation has no active task.
   bool UpdateTaskPermissions(const extensions::ExtensionId& extension_id,
                              std::string_view conversation_id,
                              Agent::Conversation::Permissions permissions);
@@ -199,24 +261,67 @@ class AgentService : public KeyedService,
                                  const url::Origin& origin,
                                  OriginPermissionSource granted_by);
 
-  // Returns the deduplicated list of origins the active task in
-  // `conversation_id` for `extension_id` is currently allowed to navigate to,
-  // combining enterprise policy, profile-wide always-allowed settings, and
-  // task-scoped grants (minus profile always-disallowed origins), sorted by
-  // serialized origin. Precedence on duplicates is `kEnterprisePolicy` >
-  // `kUser` > `kChrome` > `kAgent`. Returns `std::nullopt` if there is no such
-  // agent, conversation, or active task.
+  // Returns the deduplicated list of origins the task in `conversation_id` for
+  // `extension_id` is allowed to navigate to, combining enterprise policy,
+  // profile-wide user always-allowed settings, task-scoped grants, and
+  // per-agent always-allowed settings (minus disallowed origins when
+  // auto-approve is off), sorted by serialized origin. Precedence on
+  // duplicates is `kEnterprisePolicy` > `kUser` > `kChrome` > `kAgent`. When
+  // the conversation has no active task, returns the snapshot captured when
+  // its most recent task stopped via `StopTask()`. Returns `std::nullopt` if
+  // there is no such agent or conversation, or if no task has run in the
+  // conversation yet.
   std::optional<std::vector<AllowedOriginEntry>> GetTaskAllowedOrigins(
       const extensions::ExtensionId& extension_id,
       std::string_view conversation_id) const;
 
-  // Clears the active task, its permissions, and `standalone_tabs` on the
+  // Maximum number of persisted per-tab and per-origin grants retained per
+  // agent in the in-memory LRU cache before the least-recently-used entries
+  // are evicted.
+  static constexpr size_t kMaxPersistedTabsPerAgent = 100;
+  static constexpr size_t kMaxPersistedOriginsPerAgent = 1000;
+  // Sliding lifetime for persisted in-memory grants; rechecking a grant
+  // refreshes its expiration.
+  static constexpr base::TimeDelta kPersistedPermissionLifetime =
+      base::Hours(16);
+
+  // Records user-granted permissions for `extension_id` in the bounded
+  // in-memory LRU cache with sliding lifetime `kPersistedPermissionLifetime`.
+  // Grants are also cleared on `Shutdown()`, extension unload, or (for per-tab
+  // grants) tab close.
+  void RecordGrantedPermissions(
+      const extensions::ExtensionId& extension_id,
+      const Agent::Conversation::Permissions& permissions);
+
+  // Returns whether `extension_id` has a live, non-expired persisted grant for
+  // `tab` (write implies read). When `refresh_ttl` is true, refreshes LRU
+  // recency and TTL on hit and lazily evicts expired or closed entries; when
+  // false, performs a read-only lookup.
+  bool HasPersistedTabPermission(const extensions::ExtensionId& extension_id,
+                                 tabs::TabHandle tab,
+                                 bool require_write,
+                                 bool refresh_ttl = false);
+
+  // Returns whether `extension_id` has a non-expired, non-disallowed persisted
+  // grant for `origin`. When `refresh_ttl` is true, refreshes LRU recency and
+  // TTL on hit and lazily evicts expired or disallowed entries; when false,
+  // performs a read-only lookup.
+  bool HasPersistedOriginPermission(const extensions::ExtensionId& extension_id,
+                                    const url::Origin& origin,
+                                    bool refresh_ttl = false);
+
+  // Revokes any persisted grant for `tab` for `extension_id`.
+  void RevokePersistedTabPermission(const extensions::ExtensionId& extension_id,
+                                    tabs::TabHandle tab);
+
+  // Snapshots the stopping task's effective allowed origins onto the
+  // conversation, clears the active task and its permissions on the
   // conversation identified by `conversation_id` for the agent backed by
-  // `extension_id` (preserving `tab_group_handle`), marks any eligible
-  // `done_tabs` as done (skipping tabs that are already active), and notifies
-  // observers. Returns false without changing state if there is no such agent,
-  // conversation, or active task, or if any entry in `done_tabs` is null or
-  // lacks read/write permission in the stopping task.
+  // `extension_id`, marks any eligible `done_tabs` as done (skipping tabs that
+  // are already active), and notifies observers. Returns false without changing
+  // state if there is no such agent, conversation, or active task, or if any
+  // entry in `done_tabs` is null or lacks read/write permission in the stopping
+  // task.
   bool StopTask(const extensions::ExtensionId& extension_id,
                 std::string_view conversation_id,
                 base::flat_set<tabs::TabHandle> done_tabs = {});
@@ -257,12 +362,13 @@ class AgentService : public KeyedService,
   bool IsTabActuationPaused(tabs::TabHandle tab) const;
 
   // Pauses agent actuation on `tab` while an active task has write access to
-  // it, revokes write access across all agents' `AgentPermissionsManager`s, and
-  // notifies observers. Pause state is tab-scoped across all agents and
-  // persists across `SetTabStates()` updates until `ResumeTabActuation()` is
-  // called or no active task retains write access to `tab`. Returns false
-  // without changing state if `tab` is not currently in
-  // `TabActivityState::kWorking`.
+  // it, clears any per-task input-unlocked overrides so resuming defaults back
+  // to locked, revokes write access across all agents'
+  // `AgentPermissionsManager`s, and notifies observers. Pause state is
+  // tab-scoped across all agents and persists across `SetTabStates()` updates
+  // until `ResumeTabActuation()` is called or no active task retains write
+  // access to `tab`. Returns false without changing state if `tab` is not
+  // currently in `TabActivityState::kWorking`.
   bool PauseTabActuation(tabs::TabHandle tab);
 
   // Resumes agent actuation on a tab previously paused via
@@ -271,10 +377,60 @@ class AgentService : public KeyedService,
   // `TabActivityState::kPausedByUser`.
   bool ResumeTabActuation(tabs::TabHandle tab);
 
+  // Returns whether Chrome's user-input-blocking actuation scrim is currently
+  // engaged for `tab`. Returns true when at least one active task holds write
+  // permission on `tab`, `tab` is not user-paused, and at least one such task
+  // has not unlocked input via `SetTabInputLocked()`.
+  bool IsTabInputLocked(tabs::TabHandle tab) const;
+
+  // Toggles Chrome's user-input-blocking actuation scrim for `tab` within the
+  // active task of (`extension_id`, `conversation_id`) while retaining write
+  // permission. Normal tabs start locked (`true`) whenever write access is
+  // granted, and reset to locked if the user pauses actuation via
+  // `PauseTabActuation()`. Returns false without mutating state if the task is
+  // inactive, `tab` is not in the task's `allowed_write_tabs`, or `tab` is
+  // currently user-paused.
+  // TODO(crbug.com/593046030): Suppress BiDi `input.*` writes via
+  // `AgentPermissionsManager` while unlocked, and finalize whether script
+  // evaluation / screenshot reads should also be restricted while unlocked
+  // before wiring up `chrome.agent.tasks.setTabInputLocked()`.
+  bool SetTabInputLocked(const extensions::ExtensionId& extension_id,
+                         std::string_view conversation_id,
+                         tabs::TabHandle tab,
+                         bool locked);
+
   // Replaces the shortcuts for the agent backed by `extension_id`, and notifies
   // observers if they changed. Returns false if there is no such agent.
   bool SetShortcuts(const extensions::ExtensionId& extension_id,
                     std::vector<Agent::Shortcut> shortcuts);
+
+  // Sets the extension flyout URL for the agent backed by `extension_id`
+  // (overrides `agent.default_flyout`), or clears it when `flyout_url` is
+  // empty. Returns false without changing state if there is no such agent or if
+  // a non-empty `flyout_url` is not a valid `chrome-extension://` URL belonging
+  // to `extension_id`.
+  bool SetFlyoutUrl(const extensions::ExtensionId& extension_id,
+                    GURL flyout_url);
+
+  // Sets the partner-controlled toolbar badge for the agent backed by
+  // `extension_id`. Rejects non-positive `count`, clears `count` when
+  // `badge.type` is `kWorking`, and notifies observers if changed. Returns
+  // false without changing state if there is no such agent or `badge` is
+  // invalid.
+  bool SetBadge(const extensions::ExtensionId& extension_id,
+                Agent::Badge badge);
+
+  // Clears the partner-controlled toolbar badge for the agent backed by
+  // `extension_id`, notifying observers if changed. Returns false if there is
+  // no such agent.
+  bool ClearBadge(const extensions::ExtensionId& extension_id);
+
+  // Notifies observers that the user triggered `action` on the toolbar/tabstrip
+  // icon of the agent backed by `extension_id`. Returns false without notifying
+  // if there is no such agent, `action.window_id` is negative, or
+  // `action.tab_id` is set for a type other than `kChatAboutTab`.
+  bool NotifyEntryPointAction(const extensions::ExtensionId& extension_id,
+                              const EntryPointAction& action);
 
   // Notifies observers that the user took `action` in the flyout of the agent
   // backed by `extension_id`. Returns false without notifying if there is no
@@ -313,18 +469,101 @@ class AgentService : public KeyedService,
   // Returns whether `tab` is in `allowed_write_tabs` of any active task.
   bool IsTabInAnyActiveTaskWriteSet(tabs::TabHandle tab) const;
 
-  // Asynchronously checks whether an API-initiated navigation in `tab` from
-  // `source` to `destination` is allowed by the active tasks that include `tab`
-  // in `allowed_write_tabs` (or, for `http(s)` destinations, by an active
-  // tab-scoped side panel for one of those agents or
-  // `GetAutoApprovePermissions()`). Non-`http(s)` schemes other than
-  // `about:blank` are always blocked. Returns false asynchronously if actuation
-  // on `tab` is paused by the user, if `features::kAgentsOriginGating` is
-  // disabled, or after `Shutdown()`.
-  void IsNavigationAllowed(tabs::TabHandle tab,
-                           const GURL& source,
-                           const GURL& destination,
-                           base::OnceCallback<void(bool)> callback);
+  // Returns a weak pointer to this service (e.g. for `AgentNavigationThrottle`
+  // to cancel pending reviews on destruction without calling
+  // `AgentServiceFactory` during profile teardown).
+  base::WeakPtr<AgentService> GetWeakPtr();
+
+  // Reviews a primary-main-frame API or renderer-initiated navigation in
+  // writeable `tab` across the four origin-control layers (enterprise policy,
+  // user settings, Chrome policy, and per-agent settings / self-critic):
+  //   1. Active-task write ownership: if no active task has write access to
+  //      `tab`, returns `!is_api_initiated` immediately (never blocking a
+  //      plain user tab).
+  //   2. Paused actuation: returns `!is_api_initiated` (blocks API navigations
+  //      while allowing user renderer browsing).
+  //   3. Scheme checks: allows `about:blank` and blocks non-HTTP(S) schemes on
+  //      unpaused write tabs.
+  //   4. Hard denials (overridden by auto-approve / YOLO mode for now):
+  //      enterprise policy disallow, profile-wide user `always_disallowed`,
+  //      and owning agent's per-agent `always_disallowed`.
+  //   5. Higher-trust fast-path allows: same-origin, enterprise policy allow,
+  //      profile-wide user `always_allowed`, non-agent task grants, or
+  //      auto-approve (YOLO) mode.
+  //   6. Chrome navigation policy stub (`kAllow` / `kDeny` / `kPrompt`).
+  //   7. Agent layer (only after Chrome returns `kAllow`): existing `kAgent`
+  //      task grants and owning agent's per-agent `always_allowed` permit
+  //      immediately; otherwise forwards to the owning agent self-critic
+  //      (`onNavigationReviewRequested` -> `RespondToNavigationReview()`),
+  //      failing closed on dispatch failure. When no self-critic listener is
+  //      registered, temporarily falls back for backwards compatibility to
+  //      allowing renderer navigations and active co-browse side-panel/pane
+  //      tabs.
+  //
+  // PROTOTYPE ONLY -- SECURITY REVIEW REQUIRED BEFORE ANY FEATURE FLAG FLIP:
+  // This multi-layer review pipeline and the per-agent origin settings APIs
+  // below exist strictly for prototyping and figuring out the trust boundary
+  // across the four control layers behind disabled-by-default flags
+  // (`features::kAgents` / `features::kAgentsOriginGating`). They require a
+  // dedicated security review prior to any feature flag flip.
+  //
+  // Already-pending reviews fail closed (`false`) if the tab is paused, write
+  // access is revoked, the task stops, or the agent unloads while waiting.
+  // Always invokes `callback` asynchronously on the current sequence (never
+  // synchronously/reentrantly) with whether the navigation may proceed.
+  // Returns an opaque request ID if the review remains pending for an async
+  // stage (so the caller can cancel it via `CancelPendingNavigationReview()`),
+  // or an empty string if the decision was already queued.
+  std::string ReviewWriteableTabNavigation(
+      tabs::TabHandle tab,
+      const GURL& source,
+      const GURL& destination,
+      bool is_redirect,
+      bool is_api_initiated,
+      base::OnceCallback<void(bool)> callback);
+
+  // Returns the per-agent origin settings stored for `extension_id`, or
+  // `std::nullopt` if `extension_id` is not a loaded agent. Scoped strictly to
+  // `extension_id` (does not return global user settings).
+  std::optional<AgentOriginSettings> GetAgentOriginSettings(
+      const extensions::ExtensionId& extension_id) const;
+
+  // Updates the per-agent origin settings stored for `extension_id` and
+  // returns the resulting canonical settings, or `std::nullopt` if
+  // `extension_id` is not a loaded agent or validation fails. Scoped strictly
+  // to `extension_id` (cannot modify global user settings).
+  std::optional<AgentOriginSettings> SetAgentOriginSettings(
+      const extensions::ExtensionId& extension_id,
+      const std::optional<std::vector<url::Origin>>& always_allowed,
+      const std::optional<std::vector<url::Origin>>& always_disallowed);
+
+  // Delivers the agent self-critic's `decision` for pending review
+  // `request_id`. Returns false if `request_id` is unknown, does not belong to
+  // `extension_id`, or is not awaiting an agent self-critic response.
+  bool RespondToNavigationReview(const extensions::ExtensionId& extension_id,
+                                 std::string_view request_id,
+                                 NavigationReviewDecision decision);
+
+  // Cancels a pending navigation review (e.g. when the `NavigationThrottle` is
+  // destroyed before a decision arrives) without invoking its callback.
+  void CancelPendingNavigationReview(std::string_view request_id);
+
+  // Registers the extension-layer dispatcher used to forward self-critic
+  // reviews to `chrome.agent.onNavigationReviewRequested`. Pass a null
+  // callback to unregister (e.g. during `AgentAPI::Shutdown()`).
+  void SetNavigationReviewDispatchCallback(
+      NavigationReviewDispatchCallback callback);
+
+  // Registers the UI handler used to display Chrome's navigation permission
+  // banner/prompt when Chrome's policy check or the agent self-critic requests
+  // `NavigationReviewDecision::kPrompt`. Pass a null callback to unregister.
+  void SetNavigationPermissionBannerCallback(
+      NavigationPermissionBannerCallback callback);
+
+  // Overrides Chrome's pre-critic navigation policy stub (permissions team
+  // integration point). Pass a null callback to restore the default stub.
+  void SetChromeNavigationPolicyCallbackForTesting(
+      ChromeNavigationPolicyCallback callback);
 
   // Replaces the agents and notifies observers. Extensions loaded or unloaded
   // afterwards still add and remove agents.
@@ -333,6 +572,11 @@ class AgentService : public KeyedService,
   // Overrides enterprise-policy allowed origins for testing until replaced or
   // `Shutdown()`.
   void SetEnterprisePolicyAllowedOriginsForTesting(
+      base::flat_set<url::Origin> origins);
+
+  // Overrides enterprise-policy disallowed origins for testing until replaced
+  // or `Shutdown()`.
+  void SetEnterprisePolicyDisallowedOriginsForTesting(
       base::flat_set<url::Origin> origins);
 
   void AddObserver(Observer* observer);
@@ -362,22 +606,27 @@ class AgentService : public KeyedService,
   Agent::Conversation* GetMutableConversation(
       const extensions::ExtensionId& extension_id,
       std::string_view conversation_id);
-  // Origin-gating predicate blocking origins in the profile's always-disallowed
-  // list regardless of task permissions or auto-approve.
-  origin_gating::Decision EvaluateProfileAlwaysDisallowedOrigins(
-      origin_gating::GatingDecisionContext* context,
-      const origin_gating::GateableEvent& event) const;
-  // Origin-gating predicate allowing origins in the profile's always-allowed
-  // list or enterprise policy for tabs in an active task write set.
-  origin_gating::Decision EvaluateProfileAlwaysAllowedOrigins(
-      origin_gating::GatingDecisionContext* context,
-      const origin_gating::GateableEvent& event) const;
-  // Origin-gating predicate checking whether the destination origin is in
-  // `allowed_origins` of any active task granting write access to the tab, or
-  // whether the tab has that agent's tab-scoped side panel active.
-  origin_gating::Decision EvaluateTaskAllowedOrigins(
-      origin_gating::GatingDecisionContext* context,
-      const origin_gating::GateableEvent& event) const;
+  // Computes the sorted, deduplicated effective allowed origins for `task`
+  // owned by `extension_id` across enterprise policy, global user settings,
+  // task grants, and per-agent settings.
+  std::vector<AllowedOriginEntry> ComputeTaskAllowedOrigins(
+      const extensions::ExtensionId& extension_id,
+      const Agent::Conversation::Task& task) const;
+  // Returns true if `(extension_id, conversation_id)` currently has an active
+  // task granting write access to `tab`.
+  bool HasActiveTaskWriteAccess(const extensions::ExtensionId& extension_id,
+                                std::string_view conversation_id,
+                                tabs::TabHandle tab) const;
+  // Returns true if `(extension_id, conversation_id)` has an active task whose
+  // `allowed_origins` includes `origin`.
+  bool HasTaskOriginGrant(const extensions::ExtensionId& extension_id,
+                          std::string_view conversation_id,
+                          const url::Origin& origin) const;
+  // Returns whether `origin` is blocked for `extension_id` by enterprise
+  // policy, global user `always_disallowed_origins`, or `extension_id`'s
+  // per-agent `always_disallowed_origins` (false when auto-approve is on).
+  bool IsOriginDisallowedForAgent(const extensions::ExtensionId& extension_id,
+                                  const url::Origin& origin) const;
   // Removes any tabs from `paused_actuation_tabs_` that are no longer in any
   // active task's `allowed_write_tabs`.
   void PrunePausedActuationTabs();
@@ -390,25 +639,48 @@ class AgentService : public KeyedService,
   void OnDoneTabWillDetach(tabs::TabHandle tab,
                            tabs::TabInterface* tab_ptr,
                            tabs::TabInterface::DetachReason reason);
-#if !BUILDFLAG(IS_ANDROID)
-  // Groups newly added active-task write tabs for `(extension_id,
-  // conversation_id)` into the conversation's tab group (or records ineligible
-  // live tabs in `standalone_tabs`).
-  void SyncConversationTabGroup(const extensions::ExtensionId& extension_id,
-                                std::string_view conversation_id);
-  // Clears coordinator state for conversations dropped, stopped, or whose
-  // `active_task` was replaced by `SetConversations()`, then syncs all active
-  // conversations of `extension_id`.
-  void SyncReplacedConversationsTabGroups(
-      const extensions::ExtensionId& extension_id,
-      const std::vector<Agent::Conversation>& previous_conversations,
-      const base::flat_set<std::string>& replaced_task_ids);
-#endif  // !BUILDFLAG(IS_ANDROID)
+  // Keeps `persisted_tab_subscriptions_` synchronized with the union of live
+  // tabs in `persisted_permissions_` so closed tabs are pruned immediately.
+  void SyncPersistedTabSubscriptions();
+  void OnPersistedTabWillDetach(tabs::TabHandle tab,
+                                tabs::TabInterface* tab_ptr,
+                                tabs::TabInterface::DetachReason reason);
+  // Prunes any newly disallowed origins from `persisted_permissions_` when
+  // `prefs::kAgentsAlwaysDisallowedOrigins` changes.
+  void OnAlwaysDisallowedOriginsChanged();
 
   class AgentCreatedTabObserver;
+  struct PendingNavigationReview;
+
+  void OnChromeNavigationPolicyDecision(const std::string& request_id,
+                                        NavigationReviewDecision decision);
+  void RequestNavigationPermissionBanner(const std::string& request_id);
+  void ShowDefaultNavigationPermissionBannerIfPending(
+      const std::string& request_id);
+  base::OnceClosure ShowDefaultNavigationPermissionBanner(
+      const NavigationReviewRequest& request,
+      base::OnceCallback<void(bool)> callback);
+  void OnNavigationPermissionBannerDecision(const std::string& request_id,
+                                            bool allowed);
+  void DispatchNavigationReviewToAgent(const std::string& request_id);
+  void OnNavigationReviewTimedOut(const std::string& request_id);
+  void CompleteNavigationReview(std::string_view request_id, bool allowed);
+  void ReconcilePendingNavigationReviewsForTab(tabs::TabHandle tab);
+  void ReconcilePendingNavigationReviewsForTask(
+      const extensions::ExtensionId& extension_id,
+      std::string_view conversation_id);
+  void CancelPendingNavigationReviewsForAgent(
+      const extensions::ExtensionId& extension_id);
+  void CancelPendingNavigationReviewsForTask(
+      const extensions::ExtensionId& extension_id,
+      std::string_view conversation_id);
 
   void ClearAgentCreatedTab(tabs::TabHandle tab);
   void PruneAgentCreatedTabObservers();
+
+  // Removes IDs that are no longer installed from the unpinned list pref once
+  // extensions are ready.
+  void PruneUnpinnedExtensionIds();
 
   // KeyedService:
   void Shutdown() override;
@@ -419,19 +691,9 @@ class AgentService : public KeyedService,
   void OnExtensionUnloaded(content::BrowserContext* browser_context,
                            const extensions::Extension* extension,
                            extensions::UnloadedExtensionReason reason) override;
-
-  // origin_gating::OriginGatingChecker::Delegate:
-  void DoesOriginRequireUserConfirmation(
-      origin_gating::GatingDecisionContext* context,
-      const origin_gating::GateableEvent& event,
-      DoesOriginRequireUserConfirmationCallback callback) const override;
-  void EvaluateEnterprisePolicy(
-      const GURL& destination,
-      EvaluateEnterprisePolicyCallback callback) const override;
-  void OnNoVerdict(origin_gating::GatingDecisionContext* context,
-                   const origin_gating::GateableEvent& event,
-                   bool requires_user_confirmation,
-                   base::OnceCallback<void(NoVerdictResult)> callback) override;
+  void OnExtensionUninstalled(content::BrowserContext* browser_context,
+                              const extensions::Extension* extension,
+                              extensions::UninstallReason reason) override;
 
   const raw_ptr<content::BrowserContext> context_;
   // Sorted by extension ID.
@@ -440,12 +702,6 @@ class AgentService : public KeyedService,
   base::flat_map<extensions::ExtensionId,
                  std::unique_ptr<AgentPermissionsManager>>
       permissions_managers_;
-  // Stateless checker registration used to gate API-initiated navigations in
-  // active task write tabs. Declared after `agents_` so it is destroyed before
-  // `agents_` even if `Shutdown()` is not called.
-  // TODO(b/590118107): Move the checker and Delegate to a task-scoped class.
-  std::unique_ptr<origin_gating::OriginGatingRegistration>
-      origin_gating_registration_;
   // Tabs opened by each agent extension, keyed by extension ID. Cleared when
   // the tab closes or the user navigates it.
   base::flat_map<extensions::ExtensionId, base::flat_set<tabs::TabHandle>>
@@ -460,17 +716,50 @@ class AgentService : public KeyedService,
   // Per-tab activation and detach subscriptions for live tabs currently present
   // in any conversation's `done_tabs`.
   base::flat_map<tabs::TabHandle, DoneTabSubscriptions> done_tab_subscriptions_;
+  struct PersistedTabGrant {
+    bool allow_write = false;
+    base::Time expires_at;
+  };
+  struct PersistedAgentPermissions {
+    PersistedAgentPermissions();
+    PersistedAgentPermissions(const PersistedAgentPermissions&) = delete;
+    PersistedAgentPermissions& operator=(const PersistedAgentPermissions&) =
+        delete;
+    PersistedAgentPermissions(PersistedAgentPermissions&&) noexcept;
+    PersistedAgentPermissions& operator=(PersistedAgentPermissions&&) noexcept;
+    ~PersistedAgentPermissions();
+
+    base::LRUCache<tabs::TabHandle, PersistedTabGrant> tabs;
+    base::LRUCache<url::Origin, base::Time> origins;
+  };
+  // User-granted permissions persisted in memory per agent in bounded LRU
+  // caches with sliding TTL until expiration, eviction, `Shutdown()`,
+  // extension unload, or (for per-tab grants) tab close.
+  base::flat_map<extensions::ExtensionId, PersistedAgentPermissions>
+      persisted_permissions_;
+  // Per-tab detach subscriptions pruning closed tabs from
+  // `persisted_permissions_`.
+  base::flat_map<tabs::TabHandle, base::CallbackListSubscription>
+      persisted_tab_subscriptions_;
   // Tabs in an active task's `allowed_write_tabs` that the user has
   // temporarily taken over. Tab-scoped across all agents and pruned only when
   // no active task holds write access to the tab.
   base::flat_set<tabs::TabHandle> paused_actuation_tabs_;
-  // Enterprise-policy allowed origins.
+  // Enterprise-policy allowed and disallowed origins.
   // TODO(crbug.com/593046030): Populate from enterprise policy once defined.
   base::flat_set<url::Origin> enterprise_policy_allowed_origins_;
+  base::flat_set<url::Origin> enterprise_policy_disallowed_origins_;
+  // In-flight writeable-tab navigation reviews keyed by opaque `request_id`.
+  base::flat_map<std::string, std::unique_ptr<PendingNavigationReview>>
+      pending_navigation_reviews_;
+  uint64_t next_navigation_review_id_ = 0;
+  ChromeNavigationPolicyCallback chrome_navigation_policy_callback_;
+  NavigationPermissionBannerCallback navigation_permission_banner_callback_;
+  NavigationReviewDispatchCallback navigation_review_dispatch_callback_;
 #if !BUILDFLAG(IS_ANDROID)
-  // Coordinates default tab grouping for newly actuated tabs across windows
-  // using `tabs::TabCollectionHandle`.
-  std::unique_ptr<AgentTabGroupCoordinator> tab_group_coordinator_;
+  // Tracks the default prototype permission modal so we never stack multiple
+  // browser-modal dialogs concurrently or leave one stranded after teardown.
+  base::WeakPtr<views::Widget> active_permission_banner_widget_;
   // Manages agent-owned `WebContents` panes across side panels and tab strips.
   std::unique_ptr<AgentPaneManager> pane_manager_;
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -478,6 +767,7 @@ class AgentService : public KeyedService,
   base::ScopedObservation<extensions::ExtensionRegistry,
                           extensions::ExtensionRegistryObserver>
       registry_observation_{this};
+  PrefChangeRegistrar pref_change_registrar_;
   base::WeakPtrFactory<AgentService> weak_ptr_factory_{this};
 };
 

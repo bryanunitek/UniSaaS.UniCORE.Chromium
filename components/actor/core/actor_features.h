@@ -268,8 +268,6 @@ extern const base::FeatureParam<base::TimeDelta>
 BASE_DECLARE_FEATURE(kActorObservationDelay);
 extern const base::FeatureParam<base::TimeDelta> kActorObservationDelayTimeout;
 extern const base::FeatureParam<base::TimeDelta> kActorObservationDelayLcp;
-extern const base::FeatureParam<base::TimeDelta>
-    kActorObservationDelayAutofillPredictionsTimeout;
 
 // When enabled, defers page stabilization across consecutive same-tab,
 // same-local-root page actions in a bundle and waits once at the end of the
@@ -292,6 +290,20 @@ extern const base::FeatureParam<base::TimeDelta> kActorClickDelayParam;
 BASE_DECLARE_FEATURE(kActorTypeToolEnterDelay);
 extern const base::FeatureParam<base::TimeDelta> kActorTypeToolEnterDelayParam;
 
+// When enabled, TypeTool dispatches a renderer-local platform Select-All
+// keyboard chord (Ctrl+A / Cmd+A) instead of ExecuteCommand("SelectAll") when
+// clearing existing text in kDeleteExisting mode for eligible editable targets,
+// allowing virtual-model editors with hidden proxy inputs to clear their model.
+BASE_DECLARE_FEATURE(kActorTypeToolKeyboardSelectAll);
+
+enum class ActorTypeToolKeyboardSelectAllScope {
+  kProxyOrVirtual,
+  kAllEditable,
+};
+
+extern const base::FeatureParam<ActorTypeToolKeyboardSelectAllScope>
+    kActorTypeToolKeyboardSelectAllScope;
+
 // Throttles frame delivery for offscreen-rendered pages on Android to
 // `kActorOffscreenFrameInterval`.
 BASE_DECLARE_FEATURE(kActorThrottleOffscreenFrameRate);
@@ -305,6 +317,14 @@ BASE_DECLARE_FEATURE(kActorTaskViewerDebugUI);
 // via encrypted TabContext storage (also requires `kSyncEncryptedTabContext`
 // and `kActorTabContextUpload`).
 BASE_DECLARE_FEATURE(kActorTransportCredentialSelectionYield);
+
+// Controls yielding sensitive-site navigation user confirmation dialogs over
+// actuation transport instead of failing the task closed.
+BASE_DECLARE_FEATURE(kActorTransportUserConfirmationYield);
+
+// Controls yielding novel cross-origin navigation confirmation requests as
+// `AgentYield` over actuation transport instead of auto-approving.
+BASE_DECLARE_FEATURE(kActorTransportNavigationConfirmationYield);
 
 }  // namespace actor
 

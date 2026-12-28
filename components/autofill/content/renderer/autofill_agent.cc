@@ -241,15 +241,12 @@ bool ShowPredictions(const WebDocument& document,
     });
 
     if (features::debug::kAutofillShowTypePredictionsVerboseParam.Get()) {
-      std::u16string truncated_aria_label =
-          field_data.aria_label().substr(0, kMaxLabelSize);
-      base::ReplaceChars(truncated_aria_label, u"\n", u"|",
-                         &truncated_aria_label);
+      std::u16string aria_label;
+      base::ReplaceChars(field_data.aria_label(), u"\n", u"|", &aria_label);
 
-      std::u16string truncated_aria_description =
-          field_data.aria_description().substr(0, kMaxLabelSize);
-      base::ReplaceChars(truncated_aria_description, u"\n", u"|",
-                         &truncated_aria_description);
+      std::u16string aria_description;
+      base::ReplaceChars(field_data.aria_description(), u"\n", u"|",
+                         &aria_description);
 
       std::string option_labels;
       std::string option_values;
@@ -266,9 +263,9 @@ bool ShowPredictions(const WebDocument& document,
       autofill_info = base::StrCat({
           autofill_info,
           "\naria label: ",
-          base::UTF16ToUTF8(truncated_aria_label),
+          base::UTF16ToUTF8(aria_label),
           "\naria description: ",
-          base::UTF16ToUTF8(truncated_aria_description),
+          base::UTF16ToUTF8(aria_description),
           "\nplaceholder: ",
           base::UTF16ToUTF8(field_data.placeholder()),
           "\noption labels: ",
@@ -1426,7 +1423,8 @@ void AutofillAgent::ApplyFieldAction(
     mojom::FieldActionType action_type,
     mojom::ActionPersistence action_persistence,
     FieldRendererId field_id,
-    const std::u16string& value) {
+    const std::u16string& value,
+    bool is_sensitive) {
   if (!unsafe_render_frame()) {
     return;
   }
@@ -1471,13 +1469,29 @@ void AutofillAgent::ApplyFieldAction(
         switch (action_type) {
           case mojom::FieldActionType::kReplaceAll: {
             DoFillFieldWithValue(value, form_control,
-                                 WebAutofillState::kAutofilled);
+                                 WebAutofillState::kAutofilled,
+                                 blink::IsSensitiveAutofillValue(is_sensitive));
             break;
           }
           case mojom::FieldActionType::kReplaceSelection: {
+            if (is_sensitive && !value.empty()) {
+              form_control.SetSensitiveValueFilled(true);
+            }
             form_control.PasteText(WebString::FromUtf16(value),
                                    /*replace_all=*/false,
                                    /*smart_replace=*/true);
+            // `PasteText()` dispatches synchronous events that may detach the
+            // frame, cancel the paste, or clear the control. Re-query before
+            // re-asserting sensitivity.
+            if (!unsafe_render_frame()) {
+              return;
+            }
+            form_control =
+                form_util::GetFormControlByRendererId(GetDocument(), field_id);
+            if (is_sensitive && !value.empty() && form_control) {
+              form_control.SetSensitiveValueFilled(
+                  !form_control.Value().IsEmpty());
+            }
             break;
           }
           case mojom::FieldActionType::kSelectAll:
@@ -1485,13 +1499,13 @@ void AutofillAgent::ApplyFieldAction(
             form_control.SelectText(/*select_all=*/true);
             break;
         }
-        // AutofillAgent::DoFillFieldWithValue dispatches many events that can
-        // trigger JS and therefore disconnect `form_control` from the DOM or
-        // delete the frame. Therefore we apply this GetElement(GetId(element))
-        // pattern in order to ensure we're not holding a reference to a
-        // disconnected element.
-        form_control = form_util::GetFormControlByRendererId(
-            GetDocument(), form_util::GetFieldRendererId(form_control));
+        // `DoFillFieldWithValue()` and `PasteText()` dispatch events that can
+        // trigger JS and disconnect `form_control` from the DOM (including
+        // setting `form_control` to null above) or delete the frame. Re-query
+        // by `field_id` so we don't hold or dereference a disconnected
+        // element.
+        form_control =
+            form_util::GetFormControlByRendererId(GetDocument(), field_id);
         if (form_control) {
           if (WebFormElement form_element =
                   form_control.GetOwningFormForAutofill()) {
@@ -1513,6 +1527,9 @@ void AutofillAgent::ApplyFieldAction(
         NOTIMPLEMENTED() << "Previewing on contenteditables is not implemented";
         break;
       case mojom::ActionPersistence::kFill:
+        // Contenteditable elements are not `HTMLFormControlElementWithState`
+        // and do not track `sensitive_value_filled_`; `is_sensitive` is
+        // intentionally unused here.
         switch (action_type) {
           case mojom::FieldActionType::kReplaceAll:
             content_editable.PasteText(WebString::FromUtf16(value),
@@ -1587,7 +1604,8 @@ void AutofillAgent::AcceptDataListSuggestion(
 
     new_value = base::JoinString(parts, u",");
   }
-  DoFillFieldWithValue(new_value, form_control, WebAutofillState::kNotFilled);
+  DoFillFieldWithValue(new_value, form_control, WebAutofillState::kNotFilled,
+                       blink::IsSensitiveAutofillValue(false));
 }
 
 void AutofillAgent::PreviewPasswordSuggestion(const std::u16string& username,
@@ -1871,11 +1889,14 @@ void AutofillAgent::ObserveFieldVisibility(
   }
 }
 
-void AutofillAgent::DoFillFieldWithValue(std::u16string_view value,
-                                         WebFormControlElement& element,
-                                         WebAutofillState autofill_state) {
+void AutofillAgent::DoFillFieldWithValue(
+    std::u16string_view value,
+    WebFormControlElement& element,
+    WebAutofillState autofill_state,
+    blink::IsSensitiveAutofillValue is_sensitive) {
   DCHECK(form_util::MaybeWasOwnedByFrame(element, unsafe_render_frame()));
-  element.SetAutofillValue(WebString::FromUtf16(value), autofill_state);
+  element.SetAutofillValue(WebString::FromUtf16(value), autofill_state,
+                           is_sensitive);
   UpdateStateForTextChange(element,
                            autofill_state == WebAutofillState::kAutofilled
                                ? FieldPropertiesFlags::kAutofilledOnUserTrigger
@@ -1894,14 +1915,7 @@ void AutofillAgent::ScrollFieldIntoView(FieldRendererId field_id) {
   element.ScrollIntoViewIfNeeded();
 }
 
-void AutofillAgent::TriggerFormExtraction(bool force) {
-  if (force) {
-    form_cache_.ClearCache();
-  }
-  ExtractForms(process_forms_form_extraction_timer_, /*callback=*/{});
-}
-
-void AutofillAgent::TriggerFormExtractionWithResponse(
+void AutofillAgent::TriggerFormExtraction(
     bool force,
     base::OnceCallback<void(bool)> callback) {
   if (force) {
@@ -1912,8 +1926,7 @@ void AutofillAgent::TriggerFormExtractionWithResponse(
   // than dropped on an open pipe.
   callback = mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback),
                                                          /*success=*/false);
-  ExtractForms(process_forms_form_extraction_with_response_timer_,
-               std::move(callback));
+  ExtractForms(process_forms_form_extraction_timer_, std::move(callback));
 }
 
 void AutofillAgent::ExtractFormWithField(
@@ -2470,7 +2483,6 @@ void AutofillAgent::StopTimers() {
   datalist_option_change_batch_timer_.Stop();
   process_forms_after_dynamic_change_timer_.Stop();
   process_forms_form_extraction_timer_.Stop();
-  process_forms_form_extraction_with_response_timer_.Stop();
   hide_popup_on_scroll_timer_.Stop();
   caret_state_.timer.Stop();
 }

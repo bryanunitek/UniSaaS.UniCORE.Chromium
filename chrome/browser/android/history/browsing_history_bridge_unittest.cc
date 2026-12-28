@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/android/callback_android.h"
 #include "base/android/jni_string.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -26,11 +27,15 @@
 #include "chrome/browser/history/web_history_service_factory.h"
 #include "chrome/browser/sync/device_info_sync_service_factory.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/critical_actions/core/browser/critical_action_types.h"
+#include "components/critical_actions/core/browser/features.h"
 #include "components/history/core/browser/features.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/history_types.h"
+#include "components/history/core/common/pref_names.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/keyed_service/core/service_access_type.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -47,6 +52,7 @@ namespace {
 
 using jni_zero::ScopedJavaGlobalRef;
 using testing::ElementsAre;
+using testing::UnorderedElementsAre;
 
 struct JavaHistoryItem {
   GURL url;
@@ -89,8 +95,7 @@ class BrowsingHistoryBridgeTest : public testing::Test {
   void TearDown() override {
     if (java_support_) {
       JNIEnv* env = jni_zero::AttachCurrentThread();
-      Java_BrowsingHistoryBridgeNativeUnitTestSupport_destroy(env,
-                                                              java_support_);
+      java_support_->destroy(env);
       java_support_.Reset();
     }
     history_service_ = nullptr;
@@ -116,9 +121,8 @@ class BrowsingHistoryBridgeTest : public testing::Test {
     ASSERT_TRUE(history_service_);
 
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    java_support_.Reset(
-        Java_BrowsingHistoryBridgeNativeUnitTestSupport_Constructor(
-            env, bridge_profile_->GetJavaObject()));
+    java_support_.Reset(BrowsingHistoryBridgeNativeUnitTestSupportJni::New(
+        env, bridge_profile_->GetJavaObject()));
   }
 
   void FlushHistory() {
@@ -157,34 +161,22 @@ class BrowsingHistoryBridgeTest : public testing::Test {
   }
 
   std::vector<JavaHistoryItem> ReadHistoryItems(JNIEnv* env) {
-    int count = Java_BrowsingHistoryBridgeNativeUnitTestSupport_getResultCount(
-        env, java_support_);
+    int count = java_support_->getResultCount(env);
     std::vector<JavaHistoryItem> items;
     items.reserve(count);
     for (int i = 0; i < count; ++i) {
       JavaHistoryItem item;
-      item.url = Java_BrowsingHistoryBridgeNativeUnitTestSupport_getUrl(
-          env, java_support_, i);
-      item.domain = Java_BrowsingHistoryBridgeNativeUnitTestSupport_getDomain(
-          env, java_support_, i);
-      item.title = Java_BrowsingHistoryBridgeNativeUnitTestSupport_getTitle(
-          env, java_support_, i);
-      item.app_id = Java_BrowsingHistoryBridgeNativeUnitTestSupport_getAppId(
-          env, java_support_, i);
-      item.most_recent_timestamp_ms =
-          Java_BrowsingHistoryBridgeNativeUnitTestSupport_getTimestamp(
-              env, java_support_, i);
-      item.is_actor_visit =
-          Java_BrowsingHistoryBridgeNativeUnitTestSupport_isActorVisit(
-              env, java_support_, i);
+      item.url = java_support_->getUrl(env, i);
+      item.domain = java_support_->getDomain(env, i);
+      item.title = java_support_->getTitle(env, i);
+      item.app_id = java_support_->getAppId(env, i);
+      item.most_recent_timestamp_ms = java_support_->getTimestamp(env, i);
+      item.is_actor_visit = java_support_->isActorVisit(env, i);
       std::vector<GURL> timestamp_urls =
-          Java_BrowsingHistoryBridgeNativeUnitTestSupport_getTimestampUrls(
-              env, java_support_, i);
+          java_support_->getTimestampUrls(env, i);
       for (const GURL& ts_url : timestamp_urls) {
         item.all_timestamps.emplace(
-            ts_url,
-            Java_BrowsingHistoryBridgeNativeUnitTestSupport_getTimestampsForUrl(
-                env, java_support_, i, ts_url));
+            ts_url, java_support_->getTimestampsForUrl(env, i, ts_url));
       }
       items.push_back(std::move(item));
     }
@@ -193,8 +185,8 @@ class BrowsingHistoryBridgeTest : public testing::Test {
 
   std::vector<JavaHistoryItem> QueryHistory(const QueryParams& params = {}) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_BrowsingHistoryBridgeNativeUnitTestSupport_queryHistory(
-        env, java_support_, params.query, params.app_id, params.hostname_suffix,
+    java_support_->queryHistory(
+        env, params.query, params.app_id, params.hostname_suffix,
         params.client_ids, params.include_user_visits,
         params.include_actor_visits, params.begin_time_ms, params.end_time_ms);
     FlushHistory();
@@ -203,22 +195,91 @@ class BrowsingHistoryBridgeTest : public testing::Test {
 
   std::vector<JavaHistoryItem> QueryHistoryContinuation() {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_BrowsingHistoryBridgeNativeUnitTestSupport_queryHistoryContinuation(
-        env, java_support_);
+    java_support_->queryHistoryContinuation(env);
     FlushHistory();
     return ReadHistoryItems(env);
   }
 
+  void MarkItemForRemoval(const GURL& url,
+                          const std::map<GURL, int64_t>& all_timestamps) {
+    std::vector<GURL> entry_urls;
+    std::vector<int64_t> entry_timestamps;
+    entry_urls.reserve(all_timestamps.size());
+    entry_timestamps.reserve(all_timestamps.size());
+    for (const auto& [entry_url, timestamp] : all_timestamps) {
+      entry_urls.push_back(entry_url);
+      entry_timestamps.push_back(timestamp);
+    }
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    Java_BrowsingHistoryBridgeNativeUnitTestSupport_markItemForRemoval(
+        env, java_support_, url, entry_urls, entry_timestamps);
+  }
+
+  void RemoveItems() {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    Java_BrowsingHistoryBridgeNativeUnitTestSupport_removeItems(env,
+                                                                java_support_);
+    FlushHistory();
+  }
+
+  void QueryApps() {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    Java_BrowsingHistoryBridgeNativeUnitTestSupport_queryApps(env,
+                                                              java_support_);
+    FlushHistory();
+  }
+
   int GetQueryCompleteCount() {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    return Java_BrowsingHistoryBridgeNativeUnitTestSupport_getQueryCompleteCount(
-        env, java_support_);
+    return java_support_->getQueryCompleteCount(env);
   }
 
   bool HasMorePotentialMatches() {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    return Java_BrowsingHistoryBridgeNativeUnitTestSupport_hasMorePotentialMatches(
+    return java_support_->hasMorePotentialMatches(env);
+  }
+
+  int GetHistoryDeletedCount() {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    return Java_BrowsingHistoryBridgeNativeUnitTestSupport_getHistoryDeletedCount(
         env, java_support_);
+  }
+
+  bool HasOtherFormsOfBrowsingDataCalled() {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    return Java_BrowsingHistoryBridgeNativeUnitTestSupport_hasOtherFormsOfBrowsingDataCalled(
+        env, java_support_);
+  }
+
+  bool GetLastHasOtherForms() {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    return Java_BrowsingHistoryBridgeNativeUnitTestSupport_getLastHasOtherForms(
+        env, java_support_);
+  }
+
+  std::optional<std::vector<std::string>> GetAppIds() {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    return Java_BrowsingHistoryBridgeNativeUnitTestSupport_getAppIds(
+        env, java_support_);
+  }
+
+  int64_t GetLastVisitToHostBeforeRecentNavigations(const std::string& host) {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    base::test::TestFuture<int64_t> future;
+    Java_BrowsingHistoryBridgeNativeUnitTestSupport_getLastVisitToHostBeforeRecentNavigations(
+        env, java_support_, host,
+        base::android::ToJniCallback<JLong>(future.GetCallback()));
+    return future.Get();
+  }
+
+  critical_actions::OpenConversationResult OpenCriticalActionConversation(
+      const std::string& critical_action_id) {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    base::test::TestFuture<int32_t> future;
+    Java_BrowsingHistoryBridgeNativeUnitTestSupport_openCriticalActionConversation(
+        env, java_support_, critical_action_id,
+        base::android::ToJniCallback<JInteger>(future.GetCallback()));
+    return static_cast<critical_actions::OpenConversationResult>(future.Get());
   }
 
   // Declared first so it outlives `task_environment_`, `bridge_profile_`, and
@@ -228,7 +289,8 @@ class BrowsingHistoryBridgeTest : public testing::Test {
   TestingProfile profile_;
   std::unique_ptr<TestingProfile> bridge_profile_;
   raw_ptr<history::HistoryService> history_service_ = nullptr;
-  ScopedJavaGlobalRef<jobject> java_support_;
+  ScopedJavaGlobalRef<JBrowsingHistoryBridgeNativeUnitTestSupport>
+      java_support_;
 };
 
 TEST_F(BrowsingHistoryBridgeTest,
@@ -633,6 +695,200 @@ TEST_F(BrowsingHistoryBridgeTest,
   ASSERT_EQ(items[1].all_timestamps.size(), 1u);
   EXPECT_THAT(items[1].all_timestamps.at(kUrlA),
               ElementsAre(ToWindowsEpochMicros(t1), ToWindowsEpochMicros(t2)));
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       MarkItemForRemoval_GroupingEnabledDeletesAllMappedUrls) {
+  feature_list_.InitAndEnableFeature(
+      history::kBrowsingHistorySimilarVisitsGrouping);
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+
+  const base::Time t1 = YesterdayNoon();
+  const base::Time t2 = t1 + base::Minutes(5);
+  const base::Time t3 = t2 + base::Minutes(5);
+  const GURL kUrl1("https://remove.example.com/1");
+  const GURL kUrl2("https://remove.example.com/2");
+  const GURL kUrl3("https://remove.example.com/3");
+
+  AddVisit(kUrl1, t1, u"One");
+  AddVisit(kUrl2, t2, u"Two");
+  FlushHistory();
+
+  MarkItemForRemoval(kUrl1, {{kUrl1, ToWindowsEpochMicros(t1)},
+                             {kUrl2, ToWindowsEpochMicros(t2)}});
+  RemoveItems();
+  EXPECT_TRUE(QueryHistory().empty());
+  EXPECT_EQ(GetHistoryDeletedCount(), 0);
+
+  // Verify OnRemoveVisitsComplete() reset Java mRemovingItems so a follow-up
+  // removal succeeds instead of returning early.
+  AddVisit(kUrl3, t3, u"Three");
+  FlushHistory();
+  MarkItemForRemoval(kUrl3, {{kUrl3, ToWindowsEpochMicros(t3)}});
+  RemoveItems();
+  EXPECT_TRUE(QueryHistory().empty());
+  EXPECT_EQ(GetHistoryDeletedCount(), 0);
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       MarkItemForRemoval_GroupingDisabledDeletesOnlyPrimaryUrl) {
+  feature_list_.InitAndDisableFeature(
+      history::kBrowsingHistorySimilarVisitsGrouping);
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+
+  const base::Time t1 = YesterdayNoon();
+  const base::Time t2 = t1 + base::Minutes(5);
+  const GURL kUrl1("https://remove.example.com/1");
+  const GURL kUrl2("https://remove.example.com/2");
+
+  AddVisit(kUrl1, t1, u"One");
+  AddVisit(kUrl2, t2, u"Two");
+  FlushHistory();
+
+  // Map containing both URLs deletes only primary kUrl1 when grouping is off.
+  MarkItemForRemoval(kUrl1, {{kUrl1, ToWindowsEpochMicros(t1)},
+                             {kUrl2, ToWindowsEpochMicros(t2)}});
+  RemoveItems();
+  EXPECT_EQ(GetHistoryDeletedCount(), 0);
+
+  std::vector<JavaHistoryItem> remaining = QueryHistory();
+  ASSERT_EQ(remaining.size(), 1u);
+  EXPECT_EQ(remaining[0].url, kUrl2);
+}
+
+TEST_F(BrowsingHistoryBridgeTest, RemoveItems_ClearsMarkedItemsAfterRemoval) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  const base::Time t1 = YesterdayNoon();
+  const GURL kUrl("https://clear.example.com/page");
+
+  AddVisit(kUrl, t1, u"Clearable");
+  FlushHistory();
+
+  MarkItemForRemoval(kUrl, {{kUrl, ToWindowsEpochMicros(t1)}});
+  RemoveItems();
+  ASSERT_TRUE(QueryHistory().empty());
+  EXPECT_EQ(GetHistoryDeletedCount(), 0);
+
+  // Re-add at the same timestamp and call RemoveItems() without re-marking.
+  AddVisit(kUrl, t1, u"Clearable");
+  FlushHistory();
+  RemoveItems();
+
+  std::vector<JavaHistoryItem> items = QueryHistory();
+  ASSERT_EQ(items.size(), 1u);
+  EXPECT_EQ(items[0].url, kUrl);
+
+  // Mark and remove the remaining item to verify the earlier RemoveItems() did
+  // not pass vacuously due to mRemovingItems staying true.
+  MarkItemForRemoval(kUrl, {{kUrl, ToWindowsEpochMicros(t1)}});
+  RemoveItems();
+  EXPECT_TRUE(QueryHistory().empty());
+  EXPECT_EQ(GetHistoryDeletedCount(), 0);
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       RemoveItems_DeletionsDisallowed_KeepsItemAndResetsRemoving) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  const base::Time t1 = YesterdayNoon();
+  const GURL kUrl("https://protected.example.com/page");
+
+  AddVisit(kUrl, t1, u"Protected");
+  FlushHistory();
+
+  bridge_profile_->GetPrefs()->SetBoolean(prefs::kAllowDeletingBrowserHistory,
+                                          false);
+  MarkItemForRemoval(kUrl, {{kUrl, ToWindowsEpochMicros(t1)}});
+  RemoveItems();
+
+  std::vector<JavaHistoryItem> items = QueryHistory();
+  ASSERT_EQ(items.size(), 1u);
+  EXPECT_EQ(items[0].url, kUrl);
+
+  // Re-enabling deletions proves OnRemoveVisitsFailed() reset Java
+  // mRemovingItems so a subsequent removal proceeds.
+  bridge_profile_->GetPrefs()->SetBoolean(prefs::kAllowDeletingBrowserHistory,
+                                          true);
+  MarkItemForRemoval(kUrl, {{kUrl, ToWindowsEpochMicros(t1)}});
+  RemoveItems();
+  EXPECT_TRUE(QueryHistory().empty());
+  EXPECT_EQ(GetHistoryDeletedCount(), 0);
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       HistoryDeleted_NotifiesObserverOnExternalDeletion) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  const base::Time t1 = YesterdayNoon();
+  const GURL kUrl("https://deleted.example.com/page");
+
+  AddVisit(kUrl, t1, u"External Delete");
+  FlushHistory();
+
+  history_service_->DeleteURLs({kUrl});
+  FlushHistory();
+
+  EXPECT_EQ(GetHistoryDeletedCount(), 1);
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       HasOtherFormsOfBrowsingHistory_ReportsFalseWithoutWebHistory) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  const base::Time t1 = YesterdayNoon();
+  AddVisit(GURL("https://forms.example.com/page"), t1, u"Forms");
+  FlushHistory();
+
+  QueryHistory();
+  EXPECT_TRUE(HasOtherFormsOfBrowsingDataCalled());
+  EXPECT_FALSE(GetLastHasOtherForms());
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       GetAllAppIds_ReturnsDistinctAppIdsToObserver) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  const base::Time t1 = YesterdayNoon();
+  AddVisit(GURL("https://a.example.com/1"), t1, u"One", "app.one");
+  AddVisit(GURL("https://b.example.com/2"), t1 + base::Minutes(1), u"Two",
+           "app.two");
+  FlushHistory();
+
+  EXPECT_FALSE(GetAppIds().has_value());
+
+  QueryApps();
+
+  std::optional<std::vector<std::string>> app_ids = GetAppIds();
+  ASSERT_TRUE(app_ids.has_value());
+  EXPECT_THAT(*app_ids, UnorderedElementsAre("app.one", "app.two"));
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       GetLastVisitToHostBeforeRecentNavigations_ReturnsOlderVisitTimestamp) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  // Truncate to whole milliseconds to match Java's ms-precision return value.
+  const base::Time older_visit = base::Time::FromMillisecondsSinceUnixEpoch(
+      (base::Time::Now() - base::Minutes(10)).InMillisecondsSinceUnixEpoch());
+  const base::Time recent_visit = base::Time::FromMillisecondsSinceUnixEpoch(
+      (base::Time::Now() - base::Seconds(10)).InMillisecondsSinceUnixEpoch());
+  AddVisit(GURL("https://host.example/older"), older_visit, u"Older Visit");
+  AddVisit(GURL("https://host.example/recent"), recent_visit, u"Recent Visit");
+  FlushHistory();
+
+  EXPECT_EQ(GetLastVisitToHostBeforeRecentNavigations("host.example"),
+            older_visit.InMillisecondsSinceUnixEpoch());
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       OpenCriticalActionConversation_EmptyId_ReturnsInvalidActionEntry) {
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  EXPECT_EQ(OpenCriticalActionConversation(""),
+            critical_actions::OpenConversationResult::kErrorInvalidActionEntry);
+}
+
+TEST_F(BrowsingHistoryBridgeTest,
+       OpenCriticalActionConversation_NoService_ReturnsInternalError) {
+  feature_list_.InitAndDisableFeature(
+      critical_actions::features::kCriticalActionHistory);
+  ASSERT_NO_FATAL_FAILURE(InitBridge());
+  EXPECT_EQ(OpenCriticalActionConversation("action-123"),
+            critical_actions::OpenConversationResult::kErrorInternal);
 }
 
 }  // namespace

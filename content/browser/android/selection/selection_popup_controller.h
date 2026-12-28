@@ -11,8 +11,10 @@
 
 #include "base/memory/raw_ptr.h"
 #include "content/browser/android/render_widget_host_connector.h"
+#include "content/public/android/content_jni_headers/SelectionPopupControllerImpl_shared_jni.h"
 #include "content/public/browser/android/selection_popup_delegate.h"
 #include "third_party/blink/public/mojom/input/input_handler.mojom-forward.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/touch_selection/selection_event_type.h"
 
@@ -37,13 +39,16 @@ class SelectionPopupController : public RenderWidgetHostConnector {
 
   explicit SelectionPopupController(WebContents* web_contents);
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(JNIEnv* env) const;
+  jni_zero::ScopedJavaLocalRef<JSelectionPopupControllerImpl> GetJavaObject(
+      JNIEnv* env) const;
 
-  void SetTextHandlesHiddenForDropdownMenu(JNIEnv* env, bool hidden);
+  void SetTextHandlesHiddenForDropdownMenu(bool hidden);
 
-  void SetTextHandlesTemporarilyHidden(JNIEnv* env, bool hidden);
+  void SetTextHandlesTemporarilyHidden(bool hidden);
 
-  jni_zero::ScopedJavaLocalRef<jobjectArray> GetTouchHandleRects(JNIEnv* env);
+  // Qualified to avoid colliding with org.chromium.gfx.mojom.Rect.
+  jni_zero::ScopedJavaLocalRef<JArray<::JNI::android::graphics::JRect>>
+  GetTouchHandleRects(JNIEnv* env);
 
   void SetDelegate(
       std::unique_ptr<SelectionPopupDelegate> selection_popup_delegate) {
@@ -81,7 +86,7 @@ class SelectionPopupController : public RenderWidgetHostConnector {
 
  private:
   ~SelectionPopupController() override;
-  jni_zero::ScopedJavaLocalRef<jobject> GetContext() const;
+  jni_zero::ScopedJavaLocalRef<JContext> GetContext() const;
   raw_ptr<RenderWidgetHostViewAndroid> rwhva_ = nullptr;
   std::unique_ptr<SelectionPopupDelegate> selection_popup_delegate_;
   // Retained to keep the model in scope until the menu is dismissed.

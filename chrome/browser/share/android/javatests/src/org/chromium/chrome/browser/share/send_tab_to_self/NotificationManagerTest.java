@@ -61,7 +61,7 @@ import org.chromium.components.browser_ui.notifications.BaseNotificationManagerP
 import org.chromium.components.browser_ui.notifications.NotificationFeatureMap;
 import org.chromium.components.browser_ui.notifications.NotificationWrapper;
 
-import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Tests for NotificationManager */
@@ -81,9 +81,10 @@ public class NotificationManagerTest {
     @Mock private ProfileResolver.Natives mProfileResolverNatives;
     private static final String GUID = "test_guid";
     private static final String URL = "https://www.example.com";
-    private static final byte[] PROFILE_TOKEN = "profile_token".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] PROFILE_TOKEN =
+            new byte[] {0x0a, 0x07, 'D', 'e', 'f', 'a', 'u', 'l', 't'};
     private static final byte[] DELETED_PROFILE_TOKEN =
-            "deleted_profile_token".getBytes(StandardCharsets.UTF_8);
+            new byte[] {0x0a, 0x09, 'P', 'r', 'o', 'f', 'i', 'l', 'e', ' ', '1'};
 
     @Before
     public void setUp() {
@@ -92,7 +93,7 @@ public class NotificationManagerTest {
         SendTabToSelfMetricsRecorderJni.setInstanceForTesting(mMetricsMock);
         BaseNotificationManagerProxyFactory.setInstanceForTesting(mNotificationManagerProxy);
         ProfileResolverJni.setInstanceForTesting(mProfileResolverNatives);
-        doReturn(PROFILE_TOKEN).when(mProfileResolverNatives).tokenizeProfileToBytes(mProfile);
+        doReturn("Default").when(mProfile).getBaseName();
         doAnswer(
                         invocation -> {
                             Callback<Profile> callback = invocation.getArgument(1);
@@ -219,13 +220,14 @@ public class NotificationManagerTest {
         Assert.assertEquals(URL, startedIntent.getDataString());
         // The launcher intent carries the fallback profile.
         Assert.assertTrue(ProfileTokenUtils.hasProfileToken(startedIntent));
-        verify(mProfileResolverNatives).tokenizeProfileToBytes(mProfile);
+        Assert.assertEquals(
+                "Default",
+                ProfileTokenUtils.getOriginalProfileBaseName(
+                        ProfileTokenUtils.getProfileToken(startedIntent)));
     }
 
     private void stubDeletedProfileResolution() {
-        doReturn(DELETED_PROFILE_TOKEN)
-                .when(mProfileResolverNatives)
-                .tokenizeProfileToBytes(mDeletedProfile);
+        doReturn("Profile 1").when(mDeletedProfile).getBaseName();
         doAnswer(
                         invocation -> {
                             Callback<@Nullable Profile> callback = invocation.getArgument(1);
@@ -620,9 +622,13 @@ public class NotificationManagerTest {
                                 ContextUtils.getApplicationContext()
                                         .getSystemService(Context.ALARM_SERVICE));
         ShadowAlarmManager.ScheduledAlarm scheduledAlarm =
-                shadowAlarmManager.getNextScheduledAlarm();
+                shadowAlarmManager.peekNextScheduledAlarm();
         Assert.assertNotNull(scheduledAlarm);
-        Intent timeoutIntent = Shadows.shadowOf(scheduledAlarm.operation).getSavedIntent();
+        shadowAlarmManager.fireAlarm(scheduledAlarm);
+        List<Intent> broadcastIntents =
+                Shadows.shadowOf(RuntimeEnvironment.getApplication()).getBroadcastIntents();
+        Assert.assertEquals(1, broadcastIntents.size());
+        Intent timeoutIntent = broadcastIntents.get(0);
         Assert.assertNotNull(timeoutIntent);
         Assert.assertEquals(
                 NotificationManager.NOTIFICATION_ACTION_TIMEOUT, timeoutIntent.getAction());

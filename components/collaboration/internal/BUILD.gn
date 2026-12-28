@@ -82,8 +82,6 @@ source_set("collaboration_finder") {
 
 static_library("messaging_internal") {
   sources = [
-    "messaging/configuration.cc",
-    "messaging/configuration.h",
     "messaging/data_sharing_change_notifier.cc",
     "messaging/data_sharing_change_notifier.h",
     "messaging/data_sharing_change_notifier_impl.cc",
@@ -133,8 +131,12 @@ static_library("messaging_internal") {
       "android/messaging/messaging_backend_service_bridge.h",
     ]
 
-    deps += [
+    public_deps = [
       ":messaging_jni_headers",
+      "//components/collaboration/public:messaging_jni",
+    ]
+
+    deps += [
       "//components/data_sharing/public:android_utils",
       "//components/saved_tab_groups/public:conversion_utils",
     ]

@@ -220,7 +220,12 @@ extern const base::FeatureParam<std::string> kCrossDeviceSigninFromDesktopUrl;
 // Param to control if the "New" badge should be shown.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 extern const base::FeatureParam<bool> kCrossDeviceSigninFromDesktopNewBadge;
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// Returns true if the cross-device sign-in from desktop feature is enabled.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+bool IsCrossDeviceSigninFromDesktopEnabled();
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Feature flag to enable follow-up entry points for the cross-device sign-in
 // promo.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
@@ -237,6 +242,14 @@ extern const base::FeatureParam<bool> kCrossDeviceSigninFromDesktopBookmarkSave;
 // saving a password.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 extern const base::FeatureParam<bool> kCrossDeviceSigninFromDesktopPasswordSave;
+// Param to control if the cross-device sign-in QR code promo is enabled after
+// saving an address.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+extern const base::FeatureParam<bool> kCrossDeviceSigninFromDesktopAddressSave;
+// Param to control if the cross-device sign-in QR code promo is enabled after
+// saving a payment method.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+extern const base::FeatureParam<bool> kCrossDeviceSigninFromDesktopPaymentSave;
 
 // Kill switch for recording the cross-device sign-in promo eligibility
 // (`Signin.CrossDeviceSigninPromo.ShouldShowResult.*`) even when the entry
@@ -753,9 +766,11 @@ BASE_DECLARE_FEATURE(kGaiaAccountIdEnforcement);
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kGaiaAndAvatarCustomization);
 
+#if BUILDFLAG(IS_IOS)
 // Feature to handle mdm errors on Enterprise and EDU accounts
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kHandleMdmErrorsForDasherAccounts);
+#endif  // BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_ANDROID)
 // Feature to handle MDM errors on managed accounts on Android.
@@ -820,9 +835,6 @@ BASE_DECLARE_FEATURE(kMigrateAccountManagerDelegate);
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kMigrateToSigninReauthCoordinator);
 #endif
-
-COMPONENT_EXPORT(SIGNIN_SWITCHES)
-BASE_DECLARE_FEATURE(kNonDefaultGaiaOriginCheck);
 
 #if BUILDFLAG(IS_ANDROID)
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
@@ -1010,13 +1022,6 @@ BASE_DECLARE_FEATURE(kStableDeviceId);
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kStripDiceResponseHeaderForExtensions);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
-
-#if BUILDFLAG(IS_IOS)
-// Killswitch for the feature to prefill the email of the account to add when
-// opening the "add account" flow for an ADDSESSION header.
-COMPONENT_EXPORT(SIGNIN_SWITCHES)
-BASE_DECLARE_FEATURE(kSupportAddSessionEmailPrefill);
-#endif
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Kill switch for displaying sign-in errors in the profile picker.

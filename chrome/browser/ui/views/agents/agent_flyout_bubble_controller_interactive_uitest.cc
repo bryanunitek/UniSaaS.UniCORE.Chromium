@@ -6,6 +6,8 @@
 
 #include <vector>
 
+#include "base/files/file_path.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
@@ -16,12 +18,14 @@
 #include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/agents/agent_service_factory.h"
+#include "chrome/browser/extensions/chrome_test_extension_loader.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/view_ids.h"
 #include "chrome/browser/ui/views/agents/agent_notification_center_toolbar_button.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_button.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
 #include "chrome/browser/ui/views/bubble/webui_bubble_manager.h"
+#include "chrome/browser/ui/views/extensions/extension_popup.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/chrome_features.h"
@@ -29,6 +33,8 @@
 #include "chrome/test/base/interactive_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test.h"
+#include "extensions/common/extension.h"
+#include "extensions/test/test_extension_dir.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/gfx/geometry/point.h"
@@ -36,6 +42,7 @@
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/test/views_test_utils.h"
+#include "ui/views/test/widget_activation_waiter.h"
 #include "ui/views/view.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
@@ -73,8 +80,9 @@ class AgentFlyoutBubbleControllerInteractiveTest : public InProcessBrowserTest {
     return buttons;
   }
 
-  // Adds an agent with a conversation that has `status`, and returns the
-  // toolbar notification center button.
+  // Enables the notification center button preference, adds an agent with a
+  // conversation that has `status`, and returns the toolbar notification
+  // center button.
   AgentNotificationCenterToolbarButton* SetUpAgentWithConversation(
       Agent::Conversation::Status status) {
     AgentService* service =
@@ -83,6 +91,8 @@ class AgentFlyoutBubbleControllerInteractiveTest : public InProcessBrowserTest {
     agent.title = u"Test Agent";
     agent.icon = Agent::GetPlaceholderIcon();
     service->SetAgentsForTesting({std::move(agent)});
+    browser()->GetProfile()->GetPrefs()->SetBoolean(
+        prefs::kAgentsShowNotificationCenterButton, true);
     SetConversationStatus(status);
     views::test::RunScheduledLayout(browser_view());
     std::vector<AgentNotificationCenterToolbarButton*> buttons =
@@ -161,6 +171,50 @@ class AgentFlyoutBubbleControllerInteractiveTest : public InProcessBrowserTest {
   }
 #endif  // !BUILDFLAG(IS_MAC)
 
+  // Loads an agent extension with an action popup, picks the agent flyout
+  // content, and shows the flyout for a hover. Returns the popup's widget once
+  // it is visible.
+  views::Widget* ShowExtensionPopupForHover(
+      AgentFlyoutBubbleController& controller) {
+    test_extension_dir_.WriteManifest(R"({
+                                        "name": "Test Agent",
+                                        "manifest_version": 3,
+                                        "version": "0.1",
+                                        "action": {
+                                          "default_popup": "popup.html"
+                                        }
+                                      })");
+    test_extension_dir_.WriteFile(FILE_PATH_LITERAL("popup.html"),
+                                  "<html>Agent popup</html>");
+    agent_extension_ =
+        extensions::ChromeTestExtensionLoader(browser()->GetProfile())
+            .LoadExtension(test_extension_dir_.UnpackedPath());
+    if (!agent_extension_) {
+      return nullptr;
+    }
+    browser()->GetProfile()->GetPrefs()->SetInteger(
+        prefs::kAgentsFlyoutContent,
+        static_cast<int>(prefs::FlyoutContent::kAgent));
+    if (!ui_test_utils::SendMouseMoveSync(
+            anchor()->GetBoundsInScreen().CenterPoint())) {
+      return nullptr;
+    }
+    controller.ShowForHover(anchor(), agent_extension_->id());
+    ExtensionPopup* popup = ExtensionPopup::last_popup_for_testing();
+    if (!popup) {
+      return nullptr;
+    }
+    views::Widget* widget = popup->GetWidget();
+    if (!base::test::RunUntil([&] { return widget->IsVisible(); })) {
+      return nullptr;
+    }
+    return widget;
+  }
+
+  const extensions::Extension* agent_extension() const {
+    return agent_extension_.get();
+  }
+
   void Wait(base::TimeDelta delay) {
     base::RunLoop run_loop;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -170,6 +224,8 @@ class AgentFlyoutBubbleControllerInteractiveTest : public InProcessBrowserTest {
 
  private:
   base::test::ScopedFeatureList feature_list_{features::kAgents};
+  extensions::TestExtensionDir test_extension_dir_;
+  scoped_refptr<const extensions::Extension> agent_extension_;
 };
 
 IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
@@ -178,12 +234,7 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
   ASSERT_TRUE(ShowForHover(controller));
   EXPECT_FALSE(GetBubbleWidget(controller)->CanActivate());
   EXPECT_FALSE(GetBubbleWidget(controller)->IsActive());
-#if !BUILDFLAG(IS_WIN)
-  // TODO(erikchen): On Windows, WebUIBubbleDialogView::ShowUI() focuses the
-  // bubble's WebContents, which deactivates the browser window even though the
-  // bubble can't activate.
   EXPECT_TRUE(browser_view()->GetWidget()->IsActive());
-#endif  // !BUILDFLAG(IS_WIN)
 
   // Reshowing cached contents shows the bubble synchronously, which must not
   // activate it either.
@@ -195,12 +246,7 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
                   ->bubble_using_cached_web_contents());
   EXPECT_FALSE(GetBubbleWidget(controller)->CanActivate());
   EXPECT_FALSE(GetBubbleWidget(controller)->IsActive());
-#if !BUILDFLAG(IS_WIN)
-  // TODO(erikchen): On Windows, WebUIBubbleDialogView::ShowUI() focuses the
-  // bubble's WebContents, which deactivates the browser window even though the
-  // bubble can't activate.
   EXPECT_TRUE(browser_view()->GetWidget()->IsActive());
-#endif  // !BUILDFLAG(IS_WIN)
 }
 
 IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
@@ -474,6 +520,56 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
   Wait(base::Milliseconds(500));
   EXPECT_TRUE(flyout.IsShowing());
 }
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
+                       DelayedHoverSkipsShiftedButtonAndOpensStationaryButton) {
+  AgentService* service =
+      AgentServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+  Agent agent_a(kExtensionId);
+  agent_a.title = u"Test Agent A";
+  agent_a.icon = Agent::GetPlaceholderIcon();
+  service->SetAgentsForTesting({agent_a});
+  views::test::RunScheduledLayout(browser_view());
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetInteger(
+      prefs::kAgentsHoverBehavior,
+      static_cast<int>(prefs::HoverBehavior::kOpenFlyoutNotPersistent));
+  prefs->SetInteger(prefs::kAgentsHoverDelayMs, 500);
+
+  AgentToolbarButtonsContainer* buttons_container = container();
+  ASSERT_TRUE(buttons_container);
+  AgentToolbarButton* button_a = GetAgentButtons(buttons_container)[0];
+  const gfx::Point hover_point = button_a->GetBoundsInScreen().CenterPoint();
+  ASSERT_NO_FATAL_FAILURE(MovePointerToHover(button_a));
+  ASSERT_TRUE(button_a->IsShowFlyoutTimerRunningForTesting());
+
+  // Appending B in the default right-of-omnibox layout shifts A left out from
+  // under the stationary cursor; expiring the timer must not open A's flyout.
+  Agent agent_b(kSecondExtensionId);
+  agent_b.title = u"Test Agent B";
+  agent_b.icon = Agent::GetPlaceholderIcon();
+  service->SetAgentsForTesting({agent_a, agent_b});
+  views::test::RunScheduledLayout(browser_view());
+  ASSERT_FALSE(button_a->GetBoundsInScreen().Contains(hover_point));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !button_a->IsShowFlyoutTimerRunningForTesting(); }));
+  AgentFlyoutBubbleController& flyout = buttons_container->flyout_for_testing();
+  EXPECT_FALSE(flyout.IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kExtensionId)));
+
+  // Hovering a stationary button with a positive delay still opens its flyout.
+  prefs->SetInteger(prefs::kAgentsHoverDelayMs, 50);
+  AgentToolbarButton* button_b = GetAgentButtons(buttons_container)[1];
+  ASSERT_NO_FATAL_FAILURE(MovePointerToHover(button_b));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    views::Widget* widget = GetBubbleWidget(flyout);
+    return flyout.IsShowingFor(AgentFlyoutBubbleController::Target::ForAgent(
+               kSecondExtensionId)) &&
+           widget && widget->IsVisible();
+  }));
+}
 #endif  // !BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
@@ -553,6 +649,38 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
   AgentServiceFactory::GetForProfile(browser()->GetProfile())
       ->SetConversations(kExtensionId, {});
   EXPECT_FALSE(container()->flyout_for_testing().IsShowing());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
+                       AllAgentsFlyoutClosesWhenNotificationCenterTurnedOff) {
+  AgentNotificationCenterToolbarButton* button =
+      SetUpAgentWithConversation(Agent::Conversation::Status::kOngoing);
+  ASSERT_TRUE(ShowAllAndWait(button));
+
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kAgentsShowNotificationCenterButton, false);
+  EXPECT_FALSE(container()->flyout_for_testing().IsShowing());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
+                       HoverShowsExtensionPopupWithoutActivating) {
+  AgentFlyoutBubbleController controller(browser());
+  views::Widget* widget = ShowExtensionPopupForHover(controller);
+  ASSERT_TRUE(widget);
+
+  EXPECT_FALSE(widget->IsActive());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerInteractiveTest,
+                       ClickPromotesHoverExtensionPopup) {
+  AgentFlyoutBubbleController controller(browser());
+  views::Widget* widget = ShowExtensionPopupForHover(controller);
+  ASSERT_TRUE(widget);
+
+  controller.Show(anchor(), agent_extension()->id());
+  views::test::WaitForWidgetActive(widget, true);
+
+  EXPECT_TRUE(widget->IsActive());
 }
 
 }  // namespace

@@ -106,6 +106,7 @@ fuzzer_test("libsrtp_fuzzer") {
     "//testing/libfuzzer:libfuzzer_base_wrappers",
     "//third_party/libsrtp",
   ]
+  additional_configs = [ "//third_party/libsrtp:libsrtp_config" ]
   libfuzzer_options = [ "max_len=1500" ]
 }
 
@@ -507,7 +508,6 @@ if (use_centipede) {
       "ChromiumTintWgslTest.CanParseProgramWithoutCrashing",
       "ChromiumTintWgslTest.CanConvertWgslToIRWithoutCrashing",
     ]
-    fuzztest_additional_args = [ "--stack_limit_kb=512" ]
 
     deps = [
       "//base",

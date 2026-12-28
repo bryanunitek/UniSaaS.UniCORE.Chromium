@@ -6955,6 +6955,10 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="6180" label="ToolSourceCreated"/>
   <int value="6181" label="MediaElementAudioSourceWithEncryptedMedia"/>
   <int value="6182" label="ScopedCustomElementRegistry"/>
+  <int value="6183" label="V8RegExpMatcherFlagsMismatch"/>
+  <int value="6184" label="V8RegExpCustomSpecies"/>
+  <int value="6185" label="Http1ResponseToHeadRequest"/>
+  <int value="6186" label="OrbWouldBlockMultipartXByteranges"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom:WebFeature) -->
@@ -7111,13 +7115,15 @@ Called by update_permissions_policy_enum.py.-->
   <int value="143" label="ManualText"/>
   <int value="144" label="LocalNetwork"/>
   <int value="145" label="LoopbackNetwork"/>
-  <int value="146" label="Tools"/>
+  <int value="146" label="Deprecated: Tools"/>
   <int value="147" label="WebNN"/>
   <int value="148" label="Haptics"/>
   <int value="149" label="PublicKeyCredentialsRemoteClientDataJson"/>
   <int value="150" label="UnboundedElement"/>
   <int value="151" label="SemanticEmbedder"/>
   <int value="152" label="CrossOriginStorage"/>
+  <int value="153" label="Monetization"/>
+  <int value="154" label="ToolComposition"/>
 </enum>
 
 <!-- LINT.IfChange(FedCmAccountChooserResult) -->

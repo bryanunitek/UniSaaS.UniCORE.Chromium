@@ -55,6 +55,7 @@ class CommitLimitOOMRecoveryTracker;
 class ConnectionHelpTabHelper;
 class CookieControlsPageActionController;
 class CoreTabHelper;
+class CrossDeviceSigninQrPromoBubbleController;
 class ExternalProtocolObserver;
 class FileSystemAccessPageActionController;
 class FileSystemAccessPermissionRequestManager;
@@ -136,7 +137,6 @@ class GmailOtpOptInBubbleController;
 class OmniboxAutofillBubbleController;
 class OmniboxAutofillPageActionController;
 class PaymentsChurnedUsersBubbleController;
-class PaymentsChurnedUsersPageActionController;
 class WalletReminderNoticeBubbleController;
 class WalletReminderNoticePageActionController;
 }  // namespace autofill
@@ -473,6 +473,7 @@ class TabFeatures {
 #if !BUILDFLAG(IS_ANDROID)
   void CreateTextSelectionActionTabHelper(tabs::TabInterface& tab,
                                           content::WebContents* web_contents);
+  void DismissGlicSelectionAffordance();
 #endif  // !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<TabUIHelper> tab_ui_helper_;
 
@@ -693,10 +694,6 @@ class TabFeatures {
 
   std::unique_ptr<autofill::BubbleManager> autofill_bubble_manager_;
 
-  // Responsible for managing the "Payments Churned Users" page action.
-  std::unique_ptr<autofill::PaymentsChurnedUsersPageActionController>
-      payments_churned_users_page_action_controller_;
-
   // Responsible for managing the "Autofill payment" page action.
   std::unique_ptr<autofill::OmniboxAutofillPageActionController>
       omnibox_autofill_page_action_controller_;
@@ -823,6 +820,8 @@ class TabFeatures {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   std::unique_ptr<contextual_tasks::SearchAiModePromoTabHelper>
       search_ai_mode_promo_tab_helper_;
+  std::unique_ptr<CrossDeviceSigninQrPromoBubbleController>
+      cross_device_signin_qr_promo_bubble_controller_;
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)

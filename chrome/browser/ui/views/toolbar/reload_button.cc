@@ -17,11 +17,11 @@
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_metrics_dispatcher.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_metrics_recorder.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/view_ids.h"
-#include "chrome/browser/ui/waap/initial_webui_metrics_dispatcher.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
-#include "chrome/browser/ui/waap/waap_ui_metrics_recorder.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/browser_resources.h"
 #include "chrome/grit/generated_resources.h"
@@ -84,7 +84,8 @@ ReloadButton::ReloadButton(Profile* profile,
                     CreateMenuModel(),
                     nullptr),
       metrics_recorder_(
-          profile ? std::make_unique<WaapUIMetricsRecorder>(profile) : nullptr),
+          profile ? std::make_unique<InitialWebUIMetricsRecorder>(profile)
+                  : nullptr),
       command_updater_(command_updater),
       reload_icon_(features::IsRoundedIconsEnabled()
                        ? vector_icons::kRefreshIcon
@@ -214,8 +215,7 @@ std::unique_ptr<ui::SimpleMenuModel> ReloadButton::CreateMenuModel() {
 }
 
 void ReloadButton::SetVisibleMode(Mode mode) {
-  const bool play_animation = features::IsToolbarGlowUpReloadEnabled() &&
-                              !ui::TouchUiController::Get()->touch_ui() &&
+  const bool play_animation = !ui::TouchUiController::Get()->touch_ui() &&
                               animate_transitions_ && GetColorProvider();
 
   switch (mode) {

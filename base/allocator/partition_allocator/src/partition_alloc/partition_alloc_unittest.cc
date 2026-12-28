@@ -17,6 +17,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <tuple>
@@ -33,6 +34,7 @@
 #include "partition_alloc/memory_reclaimer.h"
 #include "partition_alloc/page_allocator_constants.h"
 #include "partition_alloc/partition_address_space.h"
+#include "partition_alloc/partition_alloc_allocation_data.h"
 #include "partition_alloc/partition_alloc_base/bits.h"
 #include "partition_alloc/partition_alloc_base/compiler_specific.h"
 #include "partition_alloc/partition_alloc_base/containers/span.h"
@@ -48,6 +50,7 @@
 #include "partition_alloc/partition_alloc_constants.h"
 #include "partition_alloc/partition_alloc_for_testing.h"
 #include "partition_alloc/partition_alloc_forward.h"
+#include "partition_alloc/partition_alloc_hooks.h"
 #include "partition_alloc/partition_alloc_public_constants.h"
 #include "partition_alloc/partition_bucket.h"
 #include "partition_alloc/partition_cookie.h"
@@ -1677,6 +1680,16 @@ TEST_P(PartitionAllocTest, AllocGetSizeAndStart) {
   EXPECT_EQ(requested_size, predicted_capacity);
 }
 
+TEST_P(PartitionAllocTest, AllocationCapacityFromRequestedSizeMaxNonOverflow) {
+  // The largest size that does not overflow when adding extras (equals
+  // `size_t::max()` when `extras_size == 0`) is returned unchanged.
+  const size_t max_non_overflow =
+      std::numeric_limits<size_t>::max() - ExtraAllocSize(allocator);
+  EXPECT_EQ(
+      allocator.root()->AllocationCapacityFromRequestedSize(max_non_overflow),
+      max_non_overflow);
+}
+
 TEST_P(PartitionAllocTest, AllowGigaAllocationsLimits) {
   // Normal root:
   EXPECT_FALSE(allocator.root()->allow_giga_allocations());
@@ -3180,6 +3193,22 @@ TEST_P(PartitionAllocDeathTest, LargeAllocs) {
       allocator.root()->Realloc(nullptr, MaxAllocationSize() + 1, type_name),
       "");
   allocator.root()->Free(ptr);
+}
+
+TEST_P(PartitionAllocDeathTest, AllocationCapacityFromRequestedSizeOverflow) {
+  const size_t extras_size = ExtraAllocSize(allocator);
+  if (extras_size == 0u) {
+    GTEST_SKIP() << "Adding zero extras cannot overflow.";
+  }
+
+  const size_t min_overflow =
+      std::numeric_limits<size_t>::max() - extras_size + 1u;
+  PA_EXPECT_CHECK_DEATH(
+      std::ignore =
+          allocator.root()->AllocationCapacityFromRequestedSize(min_overflow));
+  PA_EXPECT_CHECK_DEATH(
+      std::ignore = allocator.root()->AllocationCapacityFromRequestedSize(
+          std::numeric_limits<size_t>::max()));
 }
 
 TEST_P(PartitionAllocDeathTest, AllowGigaAllocations) {
@@ -7440,6 +7469,102 @@ TEST_P(PartitionAllocTest, CrossPartitionRootRealloc) {
                                                           nullptr);
   EXPECT_TRUE(ptr2);
   PA_EXPECT_PTR_NE(ptr, ptr2);
+}
+
+// Verifies that when `new_root->Realloc()` resizes a direct-mapped allocation
+// in place inside `old_root`, observer hooks receive `old_root`'s metadata
+// rather than `new_root`'s.
+TEST_P(PartitionAllocTest, CrossPartitionRootInPlaceReallocObserverHooks) {
+  struct TestCase {
+    bool old_brp;
+    TagViolationReportingMode old_mte_mode;
+    TagViolationReportingMode new_mte_mode;
+  };
+  const TestCase kTestCases[] = {
+      {true, TagViolationReportingMode::kSynchronous,
+       TagViolationReportingMode::kAsynchronous},
+      {false, TagViolationReportingMode::kAsynchronous,
+       TagViolationReportingMode::kSynchronous},
+  };
+
+  for (const TestCase& tc : kTestCases) {
+    SCOPED_TRACE(tc.old_brp);
+    PartitionOptions old_opts = GetCommonPartitionOptions();
+    PartitionOptions new_opts = GetCommonPartitionOptions();
+#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
+    old_opts.backup_ref_ptr =
+        tc.old_brp ? PartitionOptions::kEnabled : PartitionOptions::kDisabled;
+    new_opts.backup_ref_ptr =
+        tc.old_brp ? PartitionOptions::kDisabled : PartitionOptions::kEnabled;
+#endif
+    old_opts.memory_tagging = {
+        .enabled = PartitionOptions::kEnabled,
+        .reporting_mode = tc.old_mte_mode,
+    };
+    new_opts.memory_tagging = {
+        .enabled = PartitionOptions::kEnabled,
+        .reporting_mode = tc.new_mte_mode,
+    };
+
+    std::unique_ptr<PartitionRoot> old_root =
+        CreateCustomTestRoot(old_opts, {.set_bucket_distribution = true});
+    std::unique_ptr<PartitionRoot> new_root =
+        CreateCustomTestRoot(new_opts, {.set_bucket_distribution = true});
+
+    // Downsizing above `kMinDirectMappedDownsize` lets
+    // `TryReallocInPlaceForDirectMap()` succeed in place on `old_root`.
+    constexpr size_t kInitialSize = kMinDirectMappedDownsize + 1;
+    constexpr size_t kNewSize = kMinDirectMappedDownsize;
+    constexpr char kReallocType[] = "ReallocType";
+
+    void* ptr = old_root->Alloc(kInitialSize);
+    ASSERT_TRUE(ptr);
+
+    // Observer hooks are process-wide non-capturing function pointers; filter
+    // by `target_ptr` to ignore concurrent allocations on other threads.
+    static std::atomic<void*> target_ptr = nullptr;
+    static std::optional<FreeNotificationData> free_data;
+    static std::optional<AllocationNotificationData> alloc_data;
+    free_data.reset();
+    alloc_data.reset();
+    target_ptr.store(ptr, std::memory_order_relaxed);
+
+    PartitionAllocHooks::SetObserverHooks(
+        [](const AllocationNotificationData& data) {
+          if (data.address() &&
+              data.address() == target_ptr.load(std::memory_order_relaxed)) {
+            alloc_data = data;
+          }
+        },
+        [](const FreeNotificationData& data) {
+          if (data.address() &&
+              data.address() == target_ptr.load(std::memory_order_relaxed)) {
+            free_data = data;
+          }
+        });
+    void* new_ptr =
+        new_root->Realloc<AllocFlags::kReturnNull>(ptr, kNewSize, kReallocType);
+    PartitionAllocHooks::SetObserverHooks(nullptr, nullptr);
+    target_ptr.store(nullptr, std::memory_order_relaxed);
+
+    EXPECT_EQ(new_ptr, ptr);
+    if (new_ptr) {
+      (new_ptr == ptr ? old_root : new_root)->Free(new_ptr);
+    }
+
+    ASSERT_TRUE(free_data.has_value());
+    ASSERT_TRUE(alloc_data.has_value());
+    EXPECT_EQ(alloc_data->size(), kNewSize);
+    EXPECT_EQ(alloc_data->type_name(), kReallocType);
+    EXPECT_EQ(alloc_data->flags(), AllocFlags::kReturnNull);
+#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
+    EXPECT_EQ(alloc_data->brp_enabled(), tc.old_brp);
+#endif
+    if (old_root->IsMemoryTaggingEnabled()) {
+      EXPECT_EQ(free_data->mte_reporting_mode(), tc.old_mte_mode);
+      EXPECT_EQ(alloc_data->mte_reporting_mode(), tc.old_mte_mode);
+    }
+  }
 }
 
 TEST_P(PartitionAllocTest, FastPathOrReturnNull) {

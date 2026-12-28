@@ -60,6 +60,12 @@ class OtherDeviceTabsSubMenuModel : public ui::SimpleMenuModel,
   // Opens the history sync opt-in flow from the prompt item.
   void SyncHistory(int event_flags);
 
+  // Opens the "Device tab visibility" settings subpage from the footer item.
+  void ManageDeviceTabVisibility(int event_flags);
+
+  // Opens the cross-device sign-in QR code bubble from the prompt item.
+  void SignInOnPhone(int event_flags);
+
   void OpenTab(const std::string& session_tag,
                SessionID tab_id,
                int event_flags);

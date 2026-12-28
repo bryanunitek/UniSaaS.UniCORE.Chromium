@@ -31,8 +31,7 @@ using jni_zero::ScopedJavaLocalRef;
 namespace content {
 
 static jni_zero::JniRawPtr<DialogOverlayImpl> JNI_DialogOverlayImpl_Init(
-    JNIEnv* env,
-    JavaRef<jobject> obj,
+    JavaRef<JDialogOverlayImpl> obj,
     int64_t high,
     int64_t low,
     bool power_efficient) {
@@ -85,7 +84,7 @@ static jni_zero::JniRawPtr<DialogOverlayImpl> JNI_DialogOverlayImpl_Init(
       obj, rfhi, web_contents_impl, power_efficient, observe_container_view));
 }
 
-DialogOverlayImpl::DialogOverlayImpl(JavaRef<jobject> obj,
+DialogOverlayImpl::DialogOverlayImpl(JavaRef<JDialogOverlayImpl> obj,
                                      RenderFrameHostImpl* rfhi,
                                      WebContents* web_contents,
                                      bool power_efficient,
@@ -122,21 +121,22 @@ void DialogOverlayImpl::CompleteInit(JNIEnv* env) {
     return;
   }
 
-  ScopedJavaLocalRef<jobject> obj = obj_.get(env);
+  ScopedJavaLocalRef<JDialogOverlayImpl> obj = obj_.get(env);
 
   // Note: It's ok to call SetOverlayMode() directly here, because there can be
   // at most one overlay alive at the time. This logic needs to be updated if
   // ever AndroidOverlayProviderImpl.MAX_OVERLAYS > 1.
   delegate->SetOverlayMode(true);
 
-  Java_DialogOverlayImpl_onWebContents(env, obj,
-                                       web_contents()->GetJavaWebContents());
+  // WebContentsImpl is the concrete WebContents implementation.
+  obj->onWebContents(
+      env, web_contents()->GetJavaWebContents().As<JWebContentsImpl>());
 
   // Send the initial token, if there is one.  The observer will notify us about
   // changes only.
   if (auto* window = web_contents()->GetNativeView()->GetWindowAndroid()) {
     RegisterWindowObserverIfNeeded(window);
-    Java_DialogOverlayImpl_onWindowAndroid(env, obj, window->GetJavaObject());
+    obj->onWindowAndroid(env, window->GetJavaObject());
   }
 
   // Pass up a reference to the container view so we can observe its location.
@@ -152,27 +152,28 @@ void DialogOverlayImpl::Stop() {
   UnregisterCallbacksIfNeeded();
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = obj_.get(env);
+  ScopedJavaLocalRef<JDialogOverlayImpl> obj = obj_.get(env);
   if (!obj.is_null())
-    Java_DialogOverlayImpl_onDismissed(env, obj);
+    obj->onDismissed(env);
 
   obj_.reset();
 }
 
-void DialogOverlayImpl::Destroy(JNIEnv* env) {
+void DialogOverlayImpl::Destroy() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   UnregisterCallbacksIfNeeded();
   // We delete soon since this might be part of an onDismissed callback.
   GetUIThreadTaskRunner({})->DeleteSoon(FROM_HERE, this);
 }
 
-void DialogOverlayImpl::GetCompositorOffset(JNIEnv* env,
-                                            JavaRef<jobject> rect) {
+void DialogOverlayImpl::GetCompositorOffset(
+    JNIEnv* env,
+    JavaRef<::JNI::org::chromium::gfx::mojom::JRect> rect) {
   gfx::Point point =
       web_contents()->GetNativeView()->GetLocationOfContainerViewInWindow();
 
-  Java_DialogOverlayImpl_receiveCompositorOffset(env, rect, point.x(),
-                                                 point.y());
+  DialogOverlayImplJni::receiveCompositorOffset(env, rect, point.x(),
+                                                point.y());
 }
 
 void DialogOverlayImpl::UnregisterCallbacksIfNeeded() {
@@ -239,9 +240,9 @@ void DialogOverlayImpl::DidToggleFullscreenModeForTab(bool entered_fullscreen,
     return;
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = obj_.get(env);
+  ScopedJavaLocalRef<JDialogOverlayImpl> obj = obj_.get(env);
   if (!obj.is_null())
-    Java_DialogOverlayImpl_onPowerEfficientState(env, obj, entered_fullscreen);
+    obj->onPowerEfficientState(env, entered_fullscreen);
 }
 
 void DialogOverlayImpl::OnAttachedToWindow() {
@@ -252,18 +253,18 @@ void DialogOverlayImpl::OnAttachedToWindow() {
   if (window)
     RegisterWindowObserverIfNeeded(window);
 
-  ScopedJavaLocalRef<jobject> obj = obj_.get(env);
+  ScopedJavaLocalRef<JDialogOverlayImpl> obj = obj_.get(env);
   if (!obj.is_null())
-    Java_DialogOverlayImpl_onWindowAndroid(env, obj, window->GetJavaObject());
+    obj->onWindowAndroid(env, window->GetJavaObject());
 
   StartObservingContainerView();
 }
 
 void DialogOverlayImpl::OnDetachedFromWindow() {
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = obj_.get(env);
+  ScopedJavaLocalRef<JDialogOverlayImpl> obj = obj_.get(env);
   if (!obj.is_null())
-    Java_DialogOverlayImpl_onWindowAndroid(env, obj, nullptr);
+    obj->onWindowAndroid(env, nullptr);
   Stop();
 }
 
@@ -285,14 +286,14 @@ void DialogOverlayImpl::StopObservingContainerView() {
 }
 
 void DialogOverlayImpl::ObserveContainerViewIfNeeded(
-    JavaRef<jobject> container_view) {
+    JavaRef<JView> container_view) {
   if (!observe_container_view_)
     return;
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jobject> obj = obj_.get(env);
+  ScopedJavaLocalRef<JDialogOverlayImpl> obj = obj_.get(env);
   if (!obj.is_null())
-    Java_DialogOverlayImpl_observeContainerView(env, obj, container_view);
+    obj->observeContainerView(env, container_view);
 }
 
 // Helper class that has permission to talk to SyncCallRestrictions.  Rather
@@ -307,7 +308,6 @@ class AndroidOverlaySyncHelper {
 };
 
 static void JNI_DialogOverlayImpl_NotifyDestroyedSynchronously(
-    JNIEnv* env,
     int64_t message_pipe_handle) {
   mojo::MessagePipeHandle handle(message_pipe_handle);
   mojo::ScopedMessagePipeHandle scoped_handle(handle);
@@ -324,29 +324,28 @@ static void JNI_DialogOverlayImpl_NotifyDestroyedSynchronously(
   // `remote` goes out of scope.
 }
 
-static int32_t JNI_DialogOverlayImpl_RegisterSurface(JNIEnv* env,
-                                                     JavaRef<jobject> surface) {
+static int32_t JNI_DialogOverlayImpl_RegisterSurface(
+    JavaRef<JSurface> surface) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   return gpu::GpuSurfaceTracker::Get()->AddSurfaceForNativeWidget(
       gpu::SurfaceRecord(gl::ScopedJavaSurface(surface, /*auto_release=*/false),
                          /*can_be_used_with_surface_control=*/false));
 }
 
-static void JNI_DialogOverlayImpl_UnregisterSurface(JNIEnv* env,
-                                                    int32_t surface_id) {
+static void JNI_DialogOverlayImpl_UnregisterSurface(int32_t surface_id) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   gpu::GpuSurfaceTracker::Get()->RemoveSurface(surface_id);
 }
 
-static ScopedJavaLocalRef<jobject>
-JNI_DialogOverlayImpl_LookupSurfaceForTesting(JNIEnv* env, int32_t surfaceId) {
+static ScopedJavaLocalRef<JSurface>
+JNI_DialogOverlayImpl_LookupSurfaceForTesting(int32_t surfaceId) {
   auto surface_record =
       gpu::GpuSurfaceTracker::Get()->AcquireJavaSurface(surfaceId);
   if (!std::holds_alternative<gl::ScopedJavaSurface>(
           surface_record.surface_variant)) {
     return nullptr;
   }
-  return ScopedJavaLocalRef<jobject>(
+  return ScopedJavaLocalRef<JSurface>(
       std::get<gl::ScopedJavaSurface>(surface_record.surface_variant)
           .j_surface());
 }

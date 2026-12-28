@@ -51,6 +51,8 @@
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/browser_app_menu_button.h"
 #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
+#include "chrome/browser/user_education/user_education_service.h"
+#include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -65,6 +67,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/base/signin_buildflags.h"
+#include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
 #include "components/sync/base/client_tag_hash.h"
@@ -90,6 +93,8 @@
 #include "components/sync_sessions/open_tabs_ui_delegate.h"
 #include "components/sync_sessions/session_store.h"
 #include "components/sync_sessions/session_sync_service.h"
+#include "components/user_education/common/user_education_data.h"
+#include "components/user_education/common/user_education_storage_service.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -104,6 +109,7 @@
 #include "ui/base/clipboard/test/clipboard_test_util.h"
 #include "ui/base/interaction/polling_state_observer.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/models/menu_model.h"
 #include "ui/base/ozone_buildflags.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/events/event.h"
@@ -115,12 +121,18 @@
 #include "ui/views/controls/menu/menu_delegate.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/menu/menu_separator.h"
 #include "ui/views/controls/menu/submenu_view.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/interaction/interaction_test_util_views.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "chrome/browser/signin/cross_device_signin_promo_manager.h"
+#include "chrome/browser/ui/signin/cross_device_signin_qr_bubble.h"
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 namespace {
 
@@ -920,6 +932,47 @@ class AppMenuOtherDeviceTabsInteractiveTest : public InteractiveBrowserTest {
   }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Opens the submenu with 0 other devices (State 2.a), verifies the header
+  // and sign-in-on-phone prompt, screenshots the submenu, and opens the QR
+  // code bubble.
+  auto ShowSubmenuZeroOtherDevicesAndActivate() {
+    static constexpr char kZeroOtherDevicesHeaderRow[] =
+        "zero_other_devices_header_row";
+    static constexpr char kSignInOnPhoneRow[] = "sign_in_on_phone_row";
+    static constexpr char kZeroOtherDevicesBaselineCl[] = "8797128";
+    return Steps(
+        MoveMouseTo(kToolbarAppMenuButtonElementId),
+        PressButton(kToolbarAppMenuButtonElementId),
+        SelectMenuItem(AppMenuModel::kOtherDeviceTabsMenuItem, kMouse),
+        NameMenuItemWithTitle(
+            kZeroOtherDevicesHeaderRow,
+            l10n_util::GetStringUTF16(
+                IDS_SEND_TAB_TO_SELF_NO_OTHER_DEVICE_FOUND_TITLE)),
+        CheckView(kZeroOtherDevicesHeaderRow,
+                  [](views::MenuItemView* item) {
+                    return item->GetType() ==
+                               views::MenuItemView::Type::kTitle &&
+                           !item->GetEnabled();
+                  }),
+        NameMenuItemWithTitle(
+            kSignInOnPhoneRow,
+            l10n_util::GetStringUTF16(IDS_SEND_TAB_TO_SELF_SIGN_IN_ON_PHONE)),
+        SetOnIncompatibleAction(OnIncompatibleAction::kIgnoreAndContinue,
+                                kSkipPixelTestsReason),
+        ScreenshotSurface(kSignInOnPhoneRow, "other_device_tabs_menu",
+                          kZeroOtherDevicesBaselineCl),
+        SelectMenuItem(kSignInOnPhoneRow),
+        WaitForShow(kCrossDeviceSigninQrBubbleWebViewElementId),
+        CheckResult(
+            [this]() {
+              return IsCrossDeviceSigninPromoBubbleOpen(
+                  browser()->GetProfile());
+            },
+            true));
+  }
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
   // Opens the submenu when a remote device has History sync off, verifies the
   // disabled title row, and captures a screenshot.
   auto ShowSubmenuRemoteHistorySyncOffAndScreenshot() {
@@ -976,8 +1029,38 @@ class AppMenuOtherDeviceTabsInteractiveTest : public InteractiveBrowserTest {
             expected_query));
   }
 
+  // Verifies the "New" badge on the Other device tabs row, then opens a remote
+  // tab to mark the badge feature used.
+  auto ShowNewBadgeAndOpenTab() {
+    DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRestoredTabId);
+    return Steps(
+        // Skips the new-profile grace period that hides badges.
+        Do([this]() {
+          new_badge_storage().set_profile_creation_time_for_testing(
+              base::Time::Now() - base::Days(30));
+        }),
+        MoveMouseTo(kToolbarAppMenuButtonElementId),
+        PressButton(kToolbarAppMenuButtonElementId),
+        WaitForShow(AppMenuModel::kOtherDeviceTabsMenuItem),
+        CheckViewProperty(AppMenuModel::kOtherDeviceTabsMenuItem,
+                          &views::MenuItemView::new_badge_type,
+                          std::make_optional(ui::NewBadgeType::kNew)),
+        SelectMenuItem(AppMenuModel::kOtherDeviceTabsMenuItem, kMouse),
+        NameMenuItemWithTitle(kFirstTab, u"Tab 0"),
+        InstrumentNextTab(kRestoredTabId), SelectMenuItem(kFirstTab),
+        WaitForShow(kRestoredTabId),
+        CheckResult(
+            [this]() {
+              return new_badge_storage()
+                  .ReadNewBadgeData(syncer::kCrossDeviceTabsInAppMenu)
+                  .used_count;
+            },
+            1));
+  }
+
  protected:
   static constexpr int kNumLaptopTabs = 12;
+  static constexpr char kFirstTab[] = "first_tab";
   static constexpr char kEmptyStateRow[] = "empty_state_row";
   static constexpr char kFlyoutRow[] = "flyout_row";
   static constexpr char kFlyoutTab[] = "flyout_tab";
@@ -999,9 +1082,16 @@ class AppMenuOtherDeviceTabsInteractiveTest : public InteractiveBrowserTest {
       ui::test::InteractionTestUtil::InputType::kMouse;
 
   explicit AppMenuOtherDeviceTabsInteractiveTest(bool glow_up) {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    feature_list_.InitWithFeatureStates(
+        {{syncer::kCrossDeviceTabsInAppMenu, true},
+         {features::kAppMenuGlowUp, glow_up},
+         {switches::kCrossDeviceSigninFromDesktop, true}});
+#else
     feature_list_.InitWithFeatureStates(
         {{syncer::kCrossDeviceTabsInAppMenu, true},
          {features::kAppMenuGlowUp, glow_up}});
+#endif
   }
 
   void SendSessionSpecifics(
@@ -1071,6 +1161,12 @@ class AppMenuOtherDeviceTabsInteractiveTest : public InteractiveBrowserTest {
   }
 
   syncer::DataTypeProcessor* sync_processor() { return sync_processor_.get(); }
+
+  user_education::UserEducationStorageService& new_badge_storage() {
+    return UserEducationServiceFactory::GetForBrowserContext(
+               browser()->GetProfile())
+        ->user_education_storage_service();
+  }
 
   syncer::FakeDeviceInfoTracker* device_info_tracker() {
     return static_cast<syncer::FakeDeviceInfoSyncService*>(
@@ -1143,6 +1239,14 @@ IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsInteractiveTest,
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsInteractiveTest,
+                       ShowSubmenuZeroOtherDevices) {
+  SignInAndStartSessionSync();
+  RunTestSequence(ShowSubmenuZeroOtherDevicesAndActivate());
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
 IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsInteractiveTest,
                        ShowSubmenuRemoteHistorySyncOff) {
   AddRemoteHistorySyncOffDevice("remote_guid_1", "iPad Air");
@@ -1211,6 +1315,7 @@ IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpInteractiveTest,
                        HidesMenuItemWhenSignedOut) {
   RunTestSequence(ShowAppMenuSignedOutAndScreenshot());
 }
+
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpInteractiveTest,
                        ShowSubmenuLocalHistorySyncOff) {
@@ -1219,16 +1324,38 @@ IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpInteractiveTest,
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpInteractiveTest,
+                       ShowSubmenuZeroOtherDevices) {
+  SignInAndStartSessionSync();
+  RunTestSequence(ShowSubmenuZeroOtherDevicesAndActivate());
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
 IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpInteractiveTest,
                        ShowSubmenuRemoteHistorySyncOff) {
   AddRemoteHistorySyncOffDevice("remote_guid_1", "iPad Air");
   RunTestSequence(ShowSubmenuRemoteHistorySyncOffAndScreenshot());
 }
 
-// Separate fixture name so this non-pixel test is not matched by
+// Separate fixture names so these non-pixel tests are not matched by
 // `AppMenuOtherDeviceTabs*.*` in pixel_tests.filter.
+using ClassicAppMenuOtherDeviceTabsInteractiveTest =
+    AppMenuOtherDeviceTabsInteractiveTest;
 using ActionAppMenuOtherDeviceTabsInteractiveTest =
     AppMenuOtherDeviceTabsGlowUpInteractiveTest;
+
+IN_PROC_BROWSER_TEST_F(ClassicAppMenuOtherDeviceTabsInteractiveTest,
+                       NewBadgeShownAndUsedOnOpenTab) {
+  SyncDevices(1);
+  RunTestSequence(ShowNewBadgeAndOpenTab());
+}
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuOtherDeviceTabsInteractiveTest,
+                       NewBadgeShownAndUsedOnOpenTab) {
+  SyncDevices(1);
+  RunTestSequence(ShowNewBadgeAndOpenTab());
+}
 
 IN_PROC_BROWSER_TEST_F(ActionAppMenuOtherDeviceTabsInteractiveTest,
                        OtherDeviceTabsSubmenuUpdatesWhenDevicesChange) {
@@ -1252,6 +1379,16 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuOtherDeviceTabsInteractiveTest,
   other_device_tabs_item->GetMenuController()->SelectItemAndOpenSubmenu(
       other_device_tabs_item);
   ASSERT_TRUE(other_device_tabs_item->GetSubmenu()->IsShowing());
+
+  std::vector<std::u16string> expected_titles;
+  if (switches::IsCrossDeviceSigninFromDesktopEnabled()) {
+    expected_titles = {
+        l10n_util::GetStringUTF16(
+            IDS_SEND_TAB_TO_SELF_NO_OTHER_DEVICE_FOUND_TITLE),
+        l10n_util::GetStringUTF16(IDS_SEND_TAB_TO_SELF_SIGN_IN_ON_PHONE)};
+  }
+  EXPECT_THAT(GetSubmenuItemTitles(other_device_tabs_item),
+              testing::ElementsAreArray(expected_titles));
 
   const base::Time now = base::Time::Now();
   RecentTabsBuilderTestHelper helper;
@@ -1383,6 +1520,110 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuOtherDeviceTabsInteractiveTest,
       ElementsAre(GetSessionName(helper, 0), u"Remote Tab", expected_header));
 
   menu_control->CloseMenu();
+}
+
+// Fixture name starts with `AppMenuOtherDeviceTabs` so it is matched by
+// `AppMenuOtherDeviceTabs*.*` in pixel_tests.filter.
+class AppMenuOtherDeviceTabsGlowUpVisibilityInteractiveTest
+    : public ActionAppMenuOtherDeviceTabsInteractiveTest {
+ public:
+  AppMenuOtherDeviceTabsGlowUpVisibilityInteractiveTest() {
+    visibility_feature_list_.InitAndEnableFeature(
+        syncer::kDeviceTabVisibilitySettings);
+  }
+
+ protected:
+  static constexpr char kManageVisibilityRow[] = "manage_visibility_row";
+  static constexpr char kDeviceTabVisibilityBaselineCl[] = "8992349";
+
+  auto ShowSubmenuAndScreenshotVisibilityFooter(bool expect_leading_divider) {
+    return Steps(
+        // Keeps a cursor left over by an earlier test from hovering the menus.
+        MoveMouseTo(kToolbarAppMenuButtonElementId),
+        PressButton(kToolbarAppMenuButtonElementId),
+        SelectMenuItem(AppMenuModel::kOtherDeviceTabsMenuItem, kMouse),
+        NameMenuItemWithTitle(
+            kManageVisibilityRow,
+            l10n_util::GetStringUTF16(IDS_OTHER_DEVICE_TABS_MANAGE_VISIBILITY)),
+        CheckView(kManageVisibilityRow,
+                  [expect_leading_divider](views::MenuItemView* item) {
+                    if (!item->GetEnabled()) {
+                      return false;
+                    }
+                    const auto& children = item->parent()->children();
+                    if (!expect_leading_divider) {
+                      return children.size() == 1u && children[0] == item;
+                    }
+                    return children.size() >= 2u && children.back() == item &&
+                           views::IsViewClass<views::MenuSeparator>(
+                               children[children.size() - 2]);
+                  }),
+        SetOnIncompatibleAction(OnIncompatibleAction::kIgnoreAndContinue,
+                                kSkipPixelTestsReason),
+        ScreenshotSurface(kManageVisibilityRow, "other_device_tabs_menu",
+                          kDeviceTabVisibilityBaselineCl));
+  }
+
+ private:
+  base::test::ScopedFeatureList visibility_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpVisibilityInteractiveTest,
+                       ShowSubmenuWithDevices) {
+  SignInAndStartSessionSync();
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  // A fixed name keeps screenshots stable.
+  helper.SetSessionName(0, "Laptop");
+  helper.SetSessionFormFactor(0, syncer::DeviceInfo::FormFactor::kDesktop);
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(1), u"Tab 0");
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(2), u"Tab 1");
+  helper.ExportToSessionSync(sync_processor());
+
+  RunTestSequence(ShowSubmenuAndScreenshotVisibilityFooter(
+      /*expect_leading_divider=*/true));
+}
+
+IN_PROC_BROWSER_TEST_F(AppMenuOtherDeviceTabsGlowUpVisibilityInteractiveTest,
+                       ShowSubmenuWithNoDevices) {
+  SignInAndStartSessionSync();
+  if (!switches::IsCrossDeviceSigninFromDesktopEnabled()) {
+    RunTestSequence(ShowSubmenuAndScreenshotVisibilityFooter(
+        /*expect_leading_divider=*/false));
+    return;
+  }
+
+  // With the 0-device sign-in prompt enabled, the manage-visibility footer
+  // and its leading divider are omitted.
+  static constexpr char kHeaderRow[] = "zero_other_devices_header_row";
+  static constexpr char kSignInOnPhoneRow[] = "sign_in_on_phone_row";
+  RunTestSequence(
+      MoveMouseTo(kToolbarAppMenuButtonElementId),
+      PressButton(kToolbarAppMenuButtonElementId),
+      SelectMenuItem(AppMenuModel::kOtherDeviceTabsMenuItem, kMouse),
+      NameMenuItemWithTitle(
+          kHeaderRow, l10n_util::GetStringUTF16(
+                          IDS_SEND_TAB_TO_SELF_NO_OTHER_DEVICE_FOUND_TITLE)),
+      CheckView(kHeaderRow,
+                [](views::MenuItemView* item) {
+                  return item->GetType() == views::MenuItemView::Type::kTitle &&
+                         !item->GetEnabled();
+                }),
+      NameMenuItemWithTitle(
+          kSignInOnPhoneRow,
+          l10n_util::GetStringUTF16(IDS_SEND_TAB_TO_SELF_SIGN_IN_ON_PHONE)),
+      CheckView(kSignInOnPhoneRow,
+                [](views::MenuItemView* item) {
+                  const auto& children = item->parent()->children();
+                  return item->GetEnabled() && children.size() == 2u &&
+                         children[1] == item;
+                }),
+      SetOnIncompatibleAction(OnIncompatibleAction::kIgnoreAndContinue,
+                              kSkipPixelTestsReason),
+      ScreenshotSurface(kSignInOnPhoneRow, "other_device_tabs_menu",
+                        kDeviceTabVisibilityBaselineCl));
 }
 
 namespace {

@@ -253,11 +253,9 @@ android_resources("java_resources") {
     "//ui/android:ui_java_resources",
   ]
   sources = [
-    "java/res/drawable-night/autofill_payments_churned_users_convenience_illustration.xml",
     "java/res/drawable-night/autofill_payments_churned_users_security_illustration.xml",
     "java/res/drawable-night/autofill_wallet_reminder_notice_illustration.xml",
     "java/res/drawable/autofill_editor_notice_background.xml",
-    "java/res/drawable/autofill_payments_churned_users_convenience_illustration.xml",
     "java/res/drawable/autofill_payments_churned_users_security_illustration.xml",
     "java/res/drawable/autofill_wallet_reminder_notice_illustration.xml",
     "java/res/drawable/calendar_month_24dp.xml",
@@ -360,6 +358,11 @@ android_library("test_java") {
   ]
 }
 
+android_resources("junit_test_resources") {
+  testonly = true
+  sources = [ "junit/res/xml/gpay_bottom_sheet_header_view_test_attrs.xml" ]
+}
+
 robolectric_library("junit") {
   resources_package = "org.chromium.chrome.browser.autofill"
 
@@ -403,6 +406,7 @@ robolectric_library("junit") {
   deps = [
     ":java",
     ":java_resources",
+    ":junit_test_resources",
     ":third_party_provider_java",
     "//base:base_java",
     "//base:base_java_test_support",

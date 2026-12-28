@@ -2500,15 +2500,9 @@ bool BoxFragmentPainter::NodeAtPoint(const HitTestContext& hit_test,
     // Also check border-radius and border-shape clipping.
     if (!skip_children && style.HasBorderShape()) {
       PhysicalRect rect(physical_offset, size);
-      if (const auto* layout_box =
-              DynamicTo<LayoutBox>(box_fragment_.GetLayoutObject())) {
-        if (layout_box->ShouldApplyOverflowClipMargin()) {
-          rect.Expand(layout_box->BorderOutsetsForClipping());
-        }
-      }
-      const Path outer_path = ComputeBorderShapeOuterPath(
+      const Path inner_path = ComputeBorderShapeInnerClipPath(
           style, rect, box_fragment_.GetLayoutObject());
-      skip_children = !hit_test.location.Intersects(outer_path);
+      skip_children = !hit_test.location.Intersects(inner_path);
     } else if (!skip_children && style.HasBorderRadius()) {
       PhysicalRect bounds_rect(physical_offset, size);
       skip_children = !hit_test.location.Intersects(
@@ -2533,15 +2527,19 @@ bool BoxFragmentPainter::NodeAtPoint(const HitTestContext& hit_test,
     }
   }
 
-  std::optional<Path> border_shape_outer_path;
+  std::optional<PhysicalRect> border_shape_bounds;
   if (!hit_test.result->GetHitTestRequest().IsHitTestVisualOverflow()) {
     // Check if the location is outside any border-shape or border-radius.
-    if (style.HasBorderShape()) {
+    if (style.HasBorderShape()) [[unlikely]] {
       PhysicalRect rect(physical_offset, size);
-      border_shape_outer_path = ComputeBorderShapeOuterPath(
+      const Path outer_path = ComputeBorderShapeOuterPath(
           style, rect, box_fragment_.GetLayoutObject());
-      if (!hit_test.location.Intersects(*border_shape_outer_path)) {
+      if (!hit_test.location.Intersects(outer_path)) {
         return false;
+      }
+      if (RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled()) {
+        border_shape_bounds =
+            PhysicalRect::EnclosingRect(outer_path.BoundingRect());
       }
     } else if (style.HasBorderRadius()) {
       if (HitTestClippedOutByBorder(hit_test.location, physical_offset)) {
@@ -2596,11 +2594,8 @@ bool BoxFragmentPainter::NodeAtPoint(const HitTestContext& hit_test,
     } else if (pointer_events_bounding_box) [[unlikely]] {
       bounds_rect = PhysicalRect::EnclosingRect(
           GetPhysicalFragment().GetLayoutObject()->ObjectBoundingBox());
-    } else if (border_shape_outer_path &&
-               RuntimeEnabledFeatures::
-                   BorderShapeRenderingAdjustmentsEnabled()) {
-      bounds_rect =
-          PhysicalRect::EnclosingRect(border_shape_outer_path->BoundingRect());
+    } else if (border_shape_bounds) [[unlikely]] {
+      bounds_rect = *border_shape_bounds;
     }
     // TODO(kojii): Don't have good explanation why only inline box needs to
     // snap, but matches to legacy and fixes crbug.com/976606.

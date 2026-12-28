@@ -165,9 +165,8 @@ ScriptToolContinuationManager::ExternalExecution::~ExternalExecution() =
     default;
 
 // static
-bool ScriptToolContinuationManager::IsWebMCPContinuationsEnabled(
-    RenderFrameHost& rfh) {
-  return ScriptToolDocumentUserData::IsWebMCPEnabled(rfh) &&
+bool ScriptToolContinuationManager::IsWebMCPContinuationsEnabled() {
+  return blink::features::IsAnyWebMCPEnabled() &&
          base::FeatureList::IsEnabled(blink::features::kWebMCPContinuations);
 }
 
@@ -237,7 +236,7 @@ std::optional<blink::ContinuationToken>
 ScriptToolContinuationManager::RequestContinuationToken(
     RenderFrameHost& rfh,
     const blink::ToolInvocationToken& invocation_id) {
-  if (!IsWebMCPContinuationsEnabled(rfh)) {
+  if (!IsWebMCPContinuationsEnabled()) {
     // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
     bad_message::ReceivedBadMessage(
         rfh.GetProcess(), bad_message::RFHI_WEBMCP_INVALID_TOOL_CONTINUATION);
@@ -278,8 +277,18 @@ ScriptToolContinuationManager::RequestContinuationToken(
           rfh.GetProcess(), bad_message::RFHI_WEBMCP_INVALID_TOOL_CONTINUATION);
       return std::nullopt;
     }
+    // A continuation replays the execution's input into the resumed step, and
+    // only JSON input can be replayed (see `ResumeScriptTool()`). The target's
+    // renderer already rejects `requestToken()` for tools without natural
+    // language properties, so only a misbehaving renderer gets here.
+    if (!pending_execution->json_input_arguments) {
+      // TODO(crbug.com/573662751): Migrate to mojo::ReportBadMessage.
+      bad_message::ReceivedBadMessage(
+          rfh.GetProcess(), bad_message::RFHI_WEBMCP_INVALID_TOOL_CONTINUATION);
+      return std::nullopt;
+    }
     tool_name = pending_execution->tool_name;
-    input_arguments = pending_execution->input_arguments;
+    input_arguments = *pending_execution->json_input_arguments;
     is_page_execution = true;
   } else if (auto ext_it = external_executions_.find(invocation_id);
              ext_it != external_executions_.end()) {

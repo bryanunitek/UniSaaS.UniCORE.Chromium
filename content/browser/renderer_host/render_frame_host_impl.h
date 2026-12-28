@@ -173,6 +173,7 @@
 #include "third_party/blink/public/mojom/loader/fetch_later.mojom-forward.h"
 #include "third_party/blink/public/mojom/loader/local_resource_loader_config.mojom-forward.h"
 #include "third_party/blink/public/mojom/loader/resource_load_info.mojom-forward.h"
+#include "third_party/blink/public/mojom/navigation/initiator_navigation_state.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
 #include "third_party/blink/public/mojom/navigation/renderer_eviction_reason.mojom.h"
 #include "third_party/blink/public/mojom/notifications/notification_service.mojom-forward.h"
@@ -506,6 +507,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   RenderFrameHostImpl* GetOutermostMainFrameOrEmbedder() override;
   bool IsFencedFrameRoot() const override;
   bool IsNestedWithinFencedFrame() const override;
+  bool IsPersistentWidgetRoot() const override;
   void ForEachRenderFrameHostWithAction(
       base::FunctionRef<FrameIterationAction(RenderFrameHost*)> on_frame)
       override;
@@ -620,6 +622,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   bool Reload() override;
   bool IsDOMContentLoaded() override;
   ScriptToolsReadyState GetScriptToolsReadyState() override;
+  std::vector<blink::mojom::ScriptToolPtr> GetScriptToolsForHostedAgents()
+      override;
   void UpdateToAdFrame() override;
   bool IsAdFrame() const override;
   void SetIsXrOverlaySetup() override;
@@ -646,6 +650,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   const network::CrossOriginEmbedderPolicy& GetCrossOriginEmbedderPolicy()
       const override;
   const network::ConnectionAllowlists& GetConnectionAllowlists() const override;
+  network::mojom::ClientSecurityStatePtr BuildClientSecurityState()
+      const override;
   const blink::DocumentToken& GetDocumentToken() const override;
 
   // Additional non-override const version of GetMainFrame.
@@ -657,6 +663,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   const blink::InitiatorStateToken& current_initiator_state_token() const {
     return current_initiator_state_token_;
   }
+
+  // Helper that constructs valid InitiatorNavigationStateParams for this
+  // RenderFrameHost, including a live keep-alive handle.
+  blink::mojom::InitiatorNavigationStateParamsPtr
+  CreateInitiatorNavigationStateParamsForTesting();
 
   // Retrieving the document token is disallowed during times when the result
   // might be misleading / confusing (kPendingCommit or kSpeculative).
@@ -1071,13 +1082,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // `is_credentialless` to true if the navigation will be loaded as a
   // credentialless document (note that the navigation might be committing a
   // credentialless document even if the document currently loaded in this RFH
-  // is not credentialless, and vice versa). Populate
-  // `fenced_frame_nonce_for_navigation` with
-  // `NavigationRequest::ComputeFencedFrameNonce()`.
-  net::IsolationInfo ComputeIsolationInfoForNavigation(
-      const GURL& destination,
-      bool is_credentialless,
-      std::optional<base::UnguessableToken> fenced_frame_nonce_for_navigation);
+  // is not credentialless, and vice versa).
+  net::IsolationInfo ComputeIsolationInfoForNavigation(const GURL& destination,
+                                                       bool is_credentialless);
 
   // Computes the IsolationInfo for this frame to |destination|.
   net::IsolationInfo ComputeIsolationInfoForNavigation(const GURL& destination);
@@ -1086,12 +1093,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // |main_world_origin_for_url_loader_factory| is committed to this frame. The
   // boolean `is_credentialless` specifies whether this frame will commit an
   // credentialless document.
-  // Populate `fenced_frame_nonce_for_navigation` with
-  // `NavigationRequest::ComputeFencedFrameNonce()`.
   net::IsolationInfo ComputeIsolationInfoForSubresourcesForPendingCommit(
       const url::Origin& main_world_origin_for_url_loader_factory,
-      bool is_credentialless,
-      std::optional<base::UnguessableToken> fenced_frame_nonce_for_navigation);
+      bool is_credentialless);
 
   // Computes site_for_cookies for this frame. A non-empty result denotes which
   // domains are considered first-party to the top-level site when resources are
@@ -1738,7 +1742,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   }
 
 #if BUILDFLAG(IS_ANDROID)
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaRenderFrameHost() override;
+  jni_zero::ScopedJavaLocalRef<JRenderFrameHost> GetJavaRenderFrameHost()
+      override;
   service_manager::InterfaceProvider* GetJavaInterfaces() override;
 #endif
 
@@ -2865,9 +2870,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // favour of this method.
   void SetRenderFrameHostOwner(RenderFrameHostOwner* owner) { owner_ = owner; }
 
-  // Builds and return a ClientSecurityState based on the internal
-  // RenderFrameHostImpl state. This is never null.
-  network::mojom::ClientSecurityStatePtr BuildClientSecurityState() const;
   // For worker script fetches/updates or fetches within workers.
   network::mojom::ClientSecurityStatePtr BuildClientSecurityStateForWorkers()
       const;
@@ -2946,11 +2948,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   GetOutermostMainFrameOrEmbedderExcludingProspectiveOwners();
 
   // Computes the nonce to be used for isolation info and storage key.
-  // For navigations, populate `fenced_frame_nonce_for_navigation` with
-  // `NavigationRequest::ComputeFencedFrameNonce()`.
-  std::optional<base::UnguessableToken> ComputeNonce(
-      bool is_credentialless,
-      std::optional<base::UnguessableToken> fenced_frame_nonce_for_navigation);
+  std::optional<base::UnguessableToken> ComputeNonce(bool is_credentialless);
 
   // Return the frame immediately preceding this RenderFrameHost in its parent's
   // children, or nullptr if there is no such node.
@@ -3595,14 +3593,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // subresources, |frame_origin| is the value of |last_committed_origin_|. The
   // boolean `credentialless` specifies whether this resource should be loaded
   // with the restrictions of a credentialless iframe.
-  //
-  // For navigations, populate `fenced_frame_nonce_for_navigation` with
-  // `NavigationRequest::ComputeFencedFrameNonce()`.
   net::IsolationInfo ComputeIsolationInfoInternal(
       const url::Origin& frame_origin,
       net::IsolationInfo::RequestType request_type,
-      bool is_credentialless,
-      std::optional<base::UnguessableToken> fenced_frame_nonce_for_navigation);
+      bool is_credentialless);
 
   // mojom::FrameHost:
   void CreateNewWindow(mojom::CreateNewWindowParamsPtr params,
@@ -3636,16 +3630,17 @@ class CONTENT_EXPORT RenderFrameHostImpl
       mojom::DidCommitProvisionalLoadParamsPtr params,
       mojom::DidCommitSameDocumentNavigationParamsPtr same_document_params)
       override;
-  // |initiator_navigation_state_keep_alive_handle| is needed to ensure that the
-  // NavigationStateKeepAlive of the initiator RenderFrameHost can still be
-  // retrieved even if the RenderFrameHost has been deleted.
+  // |initiator_navigation_state_params| identifies the initiator's
+  // InitiatorNavigationState and carries a keep-alive handle to ensure it
+  // can still be retrieved even if the initiator RenderFrameHost has been
+  // deleted.
   void BeginNavigation(
       blink::mojom::CommonNavigationParamsPtr common_params,
       blink::mojom::BeginNavigationParamsPtr begin_params,
+      blink::mojom::InitiatorNavigationStateParamsPtr
+          initiator_navigation_state_params,
       mojo::PendingRemote<blink::mojom::BlobURLToken> blob_url_token,
       mojo::PendingAssociatedRemote<mojom::NavigationClient> navigation_client,
-      mojo::PendingRemote<blink::mojom::NavigationStateKeepAliveHandle>
-          initiator_navigation_state_keep_alive_handle,
       mojo::PendingReceiver<mojom::NavigationRendererCancellationListener>
           renderer_cancellation_listener,
       mojo::PendingReceiver<

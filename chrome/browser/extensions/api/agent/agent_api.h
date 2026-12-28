@@ -8,11 +8,13 @@
 #include <memory>
 #include <string>
 
+#include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "build/build_config.h"
 #include "chrome/browser/agents/agent.h"
+#include "chrome/browser/agents/agent_navigation_review.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/agents/agent_task_permission_request.h"
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
@@ -54,6 +56,9 @@ class AgentAPI : public KeyedService,
   void OnFlyoutAction(
       const ExtensionId& extension_id,
       const agents::AgentService::FlyoutAction& action) override;
+  void OnEntryPointAction(
+      const ExtensionId& extension_id,
+      const agents::AgentService::EntryPointAction& action) override;
 
 #if !BUILDFLAG(IS_ANDROID)
   // agents::AgentPaneManager::Observer:
@@ -62,7 +67,11 @@ class AgentAPI : public KeyedService,
 #endif  // !BUILDFLAG(IS_ANDROID)
 
  private:
+  agents::NavigationReviewDispatchResult DispatchNavigationReviewRequest(
+      const agents::NavigationReviewRequest& request);
+
   const raw_ptr<content::BrowserContext> browser_context_;
+  raw_ptr<agents::AgentService> agent_service_ = nullptr;
   base::ScopedObservation<agents::AgentService, agents::AgentService::Observer>
       agent_service_observation_{this};
 #if !BUILDFLAG(IS_ANDROID)
@@ -179,6 +188,44 @@ class AgentSetTaskPermissionsFunction : public ExtensionFunction {
       agents::AgentTaskPermissionResult result);
 };
 
+// PROTOTYPE ONLY -- SECURITY REVIEW REQUIRED BEFORE ANY FEATURE FLAG FLIP:
+// `AgentGetOriginSettingsFunction`, `AgentSetOriginSettingsFunction`,
+// `AgentGetTaskAllowedOriginsFunction`, and
+// `AgentRespondToNavigationReviewFunction` exist strictly for prototyping and
+// exploring the trust boundary across user, enterprise policy, Chrome, and
+// agent origin controls, and require a dedicated security review before any
+// feature flag flip.
+
+// Implements `chrome.agent.getOriginSettings()`.
+class AgentGetOriginSettingsFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("agent.getOriginSettings", AGENT_GETORIGINSETTINGS)
+  AgentGetOriginSettingsFunction();
+  AgentGetOriginSettingsFunction(const AgentGetOriginSettingsFunction&) =
+      delete;
+  AgentGetOriginSettingsFunction& operator=(
+      const AgentGetOriginSettingsFunction&) = delete;
+
+ private:
+  ~AgentGetOriginSettingsFunction() override;
+  ResponseAction Run() override;
+};
+
+// Implements `chrome.agent.setOriginSettings()`.
+class AgentSetOriginSettingsFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("agent.setOriginSettings", AGENT_SETORIGINSETTINGS)
+  AgentSetOriginSettingsFunction();
+  AgentSetOriginSettingsFunction(const AgentSetOriginSettingsFunction&) =
+      delete;
+  AgentSetOriginSettingsFunction& operator=(
+      const AgentSetOriginSettingsFunction&) = delete;
+
+ private:
+  ~AgentSetOriginSettingsFunction() override;
+  ResponseAction Run() override;
+};
+
 // Implements `chrome.agent.getTaskAllowedOrigins()`.
 class AgentGetTaskAllowedOriginsFunction : public ExtensionFunction {
  public:
@@ -192,6 +239,38 @@ class AgentGetTaskAllowedOriginsFunction : public ExtensionFunction {
 
  private:
   ~AgentGetTaskAllowedOriginsFunction() override;
+  ResponseAction Run() override;
+};
+
+// Implements `chrome.agent.respondToNavigationReview()`.
+class AgentRespondToNavigationReviewFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("agent.respondToNavigationReview",
+                             AGENT_RESPONDTONAVIGATIONREVIEW)
+  AgentRespondToNavigationReviewFunction();
+  AgentRespondToNavigationReviewFunction(
+      const AgentRespondToNavigationReviewFunction&) = delete;
+  AgentRespondToNavigationReviewFunction& operator=(
+      const AgentRespondToNavigationReviewFunction&) = delete;
+
+ private:
+  ~AgentRespondToNavigationReviewFunction() override;
+  ResponseAction Run() override;
+};
+
+// Implements `chrome.agent.queryTaskPermissions()`.
+class AgentQueryTaskPermissionsFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("agent.queryTaskPermissions",
+                             AGENT_QUERYTASKPERMISSIONS)
+  AgentQueryTaskPermissionsFunction();
+  AgentQueryTaskPermissionsFunction(const AgentQueryTaskPermissionsFunction&) =
+      delete;
+  AgentQueryTaskPermissionsFunction& operator=(
+      const AgentQueryTaskPermissionsFunction&) = delete;
+
+ private:
+  ~AgentQueryTaskPermissionsFunction() override;
   ResponseAction Run() override;
 };
 

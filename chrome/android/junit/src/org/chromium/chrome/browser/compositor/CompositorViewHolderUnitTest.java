@@ -74,7 +74,6 @@ import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.DragEventBuilder;
 
-import org.chromium.base.BaseFeatures;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.InputHintChecker;
 import org.chromium.base.InputHintCheckerJni;
@@ -115,6 +114,7 @@ import org.chromium.chrome.browser.toolbar.ControlContainer;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest.UpdateReason;
+import org.chromium.chrome.browser.ui.side_ui.SideUiObserver;
 import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
 import org.chromium.chrome.test.util.browser.tabmodel.MockTabModelSelector;
 import org.chromium.components.browser_ui.widget.TouchEventObserver;
@@ -148,14 +148,15 @@ import java.util.List;
 
 /** Unit tests for {@link CompositorViewHolder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@DisableFeatures(ChromeFeatureList.FULLSCREEN_INSETS_API_MIGRATION)
+@DisableFeatures({
+    ChromeFeatureList.FULLSCREEN_INSETS_API_MIGRATION,
+    ChromeFeatureList.CONTROLS_IN_BROWSER
+})
 public class CompositorViewHolderUnitTest {
-    // Subclass needed to stub getWindowVisibleDisplayFrame(), set initial dimensions without
-    // triggering onSizeChanged(), forward post() to the main looper when detached, and record
-    // calls to onChildViewAdded().
+    // Subclass needed to set initial dimensions without triggering onSizeChanged(), forward post()
+    // to the main looper when detached, and record calls to onChildViewAdded().
     private static class TestCompositorViewHolder extends CompositorViewHolder {
         final List<View> mChildViewAddedParents = new ArrayList<>();
-        @Nullable Rect mWindowVisibleDisplayFrame;
         private boolean mInSetSizeForTesting;
 
         TestCompositorViewHolder(Context c) {
@@ -178,15 +179,6 @@ public class CompositorViewHolderUnitTest {
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             if (!mInSetSizeForTesting) {
                 super.onSizeChanged(w, h, oldw, oldh);
-            }
-        }
-
-        @Override
-        public void getWindowVisibleDisplayFrame(Rect outRect) {
-            if (mWindowVisibleDisplayFrame != null) {
-                outRect.set(mWindowVisibleDisplayFrame);
-            } else {
-                super.getWindowVisibleDisplayFrame(outRect);
             }
         }
 
@@ -221,6 +213,7 @@ public class CompositorViewHolderUnitTest {
     // Subclass needed to record calls to setHasActiveTouchInterceptors(), which has no getter.
     private static class TestCompositorView extends CompositorView {
         @Nullable Boolean mLastActiveTouchInterceptors;
+        int mRequestRenderCount;
 
         TestCompositorView(Context c, LayoutRenderHost host) {
             super(c, host);
@@ -229,6 +222,12 @@ public class CompositorViewHolderUnitTest {
         @Override
         public void setHasActiveTouchInterceptors(boolean hasActiveTouchInterceptors) {
             mLastActiveTouchInterceptors = hasActiveTouchInterceptors;
+        }
+
+        @Override
+        public void requestRender() {
+            mRequestRenderCount++;
+            super.requestRender();
         }
     }
 
@@ -699,7 +698,7 @@ public class CompositorViewHolderUnitTest {
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
 
         mCompositorViewHolder.onNativeLibraryReady(mWindowAndroid, null, null);
-        mCompositorViewHolder.handleSystemUiVisibilityChange();
+        mCompositorViewHolder.getFullscreenTrackerForTesting().handleSystemUiVisibilityChange();
     }
 
     @Test
@@ -929,7 +928,6 @@ public class CompositorViewHolderUnitTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_RESIZES_CONTENT_TRANSIENT_OVERSHOOT_FIX)
     public void
             testWebContentResizeTriggeredDueToKeyboardTransition_resizesContent_hasNoTransientOvershoot() {
         mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
@@ -1239,34 +1237,6 @@ public class CompositorViewHolderUnitTest {
         verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT - TOP_CONTROLS_HEIGHT);
         verify(mWebContents, never())
                 .setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT - TOP_CONTROLS_HEIGHT - KEYBOARD_HEIGHT);
-    }
-
-    @Test
-    @DisableFeatures(BaseFeatures.VIRTUAL_KEYBOARD_GEOMETRY_AND_INSET_FIXES)
-    public void testWebContentResizeTriggeredDueToKeyboardShow_withKillSwitch_usesLegacyOrigin() {
-        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
-        reset(mWebContents);
-
-        int adjustedHeight = VIEWPORT_HEIGHT - KEYBOARD_HEIGHT;
-
-        mCompositorViewHolder.mWindowVisibleDisplayFrame =
-                new Rect(17, 23, 17 + VIEWPORT_WIDTH, 23 + VIEWPORT_HEIGHT);
-
-        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
-        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
-        mCompositorViewHolder.setHeightForTesting(adjustedHeight);
-
-        mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
-        mCompositorViewHolder.updateWebContentsSize(mTab);
-
-        verify(mCompositorViewJni, times(1))
-                .notifyVirtualKeyboardOverlayRect(
-                        mNativeCompositorView,
-                        mWebContents,
-                        17,
-                        23,
-                        VIEWPORT_WIDTH,
-                        KEYBOARD_HEIGHT);
     }
 
     // Keyboard resize tests for geometrychange event fired to JS.
@@ -1676,14 +1646,11 @@ public class CompositorViewHolderUnitTest {
 
         // Mark that a frame has swapped, but the buffer has not yet swapped. Verify the background
         // has not yet been removed.
-        int pendingFrameCount = 0;
-        mCompositorViewHolder.didSwapFrame(pendingFrameCount);
+        mCompositorViewHolder.didSwapFrame();
         verifyBackgroundNotRemoved();
 
         // Mark that the buffer has swapped. Verify the background has now been removed
-        boolean swappedCurrentSize = true;
-        int framesUntilHideBackground = 1;
-        mCompositorViewHolder.didSwapBuffers(swappedCurrentSize, framesUntilHideBackground);
+        mCompositorViewHolder.didSwapBuffers();
         verifyBackgroundRemoved();
     }
 
@@ -1709,11 +1676,10 @@ public class CompositorViewHolderUnitTest {
         verifyBackgroundNotRemoved();
 
         mCompositorViewHolder.onCompositorLayout();
-        mCompositorViewHolder.didSwapFrame(/* pendingFrameCount= */ 0);
+        mCompositorViewHolder.didSwapFrame();
         verifyBackgroundNotRemoved();
 
-        mCompositorViewHolder.didSwapBuffers(
-                /* swappedCurrentSize= */ true, /* framesUntilHideBackground= */ 0);
+        mCompositorViewHolder.didSwapBuffers();
         verifyBackgroundRemoved();
     }
 
@@ -1877,11 +1843,11 @@ public class CompositorViewHolderUnitTest {
                 .getVirtualViews(anyList());
 
         mCompositorViewHolder.onAccessibilityModeChanged(true);
-        assertNotNull(mCompositorViewHolder.mAccessibilityView);
+        View accessibilityView = mCompositorViewHolder.getAccessibilityViewForTesting();
+        assertNotNull(accessibilityView);
 
-        mCompositorViewHolder.mAccessibilityView.createAccessibilityNodeInfo();
-        var accessibilityProvider =
-                mCompositorViewHolder.mAccessibilityView.getAccessibilityNodeProvider();
+        accessibilityView.createAccessibilityNodeInfo();
+        var accessibilityProvider = accessibilityView.getAccessibilityNodeProvider();
         assertNotNull(accessibilityProvider);
         var nodeInfo = accessibilityProvider.createAccessibilityNodeInfo(0);
         Rect actualRect = new Rect();
@@ -1916,11 +1882,11 @@ public class CompositorViewHolderUnitTest {
                 .getVirtualViews(anyList());
 
         mCompositorViewHolder.onAccessibilityModeChanged(true);
-        assertNotNull(mCompositorViewHolder.mAccessibilityView);
+        View accessibilityView = mCompositorViewHolder.getAccessibilityViewForTesting();
+        assertNotNull(accessibilityView);
 
-        mCompositorViewHolder.mAccessibilityView.createAccessibilityNodeInfo();
-        var accessibilityProvider =
-                mCompositorViewHolder.mAccessibilityView.getAccessibilityNodeProvider();
+        accessibilityView.createAccessibilityNodeInfo();
+        var accessibilityProvider = accessibilityView.getAccessibilityNodeProvider();
         assertNotNull(accessibilityProvider);
         var nodeInfo = accessibilityProvider.createAccessibilityNodeInfo(0);
         Rect actualRect = new Rect();
@@ -1938,7 +1904,7 @@ public class CompositorViewHolderUnitTest {
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
 
-        verify(mSideUiStateProvider).addObserver(mCompositorViewHolder);
+        verify(mSideUiStateProvider).addObserver(getSideUiObserver());
     }
 
     @Test
@@ -2094,20 +2060,22 @@ public class CompositorViewHolderUnitTest {
 
         SideUiSpecs specs = new SideUiSpecs(SIDE_UI_START_WIDTH, /* rightContainerWidth= */ 0);
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab)).thenReturn(specs);
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                specs,
-                UiUpdateRequest.getRequestForTesting(
-                        /* suppressAnimations= */ true, UpdateReason.RESIZE_LIVE));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        specs,
+                        UiUpdateRequest.getRequestForTesting(
+                                /* suppressAnimations= */ true, UpdateReason.RESIZE_LIVE));
         runCurrentTasks();
 
         verify(mLayoutManager).setContentOffsetX(SIDE_UI_START_WIDTH);
         assertEquals(SIDE_UI_START_WIDTH, mContentView.getContentOffsetXPix());
         verify(mWebContents, never()).setSize(anyInt(), anyInt());
 
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                specs,
-                UiUpdateRequest.getRequestForTesting(
-                        /* suppressAnimations= */ true, UpdateReason.RESIZE_COMMITTED));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        specs,
+                        UiUpdateRequest.getRequestForTesting(
+                                /* suppressAnimations= */ true, UpdateReason.RESIZE_COMMITTED));
         runCurrentTasks();
 
         verify(mWebContents).setSize(VIEWPORT_WIDTH - SIDE_UI_START_WIDTH, VIEWPORT_HEIGHT);
@@ -2148,9 +2116,10 @@ public class CompositorViewHolderUnitTest {
                 .thenReturn(currentSideUiSpecs);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                currentSideUiSpecs,
-                UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        currentSideUiSpecs,
+                        UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
 
         // Verify layout params.
         MarginLayoutParams layoutParams = (MarginLayoutParams) mTab.getView().getLayoutParams();
@@ -2165,10 +2134,11 @@ public class CompositorViewHolderUnitTest {
         View customView = setUpCustomViewWithCommittedSideUiSpecs();
 
         int liveStartWidth = SIDE_UI_START_WIDTH + 50;
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                new SideUiSpecs(liveStartWidth, SIDE_UI_END_WIDTH),
-                UiUpdateRequest.getRequestForTesting(
-                        /* suppressAnimations= */ true, UpdateReason.RESIZE_LIVE));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        new SideUiSpecs(liveStartWidth, SIDE_UI_END_WIDTH),
+                        UiUpdateRequest.getRequestForTesting(
+                                /* suppressAnimations= */ true, UpdateReason.RESIZE_LIVE));
 
         // The view follows the rail by translation only, keeping its committed margins and width.
         assertEquals(
@@ -2187,14 +2157,16 @@ public class CompositorViewHolderUnitTest {
 
         int newStartWidth = SIDE_UI_START_WIDTH + 50;
         SideUiSpecs newSpecs = new SideUiSpecs(newStartWidth, SIDE_UI_END_WIDTH);
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                newSpecs,
-                UiUpdateRequest.getRequestForTesting(
-                        /* suppressAnimations= */ true, UpdateReason.RESIZE_LIVE));
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                newSpecs,
-                UiUpdateRequest.getRequestForTesting(
-                        /* suppressAnimations= */ true, UpdateReason.RESIZE_COMMITTED));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        newSpecs,
+                        UiUpdateRequest.getRequestForTesting(
+                                /* suppressAnimations= */ true, UpdateReason.RESIZE_LIVE));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        newSpecs,
+                        UiUpdateRequest.getRequestForTesting(
+                                /* suppressAnimations= */ true, UpdateReason.RESIZE_COMMITTED));
 
         // Committing drops the translation and applies the new margins.
         assertEquals("Unexpected translation.", 0f, customView.getTranslationX(), /* delta= */ 0f);
@@ -2628,6 +2600,19 @@ public class CompositorViewHolderUnitTest {
         // verifies that shutDown() cleared it.
         mContentView.setEventOffsetHandlerForDragDrop(mock(EventOffsetHandler.class));
         verify(mTab).removeObserver(any());
+    }
+
+    @Test
+    public void testResetKeyboardFocus_noOpWhenIdle() {
+        mCompositorView.mRequestRenderCount = 0;
+        mCompositorViewHolder.resetKeyboardFocus();
+        assertEquals(0, mCompositorView.mRequestRenderCount);
+
+        SceneOverlay overlay = mock(SceneOverlay.class);
+        mCompositorViewHolder.requestKeyboardFocus(overlay);
+        mCompositorView.mRequestRenderCount = 0;
+        mCompositorViewHolder.resetKeyboardFocus();
+        assertEquals(1, mCompositorView.mRequestRenderCount);
     }
 
     @Test
@@ -3348,27 +3333,6 @@ public class CompositorViewHolderUnitTest {
         // Assert: with the fix disabled, the WebContents gets the height that the view and the
         // inset give. The height from before the keyboard showed is not kept.
         verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT + KEYBOARD_HEIGHT);
-    }
-
-    @Test
-    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_RESIZES_CONTENT_TRANSIENT_OVERSHOOT_FIX)
-    public void testUpdateWebContentsSize_resizesContent_overshootFixDisabled_doesNotClamp() {
-        // Arrange: the keyboard resizes content. Size the WebContents while the keyboard is
-        // hidden.
-        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
-        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
-        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
-        mCompositorViewHolder.updateWebContentsSize(mTab);
-        clearInvocations(mWebContents);
-
-        // Act: the keyboard shows. The view is taller for a moment, before it shrinks for the
-        // keyboard.
-        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
-        mCompositorViewHolder.updateWebContentsSize(mTab);
-
-        // Assert: with the fix disabled, the WebContents gets the taller height. It is not
-        // clamped to the height from before the keyboard showed.
-        verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT + 100 - TOOLBAR_HEIGHT);
     }
 
     @Test
@@ -4364,15 +4328,20 @@ public class CompositorViewHolderUnitTest {
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab)).thenReturn(committedSpecs);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
-        mCompositorViewHolder.onSideUiSpecsChangeCompleted(
-                committedSpecs,
-                UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
+        getSideUiObserver()
+                .onSideUiSpecsChangeCompleted(
+                        committedSpecs,
+                        UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
 
         MarginLayoutParams layoutParams = (MarginLayoutParams) customView.getLayoutParams();
         assertEquals(SIDE_UI_START_WIDTH, layoutParams.leftMargin);
         assertEquals(SIDE_UI_END_WIDTH, layoutParams.rightMargin);
         assertEquals(0f, customView.getTranslationX(), /* delta= */ 0f);
         return customView;
+    }
+
+    private SideUiObserver getSideUiObserver() {
+        return mCompositorViewHolder.getAdjusterForSideUiForTesting().getSideUiObserverForTesting();
     }
 
     // Helpers for the keyboard and browser controls tests ---

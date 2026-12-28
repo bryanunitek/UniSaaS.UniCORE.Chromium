@@ -4,6 +4,9 @@
 
 #include "components/enterprise/browser/reporting/report_scheduler.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,6 +20,7 @@
 #include "base/syslog_logging.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "components/device_signals/core/common/signals_features.h"
 #include "components/enterprise/browser/controller/browser_dm_token_storage.h"
@@ -29,6 +33,7 @@
 #include "components/enterprise/browser/reporting/reporting_delegate_factory.h"
 #include "components/enterprise/browser/reporting/reporting_features.h"
 #include "components/policy/core/common/cloud/cloud_policy_client.h"
+#include "components/policy/core/common/cloud/cloud_policy_constants.h"
 #include "components/policy/core/common/cloud/device_management_service.h"
 #include "components/policy/core/common/cloud/dm_token.h"
 #include "components/policy/core/common/policy_logger.h"
@@ -52,6 +57,32 @@ bool IsBrowserVersionUploaded(ReportTrigger trigger) {
     case ReportTrigger::kTriggerProfileOpened:
       return true;
     case ReportTrigger::kTriggerNone:
+      return false;
+  }
+}
+
+const base::ListValue* FindClientCertificatesSelectors(
+    const PrefService* prefs) {
+  if (!prefs) {
+    return nullptr;
+  }
+  const PrefService::Preference* pref =
+      prefs->FindPreference(kSecuritySignalsClientCertificatesSelectors);
+  return pref ? &pref->GetValue()->GetList() : nullptr;
+}
+
+base::ListValue GetClientCertificatesSelectors(const PrefService* prefs) {
+  const base::ListValue* selectors = FindClientCertificatesSelectors(prefs);
+  return selectors ? selectors->Clone() : base::ListValue();
+}
+
+bool IsTransientChallengeError(policy::DeviceManagementStatus status) {
+  switch (status) {
+    case policy::DM_STATUS_REQUEST_FAILED:
+    case policy::DM_STATUS_TEMPORARY_UNAVAILABLE:
+    case policy::DM_STATUS_SERVICE_TOO_MANY_REQUESTS:
+      return true;
+    default:
       return false;
   }
 }
@@ -81,6 +112,12 @@ void ReportScheduler::Delegate::OnSecuritySignalsUploaded() {
   if (user_security_signals_service_) {
     user_security_signals_service_->OnReportUploaded();
   }
+}
+
+uint64_t ReportScheduler::Delegate::GetCookieChangeGeneration() const {
+  return user_security_signals_service_
+             ? user_security_signals_service_->cookie_change_generation()
+             : 0;
 }
 
 ReportScheduler::CreateParams::CreateParams() = default;
@@ -345,8 +382,25 @@ void ReportScheduler::AbandonActiveReport() {
   active_report_generation_config_ =
       ReportGenerationConfig(ReportTrigger::kTriggerNone);
   pending_signals_.reset();
+  has_recorded_upload_attempt_ = false;
+  ResetActiveSignalsSnapshots();
   if (on_manual_report_uploaded_) {
     std::move(on_manual_report_uploaded_).Run();
+  }
+}
+
+void ReportScheduler::ResetActiveSignalsSnapshots() {
+  active_cert_selectors_.reset();
+  active_cookie_change_generation_.reset();
+}
+
+void ReportScheduler::EnsureReportUploader() {
+  if (!report_uploader_ && !report_uploaders_for_test_.empty()) {
+    report_uploader_ = std::move(report_uploaders_for_test_.front());
+    report_uploaders_for_test_.erase(report_uploaders_for_test_.begin());
+  } else if (!report_uploader_) {
+    report_uploader_ =
+        std::make_unique<ReportUploader>(cloud_policy_client_, kMaximumRetry);
   }
 }
 
@@ -503,6 +557,14 @@ void ReportScheduler::StartReportGeneration(ReportTrigger trigger,
   active_report_generation_config_.security_signals_mode = signals_mode;
   active_report_generation_config_.is_retrying = is_retrying;
 
+  if (signals_mode != SecuritySignalsMode::kNoSignals) {
+    active_cert_selectors_ =
+        GetClientCertificatesSelectors(delegate_->GetPrefService());
+    active_cookie_change_generation_ = delegate_->GetCookieChangeGeneration();
+  } else {
+    ResetActiveSignalsSnapshots();
+  }
+
   if (NeedChallenge(trigger, signals_mode)) {
     cloud_policy_client_->GenerateChromeProfileChallenge(
         base::BindOnce(&ReportScheduler::OnChallengeGenerated,
@@ -515,17 +577,18 @@ void ReportScheduler::StartReportGeneration(ReportTrigger trigger,
 
 bool ReportScheduler::NeedChallenge(ReportTrigger trigger,
                                     SecuritySignalsMode signals_mode) const {
-  if (signals_mode == SecuritySignalsMode::kNoSignals) {
+  // Certificates are only collected when certificate collection is enabled, so
+  // a challenge outage must not hold back reports that never include them.
+  if (signals_mode == SecuritySignalsMode::kNoSignals ||
+      !enterprise_signals::features::IsCertificateCollectionEnabled()) {
     return false;
   }
 
-  if (!delegate_ || !delegate_->GetPrefService()) {
-    return false;
-  }
-
-  return !delegate_->GetPrefService()
-              ->GetList(kSecuritySignalsClientCertificatesSelectors)
-              .empty();
+  const base::ListValue* selectors =
+      FindClientCertificatesSelectors(delegate_->GetPrefService());
+  // A challenge is only needed if at least one selector is usable.
+  return selectors &&
+         std::ranges::any_of(*selectors, &IsUsableCertificateSelector);
 }
 
 void ReportScheduler::OnChallengeGenerated(
@@ -533,6 +596,12 @@ void ReportScheduler::OnChallengeGenerated(
     SecuritySignalsMode signals_mode,
     policy::DeviceManagementStatus status,
     const em::GenerateChromeProfileChallengeResponse& response) {
+  // If we were stopped while waiting for the challenge, abort.
+  if (active_report_generation_config_.report_trigger ==
+      ReportTrigger::kTriggerNone) {
+    return;
+  }
+
   std::optional<std::string> challenge;
   if (status == policy::DM_STATUS_SUCCESS) {
     VLOG_POLICY(1, REPORTING)
@@ -541,6 +610,28 @@ void ReportScheduler::OnChallengeGenerated(
   } else {
     LOG_POLICY(ERROR, REPORTING)
         << "Failed to fetch Chrome profile challenge: " << status;
+    // Retry transient failures when usable selectors are still configured so we
+    // do not upload a certificate-less report that DMServer cannot distinguish
+    // from zero matching certificates (including on a verify-leg 503 retry).
+    // Non-transient failures (for example HTTP 400 when certificate attestation
+    // is disabled server-side) still proceed without a challenge.
+    if (IsTransientChallengeError(status) &&
+        NeedChallenge(trigger, signals_mode)) {
+      active_report_generation_config_ = ReportGenerationConfig(
+          trigger, TriggerToReportType(trigger), signals_mode,
+          delegate_->UseCookiesInUploads(), /*challenge=*/std::nullopt,
+          /*client_certificates_selectors=*/{},
+          active_report_generation_config_.is_retrying);
+      EnsureReportUploader();
+      CHECK(!report_uploader_->HasListener(this));
+      report_uploader_->SetListener(this);
+      report_uploader_->ScheduleRetry(
+          active_report_generation_config_,
+          /*has_attempted_upload=*/has_recorded_upload_attempt_,
+          base::BindOnce(&ReportScheduler::OnReportUploaded,
+                         base::Unretained(this)));
+      return;
+    }
   }
   ContinueGenerateAndUploadReport(trigger, signals_mode, challenge);
 }
@@ -556,18 +647,35 @@ void ReportScheduler::ContinueGenerateAndUploadReport(
   }
 
   ReportType report_type = TriggerToReportType(trigger);
-  base::ListValue cert_selectors;
-  if (delegate_ && delegate_->GetPrefService()) {
-    const auto* pref = delegate_->GetPrefService()->FindPreference(
-        kSecuritySignalsClientCertificatesSelectors);
-    if (pref) {
-      cert_selectors = pref->GetValue()->GetList().Clone();
-    }
+  base::ListValue cert_selectors =
+      GetClientCertificatesSelectors(delegate_->GetPrefService());
+  // The policy may have changed while the challenge was being fetched. If no
+  // usable selector is left, no certificate is collected, so the challenge is
+  // dropped.
+  bool has_usable_selector =
+      std::ranges::any_of(cert_selectors, &IsUsableCertificateSelector);
+  if (signals_mode != SecuritySignalsMode::kNoSignals &&
+      ((challenge.has_value() && !challenge->empty()) ||
+       !has_usable_selector)) {
+    // Update the snapshot when this report reflects `cert_selectors`:
+    // - Non-empty challenge: `profile_request_generator_` evaluates the
+    //   refreshed selectors below.
+    // - No usable selectors: no certificates are collected regardless of
+    //   whether the challenge fetch succeeded.
+    // This avoids a redundant follow-up for changes already included here,
+    // while still detecting selectors re-added later in the report.
+    //
+    // Otherwise (`challenge` is absent or empty with usable selectors), keep
+    // the `StartReportGeneration()` snapshot so a selector change during a
+    // failed fetch is not lost, and a failed or empty fetch alone does not keep
+    // the follow-up when selectors are unchanged.
+    active_cert_selectors_ = cert_selectors.Clone();
   }
   bool is_retrying = active_report_generation_config_.is_retrying;
   active_report_generation_config_ = ReportGenerationConfig(
       trigger, report_type, signals_mode, delegate_->UseCookiesInUploads(),
-      challenge, std::move(cert_selectors), is_retrying);
+      has_usable_selector ? challenge : std::nullopt, std::move(cert_selectors),
+      is_retrying);
 
   VLOG_POLICY(1, REPORTING)
       << "Starting report generation with the following configuration: "
@@ -624,24 +732,29 @@ void ReportScheduler::OnReportGenerated(
         << "No cloud report can be generated. Likely the report is too large.";
     // Do not restart the periodic report timer, as it's likely that subsequent
     // attempts to generate status reports would also fail.
+    if (report_uploader_) {
+      report_uploader_->RemoveListener(this);
+    }
+    ResetActiveSignalsSnapshots();
+    has_recorded_upload_attempt_ = false;
     active_report_generation_config_ =
         ReportGenerationConfig(ReportTrigger::kTriggerNone);
     RunPendingTriggers();
     return;
   }
   VLOG_POLICY(1, REPORTING) << "Uploading enterprise report.";
-  if (!report_uploader_ && report_uploaders_for_test_.size() > 0) {
-    report_uploader_ = std::move(report_uploaders_for_test_.front());
-    report_uploaders_for_test_.erase(report_uploaders_for_test_.begin());
-  } else if (!report_uploader_) {
-    report_uploader_ =
-        std::make_unique<ReportUploader>(cloud_policy_client_, kMaximumRetry);
-  }
+  EnsureReportUploader();
 
   if (active_report_generation_config_.security_signals_mode !=
       SecuritySignalsMode::kNoSignals) {
     CHECK(!report_uploader_->HasListener(this));
     report_uploader_->SetListener(this);
+
+    // An upload that uses cookies attaches them when it is sent, so sign-in
+    // cookie insertions before this point are already covered by it.
+    if (active_report_generation_config_.use_cookies) {
+      active_cookie_change_generation_ = delegate_->GetCookieChangeGeneration();
+    }
 
     // Signals are only attached to profile reports, which consist of a single
     // request. Keep a copy of what is about to be uploaded so that it can be
@@ -654,7 +767,8 @@ void ReportScheduler::OnReportGenerated(
     }
   }
 
-  if (!active_report_generation_config_.is_retrying) {
+  if (!has_recorded_upload_attempt_) {
+    has_recorded_upload_attempt_ = true;
     RecordUploadTrigger();
     if (active_report_generation_config_.security_signals_mode !=
         SecuritySignalsMode::kNoSignals) {
@@ -740,9 +854,13 @@ void ReportScheduler::OnReportUploaded(ReportUploader::ReportStatus status) {
   if (active_report_generation_config_.security_signals_mode !=
       SecuritySignalsMode::kNoSignals) {
     delegate_->OnSecuritySignalsUploaded();
-    // A report with signals includes security signals already, we don't need
-    // another security signals only report until the timer runs out again.
-    pending_triggers_ &= ~ReportTrigger::kTriggerSecurity;
+    // A report with signals includes security signals already, so clear any
+    // queued security trigger unless the upload succeeded and a CAA-relevant
+    // input (certificate selectors or sign-in cookie generation) changed after
+    // this report snapshotted its inputs.
+    if (!ShouldKeepPendingSecurityTrigger(status)) {
+      pending_triggers_ &= ~ReportTrigger::kTriggerSecurity;
+    }
   }
 
   if (active_report_generation_config_.report_trigger ==
@@ -769,10 +887,43 @@ void ReportScheduler::OnReportUploaded(ReportUploader::ReportStatus status) {
       base::TimeTicks::Now() - report_generation_start_time_);
 
   pending_signals_.reset();
+  has_recorded_upload_attempt_ = false;
+  ResetActiveSignalsSnapshots();
   active_report_generation_config_ =
       ReportGenerationConfig(ReportTrigger::kTriggerNone);
 
   RunPendingTriggers();
+}
+
+bool ReportScheduler::ShouldKeepPendingSecurityTrigger(
+    ReportUploader::ReportStatus status) const {
+  // On transient errors (exhausted `ReportUploader` retries, report generation
+  // failures, or retries aborted when a trigger is disabled), defer to the
+  // periodic timer instead of immediately re-uploading. Persistent errors never
+  // reach this point, because `Stop()` resets the active report and clears
+  // `pending_triggers_` first.
+  if (status != ReportUploader::kSuccess) {
+    return false;
+  }
+  // Never synthesize `kTriggerSecurity` when it was not already queued, so
+  // upstream gating (such as isolated-mode `can_upload_signals_` and
+  // `kPolicyDataCollectionEnabled`) is not bypassed.
+  if ((pending_triggers_ & ReportTrigger::kTriggerSecurity) == 0) {
+    return false;
+  }
+  // Without certificate collection, a selector change cannot change a report.
+  if (active_cert_selectors_ &&
+      enterprise_signals::features::IsCertificateCollectionEnabled()) {
+    const base::ListValue* selectors =
+        FindClientCertificatesSelectors(delegate_->GetPrefService());
+    if (selectors ? *selectors != *active_cert_selectors_
+                  : !active_cert_selectors_->empty()) {
+      return true;
+    }
+  }
+  return active_cookie_change_generation_ &&
+         delegate_->GetCookieChangeGeneration() !=
+             *active_cookie_change_generation_;
 }
 
 void ReportScheduler::RunPendingTriggers() {

@@ -267,17 +267,6 @@ const base::FeatureParam<base::TimeDelta> kActorObservationDelayTimeout{
 const base::FeatureParam<base::TimeDelta> kActorObservationDelayLcp{
     &kActorObservationDelay, "actor-observation-delay-lcp", base::Seconds(1)};
 
-// The time for Autofill to parse and classify form fields.
-// Autofill is expected to return within this timeout (having successfully
-// parsed the form fields or not).
-// LINT.IfChange(kActorObservationDelayAutofillPredictionsTimeout)
-const base::FeatureParam<base::TimeDelta>
-    kActorObservationDelayAutofillPredictionsTimeout{
-        &kActorObservationDelay,
-        "actor-observation-delay-autofill-predictions-timeout",
-        base::Seconds(1)};
-// LINT.ThenChange(//ios/chrome/browser/intelligence/features/features.mm:kActorPageStabilityAutofillPredictionsTimeout)
-
 BASE_FEATURE(kActorStabilizeOncePerBundle, base::FEATURE_DISABLED_BY_DEFAULT);
 
 const base::FeatureParam<bool> kActorBundleSameDocumentNavigationIsBoundary{
@@ -312,6 +301,22 @@ const base::FeatureParam<base::TimeDelta> kActorTypeToolEnterDelayParam{
     &kActorTypeToolEnterDelay, "actor-type-tool-enter-delay",
     base::Milliseconds(600)};
 
+BASE_FEATURE(kActorTypeToolKeyboardSelectAll,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+constexpr base::FeatureParam<ActorTypeToolKeyboardSelectAllScope>::Option
+    kActorTypeToolKeyboardSelectAllScopeOptions[] = {
+        {ActorTypeToolKeyboardSelectAllScope::kProxyOrVirtual,
+         "proxy_or_virtual"},
+        {ActorTypeToolKeyboardSelectAllScope::kAllEditable, "all_editable"},
+};
+
+const base::FeatureParam<ActorTypeToolKeyboardSelectAllScope>
+    kActorTypeToolKeyboardSelectAllScope{
+        &kActorTypeToolKeyboardSelectAll, "scope",
+        ActorTypeToolKeyboardSelectAllScope::kProxyOrVirtual,
+        &kActorTypeToolKeyboardSelectAllScopeOptions};
+
 BASE_FEATURE(kActorThrottleOffscreenFrameRate,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -324,5 +329,11 @@ BASE_FEATURE(kActorTaskViewerDebugUI, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kActorTransportCredentialSelectionYield,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kActorTransportUserConfirmationYield,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kActorTransportNavigationConfirmationYield,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace actor

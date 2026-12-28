@@ -5,13 +5,14 @@
 #import <Cocoa/Cocoa.h>
 
 #include <memory>
+#include <optional>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/mac/mac_util.h"
+#include "base/test/bind.h"
 #include "components/remote_cocoa/app_shim/bridged_content_view.h"
 #include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
-#include "components/remote_cocoa/app_shim/immersive_mode_tabbed_controller_cocoa.h"
 #include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
 #import "components/remote_cocoa/app_shim/native_widget_mac_overlay_nswindow.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -21,6 +22,42 @@
 
 @interface NSTitlebarAccessoryViewController (Chrome)
 - (void)setRevealAmount:(double)input;
+@end
+
+// Records toolbar visibility at the moments NSToolbar and the trailing tab
+// titlebar accessory are attached to the browser window.
+@interface ToolbarObservingBrowserWindow : BrowserNativeWidgetWindow
+@property(nonatomic, readonly) std::optional<bool> toolbarVisibleOnAttach;
+@property(nonatomic, readonly) std::optional<bool>
+    toolbarVisibleOnTabAccessoryAdd;
+- (void)resetObservations;
+@end
+
+@implementation ToolbarObservingBrowserWindow
+
+@synthesize toolbarVisibleOnAttach = _toolbarVisibleOnAttach;
+@synthesize toolbarVisibleOnTabAccessoryAdd = _toolbarVisibleOnTabAccessoryAdd;
+
+- (void)resetObservations {
+  _toolbarVisibleOnAttach.reset();
+  _toolbarVisibleOnTabAccessoryAdd.reset();
+}
+
+- (void)setToolbar:(NSToolbar*)toolbar {
+  if (toolbar) {
+    _toolbarVisibleOnAttach = toolbar.visible;
+  }
+  [super setToolbar:toolbar];
+}
+
+- (void)addTitlebarAccessoryViewController:
+    (NSTitlebarAccessoryViewController*)childViewController {
+  if (childViewController.layoutAttribute == NSLayoutAttributeTrailing) {
+    _toolbarVisibleOnTabAccessoryAdd = self.toolbar.visible;
+  }
+  [super addTitlebarAccessoryViewController:childViewController];
+}
+
 @end
 
 namespace {
@@ -149,6 +186,10 @@ TEST_F(CocoaImmersiveModeControllerTest, ImmersiveModeController) {
       std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
   EXPECT_EQ(controllers().count, 2u);
+  EXPECT_TRUE(overlay().ignoresMouseEvents);
+
+  immersive_mode_controller.reset();
+  EXPECT_FALSE(overlay().ignoresMouseEvents);
 }
 
 // Test that reveal locks work as expected.
@@ -239,9 +280,9 @@ TEST_F(CocoaImmersiveModeControllerTest, ToolbarVisibility) {
   ASSERT_EQ(controllers().count, 1u);
   // Controller under test.
   auto immersive_mode_controller =
-      std::make_unique<ImmersiveModeTabbedControllerCocoa>(browser(), overlay(),
-                                                           tab_overlay());
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
+  immersive_mode_controller->SetTabWindow(tab_overlay());
 
   // kAutoHide sets the NSWindowStyleMaskFullSizeContentView bit on the
   // browser's style mask.
@@ -268,13 +309,13 @@ TEST_F(CocoaImmersiveModeControllerTest, ToolbarVisibility) {
   EXPECT_FALSE(controllers().lastObject.hidden);
 }
 
-// Test ImmersiveModeTabbedController construction and destruction.
+// Test tabbed ImmersiveModeController construction and destruction.
 TEST_F(CocoaImmersiveModeControllerTest, Tabbed) {
   // Controller under test.
   auto immersive_mode_controller =
-      std::make_unique<ImmersiveModeTabbedControllerCocoa>(browser(), overlay(),
-                                                           tab_overlay());
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
+  immersive_mode_controller->SetTabWindow(tab_overlay());
   immersive_mode_controller->UpdateToolbarVisibility(
       mojom::ToolbarVisibilityStyle::kAutohide);
 
@@ -284,13 +325,13 @@ TEST_F(CocoaImmersiveModeControllerTest, Tabbed) {
   EXPECT_EQ(controllers().count, 2u);
 }
 
-// Test ImmersiveModeTabbedController reveal lock tests.
+// Test tabbed ImmersiveModeController reveal lock tests.
 TEST_F(CocoaImmersiveModeControllerTest, TabbedRevealLock) {
   // Controller under test.
   auto immersive_mode_controller =
-      std::make_unique<ImmersiveModeTabbedControllerCocoa>(browser(), overlay(),
-                                                           tab_overlay());
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
+  immersive_mode_controller->SetTabWindow(tab_overlay());
   immersive_mode_controller->FullscreenTransitionCompleted();
 
   // Autohide top chrome.
@@ -321,13 +362,13 @@ TEST_F(CocoaImmersiveModeControllerTest, TabbedRevealLock) {
   EXPECT_FALSE(browser().toolbar.visible);
 }
 
-// Test ImmersiveModeTabbedController construction and destruction.
+// Test tabbed ImmersiveModeController child window observation.
 TEST_F(CocoaImmersiveModeControllerTest, TabbedChildWindow) {
   // Controller under test.
   auto immersive_mode_controller =
-      std::make_unique<ImmersiveModeTabbedControllerCocoa>(browser(), overlay(),
-                                                           tab_overlay());
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
+  immersive_mode_controller->SetTabWindow(tab_overlay());
   immersive_mode_controller->FullscreenTransitionCompleted();
 
   // Autohide top chrome.
@@ -348,13 +389,13 @@ TEST_F(CocoaImmersiveModeControllerTest, TabbedChildWindow) {
   EXPECT_EQ(immersive_mode_controller->reveal_lock_count(), 0);
 }
 
-// Test ImmersiveModeTabbedController z-order test.
+// Test tabbed ImmersiveModeController z-order test.
 TEST_F(CocoaImmersiveModeControllerTest, TabbedChildWindowZOrder) {
   // Controller under test.
   auto immersive_mode_controller =
-      std::make_unique<ImmersiveModeTabbedControllerCocoa>(browser(), overlay(),
-                                                           tab_overlay());
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
+  immersive_mode_controller->SetTabWindow(tab_overlay());
   immersive_mode_controller->FullscreenTransitionCompleted();
 
   // Create a popup.
@@ -377,9 +418,9 @@ TEST_F(CocoaImmersiveModeControllerTest, TabbedChildWindowZOrder) {
 TEST_F(CocoaImmersiveModeControllerTest,
        FullscreenTransitionCompletedTwiceWithChildWindow) {
   auto immersive_mode_controller =
-      std::make_unique<ImmersiveModeTabbedControllerCocoa>(browser(), overlay(),
-                                                           tab_overlay());
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   immersive_mode_controller->Init();
+  immersive_mode_controller->SetTabWindow(tab_overlay());
 
   // A child window that exists before the fullscreen transition completes.
   NSWindow* popup1 = CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
@@ -403,16 +444,12 @@ TEST_F(CocoaImmersiveModeControllerTest,
   EXPECT_EQ(immersive_mode_controller->reveal_lock_count(), 0);
 }
 
-class MockImmersiveModeTabbedControllerCocoa
-    : public ImmersiveModeTabbedControllerCocoa {
+class MockImmersiveModeControllerCocoa : public ImmersiveModeControllerCocoa {
  public:
-  MockImmersiveModeTabbedControllerCocoa(
+  MockImmersiveModeControllerCocoa(
       BrowserNativeWidgetWindow* browser_window,
-      NativeWidgetMacOverlayNSWindow* overlay_window,
-      NativeWidgetMacOverlayNSWindow* tab_window)
-      : ImmersiveModeTabbedControllerCocoa(browser_window,
-                                           overlay_window,
-                                           tab_window) {}
+      NativeWidgetMacOverlayNSWindow* overlay_window)
+      : ImmersiveModeControllerCocoa(browser_window, overlay_window) {}
   MOCK_METHOD(void, RevealLocked, (), (override));
   MOCK_METHOD(void, RevealUnlocked, (), (override));
 };
@@ -420,9 +457,10 @@ class MockImmersiveModeTabbedControllerCocoa
 TEST_F(CocoaImmersiveModeControllerTest,
        NoRevealUnlockedDuringChildReordering) {
   // Controller under test.
-  testing::StrictMock<MockImmersiveModeTabbedControllerCocoa>
-      immersive_mode_controller(browser(), overlay(), tab_overlay());
+  testing::StrictMock<MockImmersiveModeControllerCocoa>
+      immersive_mode_controller(browser(), overlay());
   immersive_mode_controller.Init();
+  immersive_mode_controller.SetTabWindow(tab_overlay());
   immersive_mode_controller.FullscreenTransitionCompleted();
 
   // Create a popup.
@@ -443,9 +481,10 @@ TEST_F(CocoaImmersiveModeControllerTest,
 
 TEST_F(CocoaImmersiveModeControllerTest, IgnoreRevealLocks) {
   // Controller under test.
-  testing::StrictMock<MockImmersiveModeTabbedControllerCocoa>
-      immersive_mode_controller(browser(), overlay(), tab_overlay());
+  testing::StrictMock<MockImmersiveModeControllerCocoa>
+      immersive_mode_controller(browser(), overlay());
   immersive_mode_controller.Init();
+  immersive_mode_controller.SetTabWindow(tab_overlay());
   immersive_mode_controller.FullscreenTransitionCompleted();
 
   // Grab a reveal lock while ignore reveal locks is enabled. RevealLocked()
@@ -563,9 +602,10 @@ TEST_F(CocoaImmersiveModeControllerTest, ContentFullscreenAndRevealLocks) {
 // when returning to browser fullscreen even while a reveal lock is held.
 TEST_F(CocoaImmersiveModeControllerTest,
        TabbedContentFullscreenAndRevealLocks) {
-  auto controller = std::make_unique<ImmersiveModeTabbedControllerCocoa>(
-      browser(), overlay(), tab_overlay());
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
   controller->Init();
+  controller->SetTabWindow(tab_overlay());
   controller->FullscreenTransitionCompleted();
   controller->OnTopViewBoundsChanged(
       gfx::Rect(kOverlayViewWidth, kOverlayViewHeight));
@@ -676,6 +716,304 @@ TEST_F(CocoaImmersiveModeControllerTest,
 
   EXPECT_FALSE(browser().styleMask & NSWindowStyleMaskFullSizeContentView);
   EXPECT_TRUE(controller->IsToolbarRevealed());
+}
+
+TEST_F(CocoaImmersiveModeControllerTest, ToggleTabWindowInAlwaysMode) {
+  [overlay() removeChildWindow:tab_overlay()];
+  NSView* original_tab_content_view = tab_overlay().contentView;
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->FullscreenTransitionCompleted();
+  controller->OnTopViewBoundsChanged(
+      gfx::Rect(kOverlayViewWidth, kOverlayViewHeight));
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAlways);
+  ASSERT_FALSE(controller->IsTabbed());
+  ASSERT_FALSE(browser().styleMask & NSWindowStyleMaskFullSizeContentView);
+  ASSERT_EQ(controllers().count, 2u);
+  ASSERT_EQ(browser().toolbar, nil);
+
+  controller->SetTabWindow(tab_overlay());
+
+  EXPECT_TRUE(controller->IsTabbed());
+  EXPECT_TRUE([overlay().childWindows containsObject:tab_overlay()]);
+  EXPECT_EQ(controllers().count, 3u);
+  EXPECT_NE(browser().toolbar, nil);
+  EXPECT_TRUE(browser().toolbar.visible);
+  EXPECT_FALSE(browser().styleMask & NSWindowStyleMaskFullSizeContentView);
+  EXPECT_TRUE(controller->IsToolbarRevealed());
+  EXPECT_NE(tab_overlay().contentView, original_tab_content_view);
+  EXPECT_TRUE(tab_overlay().ignoresMouseEvents);
+
+  controller->SetTabWindow(nil);
+
+  EXPECT_FALSE(controller->IsTabbed());
+  EXPECT_FALSE([overlay().childWindows containsObject:tab_overlay()]);
+  EXPECT_EQ(controllers().count, 2u);
+  EXPECT_EQ(browser().toolbar, nil);
+  EXPECT_FALSE(browser().styleMask & NSWindowStyleMaskFullSizeContentView);
+  EXPECT_TRUE(controller->IsToolbarRevealed());
+  EXPECT_EQ(tab_overlay().contentView, original_tab_content_view);
+  EXPECT_FALSE(tab_overlay().ignoresMouseEvents);
+}
+
+TEST_F(CocoaImmersiveModeControllerTest,
+       ClosingDetachedTabWindowWhileControllerAliveDoesNotCrash) {
+  [overlay() removeChildWindow:tab_overlay()];
+  NativeWidgetMacOverlayNSWindow* local_tab_window =
+      CreateNativeWidgetMacOverlayNSWindow(kTabOverlayViewWidth,
+                                           kTabOverlayViewHeight);
+  [overlay() addChildWindow:local_tab_window ordered:NSWindowAbove];
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->SetTabWindow(local_tab_window);
+  controller->FullscreenTransitionCompleted();
+  ASSERT_TRUE([overlay().childWindows containsObject:local_tab_window]);
+
+  controller->SetTabWindow(nil);
+  [local_tab_window close];
+
+  EXPECT_FALSE(controller->IsTabbed());
+  EXPECT_FALSE([overlay().childWindows containsObject:local_tab_window]);
+  EXPECT_EQ(controller->reveal_lock_count(), 0);
+}
+
+TEST_F(CocoaImmersiveModeControllerTest,
+       ToggleTabWindowInContentFullscreenWithRevealLock) {
+  [overlay() removeChildWindow:tab_overlay()];
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->FullscreenTransitionCompleted();
+  controller->OnTopViewBoundsChanged(
+      gfx::Rect(kOverlayViewWidth, kOverlayViewHeight));
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+  controller->RevealLock();
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kNone);
+  ASSERT_TRUE(controller->IsContentFullscreen());
+  ASSERT_FALSE(controller->IsToolbarRevealed());
+
+  controller->SetTabWindow(tab_overlay());
+
+  EXPECT_TRUE(controller->IsTabbed());
+  EXPECT_TRUE(controller->IsContentFullscreen());
+  EXPECT_EQ(controller->reveal_lock_count(), 1);
+  EXPECT_EQ(controllers().count, 2u);
+  EXPECT_FALSE(browser().toolbar.visible);
+  EXPECT_FALSE(controller->IsToolbarRevealed());
+
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+
+  EXPECT_FALSE(controller->IsContentFullscreen());
+  EXPECT_EQ(controllers().count, 3u);
+  EXPECT_TRUE(browser().toolbar.visible);
+  EXPECT_TRUE(controller->IsToolbarRevealed());
+}
+
+// Verifies that adding the tab titlebar accessory in unlocked autohide mode
+// (both directly mid-fullscreen and when exiting content fullscreen after a
+// mid-fullscreen attach) sees a visible NSToolbar before TitlebarHide()
+// transitions `toolbar.visible` to NO so AppKit collapses the accessory
+// instead of leaving it visible without the toolbar.
+TEST_F(CocoaImmersiveModeControllerTest,
+       AttachTabWindowInAutohideTransitionsToolbarVisibleToHidden) {
+  ToolbarObservingBrowserWindow* local_browser =
+      [[ToolbarObservingBrowserWindow alloc]
+          initWithContentRect:ui::kWindowSizeDeterminedLater
+                    styleMask:NSWindowStyleMaskTitled |
+                              NSWindowStyleMaskClosable |
+                              NSWindowStyleMaskMiniaturizable |
+                              NSWindowStyleMaskResizable
+                      backing:NSBackingStoreBuffered
+                        defer:NO];
+  SetupWindow(local_browser, kBrowserWidth, kBrowserHeight);
+  [local_browser orderBack:nil];
+  NativeWidgetMacOverlayNSWindow* local_overlay =
+      CreateNativeWidgetMacOverlayNSWindow(kOverlayViewWidth,
+                                           kOverlayViewHeight);
+  [local_browser addChildWindow:local_overlay ordered:NSWindowAbove];
+  NativeWidgetMacOverlayNSWindow* local_tab_overlay =
+      CreateNativeWidgetMacOverlayNSWindow(kTabOverlayViewWidth,
+                                           kTabOverlayViewHeight);
+  base::ScopedClosureRunner close_windows(base::BindLambdaForTesting([&]() {
+    [local_tab_overlay close];
+    [local_overlay close];
+    [local_browser close];
+  }));
+  auto controller = std::make_unique<ImmersiveModeControllerCocoa>(
+      local_browser, local_overlay);
+  controller->Init();
+  controller->FullscreenTransitionCompleted();
+  controller->OnTopViewBoundsChanged(
+      gfx::Rect(kOverlayViewWidth, kOverlayViewHeight));
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+  ASSERT_EQ(local_browser.toolbar, nil);
+  ASSERT_FALSE(local_browser.toolbarVisibleOnAttach.has_value());
+  ASSERT_FALSE(local_browser.toolbarVisibleOnTabAccessoryAdd.has_value());
+
+  controller->SetTabWindow(local_tab_overlay);
+
+  EXPECT_EQ(local_browser.toolbarVisibleOnAttach, false);
+  EXPECT_EQ(local_browser.toolbarVisibleOnTabAccessoryAdd, true);
+  EXPECT_NE(local_browser.toolbar, nil);
+  EXPECT_FALSE(local_browser.toolbar.visible);
+  EXPECT_EQ(local_browser.titlebarAccessoryViewControllers.count, 3u);
+  EXPECT_TRUE(local_browser.styleMask & NSWindowStyleMaskFullSizeContentView);
+
+  controller->SetTabWindow(nil);
+  [local_browser resetObservations];
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kNone);
+  controller->SetTabWindow(local_tab_overlay);
+  EXPECT_EQ(local_browser.toolbarVisibleOnAttach, false);
+  EXPECT_FALSE(local_browser.toolbarVisibleOnTabAccessoryAdd.has_value());
+  EXPECT_EQ(local_browser.titlebarAccessoryViewControllers.count, 2u);
+  EXPECT_FALSE(local_browser.toolbar.visible);
+
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+
+  EXPECT_EQ(local_browser.toolbarVisibleOnTabAccessoryAdd, true);
+  EXPECT_EQ(local_browser.titlebarAccessoryViewControllers.count, 3u);
+  EXPECT_FALSE(local_browser.toolbar.visible);
+  EXPECT_TRUE(local_browser.styleMask & NSWindowStyleMaskFullSizeContentView);
+}
+
+// Verifies that attaching `tab_overlay()` in autohide mode moves
+// `tab_overlay()` offscreen even when its anchor view has an empty frame (e.g.,
+// right after BridgedContentView::viewDidMoveToWindow zeroes its frame before
+// AutoLayout).
+TEST_F(CocoaImmersiveModeControllerTest,
+       TabWindowMovedOffscreenInAutohideWhenAnchorFrameEmpty) {
+  [overlay() removeChildWindow:tab_overlay()];
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->FullscreenTransitionCompleted();
+  controller->OnTopViewBoundsChanged(
+      gfx::Rect(kOverlayViewWidth, kOverlayViewHeight));
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+  NSTitlebarAccessoryViewController* titlebar =
+      controller->immersive_mode_titlebar_view_controller_for_testing();
+  NSView* original_tab_content_view = tab_overlay().contentView;
+  controller->SetTabWindow(tab_overlay());
+  // Non-fullscreen test windows keep `revealAmount` at 1.0 by default; set it
+  // to 0 to simulate an autohidden fullscreen titlebar.
+  [titlebar setRevealAmount:0];
+  ASSERT_FALSE(controller->IsToolbarRevealed());
+  [tab_overlay() setFrameOrigin:NSZeroPoint];
+  ASSERT_TRUE(NSIntersectsRect(tab_overlay().frame, browser().frame));
+  [original_tab_content_view setFrameSize:NSZeroSize];
+
+  controller->Reanchor();
+
+  EXPECT_FALSE(controller->IsToolbarRevealed());
+  EXPECT_FALSE(browser().toolbar.visible);
+  EXPECT_GE(NSMinY(tab_overlay().frame), NSMaxY(browser().frame));
+  EXPECT_FALSE(NSIntersectsRect(tab_overlay().frame, browser().frame));
+}
+
+TEST_F(CocoaImmersiveModeControllerTest,
+       DetachTabWindowReleasesTabChildRevealLock) {
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->SetTabWindow(tab_overlay());
+  controller->FullscreenTransitionCompleted();
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+  NSWindow* popup = CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
+  [tab_overlay() addChildWindow:popup ordered:NSWindowAbove];
+  ASSERT_EQ(controller->reveal_lock_count(), 1);
+
+  controller->SetTabWindow(nil);
+
+  EXPECT_EQ(controller->reveal_lock_count(), 0);
+  EXPECT_FALSE(controller->IsTabbed());
+
+  [popup close];
+}
+
+// Verifies that child windows already on `tab_overlay()` before
+// `SetTabWindow()` do not trigger removal crashes before fullscreen completes,
+// receive a reveal lock once `FullscreenTransitionCompleted()` runs, and
+// unlock cleanly when closed.
+TEST_F(CocoaImmersiveModeControllerTest,
+       PreExistingTabChildWindowLockedOnFullscreenComplete) {
+  NSWindow* early_closed_popup =
+      CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
+  NSWindow* persistent_popup =
+      CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
+  [tab_overlay() addChildWindow:early_closed_popup ordered:NSWindowAbove];
+  [tab_overlay() addChildWindow:persistent_popup ordered:NSWindowAbove];
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->SetTabWindow(tab_overlay());
+  ASSERT_EQ(controller->reveal_lock_count(), 0);
+
+  [early_closed_popup close];
+  EXPECT_EQ(controller->reveal_lock_count(), 0);
+
+  controller->FullscreenTransitionCompleted();
+  EXPECT_EQ(controller->reveal_lock_count(), 1);
+
+  controller->FullscreenTransitionCompleted();
+  EXPECT_EQ(controller->reveal_lock_count(), 1);
+
+  [persistent_popup close];
+  EXPECT_EQ(controller->reveal_lock_count(), 0);
+}
+
+// Verifies that attaching `tab_overlay()` after fullscreen completes locks any
+// pre-existing child window after toolbar configuration settles and unlocks
+// cleanly when the child closes.
+TEST_F(CocoaImmersiveModeControllerTest,
+       AttachTabWindowAfterFullscreenCompleteLocksPreExistingChild) {
+  [overlay() removeChildWindow:tab_overlay()];
+  auto controller =
+      std::make_unique<ImmersiveModeControllerCocoa>(browser(), overlay());
+  controller->Init();
+  controller->FullscreenTransitionCompleted();
+  controller->UpdateToolbarVisibility(mojom::ToolbarVisibilityStyle::kAutohide);
+  NSWindow* popup = CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
+  [tab_overlay() addChildWindow:popup ordered:NSWindowAbove];
+  ASSERT_EQ(controller->reveal_lock_count(), 0);
+
+  controller->SetTabWindow(tab_overlay());
+
+  EXPECT_EQ(controller->reveal_lock_count(), 1);
+  EXPECT_TRUE(browser().toolbar.visible);
+
+  [popup close];
+
+  EXPECT_EQ(controller->reveal_lock_count(), 0);
+  EXPECT_FALSE(browser().toolbar.visible);
+}
+
+// Verifies that if a re-entrant observer closes a pre-existing child window
+// during `ObserveChildWindows()`'s reveal lock application, the removal is
+// observed so the reveal lock is not leaked.
+TEST_F(CocoaImmersiveModeControllerTest,
+       ReEntrantChildRemovalDuringObserveChildWindowsDoesNotLeak) {
+  NSWindow* popup1 = CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
+  NSWindow* popup2 = CreateNativeWidgetMacNSWindow(kPopupWidth, kPopupHeight);
+  [tab_overlay() addChildWindow:popup1 ordered:NSWindowAbove];
+  [tab_overlay() addChildWindow:popup2 ordered:NSWindowAbove];
+  testing::StrictMock<MockImmersiveModeControllerCocoa> controller(browser(),
+                                                                   overlay());
+  controller.Init();
+  controller.SetTabWindow(tab_overlay());
+  EXPECT_CALL(controller, RevealLocked())
+      .WillOnce([&popup2]() { [popup2 close]; })
+      .WillOnce(testing::Return());
+  EXPECT_CALL(controller, RevealUnlocked()).Times(1);
+
+  controller.FullscreenTransitionCompleted();
+
+  EXPECT_EQ(controller.reveal_lock_count(), 1);
+
+  [popup1 close];
+
+  EXPECT_EQ(controller.reveal_lock_count(), 0);
 }
 
 }  // namespace remote_cocoa

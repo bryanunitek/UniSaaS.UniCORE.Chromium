@@ -1743,7 +1743,7 @@ def main():
       'raw_ptr_plugin',
       'translation_unit',
     ]
-    chrome_tools = list(set(default_tools + args.extra_tools))
+    chrome_tools = sorted(set(default_tools + args.extra_tools))
   if cc is not None:
     base_cmake_args.append('-DCMAKE_C_COMPILER=' + cc)
   if cxx is not None:
@@ -2033,10 +2033,7 @@ def main():
   # the top of main()
   if args.with_ml_inliner_model:
     if args.with_ml_inliner_model == 'default':
-      model_path = (
-        'https://commondatastorage.googleapis.com/'
-        'chromium-browser-clang/tools/mlgo_model3.tgz'
-      )
+      model_path = CDS_URL + '/tools/mlgo_model3.tgz'
     else:
       model_path = args.with_ml_inliner_model
     if not args.tf_path:

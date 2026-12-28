@@ -76,7 +76,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &features::kRestrictInteractionsInSwipeRegionOnFullscreen,
     &features::kContinueGestureOnLosingFocus,
     &features::kSandboxedProcessServiceLimitOnAndroid,
-    &features::kScrollAfterOSKViewportShrinkFix,
     &features::kScrollFocusedNodeOnOSKViewportReshrink,
     &features::kSmartZoom,
     &features::kTouchDragAndContextMenu,
@@ -97,7 +96,7 @@ base::android::FeatureMap* GetFeatureMap() {
 
 }  // namespace
 
-static int64_t JNI_ContentFeatureMap_GetNativeMap(JNIEnv* env) {
+static int64_t JNI_ContentFeatureMap_GetNativeMap() {
   return reinterpret_cast<int64_t>(GetFeatureMap());
 }
 

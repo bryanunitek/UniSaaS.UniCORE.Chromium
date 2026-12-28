@@ -14,7 +14,7 @@ import {FakeMediaQueryList} from 'chrome://webui-test/fake_media_query_list.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
 import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
 import type {TestMock} from 'chrome://webui-test/test_mock.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {assertNotStyle, assertStyle, createElement, initNullModule, installMock} from '../test_support.js';
 
@@ -496,6 +496,51 @@ suite('NewTabPageModulesModulesV2Test', () => {
 
     // Assert: no crash.
   });
+
+  test(
+      'hides #container when no module is shown and keeps the undo toast ' +
+          'visible',
+      async () => {
+        const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+        handler.setResultFor('getModulesIdNames', {
+          data: [{id: fooDescriptor.id, name: fooDescriptor.id}],
+        });
+        const modulesElement = await createModulesElement(
+            [{
+              descriptor: fooDescriptor,
+              elements: [createElement()],
+            }],
+            true, SAMPLE_SCREEN_WIDTH);
+
+        const container =
+            modulesElement.shadowRoot.querySelector<HTMLElement>('#container');
+        assertTrue(!!container);
+        assertTrue(modulesElement.modulesShownToUser);
+        assertNotStyle(container, 'display', 'none');
+
+        const wrapper =
+            modulesElement.shadowRoot.querySelector('ntp-module-wrapper');
+        assertTrue(!!wrapper);
+        wrapper.fire('dismiss-module-instance', {
+          message: 'Foo',
+          restoreCallback: () => {},
+        });
+        await microtasksFinished();
+
+        assertFalse(modulesElement.modulesShownToUser);
+        assertStyle(container, 'display', 'none');
+        assertTrue(modulesElement.$.undoToast.open);
+        assertTrue(isVisible(modulesElement.$.undoToast));
+
+        const undoButton =
+            modulesElement.shadowRoot.querySelector<HTMLElement>('#undoButton');
+        assertTrue(!!undoButton);
+        undoButton.click();
+        await microtasksFinished();
+
+        assertTrue(modulesElement.modulesShownToUser);
+        assertNotStyle(container, 'display', 'none');
+      });
 
   function assertContainerLayout(
       moduleWrappers: ModuleWrapperElement[], scenario: Scenario) {
@@ -1476,6 +1521,66 @@ suite('NewTabPageModulesModulesV2Test', () => {
               ['foo', 'bar'], items.map(item => item.dataset['moduleId']));
         });
 
+    test(
+        'hides ntp-widget-platform when no widget is shown and nothing is ' +
+            'slotted',
+        async () => {
+          const modulesElement = await createWidgetPlatformModulesElement([]);
+          const widgetPlatform =
+              modulesElement.shadowRoot.querySelector<HTMLElement>(
+                  'ntp-widget-platform');
+          assertTrue(!!widgetPlatform);
+          assertFalse(modulesElement.modulesShownToUser);
+          assertStyle(widgetPlatform, 'display', 'none');
+
+          const slotted = createElement();
+          modulesElement.appendChild(slotted);
+          await microtasksFinished();
+          assertNotStyle(widgetPlatform, 'display', 'none');
+
+          slotted.remove();
+          await microtasksFinished();
+          assertStyle(widgetPlatform, 'display', 'none');
+        });
+
+    test(
+        'keeps the undo toast visible after the last widget is dismissed',
+        async () => {
+          const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+          const modulesElement =
+              await createWidgetPlatformModulesElement([fooDescriptor]);
+          const widgetPlatform =
+              modulesElement.shadowRoot.querySelector<HTMLElement>(
+                  'ntp-widget-platform');
+          assertTrue(!!widgetPlatform);
+          assertTrue(modulesElement.modulesShownToUser);
+          assertNotStyle(widgetPlatform, 'display', 'none');
+
+          const wrapper =
+              widgetPlatform.shadowRoot!.querySelector('ntp-module-wrapper');
+          assertTrue(!!wrapper);
+          wrapper.fire('dismiss-module-instance', {
+            message: 'Foo',
+            restoreCallback: () => {},
+          });
+          await microtasksFinished();
+
+          assertFalse(modulesElement.modulesShownToUser);
+          assertStyle(widgetPlatform, 'display', 'none');
+          assertTrue(modulesElement.$.undoToast.open);
+          assertTrue(isVisible(modulesElement.$.undoToast));
+
+          const undoButton =
+              modulesElement.shadowRoot.querySelector<HTMLElement>(
+                  '#undoButton');
+          assertTrue(!!undoButton);
+          undoButton.click();
+          await microtasksFinished();
+
+          assertTrue(modulesElement.modulesShownToUser);
+          assertNotStyle(widgetPlatform, 'display', 'none');
+        });
+
     test('disables module through ntp-widget-platform', async () => {
       // Arrange.
       const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
@@ -2029,6 +2134,8 @@ suite('NewTabPageModulesModulesV2Test', () => {
           handler.setResultFor('getModulesIdNames', {data: []});
           moduleRegistry.setResultFor('initializeWidgetPlatformModules', []);
           const modulesElement = document.createElement('ntp-modules');
+          modulesElement.style.display = 'block';
+          modulesElement.style.width = '916px';
           document.body.style.width = `${SAMPLE_SCREEN_WIDTH}px`;
           document.body.appendChild(modulesElement);
           widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
@@ -2048,7 +2155,7 @@ suite('NewTabPageModulesModulesV2Test', () => {
           assertFalse(modulesElement.modulesShownToUser);
           assertEquals(WIDE_WIDTH.name, slotted.getAttribute('format'));
           assertEquals('span 3', slotted.style.gridColumn);
-          assertEquals(952, slotted.clientWidth);
+          assertEquals(916, slotted.clientWidth);
         });
 
     test(

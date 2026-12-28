@@ -247,6 +247,7 @@
 <translation id="1676102443145105381">Lancez une recherche en dessinant sur n'importe quel élément affiché à l'écran, en le surlignant ou en appuyant dessus</translation>
 <translation id="1678855624321223424">Conformément aux règles de votre organisation, ce fichier peut contenir des informations sensibles</translation>
 <translation id="1689333818294560261">Nom de la carte</translation>
+<translation id="1689639016934054624">Rendre la main</translation>
 <translation id="169048873465870056">Supprimer l'onglet et le groupe ?</translation>
 <translation id="1692115862433274081">Utiliser un autre compte</translation>
 <translation id="1692775886887472370">Examiner le plan de navigation automatique</translation>
@@ -421,6 +422,7 @@
 <translation id="2230173723195178503">Page Web chargée</translation>
 <translation id="2236949375853147973">Mon activité</translation>
 <translation id="2240256190924001613">Profil de configuration disponible</translation>
+<translation id="2241594480823786541">Action Gemini</translation>
 <translation id="2245007488813216650">Traduction…</translation>
 <translation id="2246445006133863463">Cela vous permet d'échanger de vive voix avec Gemini</translation>
 <translation id="2249119578464404734">En haut de l'écran, appuyez sur l'icône de recherche</translation>
@@ -442,6 +444,7 @@
 <translation id="2287614783861766820">{count,plural, =1{Cette adresse sera supprimée de cet appareil.}one{Cette adresse sera supprimée de cet appareil.}other{Ces adresses seront supprimées de cet appareil.}}</translation>
 <translation id="2297989278479054870">Une fois que vous serez déconnecté, les favoris, les mots de passe et d'autres données de votre compte Google seront supprimés de cet appareil.</translation>
 <translation id="2299218006564889602">Vos mots de passe sont chiffrés sur votre appareil avant d'être enregistrés dans le Gestionnaire de mots de passe Google.</translation>
+<translation id="2306203494839222173">Redonner le contrôle de la tâche</translation>
 <translation id="2306265833370324042">Afficher les détails de <ph name="SEARCH_ENGINE_NAME" /></translation>
 <translation id="2309265394777270359">Fermer l'onglet</translation>
 <translation id="2310789833878085574">Enregistrer pour la saisie automatique</translation>
@@ -455,6 +458,7 @@
 <translation id="2327445548174191329">Source : <ph name="DEVICE_NAME" /></translation>
 <translation id="2330607597130465898">Aucune protection</translation>
 <translation id="233375395665273385">Supprimer et se déconnecter</translation>
+<translation id="2348296388275815554">Chargement de la page…</translation>
 <translation id="2350463587705616331">Couleur d'arrière-plan sépia</translation>
 <translation id="2351097562818989364">Les paramètres de traduction ont été réinitialisés.</translation>
 <translation id="2353784052777482798">{COUNT,plural, =1{Vous pouvez enregistrer votre mot de passe pour {DOMAIN_ONE} dans votre compte Google ({EMAIL}).}=2{Vous pouvez enregistrer vos mots de passe pour {DOMAIN_ONE} et {DOMAIN_TWO} dans votre compte Google ({EMAIL}).}=3{Vous pouvez enregistrer vos mots de passe pour {DOMAIN_ONE}, {DOMAIN_TWO} et {OTHER_DOMAINS_COUNT} autre domaine dans votre compte Google ({EMAIL}).}one{Vous pouvez enregistrer vos mots de passe pour {DOMAIN_ONE}, {DOMAIN_TWO} et {OTHER_DOMAINS_COUNT} autre domaine dans votre compte Google ({EMAIL}).}other{Vous pouvez enregistrer vos mots de passe pour {DOMAIN_ONE}, {DOMAIN_TWO} et {OTHER_DOMAINS_COUNT} autres domaines dans votre compte Google ({EMAIL}).}}</translation>
@@ -496,7 +500,6 @@
 <translation id="2470654816840674524">Que puis-je faire avec Gemini dans Chrome ?</translation>
 <translation id="2473876017985765807">Vous avez déjà enregistré un mot de passe pour <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Vous pouvez définir un rappel pour revenir sur cette page plus tard</translation>
-<translation id="2476554421818031422">Vous contribuez à perfectionner la saisie automatique améliorée</translation>
 <translation id="2479148705183875116">Accéder aux paramètres</translation>
 <translation id="2482878487686419369">Notifications</translation>
 <translation id="2484459871750294497">Comment activer cette fonctionnalité ?</translation>
@@ -779,7 +782,6 @@
 <translation id="3407832712016477396">Gemini peut utiliser le Gestionnaire de mots de passe de Google pour vous connecter</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">25 oct. 2023</translation>
-<translation id="3419787211763835342">Aidez-nous à améliorer la saisie automatique améliorée</translation>
 <translation id="3422958112451181446">Appuyez de manière prolongée pour épingler votre outil préféré ici</translation>
 <translation id="3430407169377889553">Utilisez Gemini avec précaution et reprenez la main si nécessaire. Vous êtes responsable des actions effectuées par Gemini pendant les tâches.</translation>
 <translation id="3432601291244612633">Fermer la page</translation>
@@ -953,7 +955,6 @@
 <translation id="3955740319737378355">OK</translation>
 <translation id="3955822496205734389">Vous avez des mots de passe peu sécurisés.</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, abonnement Google.</translation>
-<translation id="3958312024468322930">Faites-la glisser vers le Dock en bas de l'écran d'accueil</translation>
 <translation id="3962326069546168954">Enregistrer</translation>
 <translation id="3967327056943561740">Favoris</translation>
 <translation id="3967822245660637423">Téléchargement terminé</translation>
@@ -1498,6 +1499,7 @@ Handoff doit également être activé dans la section "Général" des paramètre
 <translation id="565364728543769472">Enregistrer une vidéo</translation>
 <translation id="5656431592348714536">Agenda amélioré</translation>
 <translation id="5659593005791499971">E-mail</translation>
+<translation id="5662313186118174711">Vous prenez le contrôle</translation>
 <translation id="5666313630530585305">Connectez-vous à un site Web.</translation>
 <translation id="5669335982068190158">Vous avez été déconnecté lors de la réinitialisation de votre iPhone. Appuyez sur "Continuer" ci-dessous pour vous connecter.</translation>
 <translation id="5669528293118408608">www</translation>
@@ -1742,6 +1744,7 @@ Handoff doit également être activé dans la section "Général" des paramètre
 <translation id="6406506848690869874">Synchronisation</translation>
 <translation id="6410390304316730527">La fonctionnalité Navigation sécurisée vous protège contre les pirates informatiques qui pourraient vous inciter à effectuer des opérations dangereuses, comme installer des logiciels malveillants ou divulguer des informations personnelles (mots de passe, numéros de téléphone ou numéros de carte de crédit, par exemple). Si vous la désactivez, faites preuve de vigilance lorsque vous consultez des sites Web inconnus ou peu fiables.</translation>
 <translation id="6410883413783534063">Ouvrez des onglets pour consulter plusieurs pages en même temps</translation>
+<translation id="6411025555607159333">Poursuivre la tâche</translation>
 <translation id="6412195388778525440">Supprimer l'onglet</translation>
 <translation id="6417468503703810114">Comportement par défaut</translation>
 <translation id="6418346271604475326">PDF en prépa.</translation>
@@ -2520,6 +2523,7 @@ Vous pouvez recommencer à tout moment.</translation>
 <translation id="8739546376441802490">Le site est déjà épinglé</translation>
 <translation id="8741627442233023406">{count,plural, =1{Consulter l'onglet…}one{Consulter l'onglet…}other{Consulter tous les onglets…}}</translation>
 <translation id="8741995161408053644">Votre compte Google conserve peut-être d'autres formes d'historique de navigation sur la page <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
+<translation id="8745049112258139560">Répondre</translation>
 <translation id="8748678031495824833">Ouvrir les outils IA sur la page</translation>
 <translation id="8750037785291841318">Vos onglets s'afficheront ici</translation>
 <translation id="8751126814549746156">Votre historique est automatiquement supprimé au bout de 18 mois. Vous pouvez modifier cette période dans les paramètres. Les discussions examinées par des fournisseurs de services sont dissociées de votre compte et conservées jusqu'à trois ans. Vous pouvez <ph name="BEGIN_LINK" />désactiver<ph name="END_LINK" /> le paramètre Historique à tout moment.</translation>

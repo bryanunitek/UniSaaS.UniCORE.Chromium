@@ -529,7 +529,7 @@ public class StripLayoutHelper
     private final RectF mTouchableRect = new RectF();
 
     // Delegates that manage different functions for the tab strip.
-    private final ActionConfirmationManager mActionConfirmationManager;
+    private final @Nullable ActionConfirmationManager mActionConfirmationManager;
     private final StripStacker mStripStacker = new ScrollingStripStacker();
     private final ScrollDelegate mScrollDelegate;
     private ReorderDelegate mReorderDelegate = new ReorderDelegate();
@@ -779,7 +779,7 @@ public class StripLayoutHelper
             @Nullable TabStripDragHandler tabStripDragHandler,
             View controlContainerView,
             WindowAndroid windowAndroid,
-            ActionConfirmationManager actionConfirmationManager,
+            @Nullable ActionConfirmationManager actionConfirmationManager,
             DataSharingTabManager dataSharingTabManager,
             Supplier<Boolean> tabStripVisibleSupplier,
             BottomSheetController bottomSheetController,
@@ -3889,7 +3889,7 @@ public class StripLayoutHelper
 
         // Prepare close params.
         StripTabModelActionListener listener = null;
-        if (tabGroupId != null) {
+        if (tabGroupId != null && !mIncognito) {
             listener =
                     new StripTabModelActionListener(
                             tabGroupId,
@@ -6436,12 +6436,12 @@ public class StripLayoutHelper
      */
     private float getVisibleLinkDropLeadingEdge(StripLayoutView view) {
         boolean isRtl = LocalizationUtils.isLayoutRtl();
-        float leadingEdge = isRtl ? getLinkDropRightEdge(view) : getLinkDropLeftEdge(view);
+        float leadingEdge = isRtl ? view.getTouchTargetRight() : view.getTouchTargetLeft();
         StripLayoutTab pinnedTab = getPinnedTabCoveringView(view);
         if (pinnedTab == null) return leadingEdge;
         return isRtl
-                ? Math.min(leadingEdge, getLinkDropLeftEdge(pinnedTab))
-                : Math.max(leadingEdge, getLinkDropRightEdge(pinnedTab));
+                ? Math.min(leadingEdge, pinnedTab.getTouchTargetLeft())
+                : Math.max(leadingEdge, pinnedTab.getTouchTargetRight());
     }
 
     /**
@@ -6450,18 +6450,8 @@ public class StripLayoutHelper
      */
     private static float getLinkDropTrailingEdge(StripLayoutView view) {
         return LocalizationUtils.isLayoutRtl()
-                ? getLinkDropLeftEdge(view)
-                : getLinkDropRightEdge(view);
-    }
-
-    private static float getLinkDropLeftEdge(StripLayoutView view) {
-        return view instanceof StripLayoutTab tab ? tab.getTouchTargetLeft() : view.getDrawX();
-    }
-
-    private static float getLinkDropRightEdge(StripLayoutView view) {
-        return view instanceof StripLayoutTab tab
-                ? tab.getTouchTargetRight()
-                : view.getDrawX() + view.getWidth();
+                ? view.getTouchTargetLeft()
+                : view.getTouchTargetRight();
     }
 
     public void handleDragEnter(
@@ -6560,8 +6550,8 @@ public class StripLayoutHelper
         int tabIndex = 0;
         for (int i = 0; i < mStripViews.length; i++) {
             final StripLayoutView stripView = mStripViews[i];
-            final float leftEdge;
-            final float rightEdge;
+            final float leftEdge = stripView.getTouchTargetLeft();
+            final float rightEdge = stripView.getTouchTargetRight();
             boolean rtl = LocalizationUtils.isLayoutRtl();
             if (stripView instanceof StripLayoutTab tab) {
                 if (tab.isCollapsed()) {
@@ -6570,9 +6560,6 @@ public class StripLayoutHelper
                 }
                 final float halfTabWidth =
                         StripLayoutUtils.getTabWidth(tab, getUnpinnedTabWidth()) / 2;
-                leftEdge = tab.getTouchTargetLeft();
-                rightEdge = tab.getTouchTargetRight();
-
                 boolean hasReachedThreshold =
                         rtl ? x > rightEdge - halfTabWidth : x < leftEdge + halfTabWidth;
                 if (hasReachedThreshold) {
@@ -6582,9 +6569,6 @@ public class StripLayoutHelper
             } else {
                 final StripLayoutGroupTitle groupTitle = (StripLayoutGroupTitle) stripView;
                 final float halfGroupTitleWidth = groupTitle.getWidth() / 2;
-                leftEdge = groupTitle.getDrawX();
-                rightEdge = leftEdge + groupTitle.getWidth();
-
                 boolean hasReachedThreshold =
                         rtl
                                 ? x > rightEdge - halfGroupTitleWidth

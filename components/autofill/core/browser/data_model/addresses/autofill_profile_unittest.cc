@@ -2072,8 +2072,9 @@ TEST_F(AutofillProfileTest, Compare) {
 // value and the status.
 // TODO(crbug.com/40275657): Extend this test to cover i18n profiles.
 TEST_F(AutofillProfileTest, Compare_StructuredTypes) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUseINAddressModel};
+  base::test::ScopedFeatureList feature_list(
+      {features::kAutofillUseCOAddressModel,
+       features::kAutofillUseINAddressModel});
   // Those types do store a verification status.
   FieldTypeSet structured_types{
       NAME_FULL,
@@ -2085,6 +2086,7 @@ TEST_F(AutofillProfileTest, Compare_StructuredTypes) {
       NAME_LAST_CONJUNCTION,
       ADDRESS_HOME_STREET_ADDRESS,
       ADDRESS_HOME_DEPENDENT_LOCALITY,
+      ADDRESS_HOME_DEPENDENT_SUB_LOCALITY,
       ADDRESS_HOME_CITY,
       ADDRESS_HOME_STATE,
       ADDRESS_HOME_ZIP,
@@ -2333,8 +2335,9 @@ TEST_F(AutofillProfileTest, ConvertToLocalOrSyncableProfile) {
 }
 
 TEST_F(AutofillProfileTest, RemoveInaccessibleProfileValues) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUseINAddressModel};
+  base::test::ScopedFeatureList feature_list(
+      {features::kAutofillUseCOAddressModel,
+       features::kAutofillUseINAddressModel});
   // Returns true if at least one field was removed.
   auto RemoveInaccessibleProfileValues = [](AutofillProfile& profile) {
     const FieldTypeSet inaccessible_fields =
@@ -2499,7 +2502,7 @@ TEST_F(AutofillProfileTest, ProfilesMerge_InvalidCountryCode) {
 TEST_F(AutofillProfileTest, JavaObjectConversion_ExistingProfile) {
   const AutofillProfile profile =
       test::GetFullProfile(AddressCountryCode("DE"));
-  const jni_zero::ScopedJavaLocalRef<jobject> jprofile =
+  const jni_zero::ScopedJavaLocalRef<JAutofillProfile> jprofile =
       profile.CreateJavaObject();
   ASSERT_TRUE(jprofile);
 
@@ -2518,7 +2521,7 @@ TEST_F(AutofillProfileTest, JavaObjectConversion_ExistingProfile) {
 TEST_F(AutofillProfileTest, JavaObjectConversion_WithoutExistingProfile) {
   const AutofillProfile profile =
       test::GetFullProfile(AddressCountryCode("DE"));
-  const jni_zero::ScopedJavaLocalRef<jobject> jprofile =
+  const jni_zero::ScopedJavaLocalRef<JAutofillProfile> jprofile =
       profile.CreateJavaObject();
   ASSERT_TRUE(jprofile);
 
@@ -2551,18 +2554,16 @@ TEST_F(AutofillProfileTest, JavaObjectConversion_getInfo) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
   const AutofillProfile profile =
       test::GetFullProfile(AddressCountryCode("DE"));
-  const jni_zero::ScopedJavaLocalRef<jobject> jprofile =
+  const jni_zero::ScopedJavaLocalRef<JAutofillProfile> jprofile =
       profile.CreateJavaObject();
   ASSERT_TRUE(jprofile);
 
   // In Java, `getInfo(NAME_FULL)` returns `GetRawInfo(NAME_FULL)`.
-  EXPECT_EQ(Java_AutofillProfile_getInfo(env, jprofile, NAME_FULL),
-            profile.GetRawInfo(NAME_FULL));
+  EXPECT_EQ(jprofile->getInfo(env, NAME_FULL), profile.GetRawInfo(NAME_FULL));
   // In Java, `getInfo(ADDRESS_HOME_COUNTRY)` returns
   // `GetRawInfo(ADDRESS_HOME_COUNTRY)` (e.g. "DE"), not the localized country
   // name.
-  EXPECT_EQ(Java_AutofillProfile_getInfo(env, jprofile, ADDRESS_HOME_COUNTRY),
-            u"DE");
+  EXPECT_EQ(jprofile->getInfo(env, ADDRESS_HOME_COUNTRY), u"DE");
 }
 
 TEST_F(AutofillProfileTest,
@@ -2570,21 +2571,18 @@ TEST_F(AutofillProfileTest,
   JNIEnv* env = jni_zero::AttachCurrentThread();
   const AutofillProfile profile =
       test::GetFullProfile(AddressCountryCode("DE"));
-  const jni_zero::ScopedJavaLocalRef<jobject> jprofile =
+  const jni_zero::ScopedJavaLocalRef<JAutofillProfile> jprofile =
       profile.CreateJavaObject();
   ASSERT_TRUE(jprofile);
 
   // Modify some fields in Java.
-  Java_AutofillProfile_setInfo(
-      env, jprofile, static_cast<int32_t>(ADDRESS_HOME_COUNTRY), u"US",
-      std::to_underlying(VerificationStatus::kUserVerified));
-  Java_AutofillProfile_setInfo(
-      env, jprofile, static_cast<int32_t>(NAME_FULL), u"Something Else",
-      std::to_underlying(VerificationStatus::kUserVerified));
-  Java_AutofillProfile_setInfo(
-      env, jprofile, static_cast<int32_t>(EMAIL_ADDRESS),
-      profile.GetRawInfo(EMAIL_ADDRESS),
-      std::to_underlying(VerificationStatus::kNoStatus));
+  jprofile->setInfo(env, static_cast<int32_t>(ADDRESS_HOME_COUNTRY), u"US",
+                    std::to_underlying(VerificationStatus::kUserVerified));
+  jprofile->setInfo(env, static_cast<int32_t>(NAME_FULL), u"Something Else",
+                    std::to_underlying(VerificationStatus::kUserVerified));
+  jprofile->setInfo(env, static_cast<int32_t>(EMAIL_ADDRESS),
+                    profile.GetRawInfo(EMAIL_ADDRESS),
+                    std::to_underlying(VerificationStatus::kNoStatus));
 
   AutofillProfile modified_profile = AutofillProfile::CreateFromJavaObject(
       jprofile, &profile, base::i18n::GetKnownLanguageTag("en-US"));

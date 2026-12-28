@@ -143,6 +143,7 @@
 #include "components/skills/features.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/subscription_eligibility/ai_subscription_tier_names.h"
+#include "components/sync/base/features.h"
 #include "components/sync/service/sync_service.h"
 #include "components/user_education/common/feature_promo/feature_promo_controller.h"
 #include "components/vector_icons/vector_icons.h"
@@ -1543,6 +1544,20 @@ void AppMenuModel::LogMenuMetrics(int command_id) {
       }
       LogMenuAction(MENU_ACTION_OTHER_DEVICE_TABS_SYNC_HISTORY);
       break;
+    case IDC_OTHER_DEVICE_TABS_MANAGE_VISIBILITY:
+      if (!uma_action_recorded_) {
+        base::UmaHistogramMediumTimes(
+            "WrenchMenu.TimeToAction.OtherDeviceTabsManageVisibility", delta);
+      }
+      LogMenuAction(MENU_ACTION_OTHER_DEVICE_TABS_MANAGE_VISIBILITY);
+      break;
+    case IDC_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE:
+      if (!uma_action_recorded_) {
+        base::UmaHistogramMediumTimes(
+            "WrenchMenu.TimeToAction.OtherDeviceTabsSignInOnPhone", delta);
+      }
+      LogMenuAction(MENU_ACTION_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE);
+      break;
     case IDC_FIND:
       if (!uma_action_recorded_) {
         base::UmaHistogramMediumTimes("WrenchMenu.TimeToAction.Find", delta);
@@ -2305,9 +2320,14 @@ void AppMenuModel::Build() {
           sub_menus_.back().get(),
           features::IsRoundedIconsEnabled() ? vector_icons::kDevicesIcon
                                             : vector_icons::kDevicesOldIcon);
-      SetElementIdentifierAt(
-          GetIndexOfCommandId(kOtherDeviceTabsMenuPlaceholder).value(),
-          kOtherDeviceTabsMenuItem);
+      const size_t index =
+          GetIndexOfCommandId(kOtherDeviceTabsMenuPlaceholder).value();
+      SetElementIdentifierAt(index, kOtherDeviceTabsMenuItem);
+      if (auto* const user_education =
+              BrowserUserEducationInterface::From(browser())) {
+        SetIsNewFeatureAt(index, user_education->MaybeShowNewBadgeFor(
+                                     syncer::kCrossDeviceTabsInAppMenu));
+      }
     }
   }
   AddItemWithStringIdAndVectorIcon(

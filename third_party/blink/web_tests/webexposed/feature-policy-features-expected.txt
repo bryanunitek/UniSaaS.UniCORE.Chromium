@@ -66,6 +66,7 @@ manual-text
 media-playback-while-not-visible
 microphone
 midi
+monetization
 on-device-speech-recognition
 otp-credentials
 payment
@@ -82,7 +83,7 @@ speaker-selection
 storage-access
 summarizer
 sync-xhr
-tools
+tool-composition
 translator
 unload
 usb

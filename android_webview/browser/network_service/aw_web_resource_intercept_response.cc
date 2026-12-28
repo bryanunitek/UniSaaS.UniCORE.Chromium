@@ -16,7 +16,7 @@
 namespace android_webview {
 
 AwWebResourceInterceptResponse::AwWebResourceInterceptResponse(
-    jni_zero::JavaRef<jobject> obj)
+    jni_zero::JavaRef<JAwWebResourceInterceptResponse> obj)
     : java_object_(obj) {}
 
 AwWebResourceInterceptResponse::~AwWebResourceInterceptResponse() = default;
@@ -30,17 +30,16 @@ AwWebResourceInterceptResponse& AwWebResourceInterceptResponse::operator=(
     AwWebResourceInterceptResponse&&) = default;
 
 bool AwWebResourceInterceptResponse::RaisedException(JNIEnv* env) const {
-  return Java_AwWebResourceInterceptResponse_getRaisedException(env,
-                                                                java_object_);
+  return java_object_->getRaisedException(env);
 }
 
 bool AwWebResourceInterceptResponse::HasResponse(JNIEnv* env) const {
-  return !!Java_AwWebResourceInterceptResponse_getResponse(env, java_object_);
+  return !!java_object_->getResponse(env);
 }
 
 std::unique_ptr<embedder_support::WebResourceResponse>
 AwWebResourceInterceptResponse::GetResponse(JNIEnv* env) const {
-  return Java_AwWebResourceInterceptResponse_getResponse(env, java_object_);
+  return java_object_->getResponse(env);
 }
 
 }  // namespace android_webview

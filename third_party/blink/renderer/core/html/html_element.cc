@@ -184,9 +184,21 @@ struct AttributeTriggers {
   // RAW_PTR_EXCLUSION: #global-scope
   RAW_PTR_EXCLUSION const AtomicString& event;
   AttributeChangedFunction function;
+  bool (*is_enabled)(const FeatureContext*) = nullptr;
 };
 
 namespace {
+
+bool IsPromptEventEnabled(const FeatureContext* context) {
+  return RuntimeEnabledFeatures::GeolocationElementEnabled(context) ||
+         (RuntimeEnabledFeatures::UserMediaElementEnabled(context) &&
+          RuntimeEnabledFeatures::UserMediaElementLegacyEnabled(context));
+}
+
+bool IsValidationStatusChangeEventEnabled(const FeatureContext* context) {
+  return IsPromptEventEnabled(context) ||
+         RuntimeEnabledFeatures::InstallElementEnabled(context);
+}
 
 // https://html.spec.whatwg.org/multipage/interaction.html#editing-host
 // An editing host is either an HTML element with its contenteditable attribute
@@ -554,7 +566,8 @@ void HTMLElement::CollectStyleForPresentationAttribute(
 
 // static
 const AttributeTriggers* HTMLElement::TriggersForAttributeName(
-    const QualifiedName& attr_name) {
+    const QualifiedName& attr_name,
+    const Element& element) {
   const AtomicString& kNoEvent = g_null_atom;
   static const auto attribute_triggers = std::to_array<AttributeTriggers>({
       {html_names::kDirAttr, kNoWebFeature, kNoEvent,
@@ -589,7 +602,8 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
       {html_names::kOnbeforecutAttr, kNoWebFeature,
        event_type_names::kBeforecut, nullptr},
       {html_names::kOnbeforefilterAttr, kNoWebFeature,
-       event_type_names::kBeforefilter, nullptr},
+       event_type_names::kBeforefilter, nullptr,
+       &RuntimeEnabledFeatures::FilteringPrimitivesEnabled},
       {html_names::kOnbeforeinputAttr, kNoWebFeature,
        event_type_names::kBeforeinput, nullptr},
       {html_names::kOnbeforepasteAttr, kNoWebFeature,
@@ -662,7 +676,8 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
       {html_names::kOninputAttr, kNoWebFeature, event_type_names::kInput,
        nullptr},
       {html_names::kOninstallresultAttr, kNoWebFeature,
-       event_type_names::kInstallresult, nullptr},
+       event_type_names::kInstallresult, nullptr,
+       &RuntimeEnabledFeatures::InstallElementEnabled},
       {html_names::kOninvalidAttr, kNoWebFeature, event_type_names::kInvalid,
        nullptr},
       {html_names::kOnkeydownAttr, kNoWebFeature, event_type_names::kKeydown,
@@ -681,6 +696,9 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
        event_type_names::kLoadstart, nullptr},
       {html_names::kOnlostpointercaptureAttr, kNoWebFeature,
        event_type_names::kLostpointercapture, nullptr},
+      {html_names::kOnmonetizationAttr, kNoWebFeature,
+       event_type_names::kMonetization, nullptr,
+       &RuntimeEnabledFeatures::MonetizationEnabled},
       {html_names::kOnmousedownAttr, kNoWebFeature,
        event_type_names::kMousedown, nullptr},
       {html_names::kOnmouseenterAttr, kNoWebFeature,
@@ -726,9 +744,9 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
       {html_names::kOnprogressAttr, kNoWebFeature, event_type_names::kProgress,
        nullptr},
       {html_names::kOnpromptactionAttr, kNoWebFeature,
-       event_type_names::kPromptaction, nullptr},
+       event_type_names::kPromptaction, nullptr, &IsPromptEventEnabled},
       {html_names::kOnpromptdismissAttr, kNoWebFeature,
-       event_type_names::kPromptdismiss, nullptr},
+       event_type_names::kPromptdismiss, nullptr, &IsPromptEventEnabled},
       {html_names::kOnratechangeAttr, kNoWebFeature,
        event_type_names::kRatechange, nullptr},
       {html_names::kOnresetAttr, kNoWebFeature, event_type_names::kReset,
@@ -754,13 +772,15 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
       {html_names::kOnslotchangeAttr, kNoWebFeature,
        event_type_names::kSlotchange, nullptr},
       {html_names::kOnscrollsnapchangeAttr, kNoWebFeature,
-       event_type_names::kScrollsnapchange, nullptr},
+       event_type_names::kScrollsnapchange, nullptr,
+       &RuntimeEnabledFeatures::CSSScrollSnapChangeEventEnabled},
       {html_names::kOnscrollsnapchangingAttr, kNoWebFeature,
-       event_type_names::kScrollsnapchanging, nullptr},
+       event_type_names::kScrollsnapchanging, nullptr,
+       &RuntimeEnabledFeatures::CSSScrollSnapChangingEventEnabled},
       {html_names::kOnstalledAttr, kNoWebFeature, event_type_names::kStalled,
        nullptr},
       {html_names::kOnstreamAttr, kNoWebFeature, event_type_names::kStream,
-       nullptr},
+       nullptr, &RuntimeEnabledFeatures::UserMediaElementEnabled},
       {html_names::kOnsubmitAttr, kNoWebFeature, event_type_names::kSubmit,
        nullptr},
       {html_names::kOnsuspendAttr, kNoWebFeature, event_type_names::kSuspend,
@@ -769,6 +789,9 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
        event_type_names::kTimeupdate, nullptr},
       {html_names::kOntoggleAttr, kNoWebFeature, event_type_names::kToggle,
        nullptr},
+      // Intentionally not gated on TouchEventFeatureDetection, which only hides
+      // the IDL attributes for feature detection while touch events stay
+      // enabled (see runtime_enabled_features.json5).
       {html_names::kOntouchcancelAttr, kNoWebFeature,
        event_type_names::kTouchcancel, nullptr},
       {html_names::kOntouchendAttr, kNoWebFeature, event_type_names::kTouchend,
@@ -780,7 +803,8 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
       {html_names::kOntransitionendAttr, kNoWebFeature,
        event_type_names::kWebkitTransitionEnd, nullptr},
       {html_names::kOnvalidationstatuschangeAttr, kNoWebFeature,
-       event_type_names::kValidationstatuschange, nullptr},
+       event_type_names::kValidationstatuschange, nullptr,
+       &IsValidationStatusChangeEventEnabled},
       {html_names::kOnvolumechangeAttr, kNoWebFeature,
        event_type_names::kVolumechange, nullptr},
       {html_names::kOnwaitingAttr, kNoWebFeature, event_type_names::kWaiting,
@@ -800,7 +824,7 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
       {html_names::kOnwheelAttr, kNoWebFeature, event_type_names::kWheel,
        nullptr},
       {html_names::kOnlocationAttr, kNoWebFeature, event_type_names::kLocation,
-       nullptr},
+       nullptr, &RuntimeEnabledFeatures::GeolocationElementEnabled},
 
       // Begin ARIA attributes.
       {html_names::kAriaActionsAttr, WebFeature::kARIAActionsAttribute,
@@ -935,13 +959,23 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
   if (!index) {
     return nullptr;
   }
-  return &attribute_triggers[*index];
+  const AttributeTriggers& trigger = attribute_triggers[*index];
+  // Check after lookup (not during once-per-process registration above) so
+  // non-trigger attributes avoid the virtual GetExecutionContext() call and
+  // runtime flag toggles / origin trials are respected.
+  if (trigger.is_enabled &&
+      !trigger.is_enabled(element.GetExecutionContext())) {
+    return nullptr;
+  }
+  return &trigger;
 }
 
 // static
 const AtomicString& HTMLElement::EventNameForAttributeName(
-    const QualifiedName& attr_name) {
-  const AttributeTriggers* triggers = TriggersForAttributeName(attr_name);
+    const QualifiedName& attr_name,
+    const Element& element) {
+  const AttributeTriggers* triggers =
+      TriggersForAttributeName(attr_name, element);
   if (triggers)
     return triggers->event;
   return g_null_atom;
@@ -955,8 +989,14 @@ void HTMLElement::AttributeChanged(const AttributeModificationParams& params) {
     EnsureElementInternals().DisabledAttributeChanged(
         DisabledChangedReason::kAttributeChanged);
     if (params.reason == AttributeModificationReason::kDirectly &&
-        IsDisabledFormControl() && AdjustedFocusedElementInTreeScope() == this)
-      blur();
+        IsDisabledFormControl() &&
+        AdjustedFocusedElementInTreeScope() == this) {
+      if (RuntimeEnabledFeatures::AsyncFocusFixupEnabled()) {
+        GetDocument().ScheduleFocusFixupCheck();
+      } else {
+        blur();
+      }
+    }
     return;
   }
   if (params.name == html_names::kReadonlyAttr &&
@@ -993,8 +1033,13 @@ void HTMLElement::AttributeChanged(const AttributeModificationParams& params) {
   // adjustedFocusedElementInTreeScope() is not trivial. We should check
   // attribute names, then call adjustedFocusedElementInTreeScope().
   if (params.name == html_names::kHiddenAttr && !params.new_value.IsNull()) {
-    if (AdjustedFocusedElementInTreeScope() == this)
-      blur();
+    if (AdjustedFocusedElementInTreeScope() == this) {
+      if (RuntimeEnabledFeatures::AsyncFocusFixupEnabled()) {
+        GetDocument().ScheduleFocusFixupCheck();
+      } else {
+        blur();
+      }
+    }
   } else if (params.name == html_names::kSpellcheckAttr) {
     if (GetDocument().GetFrame()) {
       GetDocument().GetFrame()->GetSpellChecker().RespondToChangedEnablement(
@@ -1010,6 +1055,10 @@ void HTMLElement::AttributeChanged(const AttributeModificationParams& params) {
     }
     if (AdjustedFocusedElementInTreeScope() != this)
       return;
+    if (RuntimeEnabledFeatures::AsyncFocusFixupEnabled()) {
+      GetDocument().ScheduleFocusFixupCheck();
+      return;
+    }
     // The attribute change may cause IsFocusable() to return false
     // for the element which had focus.
     //
@@ -1031,7 +1080,8 @@ void HTMLElement::AttributeChanged(const AttributeModificationParams& params) {
 }
 
 void HTMLElement::ParseAttribute(const AttributeModificationParams& params) {
-  const AttributeTriggers* triggers = TriggersForAttributeName(params.name);
+  const AttributeTriggers* triggers =
+      TriggersForAttributeName(params.name, *this);
   if (!triggers) {
     if (!params.name.NamespaceURI().IsNull()) {
       // AttributeTriggers lookup table does not support namespaced attributes.
@@ -1636,20 +1686,9 @@ bool HTMLElement::IsPopoverReady(PopoverTriggerAction action,
       !expected_document && action == PopoverTriggerAction::kShow &&
       (GetDocument().PopoverShowing() ||
        GetDocument().PopoverHidingNestingCount())) {
-    if (RuntimeEnabledFeatures::PopoverHintNestedShowExceptionEnabled()) {
-      maybe_throw_exception(
-          DOMExceptionCode::kInvalidStateError,
-          "Invalid to show a popover during another show operation");
-    } else {
-      // The spec says to throw an exception here, but doing so causes an issue:
-      // https://crbug.com/527495812
-      AddConsoleMessage(
-          mojom::blink::ConsoleMessageSource::kJavaScript,
-          mojom::blink::ConsoleMessageLevel::kWarning,
-          "It is invalid to show a popover during another show operation. Note "
-          "that this behavior has recently changed, and is being discussed here: "
-          "https://github.com/whatwg/html/pull/12345#issuecomment-4835361499");
-    }
+    maybe_throw_exception(
+        DOMExceptionCode::kInvalidStateError,
+        "Invalid to show a popover during another show operation");
     return false;
   }
 
@@ -1924,6 +1963,7 @@ bool HTMLElement::SetUnboundedElementActive(bool active,
   // Unlike Popover, no HTML invoker button closes an unbounded element, so
   // `source` is always null on close.
   Element* event_source = active ? source : nullptr;
+  ToggleEvent* before_event = nullptr;
   if (fire_events != UnboundedEvents::kSuppress) {
     class [[nodiscard]] ScopedTransitioning {
       STACK_ALLOCATED();
@@ -1957,7 +1997,7 @@ bool HTMLElement::SetUnboundedElementActive(bool active,
         (fire_events == UnboundedEvents::kFireCancelable)
             ? Event::Cancelable::kYes
             : Event::Cancelable::kNo;
-    ToggleEvent* before_event =
+    before_event =
         ToggleEvent::Create(event_type_names::kBeforetoggle, cancelable,
                             old_state, new_state, event_source);
     if (DispatchEvent(*before_event) != DispatchEventResult::kNotCanceled) {
@@ -2026,7 +2066,8 @@ bool HTMLElement::SetUnboundedElementActive(bool active,
     }
     ToggleEvent* event = ToggleEvent::Create(
         event_type_names::kToggle, Event::Cancelable::kNo, old_state,
-        active ? keywords::kOpen : keywords::kClosed, event_source);
+        active ? keywords::kOpen : keywords::kClosed,
+        before_event->SourceElement());
     event->SetTarget(this);
 
     event_data.setPendingEventTask(PostCancellableTask(
@@ -2480,7 +2521,7 @@ void HTMLElement::ShowPopoverInternal(Element* invoker,
   }
   ToggleEvent* after_event = ToggleEvent::Create(
       event_type_names::kToggle, Event::Cancelable::kNo, old_state,
-      /*new_state*/ keywords::kOpen, invoker);
+      /*new_state*/ keywords::kOpen, event->SourceElement());
   if (invoker && RuntimeEnabledFeatures::ShadowRootReferenceTargetEnabled(
                      invoker->GetExecutionContext())) {
     after_event->SetComposed(true);
@@ -2958,7 +2999,7 @@ PopoverHideResult HTMLElement::HidePopoverInternal(
     }
     ToggleEvent* after_event = ToggleEvent::Create(
         event_type_names::kToggle, Event::Cancelable::kNo, old_state,
-        /*new_state*/ keywords::kClosed, invoker);
+        /*new_state*/ keywords::kClosed, event->SourceElement());
     if (invoker && RuntimeEnabledFeatures::ShadowRootReferenceTargetEnabled(
                        invoker->GetExecutionContext())) {
       after_event->SetComposed(true);
@@ -3568,34 +3609,29 @@ bool HTMLElement::HandleCommandInternal(HTMLElement& invoker,
     return true;
   }
 
-  if (command == CommandEventType::kToggleOverscroll) {
+  if (Element::IsOverscrollCommand(command)) {
     CHECK(
         RuntimeEnabledFeatures::OverscrollAreasEnabled(GetExecutionContext()));
+    // Flush style and layout for this element so pending
+    // overscrollcontainer/overscrollarea changes and SnapContainerData are up
+    // to date before looking up the container and running the command.
+    GetDocument().UpdateStyleAndLayoutForNode(this,
+                                              DocumentUpdateReason::kScroll);
     if (Element* container = GetOverscrollContainer()) {
       if (auto* tracker = container->GetOverscrollAreaTracker()) {
-        tracker->ToggleArea(this);
-      }
-    }
-    return true;
-  }
-
-  if (command == CommandEventType::kShowOverscroll) {
-    CHECK(
-        RuntimeEnabledFeatures::OverscrollAreasEnabled(GetExecutionContext()));
-    if (Element* container = GetOverscrollContainer()) {
-      if (auto* tracker = container->GetOverscrollAreaTracker()) {
-        tracker->OpenArea(this);
-      }
-    }
-    return true;
-  }
-
-  if (command == CommandEventType::kHideOverscroll) {
-    CHECK(
-        RuntimeEnabledFeatures::OverscrollAreasEnabled(GetExecutionContext()));
-    if (Element* container = GetOverscrollContainer()) {
-      if (auto* tracker = container->GetOverscrollAreaTracker()) {
-        tracker->CloseArea(this);
+        switch (command) {
+          case CommandEventType::kToggleOverscroll:
+            tracker->ToggleArea(this);
+            break;
+          case CommandEventType::kShowOverscroll:
+            tracker->OpenArea(this);
+            break;
+          case CommandEventType::kHideOverscroll:
+            tracker->CloseArea(this);
+            break;
+          default:
+            NOTREACHED();
+        }
       }
     }
     return true;

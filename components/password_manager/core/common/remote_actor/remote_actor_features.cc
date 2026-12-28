@@ -42,20 +42,36 @@ BASE_FEATURE(kRemoteActorCredentialSharingSaveNewCredential,
 BASE_FEATURE(kRemoteActorCredentialSharingUploadNewCredential,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// When enabled, requires transient/popup user activation for
-// `chrome.requestAgentAuthentication()` in both the renderer and browser
-// processes. Disabled by default so requests do not require user activation
-// unless explicitly enabled.
+// When enabled, requires transient/popup user activation for primary
+// main-frame `chrome.requestAgentAuthentication()` calls in both the renderer
+// and browser processes. Disabled by default so primary main-frame requests do
+// not require user activation unless explicitly enabled; Search subframes
+// always require transient user activation (checked without consuming)
+// regardless of this flag.
 BASE_FEATURE(kRemoteActorCredentialSharingRequireUserActivation,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if !BUILDFLAG(IS_IOS)
-// When enabled, skips device reauthentication when auto-sharing a single
+// Kill switch for isolating enabled hardcoded remote actor origins (and their
+// non-OAC host subtrees, per `AddFutureIsolatedOrigins()`) in dedicated
+// processes on Desktop so they cannot share a renderer process with other
+// `*.google.com` or `*.corp.google.com` origins. Enabled by default.
+BASE_FEATURE(kRemoteActorCredentialSharingOriginIsolation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for allowing `https://search.google.com` direct child iframes
+// embedded in `https://www.google.com` to call
+// `chrome.requestAgentAuthentication()` and
+// `chrome.requestAgentManualAuthentication()` on Desktop. Enabled by default.
+BASE_FEATURE(kRemoteActorCredentialSharingSearchIframe,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for skipping device reauthentication when auto-sharing a single
 // credential for pre-consented (`user_has_already_consented`) remote actor
-// requests on Desktop. Disabled by default so device reauthentication is
-// preserved when enabled by the user.
+// requests on Desktop. Enabled by default; disabling restores device
+// reauthentication when enabled by the user.
 BASE_FEATURE(kRemoteActorCredentialSharingSkipReauthAlreadyConsented,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Gates the Desktop manual authentication flow for Gemini
 // (`RemoteActorType::kGemini`). Disabled by default.
@@ -68,18 +84,17 @@ BASE_FEATURE(kRemoteActorManualAuthenticationSearch,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // When enabled, requires and consumes transient/popup user activation for
-// `chrome.requestAgentManualAuthentication()` in both the renderer and browser
-// processes. Enabled by default so manual authentication requires a user
-// gesture unless explicitly disabled.
+// primary main-frame `chrome.requestAgentManualAuthentication()` calls in both
+// the renderer and browser processes. Enabled by default so manual
+// authentication requires a user gesture unless explicitly disabled; Search
+// subframes always require and consume transient user activation regardless of
+// this flag.
 BASE_FEATURE(kRemoteActorManualAuthenticationRequireUserActivation,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_IOS)
 
 // Optional JSON dictionary overriding Gemini (`RemoteActorType::kGemini`)
-// configuration and origin allowlists. Supported keys:
-// - "allowed_hosts": JSON array of additional HTTPS origin or host strings
-//   mapped to Gemini (additive to compiled-in default origins, taking
-//   precedence if a default origin is remapped)
+// configuration. Supported keys:
 // - "actor_name": UTF-8 display name shown as-is in the credential selection
 //   dialog (will not be translated)
 // - "learn_more_url": HTTPS URL opened from the dialog's learn-more link
@@ -93,8 +108,7 @@ BASE_FEATURE_PARAM(std::string,
                    "");
 
 // Optional JSON dictionary overriding Search Agent (`RemoteActorType::kSearch`)
-// configuration and origin allowlists. Supports the same keys as
-// `kRemoteActorGeminiConfigJson`.
+// configuration. Supports the same keys as `kRemoteActorGeminiConfigJson`.
 BASE_FEATURE_PARAM(std::string,
                    kRemoteActorSearchConfigJson,
                    &kRemoteActorCredentialSharingSearch,
@@ -156,6 +170,26 @@ bool RemoteActorCredentialSharingRequireUserActivationEnabled() {
       kRemoteActorCredentialSharingRequireUserActivation);
 #else
   return true;
+#endif
+}
+
+bool RemoteActorCredentialSharingOriginIsolationEnabled() {
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+  return base::FeatureList::IsEnabled(
+      kRemoteActorCredentialSharingOriginIsolation);
+#else
+  return false;
+#endif
+}
+
+bool RemoteActorCredentialSharingSearchIframeEnabled() {
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+  return RemoteActorCredentialSharingSearchEnabled() &&
+         RemoteActorCredentialSharingOriginIsolationEnabled() &&
+         base::FeatureList::IsEnabled(
+             kRemoteActorCredentialSharingSearchIframe);
+#else
+  return false;
 #endif
 }
 

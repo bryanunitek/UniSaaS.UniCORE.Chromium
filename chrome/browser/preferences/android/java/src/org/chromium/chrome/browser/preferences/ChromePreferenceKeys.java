@@ -94,6 +94,11 @@ public final class ChromePreferenceKeys {
     public static final String BACKGROUND_TAB_POOL_LAST_PROFILE_TOKEN =
             "Chrome.BackgroundTabPool.LastProfileToken";
 
+    /**
+     * Whether ChromeBackupWatcher has requested the initial Android key/value backup.
+     *
+     * <p>App-wide: Android key/value backup is global rather than per-profile.
+     */
     public static final String BACKUP_FIRST_BACKUP_DONE = "first_backup_done";
     public static final String BACKUP_FAILURE_COUNT = "android_backup_failure_count";
     public static final String BACKUP_RESTORE_STATUS = "android_restore_status";
@@ -215,24 +220,6 @@ public final class ChromePreferenceKeys {
     public static final String CUSTOM_TABS_ALWAYS_OPEN_IN_BROWSER =
             "Chrome.CustomTabs.AlwaysOpenInBrowser";
 
-    /** Package name of the client app that uses CCT service of the last launched CCT. */
-    public static final String CUSTOM_TABS_LAST_CLIENT_PACKAGE =
-            "Chrome.CustomTabs.LastClientPackage";
-
-    public static final String CUSTOM_TABS_LAST_CLOSE_TIMESTAMP =
-            "Chrome.CustomTabs.LastCloseTimestamp";
-    public static final String CUSTOM_TABS_LAST_CLOSE_TAB_INTERACTION =
-            "Chrome.CustomTabs.LastCloseTabInteraction";
-
-    /** The referrer URI string of the last launched CCT. */
-    public static final String CUSTOM_TABS_LAST_REFERRER = "Chrome.CustomTabs.LastReferrer";
-
-    /** {@link Activity#getTaskId()} of the last launched CCT. */
-    public static final String CUSTOM_TABS_LAST_TASK_ID = "Chrome.CustomTabs.LastTaskId";
-
-    /** Uri of the last launched CCT. */
-    public static final String CUSTOM_TABS_LAST_URL = "pref_last_custom_tab_url";
-
     public static final String CUSTOM_TABS_MISMATCH_NOTICE_SUPPRESSION_PERIOD_START =
             "Chrome.CustomTabs.MismatchNoticeSuppressionPeriodStart";
 
@@ -253,21 +240,6 @@ public final class ChromePreferenceKeys {
      */
     public static final String DEFAULT_BROWSER_PROMO_DEEP_LINK_COMPARE_OUTCOME_SOURCE =
             "Chrome.DefaultBrowserPromo.DeepLinkCompareOutcomeSource";
-
-    /**
-     * Indicates the state of the Android-OS-provided advanced-protection setting when Chrome was
-     * last opened. Used to determine whether to show on startup a message informing the user about
-     * the setting change.
-     */
-    public static final String OS_ADVANCED_PROTECTION_SETTING =
-            "Chrome.OsAdvancedProtection.DefaultEnabled";
-
-    /**
-     * Indicates the later time of: - user changing advanced-protection android-OS setting OR - user
-     * launching Chrome.
-     */
-    public static final String OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME =
-            "Chrome.OsAdvancedProtection.UpdatedTime";
 
     /**
      * Indicates that Chrome should show an alert to the user about data privacy if the device lock
@@ -508,10 +480,6 @@ public final class ChromePreferenceKeys {
     /** The version of the PersistentStoreManager. */
     public static final String TAB_PERSISTENCE_STORE_MANAGER_VERSION =
             "Chrome.TabPersistence.StoreManagerVersion";
-
-    /** KeyPrefix for tab store metrics stored in SharedPreferences. */
-    public static final KeyPrefix TAB_STORE_METRICS =
-            new KeyPrefix("Chrome.TabModel.TabStoreMetrics.*");
 
     /**
      * Indicates whether or not there is any persistent (i.e. non-transient) content in chrome that
@@ -884,11 +852,16 @@ public final class ChromePreferenceKeys {
                 // Migrated 12/2026 to ntp_prefs::kNtpMvtAiModeTileIndex.
                 "Chrome.NtpAurora.AiModeTileIndex",
                 CUSTOM_TABS_ALWAYS_OPEN_IN_BROWSER,
-                CUSTOM_TABS_LAST_CLIENT_PACKAGE,
-                CUSTOM_TABS_LAST_CLOSE_TAB_INTERACTION,
-                CUSTOM_TABS_LAST_CLOSE_TIMESTAMP,
-                CUSTOM_TABS_LAST_REFERRER,
-                CUSTOM_TABS_LAST_TASK_ID,
+                // Migrated 12/2026 to prefs::kCustomTabsLastClientPackage.
+                "Chrome.CustomTabs.LastClientPackage",
+                // Migrated 12/2026 to prefs::kCustomTabsLastCloseTabInteraction.
+                "Chrome.CustomTabs.LastCloseTabInteraction",
+                // Migrated 12/2026 to prefs::kCustomTabsLastCloseTimestamp.
+                "Chrome.CustomTabs.LastCloseTimestamp",
+                // Migrated 12/2026 to prefs::kCustomTabsLastReferrer.
+                "Chrome.CustomTabs.LastReferrer",
+                // Migrated 12/2026 to prefs::kCustomTabsLastTaskId.
+                "Chrome.CustomTabs.LastTaskId",
                 CUSTOM_TABS_MISMATCH_NOTICE_SUPPRESSION_PERIOD_START,
                 DEFAULT_BROWSER_PROMO_LAST_SESSION_COUNT,
                 DEFAULT_BROWSER_PROMO_LAST_PROMO_TIME,
@@ -952,8 +925,10 @@ public final class ChromePreferenceKeys {
                 NTP_LOCATION_POLICY_ENABLED,
                 OFFLINE_INDICATOR_V2_WALL_TIME_SHOWN_MS,
                 OPTIMIZATION_GUIDE_PUSH_NOTIFICATION_CACHE.pattern(),
-                OS_ADVANCED_PROTECTION_SETTING,
-                OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME,
+                // Migrated 12/2026 to prefs::kOsAdvancedProtectionSettingEnabled.
+                "Chrome.OsAdvancedProtection.DefaultEnabled",
+                // Migrated 12/2026 to prefs::kOsAdvancedProtectionSettingUpdatedTime.
+                "Chrome.OsAdvancedProtection.UpdatedTime",
                 PASSWORD_PROTECTION_ACCOUNTS,
                 PERSISTENT_OFFLINE_CONTENT_AVAILABILITY_STATUS,
                 POLICY_USER_FEEDBACK_ALLOWED,
@@ -1025,7 +1000,6 @@ public final class ChromePreferenceKeys {
                 TAB_PERSISTENCE_CURRENT_AUTHORITATIVE_STORE.pattern(),
                 TAB_PERSISTENCE_SHADOW_WRITTEN_STORE.pattern(),
                 TAB_PERSISTENCE_STORE_MANAGER_VERSION,
-                TAB_STORE_METRICS.pattern(),
                 TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE,
                 TIPS_NOTIFICATIONS_OPT_IN_PROMO_ACCEPTED,
                 TIPS_NOTIFICATIONS_OPT_IN_PROMO_SHOW_COUNT,
@@ -1084,7 +1058,8 @@ public final class ChromePreferenceKeys {
                 CRASH_UPLOAD_SUCCESS_GPU,
                 CRASH_UPLOAD_SUCCESS_OTHER,
                 CRASH_UPLOAD_SUCCESS_RENDERER,
-                CUSTOM_TABS_LAST_URL,
+                // Migrated 12/2026 to prefs::kCustomTabsLastUrl.
+                "pref_last_custom_tab_url",
                 DEPRECATED_HOMEPAGE_CUSTOM_URI,
                 DOWNLOAD_FOREGROUND_SERVICE_OBSERVERS,
                 DOWNLOAD_NEXT_DOWNLOAD_NOTIFICATION_ID,

@@ -14,7 +14,6 @@
 #include "chrome/browser/ui/webui/settings/search/settings_search_registry.h"
 #include "chrome/browser/ui/webui/settings/search/settings_section.h"
 #include "chrome/browser/ui/webui/settings/settings_utils.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
@@ -91,6 +90,9 @@ void AutofillSection::RegisterSearchItems(Profile* profile) {
                    IDS_AUTOFILL_MANAGE_PASSKEYS_TITLE,
                    IDS_SETTINGS_TAG_PASSKEYS);
 #endif
+  autofill.Add(SettingId::kAutofillSettings,
+               IDS_SETTINGS_YOUR_SAVED_INFO_AUTOFILL_SETTINGS_LABEL,
+               IDS_SETTINGS_TAG_AUTOFILL_SETTINGS);
   // Mirrors loadTimeData "autofillAiPageTitle".
   autofill.Add(SettingId::kSmarterFormUnderstanding,
                base::FeatureList::IsEnabled(
@@ -133,6 +135,8 @@ void AutofillSection::RegisterSearchItems(Profile* profile) {
   }
   payments.Add(SettingId::kCanMakePayment,
                IDS_SETTINGS_CAN_MAKE_PAYMENT_TOGGLE_LABEL);
+  payments.Add(SettingId::kPaymentMethods, IDS_AUTOFILL_PAYMENT_METHODS,
+               IDS_SETTINGS_TAG_PAYMENT_METHODS);
 
   Page contact_info(registry(), chrome::kContactInfoSubPage,
                     kContactInfoBreadcrumbs);
@@ -142,16 +146,15 @@ void AutofillSection::RegisterSearchItems(Profile* profile) {
   // computeShowGmailOtpFillingToggle_() (`accountInfo_`) in
   // contact_info_page.ts, and AddressDataManager::GetPrimaryAccountInfo()
   // (`ConsentLevel::kSignin`).
-  if (base::FeatureList::IsEnabled(
-          features::kGlicActorAutofillOneTimePassword) ||
-      base::FeatureList::IsEnabled(
-          autofill::features::kAutofillShowGmailOtpSuggestions)) {
+  if (settings_utils::IsAutofillGmailOtpFillingEnabled()) {
     signin::IdentityManager* identity_manager =
         IdentityManagerFactory::GetForProfile(profile->GetOriginalProfile());
     CHECK(identity_manager);
     identity_manager_observation_.Observe(identity_manager);
     UpdateGmailOtpFillingItem();
   }
+  contact_info.Add(SettingId::kAddresses, IDS_AUTOFILL_ADDRESSES,
+                   IDS_SETTINGS_TAG_ADDRESSES);
   // Mirrors loadTimeData "emailVerificationProtocolEnabled".
   if (base::FeatureList::IsEnabled(features::kEmailVerificationProtocol)) {
     contact_info.Add(SettingId::kEmailVerification,
@@ -177,6 +180,9 @@ void AutofillSection::RegisterSearchItems(Profile* profile) {
                            kDealsAndRewardsBreadcrumbs);
     deals_and_rewards.Add(SettingId::kFillDealsAndRewards,
                           IDS_AUTOFILL_DEALS_AND_REWARDS_OPT_IN_TOGGLE_LABEL);
+    deals_and_rewards.Add(SettingId::kLoyaltyCards,
+                          IDS_AUTOFILL_LOYALTY_CARDS_SUBMENU_TITLE,
+                          IDS_SETTINGS_TAG_LOYALTY_CARDS);
   }
 
   // Mirrors loadTimeData "shoppingIntegrationEnabled".
@@ -208,8 +214,12 @@ void AutofillSection::UpdateGmailOtpFillingItem() {
   signin::IdentityManager* identity_manager =
       identity_manager_observation_.GetSource();
   CHECK(identity_manager);
+  // LINT.IfChange(ShowGmailOtpFillingToggle)
+  // Feature-flag gate ("autofillGmailOtpFillingEnabled") is checked in
+  // RegisterSearchItems() before observing IdentityManager.
   const bool shown =
       identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin);
+  // LINT.ThenChange(//chrome/browser/resources/settings/autofill_page/contact_info/contact_info_page.ts:ShowGmailOtpFillingToggle)
   if (shown == gmail_otp_filling_shown_) {
     return;
   }

@@ -42,7 +42,10 @@ if (media_use_symphonia_demuxer) {
     sources = [ "symphonia_demuxer_bridge.rs" ]
     cxx_bindings = [ "symphonia_demuxer_bridge.rs" ]
     visibility = [ ":*" ]
-    deps = [ "//third_party/rust/symphonia/v0_6:lib" ]
+    deps = [
+      "//base:safe_conversions",
+      "//third_party/rust/symphonia/v0_6:lib",
+    ]
     cxx_public_deps = [ ":symphonia_source_bridge" ]
   }
 }
@@ -289,6 +292,7 @@ source_set("filters") {
       "android/media_codec_audio_decoder.h",
     ]
     deps += [ "//media/base/android" ]
+    public_deps = [ "//media/formats:usac_parser" ]
   }
 
   if (is_apple) {
@@ -313,6 +317,7 @@ source_set("filters") {
       "win/media_foundation_audio_decoder.h",
     ]
     deps += [ "//media/base/win:media_foundation_util" ]
+    public_deps = [ "//media/formats:usac_parser" ]
     if (enable_platform_dts_audio) {
       ldflags = [
         "/DELAYLOAD:packages/Microsoft.VCRTForwarders.140.1.0.6/runtimes/win10-x64/native/release/concrt140_app.dll",
@@ -432,6 +437,7 @@ source_set("unit_tests") {
       "decrypting_audio_decoder_unittest.cc",
       "decrypting_video_decoder_unittest.cc",
     ]
+    sources += [ "android/media_codec_audio_decoder_unittest.cc" ]
 
     if (media_use_ffmpeg) {
       sources += [ "android/video_frame_extractor_unittest.cc" ]
@@ -549,6 +555,7 @@ source_set("unit_tests") {
   if (media_use_symphonia_demuxer) {
     sources += [
       "symphonia_data_source_bridge_unittest.cc",
+      "symphonia_demuxer_fuzztest.cc",
       "symphonia_demuxer_stream_unittest.cc",
       "symphonia_demuxer_unittest.cc",
       "symphonia_demuxer_util_unittest.cc",

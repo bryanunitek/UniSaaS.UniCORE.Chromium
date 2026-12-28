@@ -184,6 +184,7 @@ PASS oldChildWindow.onloadstart is newChildWindow.onloadstart
 PASS oldChildWindow.onlostpointercapture is newChildWindow.onlostpointercapture
 PASS oldChildWindow.onmessage is newChildWindow.onmessage
 PASS oldChildWindow.onmessageerror is newChildWindow.onmessageerror
+PASS oldChildWindow.onmonetization is newChildWindow.onmonetization
 PASS oldChildWindow.onmousedown is newChildWindow.onmousedown
 PASS oldChildWindow.onmouseenter is newChildWindow.onmouseenter
 PASS oldChildWindow.onmouseleave is newChildWindow.onmouseleave
@@ -317,8 +318,6 @@ PASS oldChildWindow.speechSynthesis.speaking is newChildWindow.speechSynthesis.s
 PASS oldChildWindow.status is newChildWindow.status
 PASS oldChildWindow.statusbar.visible is newChildWindow.statusbar.visible
 PASS oldChildWindow.styleMedia.type is newChildWindow.styleMedia.type
-PASS oldChildWindow.toolManager.ontoolactivated is newChildWindow.toolManager.ontoolactivated
-PASS oldChildWindow.toolManager.ontoolcancel is newChildWindow.toolManager.ontoolcancel
 PASS oldChildWindow.toolbar.visible is newChildWindow.toolbar.visible
 PASS oldChildWindow.trustedTypes.defaultPolicy is newChildWindow.trustedTypes.defaultPolicy
 PASS oldChildWindow.viewport.segments is newChildWindow.viewport.segments

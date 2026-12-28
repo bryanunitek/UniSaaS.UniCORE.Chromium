@@ -53,10 +53,8 @@ void AddMenuItem(ui::SimpleMenuModel& menu, const Item& item, size_t index) {
                        base::checked_cast<int>(index),
                    item.label);
       // User-defined device names may contain '&', which should not be
-      // interpreted as a menu mnemonic accelerator or stripped when computing
-      // the accessible name in Views menus.
+      // interpreted as a menu mnemonic accelerator.
       menu.SetMayHaveMnemonicsAt(index, false);
-      menu.SetAccessibleNameAt(index, item.label);
       return;
     case Item::Type::kSeparator:
       menu.AddSeparator(ui::NORMAL_SEPARATOR);
@@ -73,14 +71,13 @@ void AddMenuItem(ui::SimpleMenuModel& menu, const Item& item, size_t index) {
 
 // static
 std::unique_ptr<SendTabToSelfSubMenuModel>
-SendTabToSelfSubMenuModel::MaybeCreateForTab(
-    content::WebContents* primary_web_contents,
-    ShareEntryPoint entry_point,
-    const GURL& target_url,
-    const std::string& target_title) {
+SendTabToSelfSubMenuModel::MaybeCreateForTab(content::WebContents* web_contents,
+                                             ShareEntryPoint entry_point,
+                                             const GURL& target_url,
+                                             const std::string& target_title) {
   std::unique_ptr<SendTabToSelfSubMenuController> controller =
       SendTabToSelfSubMenuController::MaybeCreateForTab(
-          primary_web_contents, entry_point, target_url, target_title);
+          web_contents, entry_point, target_url, target_title);
   if (!controller) {
     return nullptr;
   }

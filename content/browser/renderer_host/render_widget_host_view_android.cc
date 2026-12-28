@@ -58,7 +58,7 @@
 #include "components/viz/common/surfaces/frame_sink_id_allocator.h"
 #include "components/viz/common/surfaces/parent_local_surface_id_allocator.h"
 #include "content/browser/accessibility/browser_accessibility_manager_android.h"
-#include "content/browser/accessibility/web_contents_accessibility_base.h"
+#include "content/browser/accessibility/web_contents_accessibility_helper.h"
 #include "content/browser/android/gesture_listener_manager.h"
 #include "content/browser/android/ime_adapter_android.h"
 #include "content/browser/android/overscroll_controller_android.h"
@@ -1049,7 +1049,7 @@ void RenderWidgetHostViewAndroid::OnRenderFrameMetadataChangedBeforeActivation(
       top_content_offset, bottom_content_offset, controls_changed);
   // This needs to be called after GestureListenerManager::UpdateScrollInfo, as
   // it depends on frame info being updated during the UpdateScrollInfo call.
-  auto* wcax = GetWebContentsAccessibilityBase();
+  auto* wcax = GetWebContentsAccessibilityHelper();
   if (wcax)
     wcax->UpdateFrameInfo(metadata.page_scale_factor);
 
@@ -1081,26 +1081,21 @@ void RenderWidgetHostViewAndroid::OnRenderFrameMetadataChangedBeforeActivation(
   }
 }
 
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JRenderWidgetHostViewImpl>
 RenderWidgetHostViewAndroid::GetJavaObject() {
   if (!obj_) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    obj_.Reset(env, Java_RenderWidgetHostViewImpl_create(
+    obj_.Reset(env, RenderWidgetHostViewImplJni::create(
                         env, reinterpret_cast<intptr_t>(this)));
   }
-  return jni_zero::ScopedJavaLocalRef<jobject>(obj_);
+  return jni_zero::ScopedJavaLocalRef<JRenderWidgetHostViewImpl>(obj_);
 }
 
-bool RenderWidgetHostViewAndroid::IsReady(JNIEnv* env) {
+bool RenderWidgetHostViewAndroid::IsReady() {
   return HasValidFrame();
 }
 
-void RenderWidgetHostViewAndroid::DismissTextHandles(JNIEnv* env) {
-  DismissTextHandles();
-}
-
 void RenderWidgetHostViewAndroid::SetIsGestureNavigationMode(
-    JNIEnv* env,
     bool is_gesture_navigation_mode) {
   if (overscroll_controller_) {
     overscroll_controller_->SetIsGestureNavigationMode(
@@ -1116,8 +1111,7 @@ int32_t RenderWidgetHostViewAndroid::GetBackgroundColor(JNIEnv* env) {
   return *color;
 }
 
-void RenderWidgetHostViewAndroid::ShowContextMenuAtTouchHandle(JNIEnv* env,
-                                                               int32_t x,
+void RenderWidgetHostViewAndroid::ShowContextMenuAtTouchHandle(int32_t x,
                                                                int32_t y) {
   if (destroy_pending()) {
     return;
@@ -1128,7 +1122,7 @@ void RenderWidgetHostViewAndroid::ShowContextMenuAtTouchHandle(JNIEnv* env,
   }
 }
 
-void RenderWidgetHostViewAndroid::OnViewportInsetBottomChanged(JNIEnv* env) {
+void RenderWidgetHostViewAndroid::OnViewportInsetBottomChanged() {
   if (destroy_pending()) {
     return;
   }
@@ -1141,19 +1135,19 @@ void RenderWidgetHostViewAndroid::WriteContentBitmapToDiskAsync(
     int32_t width,
     int32_t height,
     jni_zero::JavaRef<jstring> jpath,
-    jni_zero::JavaRef<jobject> jcallback) {
+    jni_zero::JavaRef<JCallback<jstring>> jcallback) {
   base::OnceCallback<void(const content::CopyFromSurfaceResult&)>
-      result_callback =
-          base::BindOnce(&RenderWidgetHostViewAndroid::OnFinishGetContentBitmap,
-                         weak_ptr_factory_.GetWeakPtr(),
-                         jni_zero::ScopedJavaGlobalRef<jobject>(env, jcallback),
-                         base::android::ConvertJavaStringToUTF8(env, jpath));
+      result_callback = base::BindOnce(
+          &RenderWidgetHostViewAndroid::OnFinishGetContentBitmap,
+          weak_ptr_factory_.GetWeakPtr(),
+          jni_zero::ScopedJavaGlobalRef<JCallback<jstring>>(env, jcallback),
+          base::android::ConvertJavaStringToUTF8(env, jpath));
 
   CopyFromSurface(gfx::Rect(), gfx::Size(width, height), base::TimeDelta(),
                   std::move(result_callback));
 }
 
-void RenderWidgetHostViewAndroid::OnResume(JNIEnv* env) {
+void RenderWidgetHostViewAndroid::OnResume() {
   if (destroy_pending()) {
     return;
   }
@@ -2008,8 +2002,7 @@ void RenderWidgetHostViewAndroid::ShutdownAndDisconnect() {
   }
 
   if (obj_) {
-    Java_RenderWidgetHostViewImpl_clearNativePtr(
-        jni_zero::AttachCurrentThread(), obj_);
+    obj_->clearNativePtr(jni_zero::AttachCurrentThread());
     obj_.Reset();
   }
 }
@@ -2151,8 +2144,7 @@ RenderWidgetHostViewAndroid::GetFilteredGestureProviderForTesting() {
 void RenderWidgetHostViewAndroid::CopySharedImageFromExactSurface(
     const gfx::Rect& src_rect,
     const gfx::Size& output_size,
-    base::OnceCallback<void(scoped_refptr<gpu::ClientSharedImage>,
-                            viz::ReleaseCallback)> callback) {
+    ui::DelegatedFrameHostAndroid::CopySharedImageCallback callback) {
   CHECK(IsSurfaceAvailableForCopy())
       << "To copy the exact surface, it must be available for copy (embedded "
          "via the browser).";
@@ -2160,7 +2152,8 @@ void RenderWidgetHostViewAndroid::CopySharedImageFromExactSurface(
   CHECK(delegated_frame_host_);
   auto context_provider = GetRasterContextProvider();
   if (!context_provider) {
-    std::move(callback).Run(nullptr, viz::ReleaseCallback());
+    std::move(callback).Run(nullptr, viz::ReleaseCallback(),
+                            viz::CopyOutputResult::Error::kUnknown);
     return;
   }
 
@@ -2489,8 +2482,8 @@ void RenderWidgetHostViewAndroid::SynchronousCopyContents(
   std::move(callback).Run(viz::CopyOutputBitmapWithMetadata(bitmap));
 }
 
-WebContentsAccessibilityBase*
-RenderWidgetHostViewAndroid::GetWebContentsAccessibilityBase() const {
+WebContentsAccessibilityHelper*
+RenderWidgetHostViewAndroid::GetWebContentsAccessibilityHelper() const {
   return web_contents_accessibility_;
 }
 
@@ -2597,17 +2590,17 @@ void RenderWidgetHostViewAndroid::OnDidUpdateVisualPropertiesComplete(
 }
 
 void RenderWidgetHostViewAndroid::OnFinishGetContentBitmap(
-    jni_zero::JavaRef<jobject> callback,
+    jni_zero::JavaRef<JCallback<jstring>> callback,
     const std::string& path,
     const content::CopyFromSurfaceResult& result) {
-  JNIEnv* env = jni_zero::AttachCurrentThread();
   if (result.has_value()) {
     auto task_runner = base::ThreadPool::CreateSequencedTaskRunner(
         {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN});
     task_runner->PostTaskAndReplyWithResult(
         FROM_HERE, base::BindOnce(&CompressAndSaveBitmap, path, result->bitmap),
-        base::BindOnce(&base::android::RunStringCallbackAndroid,
-                       jni_zero::ScopedJavaGlobalRef<jobject>(env, callback)));
+        base::BindOnce(
+            &base::android::RunStringCallbackAndroid,
+            jni_zero::ScopedJavaGlobalRef<JCallback<jstring>>(callback)));
     return;
   }
   // If readback failed, call empty callback
@@ -4075,7 +4068,7 @@ void RenderWidgetHostViewAndroid::OnUpdateScopedSelectionHandles() {
 }
 
 void RenderWidgetHostViewAndroid::SetWebContentsAccessibility(
-    WebContentsAccessibilityBase* web_contents_accessibility) {
+    WebContentsAccessibilityHelper* web_contents_accessibility) {
   web_contents_accessibility_ = web_contents_accessibility;
   UpdateRootScrollOffsetUpdateFrequency();
 }

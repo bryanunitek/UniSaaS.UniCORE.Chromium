@@ -76,6 +76,7 @@ class COMPONENT_EXPORT(DEVICE_FIDO) VirtualCtap2Device
     bool hmac_secret_mc_support = false;
     bool prf_support = false;
     bool cmtg_key_support = false;
+    bool replaced_credentials_support = false;
     bool large_blob_support = false;
     // large_blob_extension_support indicates support for the single-extension
     // form of largeBlob. This form is implemented by hybrid authenticators and
@@ -141,11 +142,6 @@ class COMPONENT_EXPORT(DEVICE_FIDO) VirtualCtap2Device
     // resident_credential_storage is the number of resident credentials that
     // the device will store before returning KEY_STORE_FULL.
     size_t resident_credential_storage = 3;
-
-    // maximum_credential_count_per_rp_and_user is the maximum number of
-    // resident credentials stored per (RP ID, user handle) tuple. When
-    // exceeded, the oldest credential is evicted. Must be at least 1.
-    size_t maximum_credential_count_per_rp_and_user = 1;
 
     // return_immediate_invalid_credential_error causes an INVALID_CREDENTIAL
     // error to be returned from GetAssertion, before getting a touch, when no

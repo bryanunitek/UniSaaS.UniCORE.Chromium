@@ -5,6 +5,7 @@
 package org.chromium.chrome.browser.compositor.overlays.strip.reorder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
@@ -17,7 +18,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import android.app.Activity;
@@ -60,10 +63,12 @@ import org.chromium.chrome.browser.tab_ui.MultiThumbnailCardProvider;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tab_ui.TabThumbnailView;
 import org.chromium.chrome.browser.tab_ui.ThumbnailProvider.MultiThumbnailMetadata;
+import org.chromium.chrome.browser.tabmodel.TabGroupTitleUtils;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tasks.tab_management.TabGridCardUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
+import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataProvider;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupColorPickerUtils;
 import org.chromium.components.tab_groups.TabGroupId;
@@ -71,6 +76,8 @@ import org.chromium.components.tab_groups.TabGroupsFeatureMap;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.test.util.MockitoHelper;
 import org.chromium.url.JUnitTestGURLs;
+
+import java.util.List;
 
 /** Unit tests for {@link StripDragShadowView}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -86,15 +93,19 @@ public class StripDragShadowViewUnitTest {
     public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Captor private ArgumentCaptor<Callback<Bitmap>> mGetThumbnailCallbackCaptor;
+    @Captor private ArgumentCaptor<MultiThumbnailMetadata> mMetadataCaptor;
 
     @Mock private BrowserControlsStateProvider mMockBrowserControlsStateProvider;
     @Mock private MultiThumbnailCardProvider mMockMultiThumbnailCardProvider;
     @Mock private TabModelSelector mMockTabModelSelector;
     @Mock private StripDragShadowView.ShadowUpdateHost mMockShadowUpdateHost;
+    @Mock private TabListDataProvider mMockDataProvider;
 
     @Mock private TabContentManager mMockTabContentManager;
     @Mock private TabModel mMockTabModel;
     @Mock private Tab mMockTab;
+    @Mock private Tab mMockLiveTab;
+    @Mock private Tab mMockClosingTab;
     @Mock private TabFavicon mMockTabFavicon;
     @Mock private Bitmap mMockThumbnailBitmap;
     @Mock private Bitmap mMockOriginalFaviconBitmap;
@@ -131,7 +142,8 @@ public class StripDragShadowViewUnitTest {
                 mMockMultiThumbnailCardProvider,
                 mMockTabContentManager,
                 mMockTabModelSelector,
-                mMockShadowUpdateHost);
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
 
         mCardView = mStripDragShadowView.findViewById(R.id.card_view);
         mTitleView = mStripDragShadowView.findViewById(R.id.tab_title);
@@ -224,7 +236,77 @@ public class StripDragShadowViewUnitTest {
         LayoutParams layoutParams = mStripDragShadowView.getLayoutParams();
         assertEquals("Unexpected view width.", expectedWidth, layoutParams.width);
         assertEquals("Unexpected view height.", expectedHeight, layoutParams.height);
+        assertEquals("Unexpected measured width.", expectedWidth, mStripDragShadowView.getWidth());
+        assertEquals(
+                "Unexpected measured height.", expectedHeight, mStripDragShadowView.getHeight());
         assertNotNull("Should be animating.", mStripDragShadowView.getRunningAnimatorForTesting());
+        verify(mMockShadowUpdateHost, never()).requestUpdate();
+    }
+
+    @Test
+    public void testExpand_Unattached_MeasuresLaysOutAndRequestsUpdate() {
+        StripDragShadowView unattachedShadowView =
+                (StripDragShadowView)
+                        LayoutInflater.from(mActivity)
+                                .inflate(R.layout.strip_drag_shadow_view, null);
+        unattachedShadowView.initialize(
+                mMockBrowserControlsStateProvider,
+                mMockMultiThumbnailCardProvider,
+                mMockTabContentManager,
+                mMockTabModelSelector,
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
+
+        int sourceWidthPx = 120;
+        unattachedShadowView.prepareForTabDrag(mMockTab, sourceWidthPx);
+        unattachedShadowView.expand();
+
+        Resources resources = mActivity.getResources();
+        int expectedHeight =
+                resources.getDimensionPixelSize(R.dimen.tab_grid_card_header_height)
+                        + (2 * resources.getDimensionPixelSize(R.dimen.tab_grid_card_margin));
+        assertNull("Shadow view should remain unattached.", unattachedShadowView.getParent());
+        assertEquals("Unexpected width.", sourceWidthPx, unattachedShadowView.getWidth());
+        assertEquals("Unexpected height.", expectedHeight, unattachedShadowView.getHeight());
+        verify(mMockShadowUpdateHost, times(1)).requestUpdate();
+    }
+
+    @Test
+    public void testUpdate_HistoryFavicon_UnattachedReMeasuresAndLaysOut() {
+        StripDragShadowView unattachedShadowView =
+                (StripDragShadowView)
+                        LayoutInflater.from(mActivity)
+                                .inflate(R.layout.strip_drag_shadow_view, null);
+        unattachedShadowView.initialize(
+                mMockBrowserControlsStateProvider,
+                mMockMultiThumbnailCardProvider,
+                mMockTabContentManager,
+                mMockTabModelSelector,
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
+        ImageView faviconView = unattachedShadowView.findViewById(R.id.tab_favicon);
+        assertNull("Shadow view should remain unattached.", unattachedShadowView.getParent());
+
+        TabFavicon.setInstanceForTesting(mMockTabFavicon);
+        Promise<Bitmap> faviconPromise = new Promise<>();
+        when(mMockTabFavicon.getFaviconOrFallback()).thenReturn(faviconPromise);
+        when(mMockTab.getUrl()).thenReturn(null);
+
+        unattachedShadowView.prepareForTabDrag(mMockTab, /* sourceWidthPx= */ 120);
+        assertFalse(unattachedShadowView.isLayoutRequested());
+
+        Bitmap fetchedBitmap = Bitmap.createBitmap(48, 16, Bitmap.Config.ARGB_8888);
+        faviconPromise.fulfill(fetchedBitmap);
+        ShadowLooper.idleMainLooper();
+
+        assertNull("Shadow view should remain unattached.", unattachedShadowView.getParent());
+        assertFalse(
+                "Off-tree shadow view should clear pending layout request after async fetch.",
+                unattachedShadowView.isLayoutRequested());
+        assertFalse(
+                "Off-tree favicon view should clear pending layout request after async fetch.",
+                faviconView.isLayoutRequested());
+        verify(mMockShadowUpdateHost, times(1)).requestUpdate();
     }
 
     @Test
@@ -445,7 +527,8 @@ public class StripDragShadowViewUnitTest {
                 mMockMultiThumbnailCardProvider,
                 mMockTabContentManager,
                 mMockTabModelSelector,
-                mMockShadowUpdateHost);
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
 
         when(mMockTab.getTitle()).thenReturn("Custom Tab Title");
         mStripDragShadowView.prepareForTabDrag(mMockTab, /* sourceWidthPx= */ 0);
@@ -460,7 +543,8 @@ public class StripDragShadowViewUnitTest {
                 mMockMultiThumbnailCardProvider,
                 mMockTabContentManager,
                 mMockTabModelSelector,
-                mMockShadowUpdateHost);
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
 
         when(mMockTab.getTitle()).thenReturn("");
         mStripDragShadowView.prepareForTabDrag(mMockTab, /* sourceWidthPx= */ 0);
@@ -477,7 +561,8 @@ public class StripDragShadowViewUnitTest {
                 mMockMultiThumbnailCardProvider,
                 mMockTabContentManager,
                 mMockTabModelSelector,
-                mMockShadowUpdateHost);
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
 
         TabGroupId tabGroupId = TabGroupId.generateNew();
         when(mMockTabModelSelector.getModel(anyBoolean())).thenReturn(mMockTabModel);
@@ -491,6 +576,91 @@ public class StripDragShadowViewUnitTest {
     }
 
     @Test
+    public void testPrepareForGroupDrag_FromProvider_CustomTitleAndColor() {
+        mStripDragShadowView.initialize(
+                mMockBrowserControlsStateProvider,
+                mMockMultiThumbnailCardProvider,
+                mMockTabContentManager,
+                mMockTabModelSelector,
+                mMockShadowUpdateHost,
+                mMockDataProvider);
+
+        TabGroupId tabGroupId = TabGroupId.generateNew();
+        lenient().when(mMockTabModelSelector.getModel(anyBoolean())).thenReturn(mMockTabModel);
+        lenient()
+                .when(mMockTabModel.getTabGroupColorWithFallback(tabGroupId))
+                .thenReturn(TabGroupColorId.RED);
+        lenient().when(mMockTabModel.getTabGroupTitle(tabGroupId)).thenReturn("Stale Model Title");
+        lenient().when(mMockTab.isOffTheRecord()).thenReturn(true);
+        when(mMockTab.getTabGroupId()).thenReturn(tabGroupId);
+        when(mMockTab.isIncognitoBranded()).thenReturn(false);
+        when(mMockDataProvider.getTabGroupColor(tabGroupId)).thenReturn(TabGroupColorId.BLUE);
+        when(mMockDataProvider.getTabGroupTitle(tabGroupId)).thenReturn("Provider Title");
+
+        mStripDragShadowView.prepareForGroupDrag(mMockTab, /* sourceWidthPx= */ 0);
+
+        verifyNoInteractions(mMockTabModelSelector);
+        @ColorInt
+        int expectedGroupColor =
+                TabGroupColorPickerUtils.getTabGroupColorPickerItemColor(
+                        mActivity, TabGroupColorId.BLUE, /* isIncognito= */ false);
+        assertEquals(
+                "Unexpected card color.",
+                expectedGroupColor,
+                mCardView.getBackgroundTintList().getDefaultColor());
+        @ColorInt
+        int expectedTextColor =
+                TabGroupColorPickerUtils.getTabGroupColorPickerItemTextColor(
+                        mActivity, TabGroupColorId.BLUE, /* isIncognito= */ false);
+        assertEquals("Unexpected text color.", expectedTextColor, mTitleView.getCurrentTextColor());
+        assertEquals("Provider Title", mTitleView.getText().toString());
+        verify(mMockMultiThumbnailCardProvider)
+                .getTabThumbnailWithCallback(
+                        mMetadataCaptor.capture(),
+                        any(Size.class),
+                        eq(false),
+                        MockitoHelper.anyCallback());
+        assertEquals(
+                Integer.valueOf(TabGroupColorId.BLUE), mMetadataCaptor.getValue().tabGroupColor);
+    }
+
+    @Test
+    public void testPrepareForGroupDrag_FromProvider_UnsetTitleCountsLiveTabs() {
+        mStripDragShadowView.initialize(
+                mMockBrowserControlsStateProvider,
+                mMockMultiThumbnailCardProvider,
+                mMockTabContentManager,
+                mMockTabModelSelector,
+                mMockShadowUpdateHost,
+                mMockDataProvider);
+
+        TabGroupId tabGroupId = TabGroupId.generateNew();
+        lenient().when(mMockTabModelSelector.getModel(anyBoolean())).thenReturn(mMockTabModel);
+        when(mMockTab.getTabGroupId()).thenReturn(tabGroupId);
+        when(mMockTab.isIncognitoBranded()).thenReturn(true);
+        when(mMockDataProvider.getTabGroupColor(tabGroupId)).thenReturn(TabGroupColorId.CYAN);
+        when(mMockDataProvider.getTabGroupTitle(tabGroupId))
+                .thenReturn(TabGroupTitleUtils.UNSET_TAB_GROUP_TITLE);
+        when(mMockClosingTab.isClosing()).thenReturn(true);
+        when(mMockDataProvider.getTabsInGroup(tabGroupId))
+                .thenReturn(List.of(mMockTab, mMockClosingTab, mMockLiveTab));
+
+        mStripDragShadowView.prepareForGroupDrag(mMockTab, /* sourceWidthPx= */ 0);
+
+        verifyNoInteractions(mMockTabModelSelector);
+        @ColorInt
+        int expectedGroupColor =
+                TabGroupColorPickerUtils.getTabGroupColorPickerItemColor(
+                        mActivity, TabGroupColorId.CYAN, /* isIncognito= */ true);
+        assertEquals(
+                "Unexpected card color.",
+                expectedGroupColor,
+                mCardView.getBackgroundTintList().getDefaultColor());
+        assertEquals(
+                TabGroupTitleUtils.getDefaultTitle(mActivity, 2), mTitleView.getText().toString());
+    }
+
+    @Test
     public void testPrepareForTabDrag_NullLayoutParams() {
         StripDragShadowView unattachedShadowView =
                 (StripDragShadowView)
@@ -501,7 +671,8 @@ public class StripDragShadowViewUnitTest {
                 mMockMultiThumbnailCardProvider,
                 mMockTabContentManager,
                 mMockTabModelSelector,
-                mMockShadowUpdateHost);
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
 
         when(mMockTab.getTitle()).thenReturn("Test Title");
         unattachedShadowView.prepareForTabDrag(mMockTab, /* sourceWidthPx= */ 0);
@@ -520,7 +691,8 @@ public class StripDragShadowViewUnitTest {
                 mMockMultiThumbnailCardProvider,
                 mMockTabContentManager,
                 mMockTabModelSelector,
-                mMockShadowUpdateHost);
+                mMockShadowUpdateHost,
+                /* dataProvider= */ null);
 
         when(mMockTab.getTitle()).thenReturn("Test Title");
         when(mMockTab.getUrl()).thenReturn(JUnitTestGURLs.NTP_URL);

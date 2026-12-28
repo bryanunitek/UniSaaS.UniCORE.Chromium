@@ -2161,5 +2161,162 @@ TEST_F(NetworkHandlerRendererReportTest,
   EXPECT_EQ("h2", reverse_result->FindStr("protocol"));
 }
 
+// NetworkHandler::RecordResponseHead() populates the per-process store under
+// the renderer's request ID so updated service worker main scripts inherit
+// trusted connection and security metadata.
+TEST_F(NetworkHandlerRendererReportTest,
+       RecordResponseHeadPopulatesPerProcessStore) {
+  const GURL url("https://a.test/sw.js");
+  auto response_head = network::mojom::URLResponseHead::New();
+  response_head->remote_endpoint =
+      net::IPEndPoint(net::IPAddress(1, 2, 3, 4), 443);
+  response_head->alpn_negotiated_protocol = "h2";
+  response_head->was_fetched_via_spdy = true;
+  response_head->load_timing.socket_reused = true;
+  response_head->load_timing.socket_log_id = 77;
+  net::SSLInfo ssl_info;
+  ssl_info.cert =
+      net::ImportCertFromFile(net::GetTestCertsDirectory(), "ok_cert.pem");
+  net::SSLConnectionStatusSetVersion(net::SSL_CONNECTION_VERSION_TLS1_3,
+                                     &ssl_info.connection_status);
+  response_head->ssl_info = ssl_info;
+
+  NetworkHandler::RecordResponseHead(main_test_rfh()->GetProcess()->GetID(),
+                                     "1234.5", url, *response_head);
+
+  Report(MakeResponseReceived("1234.5", MakeRendererResponse(url.spec())));
+
+  base::DictValue event = TakeOneEvent();
+  const base::DictValue* result = event.FindDictByDottedPath("params.response");
+  ASSERT_TRUE(result);
+  EXPECT_EQ("secure", result->FindStr("securityState"));
+  EXPECT_TRUE(result->FindDict("securityDetails"));
+  EXPECT_EQ("1.2.3.4", result->FindStr("remoteIPAddress"));
+  EXPECT_EQ(443, result->FindInt("remotePort"));
+  EXPECT_EQ("h2", result->FindStr("protocol"));
+  EXPECT_EQ(true, result->FindBool("connectionReused"));
+  EXPECT_EQ(77.0, result->FindDouble("connectionId"));
+
+  // Guard clauses: non-HTTP(S) URLs and responses fetched via a service worker
+  // are not stored.
+  const GURL extension_url("chrome-extension://abcdef/sw.js");
+  NetworkHandler::RecordResponseHead(main_test_rfh()->GetProcess()->GetID(),
+                                     "1234.6", extension_url, *response_head);
+  Report(MakeResponseReceived("1234.6",
+                              MakeRendererResponse(extension_url.spec())));
+  base::DictValue non_http_event = TakeOneEvent();
+  const base::DictValue* non_http_result =
+      non_http_event.FindDictByDottedPath("params.response");
+  ASSERT_TRUE(non_http_result);
+  EXPECT_FALSE(non_http_result->contains("remoteIPAddress"));
+  EXPECT_FALSE(non_http_result->contains("securityDetails"));
+  EXPECT_EQ("chrome-extension", non_http_result->FindStr("protocol"));
+
+  auto sw_response_head = response_head.Clone();
+  sw_response_head->was_fetched_via_service_worker = true;
+  const GURL sw_url("https://a.test/from-sw.js");
+  NetworkHandler::RecordResponseHead(main_test_rfh()->GetProcess()->GetID(),
+                                     "1234.7", sw_url, *sw_response_head);
+  Report(MakeResponseReceived("1234.7", MakeRendererResponse(sw_url.spec())));
+  base::DictValue sw_event = TakeOneEvent();
+  const base::DictValue* sw_result =
+      sw_event.FindDictByDottedPath("params.response");
+  ASSERT_TRUE(sw_result);
+  EXPECT_FALSE(sw_result->contains("remoteIPAddress"));
+  EXPECT_FALSE(sw_result->contains("protocol"));
+}
+
+// Removing a response record (as Fetch.fulfillRequest does at the response
+// stage) prevents the synthetic response from inheriting the replaced load's
+// connection and security metadata.
+TEST_F(NetworkHandlerRendererReportTest,
+       RemoveResponseRecordDropsReplacedNetworkMetadata) {
+  const GURL url("https://a.test/fulfilled");
+  AddRecord("req-fulfill", url.spec(), *MakeRecord());
+  NetworkHandler::RemoveResponseRecord(main_test_rfh()->GetProcess()->GetID(),
+                                       "req-fulfill", url);
+
+  Report(MakeResponseReceived("req-fulfill", MakeRendererResponse(url.spec())));
+  base::DictValue event = TakeOneEvent();
+  const base::DictValue* result = event.FindDictByDottedPath("params.response");
+  ASSERT_TRUE(result);
+  EXPECT_EQ("unknown", result->FindStr("securityState"));
+  EXPECT_FALSE(result->contains("securityDetails"));
+  EXPECT_FALSE(result->contains("remoteIPAddress"));
+  EXPECT_FALSE(result->contains("remotePort"));
+  EXPECT_FALSE(result->contains("protocol"));
+}
+
+// In a service worker static routing race, fetch-event and cache winners skip
+// response record lookup so they do not inherit a losing network load's
+// metadata, while a network winner still uses its record.
+TEST_F(NetworkHandlerRendererReportTest,
+       ServiceWorkerStaticRoutingRaceSkipsLookupWhenNonNetworkWins) {
+  const GURL url("https://a.test/sw-race");
+  AddRecord("req-race", url.spec(), *MakeRecord());
+
+  auto make_routed_response =
+      [&](network::mojom::ServiceWorkerRouterSourceType actual_source) {
+        auto response = MakeRendererResponse(url.spec());
+        response->service_worker_response_source =
+            network::mojom::FetchResponseSource::kUnspecified;
+        response->service_worker_router_info =
+            network::mojom::ServiceWorkerRouterInfo::New();
+        response->service_worker_router_info->matched_source_type = network::
+            mojom::ServiceWorkerRouterSourceType::kRaceNetworkAndFetchEvent;
+        response->service_worker_router_info->actual_source_type =
+            actual_source;
+        return response;
+      };
+
+  // Fetch handler wins: skips the losing network record.
+  Report(MakeResponseReceived(
+      "req-race",
+      make_routed_response(
+          network::mojom::ServiceWorkerRouterSourceType::kFetchEvent)));
+  {
+    base::DictValue event = TakeOneEvent();
+    const base::DictValue* result =
+        event.FindDictByDottedPath("params.response");
+    ASSERT_TRUE(result);
+    EXPECT_EQ("unknown", result->FindStr("securityState"));
+    EXPECT_FALSE(result->contains("securityDetails"));
+    EXPECT_FALSE(result->contains("remoteIPAddress"));
+    EXPECT_FALSE(result->contains("protocol"));
+  }
+
+  // Cache wins: skips the losing network record.
+  Report(MakeResponseReceived(
+      "req-race", make_routed_response(
+                      network::mojom::ServiceWorkerRouterSourceType::kCache)));
+  {
+    base::DictValue event = TakeOneEvent();
+    const base::DictValue* result =
+        event.FindDictByDottedPath("params.response");
+    ASSERT_TRUE(result);
+    EXPECT_EQ("unknown", result->FindStr("securityState"));
+    EXPECT_FALSE(result->contains("securityDetails"));
+    EXPECT_FALSE(result->contains("remoteIPAddress"));
+    EXPECT_FALSE(result->contains("protocol"));
+  }
+
+  // Network wins: keeps full connection and security metadata from the record.
+  Report(MakeResponseReceived(
+      "req-race",
+      make_routed_response(
+          network::mojom::ServiceWorkerRouterSourceType::kNetwork)));
+  {
+    base::DictValue event = TakeOneEvent();
+    const base::DictValue* result =
+        event.FindDictByDottedPath("params.response");
+    ASSERT_TRUE(result);
+    EXPECT_EQ("secure", result->FindStr("securityState"));
+    EXPECT_TRUE(result->FindDict("securityDetails"));
+    EXPECT_EQ("1.2.3.4", result->FindStr("remoteIPAddress"));
+    EXPECT_EQ(443, result->FindInt("remotePort"));
+    EXPECT_EQ("h2", result->FindStr("protocol"));
+  }
+}
+
 }  // namespace
 }  // namespace content::protocol

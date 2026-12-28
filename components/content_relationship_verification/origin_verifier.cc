@@ -28,9 +28,9 @@ using base::android::ConvertJavaStringToUTF8;
 using content_relationship_verification::RelationshipCheckResult;
 using jni_zero::JavaRef;
 
-OriginVerifier::OriginVerifier(JNIEnv* env,
-                               JavaRef<jobject> obj,
-                               JavaRef<jobject> jbrowser_context_handle) {
+OriginVerifier::OriginVerifier(
+    JavaRef<JOriginVerifier> obj,
+    JavaRef<JBrowserContextHandle> jbrowser_context_handle) {
   jobject_.Reset(obj);
   content::BrowserContext* context =
       content::BrowserContextFromJavaHandle(jbrowser_context_handle);
@@ -43,10 +43,10 @@ OriginVerifier::~OriginVerifier() = default;
 
 bool OriginVerifier::VerifyOrigin(JNIEnv* env,
                                   JavaRef<jstring> j_package_name,
-                                  JavaRef<jobjectArray> j_fingerprints,
+                                  JavaRef<JArray<jstring>> j_fingerprints,
                                   JavaRef<jstring> j_origin,
                                   JavaRef<jstring> j_relationship,
-                                  JavaRef<jobject> jweb_contents) {
+                                  JavaRef<JWebContents> jweb_contents) {
   if (!j_package_name || !j_fingerprints || !j_origin || !j_relationship) {
     return false;
   }
@@ -83,24 +83,21 @@ void OriginVerifier::OnRelationshipCheckComplete(
 
   auto j_origin = base::android::ConvertUTF8ToJavaString(env, origin);
 
-  Java_OriginVerifier_onOriginVerificationResult(env, jobject_, j_origin,
-                                                 static_cast<int32_t>(result));
+  jobject_->onOriginVerificationResult(env, j_origin,
+                                       static_cast<int32_t>(result));
 }
 
 // static
 jni_zero::JniUniquePtr<OriginVerifier> OriginVerifier::Init(
-    JNIEnv* env,
-    JavaRef<jobject> obj,
-    JavaRef<jobject> jbrowser_context_handle) {
-  return jni_zero::MakeUnique<OriginVerifier>(env, obj,
-                                              jbrowser_context_handle);
+    JavaRef<JOriginVerifier> obj,
+    JavaRef<JBrowserContextHandle> jbrowser_context_handle) {
+  return jni_zero::MakeUnique<OriginVerifier>(obj, jbrowser_context_handle);
 }
 
 static jni_zero::JniUniquePtr<OriginVerifier> JNI_OriginVerifier_Init(
-    JNIEnv* env,
-    JavaRef<jobject> obj,
-    JavaRef<jobject> jbrowser_context_handle) {
-  return OriginVerifier::Init(env, obj, jbrowser_context_handle);
+    JavaRef<JOriginVerifier> obj,
+    JavaRef<JBrowserContextHandle> jbrowser_context_handle) {
+  return OriginVerifier::Init(obj, jbrowser_context_handle);
 }
 
 DEFINE_JNI(OriginVerifier)

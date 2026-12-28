@@ -4,6 +4,7 @@
 
 #include "chrome/browser/persisted_state_db/persisted_state_db.h"
 
+#include <cstdint>
 #include <utility>
 
 #include "base/android/callback_android.h"
@@ -22,7 +23,7 @@
 
 namespace {
 
-void OnUpdateCallback(jni_zero::JavaRef<jobject> joncomplete_for_testing,
+void OnUpdateCallback(jni_zero::JavaRef<JRunnable> joncomplete_for_testing,
                       bool success) {
   if (!success)
     LOG(WARNING) << "There was an error modifying PersistedStateDB";
@@ -33,7 +34,7 @@ void OnUpdateCallback(jni_zero::JavaRef<jobject> joncomplete_for_testing,
 }
 
 void OnLoadCallback(
-    jni_zero::JavaRef<jobject> jcallback,
+    jni_zero::JavaRef<JCallback<JArray<int8_t>>> jcallback,
     bool success,
     std::vector<SessionProtoDB<
         persisted_state_db::PersistedStateContentProto>::KeyAndValue> data) {
@@ -54,10 +55,11 @@ PersistedStateDB::PersistedStateDB(content::BrowserContext* browser_context)
 
 PersistedStateDB::~PersistedStateDB() = default;
 
-void PersistedStateDB::Save(JNIEnv* env,
-                            const std::string& key,
-                            jni_zero::JavaRef<jbyteArray> byte_array,
-                            jni_zero::JavaRef<jobject> oncomplete_for_testing) {
+void PersistedStateDB::Save(
+    JNIEnv* env,
+    const std::string& key,
+    jni_zero::JavaRef<JArray<int8_t>> byte_array,
+    jni_zero::JavaRef<JRunnable> oncomplete_for_testing) {
   std::string data;
   base::android::JavaByteArrayToString(env, byte_array, &data);
   persisted_state_db::PersistedStateContentProto proto;
@@ -65,34 +67,39 @@ void PersistedStateDB::Save(JNIEnv* env,
   proto.set_content_data(std::move(data));
   proto_db_->InsertContent(
       key, proto,
-      base::BindOnce(&OnUpdateCallback, jni_zero::ScopedJavaGlobalRef<jobject>(
-                                            oncomplete_for_testing)));
+      base::BindOnce(
+          &OnUpdateCallback,
+          jni_zero::ScopedJavaGlobalRef<JRunnable>(oncomplete_for_testing)));
 }
 
-void PersistedStateDB::Load(const std::string& key,
-                            jni_zero::JavaRef<jobject> callback) {
+void PersistedStateDB::Load(
+    const std::string& key,
+    jni_zero::JavaRef<JCallback<JArray<int8_t>>> callback) {
   proto_db_->LoadContentWithPrefix(
-      key, base::BindOnce(&OnLoadCallback,
-                          jni_zero::ScopedJavaGlobalRef<jobject>(callback)));
+      key,
+      base::BindOnce(
+          &OnLoadCallback,
+          jni_zero::ScopedJavaGlobalRef<JCallback<JArray<int8_t>>>(callback)));
 }
 
 void PersistedStateDB::Delete(
     const std::string& key,
-    jni_zero::JavaRef<jobject> oncomplete_for_testing) {
+    jni_zero::JavaRef<JRunnable> oncomplete_for_testing) {
   proto_db_->DeleteContentWithPrefix(
-      key, base::BindOnce(
-               &OnUpdateCallback,
-               jni_zero::ScopedJavaGlobalRef<jobject>(oncomplete_for_testing)));
+      key, base::BindOnce(&OnUpdateCallback,
+                          jni_zero::ScopedJavaGlobalRef<JRunnable>(
+                              oncomplete_for_testing)));
 }
 
 void PersistedStateDB::PerformMaintenance(
     const std::vector<std::string>& keys_to_keep,
     const std::string& key_substring_to_match,
-    jni_zero::JavaRef<jobject> oncomplete_for_testing) {
+    jni_zero::JavaRef<JRunnable> oncomplete_for_testing) {
   proto_db_->PerformMaintenance(
       keys_to_keep, key_substring_to_match,
-      base::BindOnce(&OnUpdateCallback, jni_zero::ScopedJavaGlobalRef<jobject>(
-                                            oncomplete_for_testing)));
+      base::BindOnce(
+          &OnUpdateCallback,
+          jni_zero::ScopedJavaGlobalRef<JRunnable>(oncomplete_for_testing)));
 }
 
 void PersistedStateDB::Destroy() {
@@ -101,8 +108,7 @@ void PersistedStateDB::Destroy() {
 }
 
 static int64_t JNI_LevelDBPersistedDataStorage_Init(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> jprofile) {
+    jni_zero::JavaRef<JBrowserContextHandle> jprofile) {
   return reinterpret_cast<intptr_t>(
       new PersistedStateDB(content::BrowserContextFromJavaHandle(jprofile)));
 }

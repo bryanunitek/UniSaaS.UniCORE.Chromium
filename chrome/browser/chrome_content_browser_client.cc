@@ -180,6 +180,7 @@
 #include "chrome/browser/profiles/renderer_updater.h"
 #include "chrome/browser/profiles/renderer_updater_factory.h"
 #include "chrome/browser/pwc/privileged_web_contents.h"
+#include "chrome/browser/pwc/pwc_component_policy.h"
 #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
 #include "chrome/browser/renderer_preferences_util.h"
 #include "chrome/browser/safe_browsing/url_checker_delegate_impl.h"
@@ -370,6 +371,7 @@
 #include "content/public/browser/browser_child_process_host.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_main_parts.h"
+#include "content/public/browser/browser_main_runner.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/browser_url_handler.h"
@@ -629,6 +631,7 @@
 #include "components/keep_alive_registry/keep_alive_registry.h"
 #include "components/password_manager/content/common/web_ui_constants.h"
 #include "components/password_manager/core/common/password_manager_features.h"
+#include "components/password_manager/core/common/remote_actor/remote_actor_credential_sharing_policy.h"
 #include "components/soda/soda_util.h"
 #include "components/webapps/isolated_web_apps/url_loading/url_loader_factory.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
@@ -844,6 +847,8 @@
 
 #if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
 #include "chrome/browser/screen_ai/screen_ai_install_state.h"
+#include "chrome/browser/text_detection/text_detection_impl.h"
+#include "services/shape_detection/public/mojom/textdetection.mojom.h"
 #endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
 
 #if BUILDFLAG(ENABLE_REQUEST_HEADER_INTEGRITY)
@@ -1049,12 +1054,6 @@ bool IsFileOrDirectoryPickerWithoutGestureAllowed(
 // Check if autoplay is allowed by policy configuration.
 bool IsAutoplayAllowedByPolicy(content::WebContents* contents,
                                PrefService* prefs) {
-#if BUILDFLAG(IS_ANDROID)
-  if (!base::FeatureList::IsEnabled(media::kAutoplayPoliciesAndroid)) {
-    return false;
-  }
-#endif
-
   if (!contents) {
     return false;
   }
@@ -2499,9 +2498,12 @@ bool ChromeContentBrowserClient::ShouldAllowMojoJsBindingsForFrame(
   // `IsInPrimaryMainFrame()` because this predicate is consulted from
   // `ReadyToCommitNavigation` before the frame commits, where
   // lifecycle-dependent queries return false.
-  if (!render_frame_host.GetParentOrOuterDocument() && web_contents &&
-      pwc::PrivilegedWebContents::FromWebContents(web_contents)) {
-    return true;
+  if (!render_frame_host.GetParentOrOuterDocument() && web_contents) {
+    // An agent's website is not trusted browser UI, so it never gets MojoJS.
+    const auto* pwc = pwc::PrivilegedWebContents::FromWebContents(web_contents);
+    if (pwc && pwc->component() != pwc::PrivilegedComponent::kAgent) {
+      return true;
+    }
   }
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   if (extensions::ExtensionId extension_id =
@@ -2798,6 +2800,12 @@ ChromeContentBrowserClient::GetOriginsRequiringDedicatedProcess() {
   if (DoesGaiaOriginRequireDedicatedProcess()) {
     isolated_origin_list.push_back(GaiaUrls::GetInstance()->gaia_origin());
   }
+
+#if !BUILDFLAG(IS_ANDROID)
+  std::ranges::move(
+      password_manager::GetRemoteActorOriginsRequiringDedicatedProcess(),
+      std::back_inserter(isolated_origin_list));
+#endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   auto origins_from_extensions = ChromeContentBrowserClientExtensionsPart::
@@ -4267,8 +4275,10 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
       !security_principal.IsWebUI()) {
     preferred_color_scheme = blink::mojom::PreferredColorScheme::kLight;
   } else {
-    if (profile.IsIncognitoProfile() && !security_principal.IsWebUI()) {
+    if (profile.IsIncognitoProfile() && !security_principal.IsWebUI() &&
+        !security_principal.SchemeIs(content::kChromeErrorScheme)) {
       // Incognito contents follow the device color mode by default.
+      // WebUI and error pages follow the incognito theme instead.
       preferred_color_scheme = ToBlinkPreferredColorScheme(
           ui::NativeTheme::GetInstanceForWeb()->preferred_color_scheme());
     } else {
@@ -6873,24 +6883,28 @@ class SpecialAccessFileURLLoaderFactory
   // associated with the returned mojo::PendingRemote and the receivers bound by
   // the Clone method).
   static mojo::PendingRemote<network::mojom::URLLoaderFactory> Create(
-      int child_id) {
+      int child_id,
+      base::FilePath profile_path) {
     mojo::PendingRemote<network::mojom::URLLoaderFactory> pending_remote;
 
     // The SpecialAccessFileURLLoaderFactory will delete itself when there are
     // no more receivers - see the
     // network::SelfDeletingURLLoaderFactory::OnDisconnect method.
     base::MakeSelfDeleting<SpecialAccessFileURLLoaderFactory>(
-        child_id, pending_remote.InitWithNewPipeAndPassReceiver());
+        child_id, std::move(profile_path),
+        pending_remote.InitWithNewPipeAndPassReceiver());
 
     return pending_remote;
   }
 
   SpecialAccessFileURLLoaderFactory(
       int child_id,
+      base::FilePath profile_path,
       mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver,
       base::SelfDeletingPassKey key)
       : network::SelfDeletingURLLoaderFactory(std::move(factory_receiver), key),
-        child_id_(child_id) {}
+        child_id_(child_id),
+        profile_path_(std::move(profile_path)) {}
   SpecialAccessFileURLLoaderFactory(const SpecialAccessFileURLLoaderFactory&) =
       delete;
   SpecialAccessFileURLLoaderFactory& operator=(
@@ -6918,10 +6932,12 @@ class SpecialAccessFileURLLoaderFactory
     content::CreateFileURLLoaderBypassingSecurityChecks(
         request, std::move(loader), std::move(client),
         /*observer=*/nullptr,
-        /* allow_directory_listing */ true);
+        /*allow_directory_listing=*/true,
+        /*extra_response_headers=*/nullptr, profile_path_);
   }
 
   int child_id_;
+  const base::FilePath profile_path_;
 };
 
 // The former host of chrome://omnibox-internals. HandleWebUI() rewrites it to
@@ -7022,9 +7038,9 @@ void InitializeFileURLLoaderFactoryForExtension(
   if ((type == Manifest::Type::kExtension ||
        type == Manifest::Type::kLegacyPackagedApp) &&
       extensions::util::AllowFileAccess(extension->id(), browser_context)) {
-    factories->emplace(
-        url::kFileScheme,
-        SpecialAccessFileURLLoaderFactory::Create(render_process_id));
+    factories->emplace(url::kFileScheme,
+                       SpecialAccessFileURLLoaderFactory::Create(
+                           render_process_id, browser_context->GetPath()));
   }
 }
 
@@ -9081,11 +9097,28 @@ void ChromeContentBrowserClient::OnKeepaliveRequestFinished() {
   DVLOG(1) << "OnKeepaliveRequestFinished: " << num_keepalive_requests_
            << " ==> " << num_keepalive_requests_ - 1;
   --num_keepalive_requests_;
-  if (num_keepalive_requests_ == 0) {
-    DVLOG(1) << "Stopping the keepalive timer";
-    keepalive_timer_.Stop();
-    // This deletes the keep alive handle attached to the timer function and
-    // unblock the shutdown sequence.
+  if (num_keepalive_requests_ == 0 && keepalive_timer_.IsRunning()) {
+    if (content::BrowserThread::IsThreadInitialized(
+            content::BrowserThread::UI) &&
+        !content::BrowserMainRunner::ExitedMainMessageLoop()) {
+      // Defer stopping `keepalive_timer_` (which drops its `ScopedKeepAlive`)
+      // while the main loop is running, so `BrowserProcessImpl::Unpin()` cannot
+      // synchronously pump a nested run loop inside `~KeepAliveURLLoader()`.
+      content::GetUIThreadTaskRunner({})->PostTask(
+          FROM_HERE, base::BindOnce(
+                         [](base::WeakPtr<ChromeContentBrowserClient> client) {
+                           if (client && client->num_keepalive_requests_ == 0) {
+                             DVLOG(1) << "Stopping the keepalive timer";
+                             client->keepalive_timer_.Stop();
+                           }
+                         },
+                         weak_factory_.GetWeakPtr()));
+    } else {
+      // Once the main loop has exited (or in tests without a UI thread), a
+      // posted UI task will not run, so stop the timer directly.
+      DVLOG(1) << "Stopping the keepalive timer";
+      keepalive_timer_.Stop();
+    }
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
 }
@@ -9321,20 +9354,29 @@ bool ChromeContentBrowserClient::ShouldPreconnectNavigation(
     content::RenderFrameHost* render_frame_host) {
   content::BrowserContext* browser_context =
       render_frame_host->GetBrowserContext();
+  if (prefetch::IsSomePreloadingEnabled(
+          *Profile::FromBrowserContext(browser_context)->GetPrefs()) !=
+      content::PreloadingEligibility::kEligible) {
+    return false;
+  }
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   // An extension could be blocking connections for privacy reasons, so skip
-  // optimization if there are any extensions with WebRequest permissions.
+  // optimization if an extension may block or redirect the navigation. Check
+  // `MayHaveProxiesForFrame` before querying the feature flag to avoid
+  // activating the trial on unaffected navigations.
   const auto* web_request_api =
       extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
           browser_context);
-  if (!web_request_api ||
-      web_request_api->MayHaveProxiesForFrame(render_frame_host)) {
+  if (!web_request_api) {
     return false;
   }
+  if (web_request_api->MayHaveProxiesForFrame(render_frame_host)) {
+    return base::FeatureList::IsEnabled(
+               features::kOptimizeWebRequestProxyForNavigationPreconnect) &&
+           !web_request_api->MayBlockRequestsForFrame(render_frame_host);
+  }
 #endif
-  return prefetch::IsSomePreloadingEnabled(
-             *Profile::FromBrowserContext(browser_context)->GetPrefs()) ==
-         content::PreloadingEligibility::kEligible;
+  return true;
 }
 
 bool ChromeContentBrowserClient::ShouldDisableOriginAgentClusterDefault(
@@ -10107,6 +10149,16 @@ void ChromeContentBrowserClient::BindLanguageDetectionDriver(
               kContentLanguageDetectionDriverUserDataKey));
   language_detection_driver->AddReceiver(std::move(receiver));
 }
+
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+void ChromeContentBrowserClient::BindTextDetection(
+    content::BrowserContext* browser_context,
+    content::ExecutionContextData& context_data,
+    mojo::PendingReceiver<shape_detection::mojom::TextDetection> receiver) {
+  text_detection::TextDetectionImpl::Create(browser_context, context_data,
+                                            std::move(receiver));
+}
+#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
 
 #if !BUILDFLAG(IS_ANDROID)
 void ChromeContentBrowserClient::QueryInstalledWebAppsByManifestId(

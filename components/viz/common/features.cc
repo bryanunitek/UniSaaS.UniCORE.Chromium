@@ -251,7 +251,6 @@ const base::FeatureParam<int> kCALayerNewLimitManyVideos{&kCALayerNewLimit,
 // callback. Currently only for frames that handle interaction.
 BASE_FEATURE(kVSyncAlignedPresentationForScrolling,
              base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kVSyncAlignedPresentation, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kUseDisplayRefreshRateForTimer, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kForceMacVSyncTimerForDebugging,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -509,6 +508,13 @@ BASE_FEATURE(kRenderNonMergedSurfaceAtBackingScale,
 BASE_FEATURE(kSoftwareReadbackIntoBlitDestination,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, OverlayProcessorUsingStrategy marks the primary plane as
+// kSoftwareProtected whenever a visible software-protected video quad (such as
+// Widevine L3) falls back to GPU compositing. Disabled by default so fallback
+// does not black out the entire webpage viewport during screen capture.
+BASE_FEATURE(kSoftwareProtectedPrimaryPlaneFallback,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Kill switch for https://crbug.com/569098933. When enabled, SoftwareRenderer
 // draws the first quad in a freshly cleared transparent render pass with
 // kSrcOver whenever the quad's blend mode evaluates to the source color onto a
@@ -626,16 +632,6 @@ NumCooldownFramesForAckOnSurfaceActivationDuringInteraction() {
   return static_cast<uint64_t>(
       kNumCooldownFramesForAckOnSurfaceActivationDuringInteraction.Get());
 }
-
-#if BUILDFLAG(IS_MAC)
-bool IsVSyncAlignedForScrolling() {
-  return base::FeatureList::IsEnabled(
-      features::kVSyncAlignedPresentationForScrolling);
-}
-bool IsVSyncAligned() {
-  return base::FeatureList::IsEnabled(features::kVSyncAlignedPresentation);
-}
-#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 bool IsCrosContentAdjustedRefreshRateEnabled() {

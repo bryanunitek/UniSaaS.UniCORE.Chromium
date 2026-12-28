@@ -120,8 +120,8 @@ import org.chromium.chrome.browser.ui.signin.signin_promo.SigninPromoCoordinator
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.util.BookmarkTestUtil;
-import org.chromium.chrome.test.util.MenuUtils;
 import org.chromium.chrome.test.util.browser.signin.SigninTestRule;
 import org.chromium.components.bookmarks.BookmarkId;
 import org.chromium.components.bookmarks.BookmarkItem;
@@ -138,6 +138,7 @@ import org.chromium.components.sync.SyncService;
 import org.chromium.components.sync.SyncService.SyncStateChangedListener;
 import org.chromium.content_public.browser.test.util.TouchCommon;
 import org.chromium.net.test.EmbeddedTestServer;
+import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.accessibility.AccessibilityStateTestHelper;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.display.DisplayUtil;
@@ -162,7 +163,8 @@ import java.util.stream.IntStream;
 @Batch(Batch.PER_CLASS)
 @DisableFeatures({
     ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT,
-    ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_DIALOG
+    ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_DIALOG,
+    ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_POPUP
 })
 @DisableIf.Device(DeviceFormFactor.AUTOMOTIVE) // crbug.com/462590301
 public class BookmarkTest {
@@ -268,18 +270,16 @@ public class BookmarkTest {
 
     @Test
     @SmallTest
-    @DisabledTest(message = "Flaky, crbug.com/342644856")
     @RequiresRestart("Tests lazy loading of partner bookmarks and bookmark model")
     public void testAddBookmark() throws Exception {
         mActivityTestRule.loadUrl(mTestPage);
         // Check partner bookmarks are lazily loaded.
         assertFalse(mBookmarkModel.isBookmarkModelLoaded());
 
-        // Click star button to bookmark the current tab.
-        MenuUtils.invokeCustomMenuActionSync(
-                InstrumentationRegistry.getInstrumentation(),
-                mActivityTestRule.getActivity(),
-                R.id.bookmark_this_page_id);
+        // Invoke the star button's menu action to bookmark the current tab.
+        // TODO(crbug.com/433553616): Click the star button once this test holds a Station.
+        ChromeTriggers.invokeCustomMenuAction(
+                R.id.bookmark_this_page_id, mActivityTestRule.getActivity());
         BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
         // All actions with BookmarkModel needs to run on UI thread.
         runOnUiThreadBlocking(
@@ -298,11 +298,9 @@ public class BookmarkTest {
 
         BookmarkTestUtil.waitForOfflinePageSaved(mTestPage);
 
-        // Click the star button again to launch the edit activity.
-        MenuUtils.invokeCustomMenuActionSync(
-                InstrumentationRegistry.getInstrumentation(),
-                mActivityTestRule.getActivity(),
-                R.id.bookmark_this_page_id);
+        // Invoke the star button's menu action again to launch the edit activity.
+        ChromeTriggers.invokeCustomMenuAction(
+                R.id.bookmark_this_page_id, mActivityTestRule.getActivity());
         BookmarkTestUtil.waitForEditActivity().finish();
     }
 
@@ -318,11 +316,10 @@ public class BookmarkTest {
                             mActivityTestRule.getProfile(/* incognito= */ false),
                             mBookmarkModel.getOtherFolderId());
                 });
-        // Click star button to bookmark the current tab.
-        MenuUtils.invokeCustomMenuActionSync(
-                InstrumentationRegistry.getInstrumentation(),
-                mActivityTestRule.getActivity(),
-                R.id.bookmark_this_page_id);
+        // Invoke the star button's menu action to bookmark the current tab.
+        // TODO(crbug.com/433553616): Click the star button once this test holds a Station.
+        ChromeTriggers.invokeCustomMenuAction(
+                R.id.bookmark_this_page_id, mActivityTestRule.getActivity());
         BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
         // All actions with BookmarkModel needs to run on UI thread.
         runOnUiThreadBlocking(
@@ -389,8 +386,7 @@ public class BookmarkTest {
     @SmallTest
     @Restriction({DeviceFormFactor.PHONE})
     public void testShowBookmarkManager_Phone() throws InterruptedException {
-        BookmarkTestUtil.loadEmptyPartnerBookmarksForTesting(mBookmarkModel);
-        BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
+        loadBookmarkModel();
 
         runOnUiThreadBlocking(
                 () -> {
@@ -411,8 +407,7 @@ public class BookmarkTest {
     @SmallTest
     @Restriction({DeviceFormFactor.ONLY_TABLET})
     public void testShowBookmarkManager_Tablet() throws Exception {
-        BookmarkTestUtil.loadEmptyPartnerBookmarksForTesting(mBookmarkModel);
-        BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
+        loadBookmarkModel();
 
         int initialTabCount =
                 ThreadUtils.runOnUiThreadBlocking(
@@ -455,8 +450,7 @@ public class BookmarkTest {
     @Restriction({DeviceFormFactor.PHONE})
     @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
     public void testUnfoldMovesBookmarkActivityToTab() {
-        BookmarkTestUtil.loadEmptyPartnerBookmarksForTesting(mBookmarkModel);
-        BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
+        loadBookmarkModel();
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         Tab parentTab = mActivityTestRule.getActivityTab();
         int initialTabCount = runOnUiThreadBlocking(cta.getTabModelSelector()::getTotalTabCount);
@@ -505,8 +499,7 @@ public class BookmarkTest {
     @Restriction({DeviceFormFactor.PHONE})
     @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
     public void testUnfoldWithEditActivityDefersSwapUntilResumed() throws ExecutionException {
-        BookmarkTestUtil.loadEmptyPartnerBookmarksForTesting(mBookmarkModel);
-        BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
+        loadBookmarkModel();
         BookmarkId bookmarkId = addBookmark(TEST_PAGE_TITLE_GOOGLE, mTestUrlA);
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         Tab parentTab = mActivityTestRule.getActivityTab();
@@ -662,9 +655,9 @@ public class BookmarkTest {
     @Test
     @MediumTest
     @Restriction({DeviceFormFactor.PHONE})
-    @DisabledTest(message = "crbug.com/411305260")
     public void testOpenFromReadingListAndNavigateBack() throws Exception {
         openBookmarkManager();
+        loadBookmarkModel();
         runOnUiThreadBlocking(
                 () ->
                         mBookmarkModel.addToReadingList(
@@ -759,18 +752,14 @@ public class BookmarkTest {
         // Open the new folder where these bookmarks were created.
         openFolder(folder);
 
-        assertEquals(
-                true,
-                mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
+        assertEquals(true, mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
 
         runOnUiThreadBlocking(mDelegate::openSearchUi);
 
         assertEquals(BookmarkUiMode.SEARCHING, mDelegate.getCurrentUiMode());
         assertEquals("No items are shown when a search is started.", 0, getBookmarkCount());
 
-        assertEquals(
-                true,
-                mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
+        assertEquals(true, mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
 
         exitSearch();
 
@@ -794,25 +783,19 @@ public class BookmarkTest {
                 () -> !itemView.isSelectedForTesting(),
                 "Expected item \"test\" to become not selected");
         assertEquals(BookmarkUiMode.SEARCHING, mDelegate.getCurrentUiMode());
-        assertEquals(
-                true,
-                mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
+        assertEquals(true, mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
 
         // Exit search UI.
         exitSearch();
         assertEquals(BookmarkUiMode.FOLDER, mDelegate.getCurrentUiMode());
 
         // Exit folder.
-        assertEquals(
-                true,
-                mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
+        assertEquals(true, mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
         pressBackButton();
         assertEquals(BookmarkUiMode.FOLDER, mDelegate.getCurrentUiMode());
 
         // Exit bookmark activity.
-        assertEquals(
-                false,
-                mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
+        assertEquals(false, mBookmarkManagerCoordinator.getHandleBackPressChangedSupplier().get());
         runOnUiThreadBlocking(mBookmarkActivity.getOnBackPressedDispatcher()::onBackPressed);
         ApplicationTestUtils.waitForActivityState(mBookmarkActivity, Stage.DESTROYED);
     }
@@ -1533,25 +1516,6 @@ public class BookmarkTest {
     @Test
     @MediumTest
     @Restriction(DeviceFormFactor.PHONE)
-    public void testMoveDownGoneForBottomElement() throws Exception {
-        addBookmarkWithPartner(TEST_PAGE_TITLE_GOOGLE, mTestUrlA);
-        addFolderWithPartner(TEST_FOLDER_TITLE);
-        openBookmarkManager();
-        BookmarkTestUtil.openMobileBookmarks(mItemsContainer, mDelegate, mBookmarkModel);
-
-        ImprovedBookmarkRow google = getNthBookmarkRow(2);
-        assertEquals(
-                "Wrong bookmark item selected.",
-                TEST_PAGE_TITLE_GOOGLE,
-                google.getTitleForTesting());
-        View more = google.findViewById(R.id.more);
-        runOnUiThreadBlocking(more::callOnClick);
-        onView(withText("Move down")).check(doesNotExist());
-    }
-
-    @Test
-    @MediumTest
-    @Restriction(DeviceFormFactor.PHONE)
     public void testMoveUpGoneForTopElement() throws Exception {
         addBookmark(TEST_PAGE_TITLE_GOOGLE, mTestUrlA);
         addFolder(TEST_FOLDER_TITLE);
@@ -1815,7 +1779,6 @@ public class BookmarkTest {
 
     @Test
     @SmallTest
-    @DisabledTest(message = "https://issues.chromium.org/331232180")
     public void testDeleteAllSelectedBookmarksInBackground() throws Exception {
         // Select one bookmark and then remove that in background.
         // In the meantime, the toolbar changes from selection mode to normal mode.
@@ -1840,7 +1803,7 @@ public class BookmarkTest {
         removeBookmark(googleId);
 
         RecyclerViewTestUtils.waitForStableMvcRecyclerView(mItemsContainer);
-        helper.waitForOnly();
+        helper.waitForNext();
         runOnUiThreadBlocking(
                 () -> {
                     assertFalse(
@@ -2172,37 +2135,6 @@ public class BookmarkTest {
                 });
     }
 
-    /**
-     * Adds a bookmark in the scenario where we have partner bookmarks.
-     *
-     * @param title The title of the bookmark to add.
-     * @param url The url of the bookmark to add.
-     * @return The BookmarkId of the added bookmark.
-     * @throws ExecutionException If something goes wrong while we are trying to add the bookmark.
-     */
-    private BookmarkId addBookmarkWithPartner(String title, GURL url) throws ExecutionException {
-        BookmarkTestUtil.loadEmptyPartnerBookmarksForTesting(mBookmarkModel);
-        return runOnUiThreadBlocking(
-                () ->
-                        mBookmarkModel.addBookmark(
-                                mBookmarkModel.getDefaultBookmarkFolder(), 0, title, url));
-    }
-
-    /**
-     * Adds a folder in the scenario where we have partner bookmarks.
-     *
-     * @param title The title of the folder to add.
-     * @return The BookmarkId of the added folder.
-     * @throws ExecutionException If something goes wrong while we are trying to add the bookmark.
-     */
-    private BookmarkId addFolderWithPartner(String title) throws ExecutionException {
-        BookmarkTestUtil.loadEmptyPartnerBookmarksForTesting(mBookmarkModel);
-        return runOnUiThreadBlocking(
-                () ->
-                        mBookmarkModel.addFolder(
-                                mBookmarkModel.getDefaultBookmarkFolder(), 0, title));
-    }
-
     private void simulateDragForTestsOnUiThread(int start, int end) {
         runOnUiThreadBlocking(() -> mAdapter.simulateDragForTests(start, end));
     }
@@ -2255,20 +2187,12 @@ public class BookmarkTest {
                 "Expected to enter search mode");
     }
 
-    private void clickMoreButtonOnFirstItem(String expectedBookmarkItemTitle) {
-        ImprovedBookmarkRow firstItem = waitForNthBookmarkRow(1);
-        assertEquals(
-                "Wrong bookmark item selected.",
-                expectedBookmarkItemTitle,
-                firstItem.getTitleForTesting());
-        View more = firstItem.findViewById(R.id.more);
-        runOnUiThreadBlocking(more::callOnClick);
-    }
-
     private void selectShowInFolderOnFirstItem(
             String expectedTitle, int expectedFolderBookmarkCount) {
-        clickMoreButtonOnFirstItem(expectedTitle);
-        waitForView(withText("Show in folder")).click();
+        ImprovedBookmarkRow firstItem = waitForNthBookmarkRow(1);
+        assertEquals(
+                "Wrong bookmark item selected.", expectedTitle, firstItem.getTitleForTesting());
+        clickRowMoreMenuItem(firstItem, "Show in folder");
         pollForModeAndCount(BookmarkUiMode.FOLDER, expectedFolderBookmarkCount);
     }
 
@@ -2426,6 +2350,14 @@ public class BookmarkTest {
                     moreButton.callOnClick();
                     assertTrue(moreButton.getHost().isMenuShowing());
                 });
+        KeyboardVisibilityDelegate keyboardDelegate =
+                mBookmarkActivity != null
+                        ? mBookmarkActivity.getKeyboardDelegateForTesting()
+                        : mActivityTestRule.getKeyboardDelegate();
+        CriteriaHelper.pollUiThread(
+                () ->
+                        Criteria.checkThat(
+                                keyboardDelegate.isKeyboardVisible(mItemsContainer), is(false)));
         onView(withId(R.id.menu_list)).inRoot(isPlatformPopup()).check(matches(isDisplayed()));
         onView(withText(itemText)).inRoot(isPlatformPopup()).perform(click());
     }

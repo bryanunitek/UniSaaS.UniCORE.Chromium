@@ -73,6 +73,7 @@ source_set("model") {
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
+    "//ios/chrome/browser/intelligence/actor/public:host_suffix",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/bwg/metrics",
     "//ios/chrome/browser/intelligence/bwg/utils:constants",
@@ -100,7 +101,10 @@ source_set("model") {
     "//ui/base",
     "//url",
   ]
-  public_deps = [ "//base" ]
+  public_deps = [
+    ":custom_ui",
+    "//base",
+  ]
   frameworks = [
     "UIKit.framework",
     "AVFoundation.framework",
@@ -131,6 +135,7 @@ source_set("browser_agent") {
     "//components/keyed_service/core",
     "//components/optimization_guide/proto:optimization_guide_proto",
     "//components/prefs",
+    "//components/segmentation_platform/embedder/home_modules/tips_manager:signal_constants",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/app_bar/ui",
     "//ios/chrome/browser/app_bar/ui:constants",
@@ -170,6 +175,8 @@ source_set("browser_agent") {
     "//ios/chrome/browser/signin/model",
     "//ios/chrome/browser/signin/model:authentication_service",
     "//ios/chrome/browser/tabs/model:dependency_installer",
+    "//ios/chrome/browser/tips_manager/model:factory",
+    "//ios/chrome/browser/tips_manager/model:tips_manager",
     "//ios/chrome/browser/url_loading/model",
     "//ios/chrome/common/app_group",
     "//ios/public/provider/chrome/browser/bwg:gemini_api",
@@ -373,6 +380,14 @@ source_set("config") {
   ]
 }
 
+source_set("header_menu_item") {
+  sources = [
+    "gemini_header_menu_item.h",
+    "gemini_header_menu_item.mm",
+  ]
+  deps = [ "//ios/public/provider/chrome/browser/bwg:gemini_api" ]
+}
+
 source_set("page_context") {
   sources = [
     "gemini_page_context.h",
@@ -437,6 +452,7 @@ source_set("unit_tests") {
     "gemini_configuration_unittest.mm",
     "gemini_custom_ui_handler_unittest.mm",
     "gemini_gateway_manager_unittest.mm",
+    "gemini_header_menu_item_unittest.mm",
     "gemini_link_opening_handler_unittest.mm",
     "gemini_page_context_unittest.mm",
     "gemini_page_state_change_handler_unittest.mm",
@@ -459,6 +475,7 @@ source_set("unit_tests") {
     ":gemini_capabilities_manager_factory",
     ":gemini_service",
     ":gemini_service_factory",
+    ":header_menu_item",
     ":model",
     ":page_context",
     ":tab_helper",
@@ -481,6 +498,7 @@ source_set("unit_tests") {
     "//components/safe_browsing/core/common:threat_enums",
     "//components/safe_browsing/ios/browser:allow_list",
     "//components/search_engines",
+    "//components/segmentation_platform/embedder/home_modules/tips_manager:signal_constants",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager:test_support",
@@ -501,6 +519,7 @@ source_set("unit_tests") {
     "//ios/chrome/browser/intelligence/actor/model:tab_helper",
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
+    "//ios/chrome/browser/intelligence/actor/public:host_suffix",
     "//ios/chrome/browser/intelligence/actor/test:fake_enterprise_policy_checker",
     "//ios/chrome/browser/intelligence/actor/test:test_support",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_interface",
@@ -551,6 +570,8 @@ source_set("unit_tests") {
     "//ios/chrome/browser/sync/model:test_support",
     "//ios/chrome/browser/tab_insertion/model",
     "//ios/chrome/browser/tab_picker/public",
+    "//ios/chrome/browser/tips_manager/model:factory",
+    "//ios/chrome/browser/tips_manager/model:tips_manager",
     "//ios/chrome/browser/url_loading/model",
     "//ios/chrome/browser/url_loading/model:test_support",
     "//ios/chrome/browser/web/model/web_view_proxy",

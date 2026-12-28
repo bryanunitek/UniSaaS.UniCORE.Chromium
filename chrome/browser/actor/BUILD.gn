@@ -100,6 +100,7 @@ source_set("actor") {
     "transport/chrome_actuation_transport_handler_factory.h",
     "transport/credential_selection_payload.h",
     "transport/credential_selection_yield_handler.h",
+    "transport/navigation_confirmation_yield_handler.h",
     "transport/tab_context_item_uploader.h",
     "transport/user_confirmation_yield_handler.h",
     "transport/yield_screenshot_capturer.h",
@@ -334,6 +335,7 @@ source_set("impl") {
     "transport/browser_actuator_actor_task_delegate.cc",
     "transport/credential_selection_payload.cc",
     "transport/credential_selection_yield_handler.cc",
+    "transport/navigation_confirmation_yield_handler.cc",
     "transport/tab_context_item_uploader.cc",
     "transport/user_confirmation_yield_handler.cc",
     "transport/yield_screenshot_capturer.cc",
@@ -475,9 +477,9 @@ source_set("impl") {
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_live_tab_context",
       "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui/initial_webui:window_creation",
       "//chrome/browser/ui/side_panel",
       "//chrome/browser/ui/side_panel:side_panel_views_dependent",
-      "//chrome/browser/ui/waap:window_creation",
       "//ui/views",
     ]
   }
@@ -557,6 +559,7 @@ source_set("types") {
   sources = [
     "actor_flow_delegate.cc",
     "actor_flow_delegate.h",
+    "actor_task_delegate.cc",
     "actor_task_delegate.h",
     "autofill_selection_dialog_event_handler.h",
     "tool_result_data.cc",
@@ -706,6 +709,7 @@ source_set("unit_tests") {
     "transport/chrome_actuation_transport_handler_factory_unittest.cc",
     "transport/credential_selection_payload_unittest.cc",
     "transport/credential_selection_yield_handler_unittest.cc",
+    "transport/navigation_confirmation_yield_handler_unittest.cc",
     "transport/tab_context_item_uploader_unittest.cc",
     "transport/user_confirmation_yield_handler_unittest.cc",
     "transport/yield_screenshot_capturer_unittest.cc",
@@ -868,6 +872,7 @@ source_set("browser_tests") {
     "actor_util_browsertest.cc",
     "javascript_dialog_interceptor_browsertest.cc",
     "tools/execute_js_tool_browsertest.cc",
+    "tools/file_upload_tool_browsertest.cc",
     "tools/get_pointer/get_pointer_tool_browsertest.cc",
     "tools/get_pointer/pointer_context_capturer_browsertest.cc",
     "tools/get_screenshot_tool_browsertest.cc",
@@ -880,6 +885,7 @@ source_set("browser_tests") {
     "tools/window_management_tool_browsertest.cc",
     "transport/actor_keyed_service_adapter_browsertest.cc",
     "transport/browser_actuator_actor_flow_delegate_browsertest.cc",
+    "transport/user_confirmation_yield_browsertest.cc",
   ]
 
   if (is_win || is_mac || is_linux || is_chromeos) {
@@ -891,6 +897,7 @@ source_set("browser_tests") {
     ":impl_test_support",
     ":test_support",
     ":tools_test_support",
+    ":transport_test_support",
     "ui:event_dispatcher",
     "//chrome/browser:chrome_content_browser_client",
     "//chrome/browser/affiliations",
@@ -1016,7 +1023,6 @@ source_set("browser_tests") {
       "tools/bookmark_management_tool_browsertest.cc",
       "tools/click_tool_browsertest.cc",
       "tools/drag_and_release_tool_browsertest.cc",
-      "tools/file_upload_tool_browsertest.cc",
       "tools/find_and_highlight_tool_browsertest.cc",
       "tools/gemini_panel_tool_browsertest.cc",
       "tools/history_tool_browsertest.cc",

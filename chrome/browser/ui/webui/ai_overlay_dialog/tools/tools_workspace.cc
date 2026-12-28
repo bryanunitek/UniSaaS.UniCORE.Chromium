@@ -50,12 +50,12 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_action_context_desktop.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
 #include "ui/base/base_window.h"
@@ -934,9 +934,9 @@ void ExecuteMoveToNewWindowAction(BrowserWindowInterface* current_browser,
     return;
   }
   BrowserWindowInterface* new_browser =
-      waap::CreateBrowserWindowAndRecordCreationSource(
+      initial_webui::CreateBrowserWindowAndRecordCreationSource(
           BrowserWindowCreateParams(*profile, true),
-          waap::NewWindowCreationSource::kMoveTabsToNewWindow);
+          initial_webui::NewWindowCreationSource::kMoveTabsToNewWindow);
   if (!new_browser) {
     return;
   }
@@ -1247,18 +1247,10 @@ base::DictValue AiOverlayTools::BuildWorkspaceSnapshot() {
                 group_dict.Set("is_collapsed", false);
               }
 
-              // Check if saved/shared in sync service
+              // Check if saved in sync service.
               if (sync_service) {
-                std::optional<tab_groups::SavedTabGroup> saved_group =
-                    sync_service->GetGroup(group_id);
-                if (saved_group) {
-                  group_dict.Set("is_saved", true);
-                  group_dict.Set("is_shared",
-                                 saved_group->collaboration_id().has_value());
-                } else {
-                  group_dict.Set("is_saved", false);
-                  group_dict.Set("is_shared", false);
-                }
+                group_dict.Set("is_saved",
+                               sync_service->GetGroup(group_id).has_value());
               }
 
               groups_in_window.Append(std::move(group_dict));
@@ -1398,7 +1390,6 @@ base::DictValue AiOverlayTools::BuildWorkspaceSnapshot() {
                      saved_group.saved_guid().AsLowercaseString());
       saved_dict.Set("title", base::UTF16ToUTF8(saved_group.title()));
       saved_dict.Set("color", TabGroupColorToString(saved_group.color()));
-      saved_dict.Set("is_shared", saved_group.collaboration_id().has_value());
       saved_dict.Set("is_open", false);
 
       base::ListValue saved_tabs_list;

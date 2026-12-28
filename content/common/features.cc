@@ -49,6 +49,12 @@ BASE_FEATURE(kAncestorThrottleEvaluateRedirectSource,
 BASE_FEATURE(kAndroidDesktopStyleScrollbars, base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
+// When enabled, advertises Blink's supported image MIME types to Android IMEs
+// instead of "image/*" so IMEs transcode unsupported formats such as HEIF.
+// Kill switch for crbug.com/593905277.
+BASE_FEATURE(kAndroidImeSupportedImageMimeTypes,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Restarts input before showing the keyboard when a previous restartInput()
 // was skipped while the keyboard was hidden. Kill switch for b/500230096.
 BASE_FEATURE(kAndroidRestartInputAfterHiddenStateUpdate,
@@ -784,14 +790,9 @@ BASE_FEATURE(kRestrictOrientationLockToPhones,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
 
-// Fix for scrolling to focused editable input fields after tapping to show the
-// on-screen keyboard (crbug.com/462636368).
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kSandboxedProcessServiceLimitOnAndroid,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kScrollAfterOSKViewportShrinkFix,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Keeps re-scrolling the focused editable node into view when the on-screen
 // keyboard shrinks the viewport again after the initial show (e.g. Gboard

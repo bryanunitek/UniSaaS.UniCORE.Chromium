@@ -29,11 +29,14 @@
 #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
 #include "services/network/public/mojom/url_response_head.mojom-forward.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/mojom/content_extraction/script_tools.mojom.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
+#include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-shared.h"
 #include "third_party/blink/public/mojom/loader/transferrable_url_loader.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
 #include "third_party/blink/public/mojom/security_context/insecure_request_policy.mojom-forward.h"
 #include "third_party/blink/public/mojom/usb/web_usb_service.mojom-forward.h"
+#include "third_party/blink/public/mojom/webid/email_verification_request.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -99,6 +102,8 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
                               RenderFrameHost* child_frame) override;
   void ReportInspectorIssue(blink::mojom::InspectorIssueInfoPtr issue) override;
   bool IsTestRenderFrameHost() const override;
+  std::vector<blink::mojom::ScriptToolPtr> GetScriptToolsForHostedAgents()
+      override;
 
   // Public overrides to expose RenderFrameHostImpl's mojo methods to tests.
   void DidFailLoadWithError(const GURL& url, int error_code) override;
@@ -129,6 +134,8 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
   const std::vector<std::pair<std::string, std::string>>&
   GetInterventionReports() const override;
   void SimulateManifestURLUpdate(const GURL& manifest_url) override;
+  void SetScriptToolsForHostedAgents(
+      std::vector<blink::mojom::ScriptToolPtr> tools) override;
   TestRenderFrameHost* AppendFencedFrame() override;
   void CreateWebUsbServiceForTesting(
       mojo::PendingReceiver<blink::mojom::WebUsbService> receiver) override;
@@ -364,6 +371,10 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
 
   mojom::DidCommitProvisionalLoadInterfaceParamsPtr
   BuildDidCommitInterfaceParams(bool is_same_document);
+
+  // Set by `SetScriptToolsForHostedAgents()`.
+  std::optional<std::vector<blink::mojom::ScriptToolPtr>>
+      script_tools_for_user_agent_;
 
   // Keeps a running vector of messages sent to AddMessageToConsole.
   std::vector<std::string> console_messages_;

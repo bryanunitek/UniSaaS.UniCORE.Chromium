@@ -23,6 +23,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_metrics.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_sync_service_initialized_observer.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -43,7 +44,6 @@
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -63,6 +63,7 @@
 #include "ui/base/clipboard/clipboard_url_info.h"
 #include "ui/base/clipboard/test/clipboard_test_util.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/models/image_model.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/test/test_event.h"
@@ -474,7 +475,7 @@ IN_PROC_BROWSER_TEST_F(TabGroupEditorBubbleViewDialogBrowserTest,
     ASSERT_TRUE(new_browser);
     auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
     ASSERT_TRUE(manager);
-    EXPECT_EQ(waap::NewWindowCreationSource::kMoveTabsToNewWindow,
+    EXPECT_EQ(initial_webui::NewWindowCreationSource::kMoveTabsToNewWindow,
               manager->GetCreationSourceForTesting());
     EXPECT_EQ(expected_trigger_time, manager->GetTriggerTimeForTesting());
     bubble_destroyed_waiter.Wait();
@@ -969,6 +970,7 @@ class TabGroupEditorBubbleViewCopyLinksBrowserTest
         views::Button::AsButton(editor_bubble->GetContentsView()->GetViewByID(
             TabGroupEditorBubbleView::TAB_GROUP_HEADER_CXMENU_COPY_LINKS));
     ASSERT_NE(nullptr, copy_links_button);
+    EXPECT_TRUE(copy_links_button->GetEnabled());
 
     views::test::WidgetDestroyedWaiter destroyed_waiter(editor_bubble);
 
@@ -1031,36 +1033,22 @@ IN_PROC_BROWSER_TEST_F(TabGroupEditorBubbleViewCopyLinksBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(TabGroupEditorBubbleViewCopyLinksBrowserTest,
                        CopyLinks_FeatureEnabled_ZeroValidUrls) {
-  content::BrowserTestClipboardScope test_clipboard_scope;
-  base::UserActionTester user_action_tester;
-  base::HistogramTester histogram_tester;
-
   ASSERT_NO_FATAL_FAILURE(CreateTabGroupWithUrlsAndOpenBubble(
       {GURL("chrome://version"), GURL("chrome://settings")}));
 
-  ASSERT_NO_FATAL_FAILURE(ClickCopyLinksAndWaitForBubbleClose());
+  views::Widget* const editor_bubble = WaitForAndGetEditorBubbleWidget();
+  ASSERT_NE(nullptr, editor_bubble);
 
-  EXPECT_EQ(1, user_action_tester.GetActionCount(
-                   "TabGroups_TabGroupBubble_CopyLinks"));
-  histogram_tester.ExpectBucketCount(
-      "TabGroups.ContextMenu.EditorBubble.Action",
-      tab_groups::saved_tab_groups::metrics::TabGroupEditorBubbleAction::
-          kCopyLinks,
-      1);
-  histogram_tester.ExpectTotalCount("TabGroups.CopyLinks.Count", 0);
+  views::LabelButton* const copy_links_button =
+      views::AsViewClass<views::LabelButton>(
+          editor_bubble->GetContentsView()->GetViewByID(
+              TabGroupEditorBubbleView::TAB_GROUP_HEADER_CXMENU_COPY_LINKS));
+  ASSERT_NE(nullptr, copy_links_button);
+  EXPECT_FALSE(copy_links_button->GetEnabled());
 
-  const std::vector<ui::ClipboardUrlInfo> url_infos =
-      ui::clipboard_test_util::ReadURLs(ui::Clipboard::GetForCurrentThread(),
-                                        /*data_dst=*/nullptr);
-  EXPECT_TRUE(url_infos.empty());
-  EXPECT_TRUE(ui::clipboard_test_util::ReadText(
-                  ui::Clipboard::GetForCurrentThread(),
-                  ui::ClipboardBuffer::kCopyPaste, /*data_dst=*/nullptr)
-                  .empty());
-
-  ToastController* const toast_controller = ToastController::From(browser());
-  ASSERT_TRUE(toast_controller);
-  EXPECT_FALSE(toast_controller->IsShowingToast());
-  histogram_tester.ExpectBucketCount("Toast.TriggeredToShow",
-                                     ToastId::kLinkCopied, 0);
+  const std::optional<ui::ImageModel>& disabled_icon =
+      copy_links_button->GetImageModel(views::Button::STATE_DISABLED);
+  ASSERT_TRUE(disabled_icon.has_value());
+  EXPECT_EQ(disabled_icon->GetVectorIcon().color(),
+            copy_links_button->GetCurrentTextColor());
 }

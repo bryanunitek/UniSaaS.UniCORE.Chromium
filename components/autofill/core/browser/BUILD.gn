@@ -8,6 +8,7 @@ import("//build/config/chrome_build.gni")
 import("//build/config/features.gni")
 import("//build/config/python.gni")
 import("//testing/libfuzzer/fuzzer_test.gni")
+import("//third_party/icu/config.gni")
 import("//third_party/protobuf/proto_library.gni")
 import("//third_party/pyjson5/pyjson5.gni")
 import("//tools/grit/grit_rule.gni")
@@ -491,12 +492,14 @@ executable("country_native_names_generator") {
 
 compiled_action("generate_country_native_names") {
   tool = ":country_native_names_generator"
-  inputs = [ "$root_build_dir/icudtl.dat" ]
   outputs = [ "$target_gen_dir/geo/country_native_names_inl.h" ]
   args = [ "--output-file-path=" +
            rebase_path("$target_gen_dir/geo/country_native_names_inl.h",
                        root_build_dir) ]
-  deps = [ "//third_party/icu:copy_icudata($default_toolchain)" ]
+  if (icu_use_data_file) {
+    inputs = [ "$root_build_dir/icudtl.dat" ]
+    deps = [ "//third_party/icu:copy_icudata($default_toolchain)" ]
+  }
 }
 
 source_set("country_names_impl") {
@@ -702,6 +705,8 @@ static_library("browser") {
     "form_import/addresses/address_profile_save_manager.h",
     "form_import/addresses/autofill_profile_import_process.cc",
     "form_import/addresses/autofill_profile_import_process.h",
+    "form_import/autofill_ai/autofill_ai_form_data_importer.cc",
+    "form_import/autofill_ai/autofill_ai_form_data_importer.h",
     "form_import/form_data_importer.cc",
     "form_import/form_data_importer.h",
     "form_import/form_data_importer_util.cc",
@@ -756,8 +761,6 @@ static_library("browser") {
     "form_parsing/standalone_cvc_field_parser.h",
     "form_parsing/travel_field_parser.cc",
     "form_parsing/travel_field_parser.h",
-    "form_predictions_tracker.cc",
-    "form_predictions_tracker.h",
     "form_processing/autofill_ai/determine_attribute_types.cc",
     "form_processing/autofill_ai/determine_attribute_types.h",
     "form_processing/name_processing_util.cc",
@@ -820,6 +823,8 @@ static_library("browser") {
     "geo/subkey_requester.h",
     "heuristic_source.cc",
     "heuristic_source.h",
+    "integrators/actor/field_redaction.cc",
+    "integrators/actor/field_redaction.h",
     "integrators/address_on_typing/address_on_typing_manager.cc",
     "integrators/address_on_typing/address_on_typing_manager.h",
     "integrators/autofill_ai/autofill_ai_import_util.cc",
@@ -1312,7 +1317,6 @@ static_library("browser") {
     "ui/payments/card_unmask_prompt_options.cc",
     "ui/payments/card_unmask_prompt_options.h",
     "ui/payments/card_unmask_prompt_view.h",
-    "ui/payments/payments_churned_users_treatment_arm.h",
     "ui/payments/payments_ui_closed_reasons.h",
     "ui/payments/payments_window_user_consent_dialog.h",
     "ui/payments/payments_window_user_consent_dialog_controller.h",
@@ -1737,12 +1741,13 @@ static_library("test_support") {
     "filling/test_form_filler.cc",
     "filling/test_form_filler.h",
     "form_import/addresses/address_form_data_importer_test_api.h",
+    "form_import/autofill_ai/mock_autofill_ai_form_data_importer.cc",
+    "form_import/autofill_ai/mock_autofill_ai_form_data_importer.h",
     "form_import/form_data_importer_test_api.h",
     "form_import/payments/payments_form_data_importer_test_api.h",
     "form_parsing/address_field_parser_ng_test_api.h",
     "form_parsing/form_field_parser_test_api.h",
     "form_parsing/regex_patterns_test_api.h",
-    "form_predictions_tracker_test_api.h",
     "form_structure_test_api.cc",
     "form_structure_test_api.h",
     "foundations/autofill_driver_factory_test_api.cc",
@@ -1804,8 +1809,6 @@ static_library("test_support") {
     "ml_model/autofill_ai/mock_autofill_ai_model_executor.cc",
     "ml_model/autofill_ai/mock_autofill_ai_model_executor.h",
     "ml_model/field_classification_model_encoder_test_api.h",
-    "mock_form_predictions_tracker.cc",
-    "mock_form_predictions_tracker.h",
     "network/autofill_ai/autofill_ai_personal_context_access_manager_impl_test_api.h",
     "network/autofill_ai/mock_autofill_ai_personal_context_access_manager.cc",
     "network/autofill_ai/mock_autofill_ai_personal_context_access_manager.h",
@@ -2124,6 +2127,7 @@ source_set("unit_tests") {
     "form_import/addresses/address_form_data_importer_unittest.cc",
     "form_import/addresses/address_profile_save_manager_unittest.cc",
     "form_import/addresses/autofill_profile_import_process_unittest.cc",
+    "form_import/autofill_ai/autofill_ai_form_data_importer_unittest.cc",
     "form_import/form_data_importer_test_util.cc",
     "form_import/form_data_importer_test_util.h",
     "form_import/form_data_importer_unittest.cc",
@@ -2151,7 +2155,6 @@ source_set("unit_tests") {
     "form_parsing/regex_patterns_unittest.cc",
     "form_parsing/search_field_parser_unittest.cc",
     "form_parsing/standalone_cvc_field_parser_unittest.cc",
-    "form_predictions_tracker_unittest.cc",
     "form_processing/autofill_ai/determine_attribute_types_unittest.cc",
     "form_processing/name_processing_util_unittest.cc",
     "form_processing/optimization_guide_proto_util_unittest.cc",
@@ -2177,6 +2180,7 @@ source_set("unit_tests") {
     "geo/phone_number_i18n_unittest.cc",
     "geo/subkey_requester_unittest.cc",
     "heuristic_source_unittest.cc",
+    "integrators/actor/field_redaction_unittest.cc",
     "integrators/address_on_typing/address_on_typing_manager_unittest.cc",
     "integrators/autofill_ai/autofill_ai_import_util_unittest.cc",
     "integrators/autofill_ai/autofill_ai_labels_unittest.cc",

@@ -35,7 +35,7 @@ namespace {
 template <typename MojoClass>
 static jni_zero::ScopedJavaLocalRef<jstring> MojoClassToJSON(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> byte_buffer) {
+    jni_zero::JavaRef<JByteBuffer> byte_buffer) {
   auto span = base::android::JavaByteBufferToSpan(env, byte_buffer);
   auto options = MojoClass::New();
   CHECK(MojoClass::Deserialize(span.data(), span.size(), &options));
@@ -48,7 +48,7 @@ static jni_zero::ScopedJavaLocalRef<jstring> MojoClassToJSON(
 // that with `parse_func` to produce a Mojo object whose serialisation is
 // returned as a Java byte[].
 template <typename MojoClass, typename ParseFuncType>
-static jni_zero::ScopedJavaLocalRef<jbyteArray> MojoClassFromJSON(
+static jni_zero::ScopedJavaLocalRef<JArray<int8_t>> MojoClassFromJSON(
     JNIEnv* env,
     ParseFuncType parse_func,
     jni_zero::JavaRef<jstring> jjson) {
@@ -72,12 +72,12 @@ static jni_zero::ScopedJavaLocalRef<jbyteArray> MojoClassFromJSON(
 static jni_zero::ScopedJavaLocalRef<jstring>
 JNI_Fido2CredentialRequest_CreateOptionsToJson(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> byte_buffer) {
+    jni_zero::JavaRef<JByteBuffer> byte_buffer) {
   return MojoClassToJSON<blink::mojom::PublicKeyCredentialCreationOptions>(
       env, byte_buffer);
 }
 
-static jni_zero::ScopedJavaLocalRef<jbyteArray>
+static jni_zero::ScopedJavaLocalRef<JArray<int8_t>>
 JNI_Fido2CredentialRequest_MakeCredentialResponseFromJson(
     JNIEnv* env,
     jni_zero::JavaRef<jstring> jjson) {
@@ -88,12 +88,12 @@ JNI_Fido2CredentialRequest_MakeCredentialResponseFromJson(
 static jni_zero::ScopedJavaLocalRef<jstring>
 JNI_Fido2CredentialRequest_GetOptionsToJson(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> byte_buffer) {
+    jni_zero::JavaRef<JByteBuffer> byte_buffer) {
   return MojoClassToJSON<blink::mojom::PublicKeyCredentialRequestOptions>(
       env, byte_buffer);
 }
 
-static jni_zero::ScopedJavaLocalRef<jbyteArray>
+static jni_zero::ScopedJavaLocalRef<JArray<int8_t>>
 JNI_Fido2CredentialRequest_GetCredentialResponseFromJson(
     JNIEnv* env,
     jni_zero::JavaRef<jstring> jjson) {
@@ -104,7 +104,7 @@ JNI_Fido2CredentialRequest_GetCredentialResponseFromJson(
 static jni_zero::ScopedJavaLocalRef<jstring>
 JNI_Fido2CredentialRequest_ReportOptionsToJson(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> byte_buffer) {
+    jni_zero::JavaRef<JByteBuffer> byte_buffer) {
   return MojoClassToJSON<blink::mojom::PublicKeyCredentialReportOptions>(
       env, byte_buffer);
 }

@@ -18,6 +18,7 @@ namespace trusted_vault {
 
 namespace {
 
+// LINT.IfChange(TrustedVaultURLFetchReason)
 std::string GetTrustedVaultURLFetchReasonSuffix(
     TrustedVaultURLFetchReasonForUMA reason) {
   switch (reason) {
@@ -36,6 +37,8 @@ std::string GetTrustedVaultURLFetchReasonSuffix(
       return "DownloadKeys";
     case TrustedVaultURLFetchReasonForUMA::kDownloadIsRecoverabilityDegraded:
       return "DownloadIsRecoverabilityDegraded";
+    case TrustedVaultURLFetchReasonForUMA::kDownloadSecurityDomainState:
+      return "DownloadSecurityDomainState";
     case TrustedVaultURLFetchReasonForUMA::
         kDownloadAuthenticationFactorsRegistrationState:
       return "DownloadAuthenticationFactorsRegistrationState";
@@ -50,10 +53,17 @@ std::string GetTrustedVaultURLFetchReasonSuffix(
       return "DownloadRecoveryFactorsForKeyRotation";
     case TrustedVaultURLFetchReasonForUMA::kRotateSharedKey:
       return "RotateSharedKey";
+    case TrustedVaultURLFetchReasonForUMA::kReregisterDevice:
+      return "ReregisterDevice";
+    case TrustedVaultURLFetchReasonForUMA::kListProductKeys:
+      return "ListProductKeys";
+    case TrustedVaultURLFetchReasonForUMA::kStoreProductKey:
+      return "StoreProductKey";
   }
 
   NOTREACHED();
 }
+// LINT.ThenChange(/tools/metrics/histograms/metadata/trusted_vault/histograms.xml:TrustedVaultURLFetchReason)
 
 std::string GetRecoveryKeyStoreURLFetchReasonSuffix(
     RecoveryKeyStoreURLFetchReasonForUMA reason) {
@@ -234,6 +244,15 @@ void RecordTrustedVaultRecoverKeysOutcome(
     TrustedVaultRecoverKeysOutcomeForUMA status) {
   base::UmaHistogramEnumeration(
       base::StrCat({"TrustedVault.RecoverKeysOutcome.",
+                    GetSecurityDomainNameForUma(security_domain_id)}),
+      status);
+}
+
+void RecordTrustedVaultStoreKeysStatus(
+    SecurityDomainId security_domain_id,
+    TrustedVaultStoreKeysStatusForUMA status) {
+  base::UmaHistogramEnumeration(
+      base::StrCat({"TrustedVault.StoreKeysStatus.",
                     GetSecurityDomainNameForUma(security_domain_id)}),
       status);
 }

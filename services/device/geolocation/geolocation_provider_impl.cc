@@ -96,7 +96,7 @@ void GeolocationProviderImpl::SetGeolocationConfiguration(
   if (use_gms_core_location_provider) {
 #if BUILDFLAG(IS_ANDROID)
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_LocationProviderFactory_useGmsCoreLocationProvider(env);
+    LocationProviderFactoryJni::useGmsCoreLocationProvider(env);
 #else
     NOTREACHED() << "GMS core location provider is only available for Android";
 #endif
@@ -599,7 +599,8 @@ void GeolocationProviderImpl::Init() {
       base::BindRepeating(&GeolocationProviderImpl::OnNetworkLocationRequested,
                           base::Unretained(this)),
       base::BindRepeating(&GeolocationProviderImpl::OnNetworkLocationReceived,
-                          base::Unretained(this)));
+                          base::Unretained(this)),
+      main_task_runner_);
   location_provider_manager_->SetUpdateCallback(callback);
 }
 
@@ -724,8 +725,7 @@ void GeolocationProviderImpl::DoStartProvidersOnGeolocationThread() {
 
 #if BUILDFLAG(IS_ANDROID)
 static void
-JNI_LocationProviderFactory_ClearCachedGeopositionsForTesting(  // IN-TEST
-    JNIEnv* env) {
+JNI_LocationProviderFactory_ClearCachedGeopositionsForTesting() {  // IN-TEST
   auto* provider = device::GeolocationProviderImpl::
       GetInstanceIfExistsForTesting();  // IN-TEST
   if (provider) {

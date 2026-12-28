@@ -11,6 +11,7 @@
 
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "components/payments/content/android/jni_headers/PaymentManifestDownloader_shared_jni.h"
 #include "components/payments/content/payment_manifest_downloader.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -45,15 +46,17 @@ class PaymentManifestDownloaderAndroid {
 
   void DownloadPaymentMethodManifest(
       JNIEnv* env,
-      jni_zero::JavaRef<jobject> jmerchant_origin,
-      jni_zero::JavaRef<jobject> jurl,
-      jni_zero::JavaRef<jobject> jcallback);
+      jni_zero::JavaRef<JOrigin> jmerchant_origin,
+      jni_zero::JavaRef<JGURL> jurl,
+      jni_zero::JavaRef<JPaymentManifestDownloader_ManifestDownloadCallback>
+          jcallback);
 
   void DownloadWebAppManifest(
       JNIEnv* env,
-      jni_zero::JavaRef<jobject> jpayment_method_manifest_origin,
-      jni_zero::JavaRef<jobject> jurl,
-      jni_zero::JavaRef<jobject> jcallback);
+      jni_zero::JavaRef<JOrigin> jpayment_method_manifest_origin,
+      jni_zero::JavaRef<JGURL> jurl,
+      jni_zero::JavaRef<JPaymentManifestDownloader_ManifestDownloadCallback>
+          jcallback);
 
  private:
   PaymentManifestDownloader downloader_;

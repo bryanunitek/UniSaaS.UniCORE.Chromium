@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/auto_reset.h"
@@ -33,12 +34,14 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/types/optional_util.h"
+#include "build/build_config.h"
 #include "chrome/browser/content_settings/page_specific_content_settings_delegate.h"
 #include "chrome/browser/contextual_search/contextual_search_service_factory.h"
 #include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/contextual_tasks/contextual_search_session_finder.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_auto_suggestion_manager.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_thread_observer.h"
@@ -46,7 +49,6 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_tab_restore_data.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_ui_base.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
@@ -60,6 +62,8 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -71,8 +75,6 @@
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/contextual_tasks/contextual_tasks_onboarding_tooltip_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_view.h"
-#include "chrome/browser/themes/theme_service.h"
-#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_specification.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
@@ -84,7 +86,6 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_extensions_container.h"
 #endif
 #include "ui/base/interaction/element_tracker.h"
-#include "ui/native_theme/native_theme.h"
 #include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/widget/widget.h"
@@ -134,6 +135,7 @@
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/size.h"
+#include "ui/native_theme/native_theme.h"
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -145,6 +147,11 @@
 #include "chrome/browser/ui/hats/survey_config.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "ui/actions/actions.h"
+#else
+#include "chrome/browser/android/chrome_window_color_provider_delegate.h"
+#include "chrome/browser/contextual_tasks/android/contextual_tasks_bridge.h"
+#include "ui/android/window_android.h"
+#include "ui/base/base_window.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -153,6 +160,7 @@
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "extensions/browser/view_type_utils.h"
+#include "extensions/common/mojom/view_type.mojom-shared.h"
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 namespace {
@@ -195,6 +203,39 @@ std::string GetContextualTasksArmShortName() {
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
+void RefreshWebContentsUrlForDarkMode(content::WebContents* wc,
+                                      bool only_if_cs_changed = false) {
+  GURL url = wc->GetVisibleURL();
+  if (url.is_empty()) {
+    url = wc->GetLastCommittedURL();
+  }
+  if (only_if_cs_changed) {
+    auto* ui_service = contextual_tasks::ContextualTasksUiServiceFactory::
+        GetForBrowserContextIfExists(wc->GetBrowserContext());
+    if (!ui_service || (!ui_service->IsValidSearchResultsPage(url) &&
+                        !ui_service->IsAiUrl(url))) {
+      return;
+    }
+  }
+  const GURL updated_url = contextual_tasks::ContextualTasksUiService::
+      AddRequiredSidePanelUrlChanges(url, wc);
+  if (updated_url == url) {
+    return;
+  }
+  if (only_if_cs_changed) {
+    std::string old_cs;
+    std::string new_cs;
+    const bool has_old_cs = net::GetValueForKeyInQuery(url, "cs", &old_cs);
+    const bool has_new_cs =
+        net::GetValueForKeyInQuery(updated_url, "cs", &new_cs);
+    if (has_old_cs == has_new_cs && old_cs == new_cs) {
+      return;
+    }
+  }
+  wc->GetController().LoadURL(updated_url, content::Referrer(),
+                              ui::PAGE_TRANSITION_RELOAD, std::string());
+}
+
 std::unique_ptr<content::WebContents> CreateWebContents(
     BrowserWindowInterface* browser_window) {
   content::WebContents::CreateParams create_params(
@@ -211,6 +252,22 @@ std::unique_ptr<content::WebContents> CreateWebContents(
   if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
     contextual_tasks::ContextualTasksWebView::ConfigureWebContentsBackground(
         web_contents.get(), browser_window->GetProfile());
+  }
+#else
+  // At creation the ViewAndroid has no parent window yet, so
+  // InitWebContentsColorProviderSource() is a no-op for regular profiles until
+  // ThinWebView attaches it. Bind to the host window immediately when
+  // available, falling back to InitWebContentsColorProviderSource() otherwise
+  // (which binds Incognito-branded / enterprise-isolated singletons without a
+  // redundant Default -> nullptr -> Default notification bounce).
+  ui::BaseWindow* base_window = browser_window->GetWindow();
+  if (ui::WindowAndroid* native_window =
+          base_window ? base_window->GetNativeWindow() : nullptr) {
+    ChromeWindowColorProviderDelegate::UpdateWebContentsColorProviderSource(
+        web_contents.get(), native_window);
+  } else {
+    ChromeWindowColorProviderDelegate::InitWebContentsColorProviderSource(
+        web_contents.get());
   }
 #endif
 
@@ -432,6 +489,27 @@ class ContextualTasksSidePanelCoordinator::SidePanelWebContentsObserver
     RecordContextualTasksNavigationMetrics(navigation_handle, is_zero_state);
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  void OnColorProviderChanged() override {
+    // On Android, an attached WebContents's color mode comes from its window
+    // delegate (pinned on attach) rather than immediately following
+    // NativeTheme. When the window attaches or updates its color provider after
+    // a theme/OS toggle, re-sync the URL's `cs=` parameter here even if the
+    // coordinator's profile-level `is_dark_mode_` already flipped earlier.
+    // Guard on a valid Search/AI URL and an actual `cs` change because
+    // OnColorProviderChanged() also fires on ThinWebView re-attach and
+    // non-dark-mode color updates, while AddRequiredSidePanelUrlChanges() also
+    // inserts missing viewport params (`biw`/`bih`) without checking URL type.
+    if (!IsContextualTasksSidePanelRearchitectureEnabled() || !web_contents() ||
+        web_contents()->IsBeingDestroyed() ||
+        !web_contents()->GetTopLevelNativeWindow()) {
+      return;
+    }
+    RefreshWebContentsUrlForDarkMode(web_contents(),
+                                     /*only_if_cs_changed=*/true);
+  }
+#endif
+
  private:
   PaintCallback on_fcp_callback_;
   base::RepeatingClosure on_navigation_callback_;
@@ -497,7 +575,9 @@ ContextualTasksSidePanelCoordinator::ContextualTasksSidePanelCoordinator(
   TabListInterface::From(browser_window_)->AddTabListInterfaceObserver(this);
   contextual_tasks_panel_host_->AddObserver(this);
 
-  if (IsContextualTasksSidePanelRearchitectureEnabled()) {
+  // Observe web sign-out so that an open panel is reset to a signed-out zero
+  // state instead of continuing to show the signed-out account's thread.
+  {
     Profile* profile = browser_window_->GetProfile();
     if (signin::IdentityManager* identity_manager =
             IdentityManagerFactory::GetForProfile(profile)) {
@@ -516,7 +596,6 @@ ContextualTasksSidePanelCoordinator::ContextualTasksSidePanelCoordinator(
     }
   }
 
-#if !BUILDFLAG(IS_ANDROID)
   if (Profile* profile = browser_window_->GetProfile()) {
     is_dark_mode_ = contextual_tasks::ShouldUseDarkModeForProfile(profile);
     if (ThemeService* theme_service =
@@ -528,7 +607,6 @@ ContextualTasksSidePanelCoordinator::ContextualTasksSidePanelCoordinator(
           ui::NativeTheme::GetInstanceForNativeUi()) {
     native_theme_observation_.Observe(native_theme);
   }
-#endif
 
   if (eligibility_manager) {
     eligibility_change_subscription_ =
@@ -540,10 +618,8 @@ ContextualTasksSidePanelCoordinator::ContextualTasksSidePanelCoordinator(
 }
 
 ContextualTasksSidePanelCoordinator::~ContextualTasksSidePanelCoordinator() {
-#if !BUILDFLAG(IS_ANDROID)
   theme_service_observation_.Reset();
   native_theme_observation_.Reset();
-#endif
   for (auto& observer : observers_) {
     observer.OnControllerDestroyed();
   }
@@ -646,6 +722,11 @@ void ContextualTasksSidePanelCoordinator::Show(
     bool use_no_animation,
     std::optional<base::TimeTicks> open_time_ticks,
     std::optional<EntrySource> entry_source_override) {
+  // Block showing the side panel while the window is locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_)) {
+    return;
+  }
+
   closing_metrics_.reset();
 
   // Increment the impression count and attempt to show the HaTS survey.
@@ -804,7 +885,23 @@ void ContextualTasksSidePanelCoordinator::Show(
   if (IsContextualTasksSidePanelRearchitectureEnabled()) {
     SetErrorPageVisible(is_pending_error_page);
   }
+  // Showing the panel can synchronously activate the window and run
+  // deactivation callbacks that close the active tab (crbug.com/598943890).
+  // `OnActiveTabChanged()` then already reconciles the panel for whichever tab
+  // became active, so stop here instead of applying this open's state (open
+  // state, composebox focus, nudge) to a tab this call never targeted. Resolve
+  // through a `TabHandle`, which yields null once the tab is destroyed, and
+  // check for null explicitly: if the closed tab was the window's last one,
+  // `GetActiveTab()` is also null and a plain comparison would not bail out.
+  const tabs::TabHandle active_tab_handle = active_tab_interface->GetHandle();
+  active_tab_interface = nullptr;
   contextual_tasks_panel_host_->Show(animation_style);
+  active_tab_interface = active_tab_handle.Get();
+  if (!active_tab_interface ||
+      TabListInterface::From(browser_window_)->GetActiveTab() !=
+          active_tab_interface) {
+    return;
+  }
   // Mark the shown `WebContents` active only when the host confirms the panel
   // opened, failing closed otherwise.
   if (permission_controller_ && IsPanelOpenForContextualTask()) {
@@ -1021,7 +1118,61 @@ void ContextualTasksSidePanelCoordinator::Close() {
   }
 }
 
+void ContextualTasksSidePanelCoordinator::CloseAllForLockedFullscreen() {
+  // Locked fullscreen only exists on ChromeOS.
+#if BUILDFLAG(IS_CHROMEOS)
+  for (auto& [task_id, cache_item] : task_id_to_web_contents_cache_) {
+    if (!cache_item || !cache_item->web_contents) {
+      continue;
+    }
+    if (!IsContextualTasksSidePanelRearchitectureEnabled()) {
+      if (auto* permission_request_manager =
+              permissions::PermissionRequestManager::FromWebContents(
+                  cache_item->web_contents.get());
+          permission_request_manager &&
+          permission_request_manager->IsRequestInProgress()) {
+        permission_request_manager->Ignore(/*prompt_options=*/std::monostate());
+      }
+    }
+    MaybeRemoveImplicitTabContext(cache_item->web_contents.get());
+    cache_item->is_open = false;
+  }
+
+  if (permission_controller_) {
+    permission_controller_->InvalidateChipTokens();
+    permission_controller_->SetActiveWebContents(nullptr);
+  }
+  SetErrorPageVisible(false);
+  onboarding_controller_->CloseBubble();
+
+  if (content::WebContents* active_web_contents = GetActiveWebContents()) {
+    MaybeDetachWebContents(active_web_contents);
+  }
+  if (IsPanelOpenForContextualTask()) {
+    contextual_tasks_panel_host_->Close(
+        ContextualTasksPanelHost::AnimationStyle::kNoAnimation);
+  }
+  Observe(nullptr);
+
+  if (active_task_context_provider_) {
+    active_task_context_provider_->ClearAllLocalTabUnderlines();
+  }
+
+  RecordSessionEndMetrics();
+  task_id_to_web_contents_cache_.clear();
+  tasks_pending_panel_rebuild_.clear();
+  tabs_with_closed_panel_.clear();
+
+  NotifyActiveTaskContextProvider();
+#endif  // BUILDFLAG(IS_CHROMEOS)
+}
+
 void ContextualTasksSidePanelCoordinator::OpenInZeroState() {
+  // Block starting a new zero-state session while the window is locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_)) {
+    return;
+  }
+
   // Disassociate only the active tab from its current task so that Show()
   // creates a fresh zero-state task for this tab, without affecting any
   // background tabs that may still be associated with the previous task.
@@ -1429,7 +1580,7 @@ void ContextualTasksSidePanelCoordinator::UnshareTabs(
       if (is_rearchitecture_enabled) {
         ContextualTasksWebContentsUserData::GetOrCreateForWebContents(
             web_contents)
-            ->DeleteTabContext(tab_handle.raw_value());
+            ->DeleteTabContext(tab_handle);
       }
     }
   }
@@ -1956,7 +2107,6 @@ void ContextualTasksSidePanelCoordinator::OnTabRemoved(
   tabs_with_closed_panel_.erase(tab->GetHandle());
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void ContextualTasksSidePanelCoordinator::OnThemeChanged() {
   MaybeRefreshWebContentsForDarkModeChange();
 }
@@ -1965,7 +2115,6 @@ void ContextualTasksSidePanelCoordinator::OnNativeThemeUpdated(
     ui::NativeTheme* observed_theme) {
   MaybeRefreshWebContentsForDarkModeChange();
 }
-#endif
 
 void ContextualTasksSidePanelCoordinator::OnAccountsInCookieUpdated(
     const signin::AccountsInCookieJarInfo& accounts_in_cookie_jar_info,
@@ -2026,6 +2175,10 @@ void ContextualTasksSidePanelCoordinator::OnCookieChange(
 
 void ContextualTasksSidePanelCoordinator::
     ResetWebContentsToZeroStateAfterWebSignOut() {
+  if (!IsContextualTasksSidePanelRearchitectureEnabled()) {
+    ResetLegacyWebContentsToZeroStateAfterWebSignOut();
+    return;
+  }
   ContextualTasksUiService* ui_service = GetUiService();
   TabListInterface* tab_list = TabListInterface::From(browser_window_);
   if (!ui_service || !contextual_tasks_service_ || !tab_list) {
@@ -2133,6 +2286,126 @@ void ContextualTasksSidePanelCoordinator::
         url, content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
         std::string());
   }
+}
+
+void ContextualTasksSidePanelCoordinator::
+    ResetLegacyWebContentsToZeroStateAfterWebSignOut() {
+  ContextualTasksUiService* ui_service = GetUiService();
+  TabListInterface* tab_list = TabListInterface::From(browser_window_);
+  if (!ui_service || !contextual_tasks_service_ || !tab_list) {
+    return;
+  }
+  const std::set<SessionID> window_tab_ids = GetAllTabIdsInTabList(tab_list);
+
+  // Collect every task with an open panel in this window, whether cached or
+  // pending a rebuild, along with the entry source to carry over to its
+  // replacement. Tabs of a task whose panel is closed (e.g. preserved by
+  // `ShouldPreserveTaskOnClose()`) are disassociated from it instead, so that
+  // reopening the panel starts a fresh zero-state task rather than queueing a
+  // rebuild that could reopen the closed panel on tab switch.
+  std::map<base::Uuid, EntrySource> tasks_to_reset =
+      std::exchange(tasks_pending_panel_rebuild_, {});
+  std::vector<base::Uuid> closed_tasks;
+  for (const auto& [task_id, cache_item] : task_id_to_web_contents_cache_) {
+    if (!cache_item) {
+      continue;
+    }
+    if (cache_item->is_open) {
+      tasks_to_reset.emplace(task_id, cache_item->entry_source);
+    } else {
+      closed_tasks.push_back(task_id);
+    }
+  }
+  for (const base::Uuid& task_id : closed_tasks) {
+    for (SessionID tab_id :
+         contextual_tasks_service_->GetTabsAssociatedWithTask(task_id)) {
+      if (window_tab_ids.contains(tab_id)) {
+        contextual_tasks_service_->DisassociateTabFromTask(task_id, tab_id);
+      }
+    }
+  }
+
+  // Discard the stale signed-in `WebContents`. Pre-rearchitecture panels load
+  // the thread inside the chrome://contextual-tasks WebUI, so there is no
+  // `ContextualTasksPanelThreadObserver` to move it to a new task in place.
+  if (content::WebContents* active_web_contents = GetActiveWebContents()) {
+    MaybeDetachWebContents(active_web_contents);
+  }
+  for (const auto& [task_id, cache_item] : task_id_to_web_contents_cache_) {
+    if (cache_item) {
+      RecordCacheItemSessionEndMetrics(*cache_item);
+    }
+  }
+  task_id_to_web_contents_cache_.clear();
+
+  // Move this window's tabs to new zero-state tasks, pending a panel rebuild,
+  // so that activating them (or the active tab below) loads a signed-out zero
+  // state instead of the signed-out account's thread.
+  for (const auto& [old_task_id, entry_source] : tasks_to_reset) {
+    std::vector<SessionID> tabs_in_window;
+    for (SessionID tab_id :
+         contextual_tasks_service_->GetTabsAssociatedWithTask(old_task_id)) {
+      if (window_tab_ids.contains(tab_id)) {
+        tabs_in_window.push_back(tab_id);
+      }
+    }
+    if (tabs_in_window.empty()) {
+      continue;
+    }
+    const base::Uuid new_task_id =
+        contextual_tasks_service_->CreateTask().GetTaskId();
+    for (SessionID tab_id : tabs_in_window) {
+      contextual_tasks_service_->AssociateTabWithTask(new_task_id, tab_id);
+    }
+    // Carry over the entry point so the zero-state URL keeps its AIM entry
+    // point params.
+    ui_service->SetInitialEntryPointForTask(
+        new_task_id, ui_service->GetInitialEntryPointForTask(old_task_id));
+    tasks_pending_panel_rebuild_[new_task_id] = entry_source;
+  }
+
+  if (active_task_context_provider_) {
+    active_task_context_provider_->ClearAllLocalTabUnderlines();
+  }
+
+  // The WebUI's <webview> loads the thread in the isolated
+  // `persist:contextual-tasks` storage partition, which a web sign-out does
+  // not clear. Drop the signed-out account's cookies from it before any panel
+  // is rebuilt, so the zero state does not come back signed in. Rebuilds of
+  // pending tasks are held back until the cookies are cleared.
+  ++webview_cookie_clears_in_flight_;
+  ui_service->ClearWebviewPartitionCookies(
+      base::BindOnce(&ContextualTasksSidePanelCoordinator::
+                         OnWebviewPartitionCookiesClearedAfterWebSignOut,
+                     weak_ptr_factory_.GetWeakPtr()));
+}
+
+void ContextualTasksSidePanelCoordinator::
+    OnWebviewPartitionCookiesClearedAfterWebSignOut() {
+  CHECK_GT(webview_cookie_clears_in_flight_, 0);
+  if (--webview_cookie_clears_in_flight_ > 0) {
+    // Another sign-out started clearing in the meantime; wait for it.
+    return;
+  }
+  // Rebuild the active tab's new task in zero state now that the signed-out
+  // account's cookies are gone, whether the panel stayed open (or was reopened
+  // via `Show()`) while clearing, or the user switched to a tab whose pending
+  // rebuild was held back. The task's entry point was already copied over.
+  const bool was_panel_open = IsPanelOpenForContextualTask();
+  if (was_panel_open) {
+    MaybeCreateCachedWebContents(
+        omnibox::ChromeAimEntryPoint::UNKNOWN_AIM_ENTRY_POINT);
+  } else {
+    MaybeRebuildPanelForActiveTab(
+        TabListInterface::From(browser_window_)->GetActiveTab());
+  }
+  UpdateWebContentsForActiveTab();
+  // Opens the panel, and updates its UI, if a held-back rebuild made it open.
+  UpdatePanelVisibility();
+  if (was_panel_open) {
+    UpdateContextualTaskUI();
+  }
+  NotifyActiveTaskContextProvider();
 }
 
 void ContextualTasksSidePanelCoordinator::CheckOffTheRecordSigninCookie() {
@@ -2482,9 +2755,14 @@ void ContextualTasksSidePanelCoordinator::MaybeCreateCachedWebContents(
     return;
   }
 
-  // Reload the task's existing thread if its panel is pending a rebuild.
+  // Reload the task's existing thread if its panel is pending a rebuild. The
+  // rebuild is held back while the webview partition's cookies are still being
+  // cleared after a web sign-out, or it would load signed in; see
+  // `OnWebviewPartitionCookiesClearedAfterWebSignOut()`.
   if (tasks_pending_panel_rebuild_.contains(task_id)) {
-    RebuildCachedWebContentsForTask(task_id);
+    if (webview_cookie_clears_in_flight_ == 0) {
+      RebuildCachedWebContentsForTask(task_id);
+    }
     return;
   }
 
@@ -2581,6 +2859,11 @@ void ContextualTasksSidePanelCoordinator::Hide() {
 }
 
 void ContextualTasksSidePanelCoordinator::Unhide() {
+  // Keep a hidden side panel from reopening while the window is locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_)) {
+    return;
+  }
+
   closing_metrics_.reset();
   if (auto* cache_item = GetWebContentsCacheItemForWebContents(
           GetPanelWebContentsForActiveTab())) {
@@ -2847,10 +3130,18 @@ void ContextualTasksSidePanelCoordinator::MaybeRestorePanelForTab(
 
 void ContextualTasksSidePanelCoordinator::MaybeRebuildPanelForActiveTab(
     tabs::TabInterface* active_tab) {
+  // Keep cached tab panels from rebuilding on tab switches while locked.
+  if (IsInLockedChromeOsFullscreen(browser_window_)) {
+    return;
+  }
+
   // If the panel was closed on this tab, `Show()` rebuilds the WebContents when
-  // the panel is reopened.
+  // the panel is reopened. Rebuilds are held back while the webview partition's
+  // cookies are being cleared after a web sign-out, see
+  // `OnWebviewPartitionCookiesClearedAfterWebSignOut()`.
   if (tasks_pending_panel_rebuild_.empty() || !active_tab ||
-      tabs_with_closed_panel_.contains(active_tab->GetHandle())) {
+      tabs_with_closed_panel_.contains(active_tab->GetHandle()) ||
+      webview_cookie_clears_in_flight_ > 0) {
     return;
   }
   std::optional<ContextualTask> task = GetCurrentTask();
@@ -3243,7 +3534,6 @@ void ContextualTasksSidePanelCoordinator::AttachTabsToTask(
       continue;
     }
 
-    const int32_t tab_handle_id = tab_handle.raw_value();
     if (session_handle) {
       if (user_data) {
         user_data->OnManualTabContextAdded(url, session_id);
@@ -3254,7 +3544,7 @@ void ContextualTasksSidePanelCoordinator::AttachTabsToTask(
       const auto uploaded_tokens = session_handle->GetUploadedContextTokens();
       const auto attached_tabs = session_handle->GetTabContextState().attached;
       for (const auto& attached_tab : attached_tabs) {
-        if (attached_tab.tab_id == session_id.id() &&
+        if (attached_tab.tab_id == session_id &&
             (attached_tab.pending_delayed_upload ||
              std::ranges::contains(uploaded_tokens,
                                    attached_tab.context_token))) {
@@ -3285,8 +3575,8 @@ void ContextualTasksSidePanelCoordinator::AttachTabsToTask(
           panel_contents ? panel_contents->GetWeakPtr() : nullptr);
 
       auto result = CaptureAndUploadTabContext(
-          tab_handle_id, profile, session_handle,
-          std::move(on_context_uploaded), browser_window_, user_data);
+          tab_handle, profile, session_handle, std::move(on_context_uploaded),
+          browser_window_, user_data);
       base::UnguessableToken token =
           result.has_value() ? *result : session_handle->CreateContextToken();
       if (!result.has_value() && active_task_context_provider_) {
@@ -3294,7 +3584,7 @@ void ContextualTasksSidePanelCoordinator::AttachTabsToTask(
                                                             panel_contents);
       }
       if (user_data) {
-        user_data->RecordTabIdMapping(tab_handle_id, session_id.id());
+        user_data->RecordTabIdMapping(tab_handle, session_id);
         if (result.has_value()) {
           user_data->AssociateTabWithTask(session_id);
         }
@@ -3305,8 +3595,7 @@ void ContextualTasksSidePanelCoordinator::AttachTabsToTask(
         session_handle->RemoveDeselectedTab(session_id);
       }
       session_handle->AttachTabPendingUpload(
-          token, session_id.id(), url,
-          base::UTF16ToUTF8(tab_contents->GetTitle()));
+          token, session_id, url, base::UTF16ToUTF8(tab_contents->GetTitle()));
     } else if (active_task_context_provider_) {
       active_task_context_provider_->AddLocalTabUnderline(tab_handle,
                                                           panel_contents);
@@ -3487,13 +3776,6 @@ void ContextualTasksSidePanelCoordinator::
 
 void ContextualTasksSidePanelCoordinator::MoveTaskUiToNewTab() {
   if (IsContextualTasksSidePanelRearchitectureEnabled()) {
-    if (!IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled()) {
-      return;
-    }
-    if (ContextualTasksUIBase* toolbar_ui =
-            ContextualTasksUIBase::FromWebContents(GetToolbarWebContents())) {
-      toolbar_ui->MoveTaskUiToNewTab();
-    }
     return;
   }
   content::WebContents* web_contents = GetActiveWebContents();
@@ -3576,12 +3858,22 @@ void ContextualTasksSidePanelCoordinator::RecordSessionEndMetrics() {
 void ContextualTasksSidePanelCoordinator::OnEligibilityChange(
     bool is_eligible) {
   if (!is_eligible) {
-    if (IsPanelOpenForContextualTask()) {
-      Close();
+    if (ShouldClosePanelWhenNotEligible()) {
+      if (IsPanelOpenForContextualTask()) {
+        Close();
+      }
+      task_id_to_web_contents_cache_.clear();
+      tasks_pending_panel_rebuild_.clear();
+      tabs_with_closed_panel_.clear();
+    } else if (is_signed_in_to_web_ && IsSignedInToWebPerIdentityManager()) {
+      // Eligibility was lost for an identity reason while the user stays
+      // signed in on the web, e.g. the primary account's refresh token was
+      // revoked, or only a secondary account remains in the cookie jar.
+      // `OnAccountsInCookieUpdated()` only resets the panel on a full web
+      // sign-out, so reset it here instead. A stale cookie jar is left to the
+      // fresh update that follows it.
+      ResetWebContentsToZeroStateAfterWebSignOut();
     }
-    task_id_to_web_contents_cache_.clear();
-    tasks_pending_panel_rebuild_.clear();
-    tabs_with_closed_panel_.clear();
   }
 #if !BUILDFLAG(IS_ANDROID)
   if (IsContextualTasksEphemeralPinButtonRefactorEnabled()) {
@@ -3596,6 +3888,35 @@ void ContextualTasksSidePanelCoordinator::OnEligibilityChange(
     }
   }
 #endif
+}
+
+bool ContextualTasksSidePanelCoordinator::ShouldClosePanelWhenNotEligible()
+    const {
+  // Entry point eligibility also drops when the user signs out of their Google
+  // account mid-session, but desktop users can keep using the side panel while
+  // signed out. `OnAccountsInCookieUpdated` resets any open panel to a
+  // signed-out zero state instead, so only close the panel when it is no
+  // longer available at all, or when eligibility was lost for a reason other
+  // than identity (e.g. the feature, the content sharing policy, or AIM
+  // eligibility was turned off mid-session).
+  ContextualTasksUiService* ui_service = GetUiService();
+  ContextualTasksEligibilityManager* eligibility_manager =
+      ui_service ? ui_service->GetEligibilityManager() : nullptr;
+  return !eligibility_manager || !eligibility_manager->IsSidePanelAvailable() ||
+         !eligibility_manager->IsEligibleWithoutIdentity();
+}
+
+bool ContextualTasksSidePanelCoordinator::IsSignedInToWebPerIdentityManager()
+    const {
+  const signin::IdentityManager* identity_manager =
+      identity_manager_observation_.GetSource();
+  if (!identity_manager) {
+    return false;
+  }
+  const signin::AccountsInCookieJarInfo cookie_jar =
+      identity_manager->GetAccountsInCookieJar();
+  return cookie_jar.AreAccountsFresh() &&
+         !cookie_jar.GetPotentiallyInvalidSignedInAccounts().empty();
 }
 
 void ContextualTasksSidePanelCoordinator::AddObserver(
@@ -3625,12 +3946,7 @@ bool ContextualTasksSidePanelCoordinator::CanExpandToFullTab() const {
     return false;
   }
   if (IsContextualTasksSidePanelRearchitectureEnabled()) {
-    if (!IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled()) {
-      return false;
-    }
-    ContextualTasksUIBase* toolbar_ui =
-        ContextualTasksUIBase::FromWebContents(GetToolbarWebContents());
-    return toolbar_ui ? toolbar_ui->CanExpandToFullTab() : false;
+    return false;
   }
   auto* web_ui_interface = GetWebUiInterface(web_contents);
   return web_ui_interface ? web_ui_interface->CanExpandToFullTab() : false;
@@ -3638,21 +3954,26 @@ bool ContextualTasksSidePanelCoordinator::CanExpandToFullTab() const {
 
 void ContextualTasksSidePanelCoordinator::ShowPageInfoBubble(
     bool is_pointer_interaction) {
-#if !BUILDFLAG(IS_ANDROID)
   if (!IsContextualTasksSidePanelRearchitectureEnabled()) {
     return;
   }
 
+#if !BUILDFLAG(IS_ANDROID)
+  // Consume the one-shot reopen suppression flag before returning on missing
+  // contents so a click with no active WebContents does not leave suppression
+  // armed for the next click.
   if (page_info_bubble_suppressor_.ShouldSuppressBubbleShow(
           is_pointer_interaction)) {
     return;
   }
+#endif
 
   content::WebContents* contents = GetActiveWebContents();
   if (!contents) {
     return;
   }
 
+#if !BUILDFLAG(IS_ANDROID)
   BrowserView* browser_view =
       BrowserView::GetBrowserViewForBrowser(browser_window_);
   if (!browser_view) {
@@ -3686,8 +4007,10 @@ void ContextualTasksSidePanelCoordinator::ShowPageInfoBubble(
 
   bubble->GetWidget()->Show();
 #else
-  // TODO(crbug.com/536100150): Add support to trigger this menu on Android
-  // Desktop
+  if (ContextualTasksBridge* bridge =
+          ContextualTasksBridge::From(browser_window_)) {
+    bridge->ShowPageInfo(contents);
+  }
 #endif
 }
 
@@ -3768,7 +4091,6 @@ void ContextualTasksSidePanelCoordinator::OnLogoPointerDown() {
 #endif
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void ContextualTasksSidePanelCoordinator::
     MaybeRefreshWebContentsForDarkModeChange() {
   if (!IsContextualTasksSidePanelRearchitectureEnabled()) {
@@ -3796,23 +4118,15 @@ void ContextualTasksSidePanelCoordinator::
     if (!wc) {
       continue;
     }
-    GURL url = wc->GetVisibleURL();
-    if (url.is_empty()) {
-      url = wc->GetLastCommittedURL();
-    }
-    const GURL updated_url =
-        ContextualTasksUiService::AddRequiredSidePanelUrlChanges(url, wc);
-    if (updated_url != url) {
-      wc->GetController().LoadURL(updated_url, content::Referrer(),
-                                  ui::PAGE_TRANSITION_RELOAD, std::string());
-    }
+    RefreshWebContentsUrlForDarkMode(wc);
+#if !BUILDFLAG(IS_ANDROID)
     if (weak_wc) {
       ContextualTasksWebView::ConfigureWebContentsBackground(weak_wc.get(),
                                                              profile);
     }
+#endif
   }
 }
-#endif
 
 std::string_view GetEntryPointMetricVariant(
     omnibox::ChromeAimEntryPoint entry_point,

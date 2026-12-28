@@ -2,8 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {DisableModuleEvent, OpenWindow, OpenWindowsWidgetElement} from 'chrome://new-tab-page/lazy_load.js';
+import type {DisableModuleEvent, OpenWindowsWidgetElement} from 'chrome://new-tab-page/lazy_load.js';
 import {ModuleRegistry, openWindowsDescriptor} from 'chrome://new-tab-page/lazy_load.js';
+import type {OpenWindow, OpenWindowsPageRemote} from 'chrome://new-tab-page/new_tab_page.js';
 import {OpenWindowsPageHandlerRemote, openWindowsProxyFactory} from 'chrome://new-tab-page/new_tab_page.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -11,13 +12,16 @@ import {TestMock} from 'chrome://webui-test/test_mock.js';
 import {eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 suite('NewTabPageModulesOpenWindowsWidgetTest', () => {
+  let callbackRemote: OpenWindowsPageRemote;
   let handler: TestMock<OpenWindowsPageHandlerRemote>&
       OpenWindowsPageHandlerRemote;
 
   setup(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     handler = TestMock.fromClass(OpenWindowsPageHandlerRemote);
-    openWindowsProxyFactory.setInstance({handler});
+    const {instance, remote} = openWindowsProxyFactory.createForTest(handler);
+    callbackRemote = remote;
+    openWindowsProxyFactory.setInstance(instance);
   });
 
   async function createOpenWindowsWidget(): Promise<OpenWindowsWidgetElement> {
@@ -65,15 +69,24 @@ suite('NewTabPageModulesOpenWindowsWidgetTest', () => {
 
   test('renders window cards in grid', async () => {
     const widget = await createOpenWindowsWidget();
+    assertEquals(1, handler.getCallCount('updateOpenWindows'));
+
     const sampleWindows: OpenWindow[] = [
-      {title: 'This window', subtitle: '20 tabs', isCurrent: true},
       {
+        sessionId: 1,
+        title: 'This window',
+        subtitle: '20 tabs',
+        isCurrent: true,
+      },
+      {
+        sessionId: 2,
         title: 'Q4 roadmap',
         subtitle: '65 tabs · 6 groups',
         isCurrent: false,
       },
     ];
-    widget.windows = sampleWindows;
+    callbackRemote.setOpenWindows(sampleWindows);
+    await callbackRemote.$.flushForTesting();
     await microtasksFinished();
 
     const cards = widget.$.windowsGrid.querySelectorAll<HTMLButtonElement>(
@@ -95,6 +108,50 @@ suite('NewTabPageModulesOpenWindowsWidgetTest', () => {
     assertEquals(
         '65 tabs · 6 groups',
         cards[1]!.querySelector('.window-subtitle')!.textContent.trim());
+  });
+
+  test('clicking a window card calls ActivateWindow', async () => {
+    const widget = await createOpenWindowsWidget();
+    callbackRemote.setOpenWindows([
+      {sessionId: 1, title: 'This window', subtitle: '2 tabs', isCurrent: true},
+      {sessionId: 42, title: 'Docs', subtitle: '5 tabs', isCurrent: false},
+    ]);
+    await callbackRemote.$.flushForTesting();
+    await microtasksFinished();
+
+    const cards = widget.$.windowsGrid.querySelectorAll<HTMLButtonElement>(
+        '.window-card');
+    assertEquals(2, cards.length);
+
+    const usageEvent = eventToPromise('usage', widget);
+    cards[1]!.click();
+    await usageEvent;
+
+    assertEquals(1, handler.getCallCount('activateWindow'));
+    assertEquals(42, await handler.whenCalled('activateWindow'));
+  });
+
+  test('clicking current window card is a no-op', async () => {
+    const widget = await createOpenWindowsWidget();
+    callbackRemote.setOpenWindows([
+      {sessionId: 1, title: 'This window', subtitle: '2 tabs', isCurrent: true},
+      {sessionId: 42, title: 'Docs', subtitle: '5 tabs', isCurrent: false},
+    ]);
+    await callbackRemote.$.flushForTesting();
+    await microtasksFinished();
+
+    let usageFired = false;
+    widget.addEventListener('usage', () => {
+      usageFired = true;
+    });
+
+    const currentCard = widget.$.windowsGrid.querySelector<HTMLButtonElement>(
+        '.window-card[current]');
+    assertTrue(!!currentCard);
+    currentCard.click();
+
+    assertFalse(usageFired);
+    assertEquals(0, handler.getCallCount('activateWindow'));
   });
 
   test('clicking open window button calls OpenNewWindow', async () => {

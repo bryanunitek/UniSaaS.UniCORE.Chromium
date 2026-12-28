@@ -100,10 +100,6 @@ BASE_DECLARE_FEATURE(kComposeboxRealboxOutsideClick);
 // param.
 BASE_DECLARE_FEATURE(kSuggestRequestSendsMultifileCgiParam);
 
-// If enabled, unselects the active suggestion match when Tab navigation moves
-// focus out of the composebox dropdown.
-BASE_DECLARE_FEATURE(kComposeboxUnselectMatchOnTabExit);
-
 // If enabled, personalizes the composebox placeholder hint text with the user's
 // given name when browser and AIM identities match.
 BASE_DECLARE_FEATURE(kComposeboxPersonalizedHintText);
@@ -175,6 +171,12 @@ extern const base::FeatureParam<bool>
 // be true.
 bool IsSingleTabMenuItemInComposeboxEnabled();
 
+// If false, hides the "Tabs" header above the single tab menu item in the
+// composebox context menu on Realbox, Omnibox, and SiC Side Panel. It has no
+// helper that requires kContextManagementInComposebox, so the header is
+// unchanged when the feature is disabled.
+extern const base::FeatureParam<bool> kContextManagementInComposeboxTabsHeader;
+
 // If enabled, tab context state in the composebox is driven by the backend
 // session handle (`OnTabContextUpdated`) rather than tracked separately on the
 // frontend.
@@ -185,6 +187,14 @@ extern const base::FeatureParam<bool>
 // parent feature kContextManagementInComposebox to be enabled and the param to
 // be true.
 bool IsTabStateUnificationInComposeboxEnabled();
+
+// If enabled, tabs added to the composebox show as tab chips instead of favicon
+// coins next to the "+" button, even when kTabFaviconChipsToCoins is enabled.
+extern const base::FeatureParam<bool> kContextManagementInComposeboxTabChips;
+
+// Returns whether tab chips are enabled, which requires the parent feature
+// kContextManagementInComposebox to be enabled and the param to be true.
+bool IsTabChipsInComposeboxEnabled();
 
 }  // namespace omnibox
 

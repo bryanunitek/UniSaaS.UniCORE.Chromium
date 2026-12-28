@@ -238,10 +238,11 @@ TEST(ScriptContextSetTest, UpdateForReusedWindowPreservesSafeBuiltins) {
           .CreateWebAgentGroupScheduler();
   blink::WebView* view = blink::WebView::Create(
       /*client=*/nullptr, /*is_hidden=*/false, /*prerender_param=*/nullptr,
-      /*fenced_frame_mode=*/std::nullopt, /*compositing_enabled=*/false,
+      /*compositing_enabled=*/false,
       /*widgets_never_composited=*/false, /*opener=*/nullptr,
       mojo::NullAssociatedReceiver(), *scheduler, std::string(), std::nullopt,
-      base::UnguessableToken::Create(), nullptr, -1, 0);
+      base::UnguessableToken::Create(), nullptr, -1, 0,
+      /*is_persistent_widget=*/false);
   base::ScopedClosureRunner close_view(base::BindOnce(
       [](blink::WebView* v) {
         v->Close();

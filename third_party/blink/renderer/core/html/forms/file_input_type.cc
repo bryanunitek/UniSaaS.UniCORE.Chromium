@@ -248,7 +248,7 @@ bool FileInputType::IsPickerVisible() const {
 }
 
 void FileInputType::AdjustStyle(ComputedStyleBuilder& builder) {
-  builder.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
+  builder.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline(true);
 }
 
 LayoutObject* FileInputType::CreateLayoutObject(const ComputedStyle&) const {
@@ -496,8 +496,7 @@ void FileInputType::FilesChosen(FileChooserFileInfoList files,
     }
     ++i;
   }
-  if (RuntimeEnabledFeatures::FilePickerEventsFixEnabled() &&
-      HasConnectedFileChooser()) {
+  if (HasConnectedFileChooser()) {
     force_change_event_ = true;
   }
   if (!will_be_destroyed_) {

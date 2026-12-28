@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ash/login/version_info_updater.h"
 
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -13,23 +14,33 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ref.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/system/sys_info.h"
 #include "base/task/thread_pool.h"
 #include "base/version_info/version_info_values.h"
 #include "build/util/LASTCHANGE_commit_position.h"
+#include "chrome/browser/ash/login/local_build_stamp_buildflags.h"
 #include "chrome/browser/ash/policy/core/browser_policy_connector_ash.h"
+#include "chrome/browser/ash/policy/core/device_cloud_policy_manager_ash.h"
 #include "chrome/grit/branded_strings.h"
 #include "chromeos/ash/components/settings/cros_settings.h"
 #include "chromeos/ash/components/settings/cros_settings_names.h"
 #include "chromeos/ash/components/system/statistics_provider.h"
 #include "chromeos/resources/grit/chromeos_strings.h"
 #include "chromeos/version/version_loader.h"
+#include "components/policy/core/common/cloud/cloud_policy_store.h"
 #include "device/bluetooth/bluetooth_adapter.h"
 #include "device/bluetooth/bluetooth_adapter_factory.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/chromeos/devicetype_utils.h"
+
+#if BUILDFLAG(ENABLE_LOCAL_BUILD_STAMP)
+#include "chrome/browser/ash/login/local_build_stamp.h"
+#include "chrome/browser/ash/login/local_build_stamp_generated.h"
+#endif  // BUILDFLAG(ENABLE_LOCAL_BUILD_STAMP)
 
 namespace ash {
 namespace {
@@ -62,6 +73,43 @@ constexpr std::string_view GetVersionNumberWithInformationalSuffix() {
 }  // namespace
 
 ///////////////////////////////////////////////////////////////////////////////
+// VersionInfoUpdater::CloudPolicyStoreObserver:
+
+class VersionInfoUpdater::CloudPolicyStoreObserver
+    : public policy::CloudPolicyStore::Observer {
+ public:
+  explicit CloudPolicyStoreObserver(VersionInfoUpdater* owner)
+      : owner_(CHECK_DEREF(owner)) {}
+  CloudPolicyStoreObserver(const CloudPolicyStoreObserver&) = delete;
+  CloudPolicyStoreObserver& operator=(const CloudPolicyStoreObserver&) = delete;
+  ~CloudPolicyStoreObserver() override = default;
+
+  void Observe(policy::CloudPolicyStore* store) {
+    if (!observation_.IsObservingSource(store)) {
+      observation_.Reset();
+      observation_.Observe(store);
+    }
+  }
+
+  // policy::CloudPolicyStore::Observer:
+  void OnStoreLoaded(policy::CloudPolicyStore* store) override {
+    owner_->UpdateEnterpriseInfo();
+  }
+  void OnStoreError(policy::CloudPolicyStore* store) override {
+    owner_->UpdateEnterpriseInfo();
+  }
+  void OnStoreDestruction(policy::CloudPolicyStore* store) override {
+    observation_.Reset();
+  }
+
+ private:
+  const raw_ref<VersionInfoUpdater> owner_;
+  base::ScopedObservation<policy::CloudPolicyStore,
+                          policy::CloudPolicyStore::Observer>
+      observation_{this};
+};
+
+///////////////////////////////////////////////////////////////////////////////
 // VersionInfoUpdater public:
 
 VersionInfoUpdater::VersionInfoUpdater(
@@ -69,14 +117,11 @@ VersionInfoUpdater::VersionInfoUpdater(
     Delegate* delegate)
     : browser_policy_connector_ash_(CHECK_DEREF(browser_policy_connector_ash)),
       cros_settings_(CrosSettings::Get()),
-      delegate_(delegate) {}
+      delegate_(delegate),
+      cloud_policy_store_observer_(
+          std::make_unique<CloudPolicyStoreObserver>(this)) {}
 
-VersionInfoUpdater::~VersionInfoUpdater() {
-  policy::DeviceCloudPolicyManagerAsh* policy_manager =
-      browser_policy_connector_ash_->GetDeviceCloudPolicyManager();
-  if (policy_manager)
-    policy_manager->core()->store()->RemoveObserver(this);
-}
+VersionInfoUpdater::~VersionInfoUpdater() = default;
 
 void VersionInfoUpdater::StartUpdate(bool is_chrome_branded) {
   if (base::SysInfo::IsRunningOnChromeOS()) {
@@ -95,9 +140,7 @@ void VersionInfoUpdater::StartUpdate(bool is_chrome_branded) {
   policy::DeviceCloudPolicyManagerAsh* policy_manager =
       browser_policy_connector_ash_->GetDeviceCloudPolicyManager();
   if (policy_manager) {
-    if (!policy_manager->core()->store()->HasObserver(this)) {
-      policy_manager->core()->store()->AddObserver(this);
-    }
+    cloud_policy_store_observer_->Observe(policy_manager->core()->store());
 
     // Ensure that we have up-to-date enterprise info in case enterprise policy
     // is already fetched and has finished initialization.
@@ -124,6 +167,15 @@ void VersionInfoUpdater::StartUpdate(bool is_chrome_branded) {
         base::BindOnce(&VersionInfoUpdater::OnQueryAdbSideload,
                        weak_pointer_factory_.GetWeakPtr()));
   }
+
+#if BUILDFLAG(ENABLE_LOCAL_BUILD_STAMP)
+  // Reads the file of the running binary, so not on this thread.
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&ReadLocalBuildStamp, std::string(kLocalBuildStampSource)),
+      base::BindOnce(&VersionInfoUpdater::OnLocalBuildStamp,
+                     weak_pointer_factory_.GetWeakPtr()));
+#endif  // BUILDFLAG(ENABLE_LOCAL_BUILD_STAMP)
 }
 
 std::optional<bool> VersionInfoUpdater::IsSystemInfoEnforced() const {
@@ -210,14 +262,6 @@ void VersionInfoUpdater::OnGetAdapter(
   }
 }
 
-void VersionInfoUpdater::OnStoreLoaded(policy::CloudPolicyStore* store) {
-  UpdateEnterpriseInfo();
-}
-
-void VersionInfoUpdater::OnStoreError(policy::CloudPolicyStore* store) {
-  UpdateEnterpriseInfo();
-}
-
 void VersionInfoUpdater::OnQueryAdbSideload(
     SessionManagerClient::AdbSideloadResponseCode response_code,
     bool enabled) {
@@ -239,6 +283,13 @@ void VersionInfoUpdater::OnQueryAdbSideload(
 
   if (delegate_) {
     delegate_->OnAdbSideloadStatusUpdated(enabled);
+  }
+}
+
+void VersionInfoUpdater::OnLocalBuildStamp(
+    const std::string& local_build_stamp) {
+  if (delegate_) {
+    delegate_->OnLocalBuildStampUpdated(local_build_stamp);
   }
 }
 

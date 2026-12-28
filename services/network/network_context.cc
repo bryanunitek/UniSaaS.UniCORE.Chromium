@@ -4,10 +4,13 @@
 
 #include "services/network/network_context.h"
 
+#include <stdint.h>
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -21,7 +24,6 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/command_line.h"
-#include "base/containers/adapters.h"
 #include "base/containers/extend.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/to_vector.h"
@@ -34,7 +36,6 @@
 #include "base/functional/function_ref.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
-#include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
@@ -102,7 +103,9 @@
 #include "net/dns/mapped_host_resolver.h"
 #include "net/extras/sqlite/cookie_crypto_delegate.h"
 #include "net/extras/sqlite/sqlite_persistent_cookie_store.h"
+#include "net/http/alternative_service.h"
 #include "net/http/http_auth.h"
+#include "net/http/http_auth_cache.h"
 #include "net/http/http_auth_handler_factory.h"
 #include "net/http/http_auth_preferences.h"
 #include "net/http/http_auth_scheme.h"
@@ -120,11 +123,15 @@
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/shared_dictionary/shared_dictionary_isolation_key.h"
 #include "net/shared_dictionary/shared_dictionary_network_transaction_factory.h"
+#include "net/socket/client_socket_factory.h"
 #include "net/socket/delayed_client_socket_factory.h"
+#include "net/socket/delayed_socket_config.h"
+#include "net/socket/next_proto.h"
 #include "net/socket/ssl_client_socket.h"
 #include "net/ssl/ech_mode_getter.h"
 #include "net/ssl/ssl_config_service.h"
 #include "net/storage_access_api/status.h"
+#include "net/third_party/quiche/src/quiche/quic/core/quic_versions.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "net/url_request/isolated_http_network_session.h"
 #include "net/url_request/static_http_user_agent_settings.h"
@@ -1695,14 +1702,36 @@ void NetworkContext::ClearHttpCacheInternal(base::Time start_time,
     net::HttpCache* cache =
         url_request_context_->http_transaction_factory()->GetCache();
     net::HttpCache::InvalidationFilter filter_for_callback;
+    const bool doom_active_and_cap_end_time = base::FeatureList::IsEnabled(
+        net::features::kLogicalClearHttpCacheDoomActiveEntriesAndCapEndTime);
+    // When enabled, normalize null `end_time` to Time::Max() (per mojom
+    // contract), then cap to Now() + 1us so we don't accidentally invalidate or
+    // physically doom future cache entries while still covering entries written
+    // at the exact current timestamp under half-open [begin_time, end_time)
+    // semantics used by InvalidationFilter, HttpCacheDataRemover, disk_cache
+    // backends, and NoVarySearchCache. Without per-entry sequence numbers,
+    // entries created after the clear within the same microsecond tick cannot
+    // be distinguished from entries created just before it. Clamp with
+    // std::max(start_time, ...) so a future `start_time` produces an empty
+    // [start_time, start_time) range instead of an inverted one.
+    const base::Time filter_end_time = [&]() {
+      if (!doom_active_and_cap_end_time) {
+        return std::min(end_time, base::Time::Now());
+      }
+      const base::Time normalized_end_time =
+          end_time.is_null() ? base::Time::Max() : end_time;
+      return std::max(start_time,
+                      std::min(normalized_end_time,
+                               base::Time::Now() + base::Microseconds(1)));
+    }();
+    const base::Time remover_end_time =
+        doom_active_and_cap_end_time ? filter_end_time : end_time;
     if (cache) {
       // Step 1: Add a logical filter to the HttpCache. This is near-instant
       // and ensures that subsequent requests won't see invalidated data.
       net::HttpCache::InvalidationFilter invalidation_filter;
       invalidation_filter.begin_time = start_time;
-      // Cap the end_time to Now() so we don't accidentally invalidate future
-      // cache entries if the caller passes Time::Max().
-      invalidation_filter.end_time = std::min(end_time, base::Time::Now());
+      invalidation_filter.end_time = filter_end_time;
       if (filter) {
         invalidation_filter.filter_type =
             ConvertClearDataFilterType(filter->type);
@@ -1741,7 +1770,7 @@ void NetworkContext::ClearHttpCacheInternal(base::Time start_time,
         &RemoveInvalidationFilterCallback, weak_factory_.GetWeakPtr(),
         std::move(filter_for_callback));
 
-    StartHttpCacheDataRemover(std::move(filter), start_time, end_time,
+    StartHttpCacheDataRemover(std::move(filter), start_time, remover_end_time,
                               std::move(logical_cleanup_done_callback));
 
     // Step 3: Responding to the caller immediately is omitted to wait for
@@ -2384,7 +2413,7 @@ void NetworkContext::SetSocketLayerNetworkConditions(
   // recently used first, so the new session's HttpServerProperties ends up
   // with the same recency order.
   for (const auto& [origin, network_anonymization_key] :
-       base::Reversed(quic_hints_)) {
+       std::views::reverse(quic_hints_)) {
     session->http_server_properties->SetQuicAlternativeService(
         origin, network_anonymization_key,
         net::AlternativeService(net::NextProto::kProtoQUIC, "", origin.port()),

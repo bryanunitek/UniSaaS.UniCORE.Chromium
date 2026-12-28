@@ -3906,7 +3906,13 @@ TEST_P(AnimationCompositorAnimationsTest, ClipPathWithViewTimeline) {
       ->classList()
       .add({"thin"}, ASSERT_NO_EXCEPTION);
 
-  GetDocument().View()->UpdateLifecycleToCompositingInputsClean(
+  GetDocument().View()->UpdateLifecycleToLayoutClean(
+      DocumentUpdateReason::kTest);
+  // Run post-layout snapshot steps (normally invoked between layout and
+  // pre-paint) so the view-timeline updates and invalidates the clip-path
+  // compositing status before pre-paint runs.
+  EXPECT_FALSE(GetDocument().GetFrame()->UpdatePostLayoutSnapshotClients());
+  GetDocument().View()->UpdateLifecycleToLayoutClean(
       DocumentUpdateReason::kTest);
 
   EXPECT_EQ(element->GetElementAnimations()->CompositedClipPathStatus(),
@@ -3922,7 +3928,10 @@ TEST_P(AnimationCompositorAnimationsTest, ClipPathWithViewTimeline) {
       ->classList()
       .remove({"thin"}, ASSERT_NO_EXCEPTION);
 
-  GetDocument().View()->UpdateLifecycleToCompositingInputsClean(
+  GetDocument().View()->UpdateLifecycleToLayoutClean(
+      DocumentUpdateReason::kTest);
+  EXPECT_FALSE(GetDocument().GetFrame()->UpdatePostLayoutSnapshotClients());
+  GetDocument().View()->UpdateLifecycleToLayoutClean(
       DocumentUpdateReason::kTest);
 
   EXPECT_EQ(element->GetElementAnimations()->CompositedClipPathStatus(),
@@ -5439,8 +5448,7 @@ class CompositorTimelineTriggerBehaviorTest
   Persistent<Element> source_;
   Persistent<Element> target_;
   Persistent<Element> scroller_;
-  raw_ptr<cc::AnimationHost, UnprotectedInRelease | DanglingUntriaged>
-      impl_animation_host_;
+  raw_ptr<cc::AnimationHost, DanglingUntriaged> impl_animation_host_;
   Persistent<Animation> blink_animation_;
   Persistent<AnimationTrigger> blink_trigger_;
 };

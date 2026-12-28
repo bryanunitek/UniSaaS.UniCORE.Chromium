@@ -47,7 +47,7 @@ class MockPasswordManagerClient
  public:
   MOCK_METHOD(bool,
               IsSavingAndFillingEnabled,
-              (const url::Origin&, base::optional_ref<const GURL>),
+              (const url::Origin&),
               (const, override));
   MOCK_METHOD(password_manager::PasswordStoreInterface*,
               GetProfilePasswordStore,
@@ -257,7 +257,7 @@ TEST_F(IOSPasswordManagerDriverTest, FormEligibleForGenerationFound) {
       .WillRepeatedly(Return(password_manager::ActionableError::kNoError));
 
   // Enable password saving and generation in the client.
-  EXPECT_CALL(password_manager_client_, IsSavingAndFillingEnabled(_, _))
+  EXPECT_CALL(password_manager_client_, IsSavingAndFillingEnabled)
       .Times(3)
       .WillRepeatedly(Return(true));
   EXPECT_CALL(*password_manager_client_.GetPasswordFeatureManager(),
@@ -323,7 +323,7 @@ TEST_F(IOSPasswordManagerDriverTest,
       .WillRepeatedly(Return(password_manager::ActionableError::kNoError));
 
   // Enable password saving and generation in the client.
-  EXPECT_CALL(password_manager_client_, IsSavingAndFillingEnabled(_, _))
+  EXPECT_CALL(password_manager_client_, IsSavingAndFillingEnabled)
       .Times(21)
       .WillRepeatedly(Return(true));
   EXPECT_CALL(*password_manager_client_.GetPasswordFeatureManager(),
@@ -394,9 +394,9 @@ TEST_F(IOSPasswordManagerDriverTest, FillField) {
       .andCompareObjectAtIndex(value, 1)
       .andCompareObjectAtIndex(frame_id, 2);
 
-  main_frame_driver_->FillField(field_id, value,
-                                autofill::FieldPropertiesFlags::kNoFlags,
-                                base::DoNothing());
+  main_frame_driver_->FillField(
+      field_id, value, autofill::FieldPropertiesFlags::kNoFlags,
+      autofill::IsSensitiveValue(true), base::DoNothing());
 
   EXPECT_OCMOCK_VERIFY(password_controller_);
 }

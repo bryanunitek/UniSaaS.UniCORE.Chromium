@@ -342,8 +342,7 @@ class MockWebMediaPlayerDelegate : public WebMediaPlayerDelegate {
   int player_id() { return player_id_; }
 
  private:
-  raw_ptr<Observer, UnprotectedInRelease | DanglingUntriaged> observer_ =
-      nullptr;
+  raw_ptr<Observer, DanglingUntriaged> observer_ = nullptr;
   int player_id_ = 1234;
   bool is_idle_ = false;
   bool is_stale_ = false;
@@ -1104,9 +1103,7 @@ class WebMediaPlayerImplTest
   frame_test_helpers::WebViewHelper web_view_helper_;
 
   scoped_refptr<viz::TestContextProvider> context_provider_;
-  raw_ptr<NiceMock<MockVideoFrameCompositor>,
-          UnprotectedInRelease | DanglingUntriaged>
-      compositor_;
+  raw_ptr<NiceMock<MockVideoFrameCompositor>, DanglingUntriaged> compositor_;
 
   scoped_refptr<NiceMock<media::MockAudioRendererSink>> audio_sink_;
   MockResourceFetchContext mock_resource_fetch_context_;
@@ -1141,19 +1138,16 @@ class WebMediaPlayerImplTest
 
   // Use NiceMock since most tests do not care about this.
   std::unique_ptr<NiceMock<MockSurfaceLayerBridge>> surface_layer_bridge_;
-  raw_ptr<NiceMock<MockSurfaceLayerBridge>,
-          UnprotectedInRelease | DanglingUntriaged>
+  raw_ptr<NiceMock<MockSurfaceLayerBridge>, DanglingUntriaged>
       surface_layer_bridge_ptr_ = nullptr;
 
   // Only valid once set by InitializeWebMediaPlayerImpl(), this is for
   // verifying a subset of potential media logs.
-  raw_ptr<NiceMock<media::MockMediaLog>,
-          UnprotectedInRelease | DanglingUntriaged>
-      media_log_ = nullptr;
+  raw_ptr<NiceMock<media::MockMediaLog>, DanglingUntriaged> media_log_ =
+      nullptr;
 
   // Raw pointer of the media::RendererFactorySelector owned by |wmpi_|.
-  raw_ptr<media::RendererFactorySelector,
-          UnprotectedInRelease | DanglingUntriaged>
+  raw_ptr<media::RendererFactorySelector, DanglingUntriaged>
       renderer_factory_selector_ = nullptr;
 
   // default decoder factory for WMPI
@@ -3663,6 +3657,72 @@ TEST_F(WebMediaPlayerImplTest, OnFrozenSuspendsPlayback) {
   ASSERT_FALSE(IsSuspended());
   wmpi_->OnFrozen();
   ASSERT_TRUE(IsSuspended());
+}
+
+// Regression test for crbug.com/595851844: calling play() from visibilitychange
+// after a hidden video was paused and then frozen happens before OnPageShown().
+// Play() must clear `visibility_pause_reason_` so OnPageShown() still calls
+// UpdatePlayState() to unsuspend the pipeline once the frozen flag is cleared.
+TEST_F(WebMediaPlayerImplTest, PlayBeforeOnPageShownAfterFrozenResumes) {
+  std::unique_ptr<media::MockDemuxer> demuxer =
+      std::make_unique<NiceMock<media::MockDemuxer>>();
+  ON_CALL(*demuxer, IsSeekable()).WillByDefault(Return(true));
+  SetUpMediaSuspend(true);
+  InitializeWebMediaPlayerImpl(std::move(demuxer));
+  Load(kVideoOnlyTestFile);
+  EXPECT_FALSE(IsSuspended());
+
+  media::PipelineMetadata metadata;
+  metadata.has_video = true;
+  metadata.video_decoder_config = TestVideoConfig::Normal();
+  EXPECT_CALL(delegate_, DidMediaMetadataChange(_, false, true, _))
+      .Times(testing::AtLeast(1));
+  OnMetadata(metadata);
+
+  SetReadyState(WebMediaPlayer::kReadyStateHaveFutureData);
+  SetSeeking(false);
+  Play();
+  EXPECT_FALSE(wmpi_->Paused());
+  EXPECT_FALSE(IsSuspended());
+  EXPECT_FALSE(IsPausedBecausePageHidden());
+
+  // Hiding the page pauses the video-only player and suspends the pipeline.
+  EXPECT_CALL(*client_, PausePlayback(WebMediaPlayer::PauseReason::kPageHidden))
+      .WillOnce([this](WebMediaPlayer::PauseReason reason) { Pause(reason); });
+  BackgroundPlayer(BackgroundBehaviorType::Page);
+  EXPECT_TRUE(wmpi_->Paused());
+  EXPECT_TRUE(IsPausedBecausePageHidden());
+  EXPECT_TRUE(IsSuspended());
+
+  // Freezing the hidden page sets `was_suspended_for_frame_closed_or_frozen_`.
+  wmpi_->OnFrozen();
+  EXPECT_TRUE(IsSuspended());
+  EXPECT_TRUE(IsPausedBecausePageHidden());
+
+  // When returning to foreground, Page::SetVisibilityState() updates visibility
+  // and dispatches visibilitychange before
+  // WebViewObserver::OnPageVisibilityChanged notifies
+  // WebMediaPlayerImpl::OnPageShown(). Calling Play() in that window cannot
+  // unsuspend the pipeline yet because the frozen flag is still set.
+  delegate_.SetPageHiddenForTesting(false);
+  Play();
+  EXPECT_FALSE(wmpi_->Paused());
+  EXPECT_FALSE(IsPausedBecausePageHidden());
+  EXPECT_TRUE(IsSuspended());
+
+  // OnPageShown() clears the frozen flag and must resume the pipeline instead
+  // of calling ResumePlayback() and returning before UpdatePlayState().
+  base::RunLoop loop;
+  EXPECT_CALL(*compositor_, SetIsPageVisible(true))
+      .WillOnce(RunClosure(loop.QuitClosure()));
+  EXPECT_CALL(*client_, ResumePlayback()).Times(0);
+  wmpi_->OnPageShown();
+  loop.Run();
+  testing::Mock::VerifyAndClearExpectations(compositor_);
+
+  EXPECT_FALSE(wmpi_->Paused());
+  EXPECT_FALSE(IsPausedBecausePageHidden());
+  EXPECT_FALSE(IsSuspended());
 }
 
 // Verifies that an infinite duration doesn't muck up GetCurrentTimeInternal.

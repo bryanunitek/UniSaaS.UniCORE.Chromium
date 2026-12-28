@@ -12,14 +12,15 @@ import android.view.View;
 import android.view.Window;
 
 import org.chromium.build.annotations.NullMarked;
-import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingCaller;
+import org.chromium.chrome.browser.offscreen_rendering.TabOffscreenRenderingHold;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxTabUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.utilities.OnDemandBackgroundTabCaptureConfig;
-import org.chromium.content_public.browser.WebContents;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -29,7 +30,7 @@ import java.util.Set;
 @NullMarked
 public class TabItemPickerOffscreenRenderer {
     private final Activity mActivity;
-    private final Set<Tab> mOffscreenRenderingTabs = new HashSet<>();
+    private final Map<Tab, TabOffscreenRenderingHold> mOffscreenHolds = new HashMap<>();
 
     /**
      * Constructs a {@link TabItemPickerOffscreenRenderer}.
@@ -57,38 +58,45 @@ public class TabItemPickerOffscreenRenderer {
                 || FuseboxTabUtils.hasLoadedContent(tab)) {
             return;
         }
-        if (!mOffscreenRenderingTabs.add(tab)) {
-            return;
+        TabOffscreenRenderingHold existing = mOffscreenHolds.get(tab);
+        if (existing != null) {
+            if (existing.isActive()) {
+                return;
+            }
+            stopOffscreenRenderingIfNeeded(tab);
         }
 
         Size size = getOffscreenRenderingSize(mActivity);
-        OffscreenRenderingManager.getInstance()
-                .startOffscreenRendering(tab, size.getWidth(), size.getHeight());
+        TabOffscreenRenderingHold hold =
+                TabOffscreenRenderingHold.acquire(
+                        tab,
+                        size.getWidth(),
+                        size.getHeight(),
+                        OffscreenRenderingCaller.TAB_PICKER,
+                        () -> mOffscreenHolds.remove(tab));
+        if (hold != null) {
+            mOffscreenHolds.put(tab, hold);
+        }
     }
 
     /**
      * Stops offscreen rendering for a tab and detaches its native compositor structures.
      *
-     * <p>Guards against already destroyed WebContents to prevent native crashes during teardown.
-     *
      * @param tab The {@link Tab} to stop rendering offscreen.
      */
     public void stopOffscreenRenderingIfNeeded(Tab tab) {
-        if (OnDemandBackgroundTabCaptureConfig.isOffscreenRenderingEnabled()
-                && mOffscreenRenderingTabs.remove(tab)) {
-            WebContents webContents = tab.getWebContents();
-            if (webContents != null && !webContents.isDestroyed()) {
-                OffscreenRenderingManager.getInstance().stopOffscreenRendering(tab);
-            }
+        TabOffscreenRenderingHold hold = mOffscreenHolds.remove(tab);
+        if (hold != null) {
+            hold.close();
         }
     }
 
     /** Cleans up and detaches all active offscreen rendering sessions. */
     public void destroy() {
-        for (Tab tab : new ArrayList<>(mOffscreenRenderingTabs)) {
+        for (Tab tab : new ArrayList<>(mOffscreenHolds.keySet())) {
             stopOffscreenRenderingIfNeeded(tab);
         }
-        mOffscreenRenderingTabs.clear();
+        mOffscreenHolds.clear();
     }
 
     /** Returns the target width and height for offscreen rendering. */
@@ -110,6 +118,6 @@ public class TabItemPickerOffscreenRenderer {
     }
 
     public Set<Tab> getOffscreenRenderingTabsForTesting() {
-        return mOffscreenRenderingTabs;
+        return mOffscreenHolds.keySet();
     }
 }

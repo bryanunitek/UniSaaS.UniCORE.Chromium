@@ -19,7 +19,7 @@
 
 namespace url {
 
-static void JNI_GURLJavaTestHelper_InitializeICU(JNIEnv* env) {
+static void JNI_GURLJavaTestHelper_InitializeICU() {
   base::test::InitializeICUForTesting();
 }
 
@@ -59,8 +59,8 @@ static void JNI_GURLJavaTestHelper_TestGURLEquivalence(JNIEnv* env) {
   };
   for (const char* uri : cases) {
     GURL gurl(uri);
-    jni_zero::ScopedJavaLocalRef<jobject> j_gurl =
-        Java_GURLJavaTestHelper_createGURL(
+    jni_zero::ScopedJavaLocalRef<JGURL> j_gurl =
+        GURLJavaTestHelperJni::createGURL(
             env, base::android::ConvertUTF8ToJavaString(env, uri));
     GURL gurl2 = GURLAndroid::ToNativeGURL(env, j_gurl);
     if (gurl != gurl2) {

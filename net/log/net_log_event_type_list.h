@@ -2485,6 +2485,11 @@ EVENT_TYPE(QUIC_SESSION_POOL_CANNOT_POOL_WITH_EXISTING_SESSIONS)
 //   }
 EVENT_TYPE(QUIC_SESSION_POOL_CLOSE_ALL_SESSIONS)
 
+// Emitted when all active QUIC sessions in the pool are marked as going away.
+// The event parameters are:
+//   {
+//     "reason": <String describing why sessions are marked going away>,
+//   }
 EVENT_TYPE(QUIC_SESSION_POOL_MARK_ALL_ACTIVE_SESSIONS_GOING_AWAY)
 
 // ------------------------------------------------------------------------
@@ -3879,6 +3884,10 @@ EVENT_TYPE(AUTH_CNAME_REJECTED)
 //     "canonical_host": <Canonical host returned by DNS CNAME resolution>
 //  }
 EVENT_TYPE(AUTH_CNAME_DELEGATION_CLAMPED)
+
+// Logged when `HttpAuthNtlmMechanism` ignores `NtlmV2Enabled == false` and
+// forces NTLMv2 because `features::kDisableNtlmV1` is enabled.
+EVENT_TYPE(AUTH_NTLM_V1_DISABLED_OVERRIDE)
 
 // ------------------------------------------------------------------------
 // Global events

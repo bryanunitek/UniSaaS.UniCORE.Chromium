@@ -485,18 +485,6 @@ constexpr FeatureEntry::FeatureVariation
         {"Arm 5", kAppSwitcherPromoExperimentArm5, nullptr},
 };
 
-constexpr FeatureEntry::FeatureParam kSettingsDefaultBrowserCardParam[] = {
-    {kIOSSettingsDefaultBrowserPromoTypeParam, "0"}};
-constexpr FeatureEntry::FeatureParam kSettingsDefaultBrowserCellParam[] = {
-    {kIOSSettingsDefaultBrowserPromoTypeParam, "1"}};
-constexpr FeatureEntry::FeatureVariation
-    kIOSSettingsDefaultBrowserPromoV2Variations[] = {
-        {"SettingsDefaultBrowserCard", kSettingsDefaultBrowserCardParam,
-         nullptr},
-        {"SettingsDefaultBrowserCell", kSettingsDefaultBrowserCellParam,
-         nullptr},
-};
-
 constexpr FeatureEntry::FeatureParam kDefaultBrowserPromoDestinationParam[] = {
     {kDefaultBrowserPromoOverflowMenuTypeParam, "0"}};
 constexpr FeatureEntry::FeatureParam kDefaultBrowserPromoShortcutsParam[] = {
@@ -665,6 +653,15 @@ constexpr flags_ui::FeatureEntry::FeatureVariation
         {"Medium period", kAutofillThrottleFilteredDocFormScanMediumPeriodParam,
          nullptr},
         {"Long period", kAutofillThrottleFilteredDocFormScanLongPeriodParam,
+         nullptr}};
+
+constexpr flags_ui::FeatureEntry::FeatureParam
+    kAutofillSuggestionPipelineStage1Param[] = {
+        {kAutofillSuggestionPipelineStageParamName, "1"}};
+
+constexpr flags_ui::FeatureEntry::FeatureVariation
+    kAutofillSuggestionPipelineVariations[] = {
+        {"Stage 1: Autofill push", kAutofillSuggestionPipelineStage1Param,
          nullptr}};
 
 constexpr FeatureEntry::FeatureParam kAnimatedDBPInFREWithActionButtons[] = {
@@ -906,42 +903,34 @@ constexpr FeatureEntry::FeatureVariation kComposeboxDevToolsVariations[] = {
     {"Slow Load (1s)", kComposeboxDevToolsSlowLoad, nullptr},
     {"Slow Upload (3s)", kComposeboxDevToolsSlowUpload, nullptr}};
 
-// Lets testers pick which attachments go to the Search results page.
-constexpr FeatureEntry::FeatureParam kDynamicAimFulfillmentSrpInputNone[] = {
-    {"srp_input_mode", "none"}};
+constexpr FeatureEntry::FeatureParam kDynamicAimFulfillmentServerRules[] = {
+    {"use_server_input_rules", "true"}};
 constexpr FeatureEntry::FeatureParam
-    kDynamicAimFulfillmentSrpInputSingleImage[] = {
-        {"srp_input_mode", "single_image"}};
-constexpr FeatureEntry::FeatureParam
-    kDynamicAimFulfillmentSrpInputMultiImage[] = {
-        {"srp_input_mode", "multi_image"}};
-constexpr FeatureEntry::FeatureParam
-    kDynamicAimFulfillmentSrpInputAnyCombinationImagesFiles[] = {
+    kDynamicAimFulfillmentLocalImagesAndFiles[] = {
+        {"use_server_input_rules", "false"},
         {"srp_input_mode", "any_combination_images_files"}};
 constexpr FeatureEntry::FeatureParam
-    kDynamicAimFulfillmentSrpInputAnyCombinationImagesFilesTabs[] = {
+    kDynamicAimFulfillmentLocalImagesFilesAndTabs[] = {
+        {"use_server_input_rules", "false"},
         {"srp_input_mode", "any_combination_images_files_tabs"}};
 constexpr FeatureEntry::FeatureParam
-    kDynamicAimFulfillmentSrpInputAnyCombinationImagesFilesDrive[] = {
+    kDynamicAimFulfillmentLocalImagesFilesAndDrive[] = {
+        {"use_server_input_rules", "false"},
         {"srp_input_mode", "any_combination_images_files_drive"}};
-constexpr FeatureEntry::FeatureParam
-    kDynamicAimFulfillmentSrpInputAnyCombinationAllTypes[] = {
-        {"srp_input_mode", "any_combination_all_types"}};
+constexpr FeatureEntry::FeatureParam kDynamicAimFulfillmentLocalAllTypes[] = {
+    {"use_server_input_rules", "false"},
+    {"srp_input_mode", "any_combination_all_types"}};
 
 constexpr FeatureEntry::FeatureVariation kDynamicAimFulfillmentVariations[] = {
-    {"- SRP inputs: none", kDynamicAimFulfillmentSrpInputNone, nullptr},
-    {"- SRP inputs: single image", kDynamicAimFulfillmentSrpInputSingleImage,
-     nullptr},
-    {"- SRP inputs: multi image", kDynamicAimFulfillmentSrpInputMultiImage,
-     nullptr},
-    {"- SRP inputs: images and files",
-     kDynamicAimFulfillmentSrpInputAnyCombinationImagesFiles, nullptr},
-    {"- SRP inputs: images, files, and tabs",
-     kDynamicAimFulfillmentSrpInputAnyCombinationImagesFilesTabs, nullptr},
-    {"- SRP inputs: images, files, and Drive files",
-     kDynamicAimFulfillmentSrpInputAnyCombinationImagesFilesDrive, nullptr},
-    {"- SRP inputs: all types",
-     kDynamicAimFulfillmentSrpInputAnyCombinationAllTypes, nullptr}};
+    {"- Server rules", kDynamicAimFulfillmentServerRules, nullptr},
+    {"- Ignores server rules: images and files",
+     kDynamicAimFulfillmentLocalImagesAndFiles, nullptr},
+    {"- Ignores server rules: images, files, and tabs",
+     kDynamicAimFulfillmentLocalImagesFilesAndTabs, nullptr},
+    {"- Ignores server rules: images, files, and Drive files",
+     kDynamicAimFulfillmentLocalImagesFilesAndDrive, nullptr},
+    {"- Ignores server rules: all types", kDynamicAimFulfillmentLocalAllTypes,
+     nullptr}};
 
 constexpr FeatureEntry::FeatureParam kMobilePromoOnDesktopLens[] = {
     {kMobilePromoOnDesktopPromoTypeParam, "1"},
@@ -1132,15 +1121,6 @@ constexpr FeatureEntry::FeatureVariation kAutoSubmissionVariations[] = {
     {"Dismiss then Submit (Wait)", kAutoSubmissionDismissThenSubmitWithWait,
      nullptr},
     {"Script Submit", kAutoSubmissionScriptSubmit, nullptr},
-};
-
-constexpr FeatureEntry::FeatureParam kCrossDeviceSigninDefaultUrl[] = {
-    {"url", "https://www.google.com/chrome/go-mobile"},
-};
-
-constexpr FeatureEntry::FeatureVariation kCrossDeviceSigninVariations[] = {
-    {"Default URL (https://www.google.com/chrome/go-mobile)",
-     kCrossDeviceSigninDefaultUrl, nullptr},
 };
 
 constexpr FeatureEntry::FeatureParam kNewTabPageUICleanupTightPadding[] = {
@@ -2067,13 +2047,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kIOSDefaultBrowserContextualPromoName,
      flag_descriptions::kIOSDefaultBrowserContextualPromoDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kIOSDefaultBrowserContextualPromo)},
-    {"ios-settings-default-browser-promo-v2",
-     flag_descriptions::kIOSSettingsDefaultBrowserPromoV2Name,
-     flag_descriptions::kIOSSettingsDefaultBrowserPromoV2Description,
-     flags_ui::kOsIos,
-     FEATURE_WITH_PARAMS_VALUE_TYPE(kIOSSettingsDefaultBrowserPromoV2,
-                                    kIOSSettingsDefaultBrowserPromoV2Variations,
-                                    "IOSSettingsDefaultBrowserPromoV2")},
     {"default-browser-promo-overflow-menu",
      flag_descriptions::kDefaultBrowserPromoOverflowMenuName,
      flag_descriptions::kDefaultBrowserPromoOverflowMenuDescription,
@@ -2514,11 +2487,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kLensFollowupsFullHeightEnabledName,
      flag_descriptions::kLensFollowupsFullHeightEnabledDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kLensFollowupsFullHeightEnabled)},
-    {"cross-device-signin", flag_descriptions::kCrossDeviceSigninName,
-     flag_descriptions::kCrossDeviceSigninDescription, flags_ui::kOsIos,
-     FEATURE_WITH_PARAMS_VALUE_TYPE(switches::kCrossDeviceSignin,
-                                    kCrossDeviceSigninVariations,
-                                    "CrossDeviceSignin")},
     {"use-ui-graphics-image-renderer-for-fallback-icons",
      flag_descriptions::kUseUIGraphicsImageRendererForFallbackIconsName,
      flag_descriptions::kUseUIGraphicsImageRendererForFallbackIconsDescription,
@@ -3083,6 +3051,10 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kGeminiHideContainerOnDismissName,
      flag_descriptions::kGeminiHideContainerOnDismissDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kGeminiHideContainerOnDismiss)},
+    {"gemini-zero-state-alternative-chips",
+     flag_descriptions::kGeminiZeroStateAlternativeChipsName,
+     flag_descriptions::kGeminiZeroStateAlternativeChipsDescription,
+     flags_ui::kOsIos, FEATURE_VALUE_TYPE(kGeminiZeroStateAlternativeChips)},
     {"autofill-process-frames-while-loading",
      flag_descriptions::kAutofillProcessFramesWhileLoadingName,
      flag_descriptions::kAutofillProcessFramesWhileLoadingDescription,
@@ -3092,6 +3064,18 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kDuoVerticalSidebarPageColorName,
      flag_descriptions::kDuoVerticalSidebarPageColorDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kDuoVerticalSidebarPageColor)},
+    {"default-apps-destination-in-fre",
+     flag_descriptions::kDefaultAppsDestinationInFREName,
+     flag_descriptions::kDefaultAppsDestinationInFREDescription,
+     flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(first_run::kDefaultAppsDestinationInFRE)},
+    {"autofill-suggestion-pipeline-ios",
+     flag_descriptions::kAutofillSuggestionPipelineIOSName,
+     flag_descriptions::kAutofillSuggestionPipelineIOSDescription,
+     flags_ui::kOsIos,
+     FEATURE_WITH_PARAMS_VALUE_TYPE(kAutofillSuggestionPipelineIOS,
+                                    kAutofillSuggestionPipelineVariations,
+                                    "AutofillSuggestionPipelineIOS")},
 });
 
 bool SkipConditionalFeatureEntry(const flags_ui::FeatureEntry& entry) {

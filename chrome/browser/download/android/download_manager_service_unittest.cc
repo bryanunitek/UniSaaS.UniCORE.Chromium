@@ -13,19 +13,18 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
-#include "chrome/browser/profiles/profile_key_android.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/download/public/common/all_download_event_notifier.h"
 #include "components/download/public/common/download_item.h"
 #include "components/download/public/common/download_url_parameters.h"
 #include "components/download/public/common/mock_download_item.h"
+#include "components/download/public/common/simple_download_manager.h"
 #include "components/download/public/common/simple_download_manager_coordinator.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/mock_download_manager.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "third_party/jni_zero/jni_zero.h"
 #include "url/origin.h"
 
 using ::testing::_;
@@ -65,13 +64,9 @@ class DownloadManagerServiceTest : public testing::Test {
   }
 
   void StartDownload(std::string download_guid) {
-    JNIEnv* env = jni_zero::AttachCurrentThread();
     service_->set_resume_callback_for_testing(base::BindOnce(
         &DownloadManagerServiceTest::OnResumptionDone, base::Unretained(this)));
-    ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
-
-    service_->ResumeDownload(env, download_guid,
-                             profile_key_android.GetJavaObject());
+    service_->ResumeDownload(download_guid, profile_.GetProfileKey());
     EXPECT_FALSE(success_);
     service_->OnDownloadsInitialized(&coordinator_, false);
     run_loop_.Run();
@@ -169,16 +164,12 @@ TEST_F(DownloadManagerServiceTest, DirectResumeAfterPendingDownloadsLoaded) {
   EXPECT_TRUE(is_pending_downloads_loaded());
   EXPECT_FALSE(is_manager_initialized());
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
-
   bool resume_succeeded = false;
   SetResumeCallback(base::BindOnce(
       [](bool* out, bool result) { *out = result; }, &resume_succeeded));
   EXPECT_CALL(*item, Resume(/*user_resume=*/true)).Times(1);
 
-  service_->ResumeDownload(env, "resume-direct",
-                           profile_key_android.GetJavaObject());
+  service_->ResumeDownload("resume-direct", profile_.GetProfileKey());
   EXPECT_TRUE(resume_succeeded);
   EXPECT_TRUE(pending_actions().empty());
 }
@@ -187,12 +178,9 @@ TEST_F(DownloadManagerServiceTest, DirectResumeAfterPendingDownloadsLoaded) {
 // downloads finish loading.
 TEST_F(DownloadManagerServiceTest, PauseDownloadQueuedAndReplayed) {
   download::MockDownloadItem* item = AddDownloadItem("pause-queued");
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
 
   EXPECT_CALL(*item, Pause()).Times(0);
-  service_->PauseDownload(env, "pause-queued",
-                          profile_key_android.GetJavaObject());
+  service_->PauseDownload("pause-queued", profile_.GetProfileKey());
   EXPECT_THAT(pending_actions(),
               Contains(Pair("pause-queued", DownloadAction::PAUSE)));
   testing::Mock::VerifyAndClearExpectations(item);
@@ -208,26 +196,18 @@ TEST_F(DownloadManagerServiceTest, PauseDownloadDirectAndMissingItem) {
   download::MockDownloadItem* item = AddDownloadItem("pause-direct");
   FinishInitialization(/*active_downloads_only=*/true);
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
-
   EXPECT_CALL(*item, Pause()).Times(1);
-  service_->PauseDownload(env, "pause-direct",
-                          profile_key_android.GetJavaObject());
-  service_->PauseDownload(env, "missing-guid",
-                          profile_key_android.GetJavaObject());
+  service_->PauseDownload("pause-direct", profile_.GetProfileKey());
+  service_->PauseDownload("missing-guid", profile_.GetProfileKey());
 }
 
 // Test that CancelDownload queues before initialization and replays on
 // initialization.
 TEST_F(DownloadManagerServiceTest, CancelDownloadQueuedAndReplayed) {
   download::MockDownloadItem* item = AddDownloadItem("cancel-queued");
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
 
   EXPECT_CALL(*item, Cancel(_)).Times(0);
-  service_->CancelDownload(env, "cancel-queued",
-                           profile_key_android.GetJavaObject());
+  service_->CancelDownload("cancel-queued", profile_.GetProfileKey());
   EXPECT_THAT(pending_actions(),
               Contains(Pair("cancel-queued", DownloadAction::CANCEL)));
   testing::Mock::VerifyAndClearExpectations(item);
@@ -243,29 +223,21 @@ TEST_F(DownloadManagerServiceTest, CancelDownloadDirectAndMissingItem) {
   download::MockDownloadItem* item = AddDownloadItem("cancel-direct");
   FinishInitialization(/*active_downloads_only=*/true);
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
-
   EXPECT_CALL(*item, Cancel(/*user_cancel=*/true)).Times(1);
-  service_->CancelDownload(env, "cancel-direct",
-                           profile_key_android.GetJavaObject());
-  service_->CancelDownload(env, "missing-guid",
-                           profile_key_android.GetJavaObject());
+  service_->CancelDownload("cancel-direct", profile_.GetProfileKey());
+  service_->CancelDownload("missing-guid", profile_.GetProfileKey());
 }
 
 // Test that RemoveDownload queues until full manager initialization, then
 // executes directly and safely ignores missing items.
 TEST_F(DownloadManagerServiceTest, RemoveDownloadQueuedUntilFullInit) {
   download::MockDownloadItem* item = AddDownloadItem("remove-item");
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
 
   // Even after active_downloads_only loads, RemoveDownload requires full
   // manager initialization.
   FinishInitialization(/*active_downloads_only=*/true);
   EXPECT_CALL(*item, Remove()).Times(0);
-  service_->RemoveDownload(env, "remove-item",
-                           profile_key_android.GetJavaObject());
+  service_->RemoveDownload("remove-item", profile_.GetProfileKey());
   EXPECT_THAT(pending_actions(),
               Contains(Pair("remove-item", DownloadAction::REMOVE)));
   testing::Mock::VerifyAndClearExpectations(item);
@@ -280,10 +252,8 @@ TEST_F(DownloadManagerServiceTest, RemoveDownloadQueuedUntilFullInit) {
   EXPECT_TRUE(is_manager_initialized());
 
   EXPECT_CALL(*item, Remove()).Times(1);
-  service_->RemoveDownload(env, "remove-item",
-                           profile_key_android.GetJavaObject());
-  service_->RemoveDownload(env, "missing-guid",
-                           profile_key_android.GetJavaObject());
+  service_->RemoveDownload("remove-item", profile_.GetProfileKey());
+  service_->RemoveDownload("missing-guid", profile_.GetProfileKey());
 }
 
 // Test that EnqueueDownloadAction coalesces conflicting pending actions per
@@ -297,33 +267,30 @@ TEST_F(DownloadManagerServiceTest, EnqueueDownloadActionCoalescing) {
   download::MockDownloadItem* cancel_then_pause = AddDownloadItem("guid-cp");
   download::MockDownloadItem* pause_remove_cancel = AddDownloadItem("guid-prc");
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  ProfileKeyAndroid profile_key_android(profile_.GetProfileKey());
-  jni_zero::ScopedJavaLocalRef<jobject> j_key =
-      profile_key_android.GetJavaObject();
+  ProfileKey* key = profile_.GetProfileKey();
 
-  service_->ResumeDownload(env, "guid-rp", j_key);
-  service_->PauseDownload(env, "guid-rp", j_key);
+  service_->ResumeDownload("guid-rp", key);
+  service_->PauseDownload("guid-rp", key);
 
-  service_->PauseDownload(env, "guid-pr", j_key);
-  service_->ResumeDownload(env, "guid-pr", j_key);
+  service_->PauseDownload("guid-pr", key);
+  service_->ResumeDownload("guid-pr", key);
 
-  service_->ResumeDownload(env, "guid-rc", j_key);
-  service_->CancelDownload(env, "guid-rc", j_key);
+  service_->ResumeDownload("guid-rc", key);
+  service_->CancelDownload("guid-rc", key);
 
-  service_->CancelDownload(env, "guid-cr", j_key);
-  service_->ResumeDownload(env, "guid-cr", j_key);
+  service_->CancelDownload("guid-cr", key);
+  service_->ResumeDownload("guid-cr", key);
 
-  service_->CancelDownload(env, "guid-cp", j_key);
-  service_->PauseDownload(env, "guid-cp", j_key);
+  service_->CancelDownload("guid-cp", key);
+  service_->PauseDownload("guid-cp", key);
 
-  service_->PauseDownload(env, "guid-prc", j_key);
-  service_->RemoveDownload(env, "guid-prc", j_key);
-  service_->ResumeDownload(env, "guid-prc", j_key);
-  service_->PauseDownload(env, "guid-prc", j_key);
+  service_->PauseDownload("guid-prc", key);
+  service_->RemoveDownload("guid-prc", key);
+  service_->ResumeDownload("guid-prc", key);
+  service_->PauseDownload("guid-prc", key);
   EXPECT_THAT(pending_actions(),
               Contains(Pair("guid-prc", DownloadAction::REMOVE)));
-  service_->CancelDownload(env, "guid-prc", j_key);
+  service_->CancelDownload("guid-prc", key);
 
   EXPECT_CALL(*resume_then_pause, Pause()).Times(1);
   EXPECT_CALL(*resume_then_pause, Resume(_)).Times(0);
@@ -365,4 +332,71 @@ TEST_F(DownloadManagerServiceTest,
 
   otr_coordinator.GetNotifier()->RemoveObserver(service_.get());
   coordinators().erase(otr_profile->GetProfileKey());
+}
+
+TEST_F(DownloadManagerServiceTest, CheckForExternallyRemovedDownloads) {
+  ProfileKey* regular_key = profile_.GetProfileKey();
+
+  auto init_otr_coordinator =
+      [&](Profile* otr_profile, NiceMock<content::MockDownloadManager>& manager,
+          download::SimpleDownloadManagerCoordinator& coordinator) {
+        coordinator.SetSimpleDownloadManager(&manager, false);
+        UpdateCoordinatorForTest(&coordinator, otr_profile->GetProfileKey());
+        static_cast<download::SimpleDownloadManager::Observer*>(&coordinator)
+            ->OnDownloadsInitialized();
+      };
+
+  Profile* primary_otr =
+      profile_.GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  NiceMock<content::MockDownloadManager> primary_otr_manager;
+  download::SimpleDownloadManagerCoordinator primary_otr_coordinator(
+      base::NullCallback());
+  init_otr_coordinator(primary_otr, primary_otr_manager,
+                       primary_otr_coordinator);
+
+  Profile* non_primary_otr = profile_.GetOffTheRecordProfile(
+      Profile::OTRProfileID::CreateUniqueForTesting(),
+      /*create_if_needed=*/true);
+  NiceMock<content::MockDownloadManager> non_primary_otr_manager;
+  download::SimpleDownloadManagerCoordinator non_primary_otr_coordinator(
+      base::NullCallback());
+  init_otr_coordinator(non_primary_otr, non_primary_otr_manager,
+                       non_primary_otr_coordinator);
+
+  auto check_and_verify = [&](ProfileKey* key, int regular,
+                              int primary_otr_calls,
+                              int non_primary_otr_calls) {
+    EXPECT_CALL(manager_, CheckForHistoryFilesRemoval()).Times(regular);
+    EXPECT_CALL(primary_otr_manager, CheckForHistoryFilesRemoval())
+        .Times(primary_otr_calls);
+    EXPECT_CALL(non_primary_otr_manager, CheckForHistoryFilesRemoval())
+        .Times(non_primary_otr_calls);
+    service_->CheckForExternallyRemovedDownloads(key);
+    testing::Mock::VerifyAndClearExpectations(&manager_);
+    testing::Mock::VerifyAndClearExpectations(&primary_otr_manager);
+    testing::Mock::VerifyAndClearExpectations(&non_primary_otr_manager);
+  };
+
+  // Before regular initialization, regular and null checks are no-ops, while an
+  // initialized OTR coordinator is still checked without touching others.
+  check_and_verify(regular_key, 0, 0, 0);
+  check_and_verify(nullptr, 0, 0, 0);
+  check_and_verify(primary_otr->GetProfileKey(), 0, 1, 0);
+
+  // Once regular is initialized, checking regular only checks regular.
+  static_cast<download::SimpleDownloadManager::Observer*>(&coordinator_)
+      ->OnDownloadsInitialized();
+  FinishInitialization(/*active_downloads_only=*/false);
+  check_and_verify(regular_key, 1, 0, 0);
+
+  // An unregistered ProfileKey is a no-op without creating a DownloadManager.
+  Profile* unregistered_otr = profile_.GetOffTheRecordProfile(
+      Profile::OTRProfileID::CreateUniqueForTesting(),
+      /*create_if_needed=*/true);
+  check_and_verify(unregistered_otr->GetProfileKey(), 0, 0, 0);
+
+  primary_otr_coordinator.GetNotifier()->RemoveObserver(service_.get());
+  coordinators().erase(primary_otr->GetProfileKey());
+  non_primary_otr_coordinator.GetNotifier()->RemoveObserver(service_.get());
+  coordinators().erase(non_primary_otr->GetProfileKey());
 }

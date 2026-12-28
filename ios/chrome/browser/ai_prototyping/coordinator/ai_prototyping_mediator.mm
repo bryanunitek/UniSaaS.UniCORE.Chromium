@@ -14,11 +14,13 @@
 #import "base/json/json_writer.h"
 #import "base/logging.h"
 #import "base/strings/string_number_conversions.h"
+#import "base/strings/string_util.h"
 #import "base/strings/stringprintf.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/strings/utf_string_conversions.h"
 #import "base/task/thread_pool.h"
 #import "base/types/expected.h"
+#import "base/uuid.h"
 #import "base/values.h"
 #import "components/actor/core/aggregated_journal.h"
 #import "components/actor/core/task_source_info.h"
@@ -30,12 +32,16 @@
 #import "components/optimization_guide/proto/features/enhanced_calendar.pb.h"
 #import "components/optimization_guide/proto/features/ios_smart_tab_grouping.pb.h"
 #import "components/optimization_guide/proto/string_value.pb.h"  // nogncheck
+#import "components/stream_transport/public/common.h"
+#import "components/stream_transport/public/transport_service.h"
+#import "components/stream_transport/public/transport_session.h"
 #import "ios/chrome/browser/ai_prototyping/features.h"
 #import "ios/chrome/browser/ai_prototyping/model/ai_prototyping_service_impl.h"
 #import "ios/chrome/browser/ai_prototyping/ui/ai_prototyping_consumer.h"
 #import "ios/chrome/browser/ai_prototyping/utils/ai_prototyping_constants.h"
 #import "ios/chrome/browser/ai_prototyping/utils/json_action_parser.h"
 #import "ios/chrome/browser/ai_prototyping/utils/page_context_util.h"
+#import "ios/chrome/browser/ai_prototyping/utils/stream_transport_util.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_browser_agent.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service_factory.h"
@@ -58,6 +64,7 @@
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
+#import "ios/chrome/browser/stream_transport/model/transport_service_factory.h"
 
 namespace {
 
@@ -188,8 +195,6 @@ std::string GetJournalLogsAsJson(actor::AggregatedJournal* journal) {
         std::make_unique<ai::AIPrototypingServiceImpl>(
             std::move(ai_prototyping_receiver), browserState, startOnDevice);
 
-
-
     mojo::PendingReceiver<ai::mojom::EnhancedCalendarService>
         enhanced_calendar_receiver =
             _enhanced_calendar_service.BindNewPipeAndPassReceiver();
@@ -296,7 +301,6 @@ std::string GetJournalLogsAsJson(actor::AggregatedJournal* journal) {
                    forFeature:AIPrototypingFeature::kFreeform];
       }));
 }
-
 
 - (void)executeSmartTabGrouping {
   __weak __typeof(self) weakSelf = self;
@@ -551,6 +555,97 @@ std::string GetJournalLogsAsJson(actor::AggregatedJournal* journal) {
           @"to: %@",
           base::SysUTF8ToNSString(result.file_path.value()));
   }
+}
+
+- (void)testStreamTransportConnection {
+  stream_transport::TransportService* transportService =
+      TransportServiceFactory::GetForProfile(_browser->GetProfile());
+  if (!transportService) {
+    [self.consumer
+        updateQueryResult:
+            @"TransportService unavailable (enable kIOSBrowserActuator and "
+            @"kBrowserActuator on a non-Incognito profile)."
+               forFeature:AIPrototypingFeature::kStreamTransport];
+    return;
+  }
+
+  const std::string sessionId =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  optimization_guide::proto::StringValue probePayload;
+  __weak __typeof(self) weakSelf = self;
+  transportService->StartClientSession(
+      sessionId, stream_transport::PayloadType::kProbe, probePayload,
+      base::BindOnce(
+          ^(base::expected<stream_transport::TransportSession*,
+                           stream_transport::StartClientSessionError> result) {
+            __typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) {
+              return;
+            }
+            if (result.has_value()) {
+              result.value()->Close();
+              [strongSelf.consumer
+                  updateQueryResult:base::SysUTF8ToNSString(
+                                        "StartClientSession succeeded: "
+                                        "session_id=" +
+                                        sessionId)
+                         forFeature:AIPrototypingFeature::kStreamTransport];
+            } else {
+              [strongSelf.consumer
+                  updateQueryResult:
+                      base::SysUTF8ToNSString(
+                          "StartClientSession failed: session_id=" + sessionId +
+                          ", error=" +
+                          ai_prototyping::StartClientSessionErrorToString(
+                              result.error()))
+                         forFeature:AIPrototypingFeature::kStreamTransport];
+            }
+          }));
+}
+
+- (void)wakeStreamTransportSession:(NSString*)sessionID {
+  stream_transport::TransportService* transportService =
+      TransportServiceFactory::GetForProfile(_browser->GetProfile());
+  if (!transportService) {
+    [self.consumer
+        updateQueryResult:
+            @"TransportService unavailable (enable kIOSBrowserActuator and "
+            @"kBrowserActuator on a non-Incognito profile)."
+               forFeature:AIPrototypingFeature::kStreamTransport];
+    return;
+  }
+
+  std::string trimmedSessionId;
+  base::TrimWhitespaceASCII(base::SysNSStringToUTF8(sessionID ?: @""),
+                            base::TRIM_ALL, &trimmedSessionId);
+  if (trimmedSessionId.empty() || !base::IsStringUTF8(trimmedSessionId) ||
+      trimmedSessionId.size() > 128) {
+    [self.consumer
+        updateQueryResult:@"Error: Enter a valid UTF-8 session ID (1-128 "
+                          @"bytes)."
+               forFeature:AIPrototypingFeature::kStreamTransport];
+    return;
+  }
+
+  stream_transport::TransportSession* session = transportService->WakeSession(
+      trimmedSessionId, stream_transport::InitIngressSource::kGlic);
+  if (!session) {
+    [self.consumer
+        updateQueryResult:base::SysUTF8ToNSString(
+                              "WakeSession failed: session_id=" +
+                              trimmedSessionId +
+                              " (check primary account sign-in, channel "
+                              "availability, or session limit).")
+               forFeature:AIPrototypingFeature::kStreamTransport];
+    return;
+  }
+
+  [self.consumer updateQueryResult:base::SysUTF8ToNSString(
+                                       "WakeSession attached: session_id=" +
+                                       trimmedSessionId +
+                                       "\nInspect traffic at "
+                                       "chrome://browser-actuator-internals.")
+                        forFeature:AIPrototypingFeature::kStreamTransport];
 }
 
 - (void)executeActuationWithParams:(NSDictionary*)params {
@@ -829,8 +924,9 @@ std::string GetJournalLogsAsJson(actor::AggregatedJournal* journal) {
             (const optimization_guide::proto::PageContext&)pageContext
                      forConsumer:(id<AIPrototypingConsumer>)consumer {
   if (!pageContext.has_annotated_page_content()) {
-    if ([consumer respondsToSelector:@selector
-                  (updateFramesAndContentNodesDebugString:)]) {
+    if ([consumer
+            respondsToSelector:@selector(
+                                   updateFramesAndContentNodesDebugString:)]) {
       [consumer updateFramesAndContentNodesDebugString:
                     @"Error: AnnotatedPageContent is not available."];
     }
@@ -868,8 +964,9 @@ std::string GetJournalLogsAsJson(actor::AggregatedJournal* journal) {
   if ([consumer respondsToSelector:@selector(updateFrameList:)]) {
     [consumer updateFrameList:frames];
   }
-  if ([consumer respondsToSelector:@selector
-                (updateFramesAndContentNodesDebugString:)]) {
+  if ([consumer
+          respondsToSelector:@selector(
+                                 updateFramesAndContentNodesDebugString:)]) {
     [consumer
         updateFramesAndContentNodesDebugString:base::SysUTF8ToNSString(
                                                    framesAndContentNodes)];

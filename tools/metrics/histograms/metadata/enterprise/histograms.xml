@@ -777,25 +777,31 @@ chromium-metrics-reviews@google.com.
   <token key="Scope" variants="ReportingScope"/>
 </histogram>
 
-<histogram name="Enterprise.BrowserSignin.UserScope.PolicyValue"
+<histogram name="Enterprise.BrowserSignin.CloudUserScope.PolicyValue"
     enum="BrowserSigninMode" expires_after="2027-10-14">
   <owner>ydago@chromium.org</owner>
   <owner>zmin@chromium.org</owner>
   <summary>
-    Recorded when the BrowserSignin policy is configured with user scope and
-    applied to preferences. Records the policy value (0=Disabled, 1=Enabled,
-    2=Forced). Recorded at browser startup and when user policies are fetched.
+    Recorded when the BrowserSignin policy is configured as a cloud user policy
+    (POLICY_SCOPE_USER and POLICY_SOURCE_CLOUD) and applied to preferences.
+    Records the policy value (0=Disabled, 1=Enabled, 2=Forced). Recorded at
+    browser startup and when user policies are fetched across supported
+    platforms (Windows, macOS, Linux, Android, iOS). Caches a single
+    process-wide value in the singleton handler, so it may re-record on iOS or
+    cross-store policy updates.
   </summary>
 </histogram>
 
-<histogram name="Enterprise.BrowserSignin.UserScope.SignoutAction"
+<histogram name="Enterprise.BrowserSignin.CloudUserScope.SignoutAction"
     enum="BrowserSigninUserScopeSignoutAction" expires_after="2027-10-14">
   <owner>ydago@chromium.org</owner>
   <owner>zmin@chromium.org</owner>
   <summary>
     Recorded when sign-in is disallowed on a profile because the BrowserSignin
-    policy is set to 0 (Disabled) at user scope. Records whether the user was
-    signed out directly or prompted to delete the profile.
+    policy is set to 0 (Disabled) as a cloud user policy (POLICY_SCOPE_USER and
+    POLICY_SOURCE_CLOUD). Recorded on desktop (Windows, macOS, Linux) only, for
+    signed-in profiles, typically on next startup. When triggered, this records
+    whether the user was signed out directly or prompted to delete the profile.
   </summary>
 </histogram>
 
@@ -1605,8 +1611,22 @@ chromium-metrics-reviews@google.com.
   <token key="Comparison" variants="ContentAreaAccountComparison"/>
 </histogram>
 
+<histogram name="Enterprise.CriticalActionReporting.Outcome"
+    enum="EnterpriseCriticalActionReportingOutcome" expires_after="2027-11-27">
+  <owner>vsvirski@google.com</owner>
+  <owner>cbe-cep-eng@google.com</owner>
+  <summary>
+    Whether a critical action submitted to Critical Action History matches the
+    filter for enterprise reporting. For now only password manager actions
+    logged by the actor match, and nothing is uploaded. Recorded once each time
+    a critical action is submitted, including actions that Critical Action
+    History later drops. Recorded in every regular profile, managed or not,
+    while the kEnterpriseCriticalActionReporting feature is enabled.
+  </summary>
+</histogram>
+
 <histogram name="Enterprise.CwsPromotionBannerEvent"
-    enum="CwsPromotionBannerEvent" expires_after="2027-01-29">
+    enum="CwsPromotionBannerEvent" expires_after="2027-12-21">
   <owner>przybytniowska@google.com</owner>
   <owner>austinzzr@chromium.org</owner>
   <summary>
@@ -2985,7 +3005,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.PrintingWarnProceeded" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -2995,7 +3015,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.PrintingWarnSilentProceeded" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3007,7 +3027,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.PrivacyScreenEnforced" enum="BooleanForced"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>poromov@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3045,7 +3065,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ReportedWarnLevelRestriction"
-    enum="EnterpriseDlpPolicyRestriction" expires_after="2027-03-22">
+    enum="EnterpriseDlpPolicyRestriction" expires_after="2027-06-20">
   <owner>poromov@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3055,7 +3075,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ReportedWarnProceedLevelRestriction"
-    enum="EnterpriseDlpPolicyRestriction" expires_after="2027-04-18">
+    enum="EnterpriseDlpPolicyRestriction" expires_after="2027-06-20">
   <owner>poromov@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3076,7 +3096,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.SameFileEventTimeDiff" units="ms"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>accorsi@google.com</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3086,7 +3106,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenShareBlocked" enum="BooleanBlocked"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>poromov@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3095,7 +3115,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenSharePausedOrResumed" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>poromov@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3105,7 +3125,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenShareWarned" enum="BooleanWarned"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3115,7 +3135,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenShareWarnProceeded" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3125,7 +3145,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenShareWarnSilentProceeded" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3147,7 +3167,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenshotWarned" enum="BooleanWarned"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3157,7 +3177,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenshotWarnProceeded" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3179,7 +3199,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.ScreenshotWarnSilentProceeded" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>aidazolic@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3192,7 +3212,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.Dlp.VideoCaptureInterrupted" enum="Boolean"
-    expires_after="2027-02-01">
+    expires_after="2028-02-01">
   <owner>poromov@chromium.org</owner>
   <owner>chromeos-dlp@google.com</owner>
   <summary>
@@ -3313,7 +3333,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.EncryptedCache.FactoryCreationSuccess"
-    enum="BooleanSuccess" expires_after="2027-04-18">
+    enum="BooleanSuccess" expires_after="2027-06-20">
   <owner>haihan@google.com</owner>
   <owner>valadkevich@google.com</owner>
   <owner>cbe-cep-eng@google.com</owner>
@@ -3324,7 +3344,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.EncryptedCache.KeyCreationSuccess"
-    enum="BooleanSuccess" expires_after="2027-04-18">
+    enum="BooleanSuccess" expires_after="2027-06-20">
   <owner>haihan@google.com</owner>
   <owner>valadkevich@google.com</owner>
   <owner>cbe-cep-eng@google.com</owner>
@@ -3334,7 +3354,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.EncryptedCache.KeyHasherObtainSuccess"
-    enum="BooleanSuccess" expires_after="2027-04-18">
+    enum="BooleanSuccess" expires_after="2027-06-20">
   <owner>haihan@google.com</owner>
   <owner>valadkevich@google.com</owner>
   <owner>cbe-cep-eng@google.com</owner>
@@ -3355,7 +3375,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.EncryptedCache.KeyRetrievalFromPrefsSuccess"
-    enum="BooleanSuccess" expires_after="2027-04-18">
+    enum="BooleanSuccess" expires_after="2027-06-20">
   <owner>haihan@google.com</owner>
   <owner>valadkevich@google.com</owner>
   <owner>cbe-cep-eng@google.com</owner>
@@ -4164,7 +4184,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Enterprise.IframeDlpRulesSupport.{DeepScanAccessPoint}.UrlChainSize"
-    units="count" expires_after="2027-04-18">
+    units="count" expires_after="2027-06-20">
   <owner>haihan@google.com</owner>
   <owner>nancylanxiao@google.com</owner>
   <owner>cbe-cep-eng@google.com</owner>
@@ -5015,7 +5035,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.PolicyUpdatePeriod.User" units="days"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>rbock@google.com</owner>
   <owner>igorcov@chromium.org</owner>
   <owner>chromeos-commercial-remote-management@google.com</owner>
@@ -5324,7 +5344,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.ReportingEvent.{EventType}.{UploadResult}.Duration"
-    units="ms" expires_after="2027-04-18">
+    units="ms" expires_after="2027-06-20">
   <owner>nancylanxiao@google.com</owner>
   <owner>domfc@chromium.org</owner>
   <owner>xanth@google.com</owner>
@@ -5342,7 +5362,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.ReportingEventUploadFailure"
-    enum="EnterpriseReportingEventType" expires_after="2027-04-18">
+    enum="EnterpriseReportingEventType" expires_after="2027-06-20">
   <owner>xanth@google.com</owner>
   <owner>alshawwa@chromium.org</owner>
   <owner>domfc@chromium.org</owner>
@@ -5354,7 +5374,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.ReportingEventUploadSuccess"
-    enum="EnterpriseReportingEventType" expires_after="2027-04-18">
+    enum="EnterpriseReportingEventType" expires_after="2027-06-20">
   <owner>xanth@google.com</owner>
   <owner>alshawwa@chromium.org</owner>
   <owner>domfc@chromium.org</owner>
@@ -5782,9 +5802,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.SecurityReport.User.Mode"
-    enum="SecuritySignalsMode" expires_after="2027-01-02">
-  <owner>xzonghan@chromium.org</owner>
-  <owner>cbe-device-trust-eng@google.com</owner>
+    enum="SecuritySignalsMode" expires_after="2027-12-20">
+  <owner>hmare@google.com</owner>
+  <owner>cbe-eng@google.com</owner>
   <summary>The method of how security signals is uploaded</summary>
 </histogram>
 
@@ -5867,7 +5887,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Enterprise.SignalsDisclaimer.Modal.LearnMoreClicked"
-    enum="BooleanClicked" expires_after="2027-04-01">
+    enum="BooleanClicked" expires_after="2027-06-20">
   <owner>ssolarewicz@chromium.org</owner>
   <owner>cec-growth@google.com</owner>
   <summary>
@@ -6939,7 +6959,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="EnterpriseCheck.IsDomainJoined" enum="BooleanEnabled"
-    expires_after="2027-04-11">
+    expires_after="2027-06-20">
   <owner>ydago@chromium.org</owner>
   <owner>zmin@chromium.org</owner>
   <summary>

@@ -4,17 +4,10 @@
 
 package org.chromium.chrome.browser.compositor;
 
-import static androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE;
-
 import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.build.NullUtil.assumeNonNull;
 import static org.chromium.ui.accessibility.KeyboardFocusUtil.setFocus;
 import static org.chromium.ui.accessibility.KeyboardFocusUtil.setFocusOnFirstFocusableDescendant;
-import static org.chromium.ui.base.KeyNavigationUtil.isButtonActivate;
-import static org.chromium.ui.base.KeyNavigationUtil.isMoveFocusBackward;
-import static org.chromium.ui.base.KeyNavigationUtil.isMoveFocusForward;
-
-import static java.util.Collections.emptySet;
 
 import android.app.Activity;
 import android.content.Context;
@@ -22,45 +15,30 @@ import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.os.Bundle;
 import android.os.Handler;
-import android.transition.ChangeBounds;
-import android.transition.Transition;
-import android.util.ArrayMap;
 import android.util.AttributeSet;
 import android.util.Size;
-import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.accessibility.AccessibilityEvent;
 import android.widget.FrameLayout;
 
-import androidx.annotation.Px;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
-import androidx.customview.widget.ExploreByTouchHelper;
 
-import org.chromium.base.BaseFeatureList;
 import org.chromium.base.Callback;
-import org.chromium.base.DeviceInfo;
 import org.chromium.base.InputHintChecker;
 import org.chromium.base.ObserverList;
 import org.chromium.base.TraceEvent;
-import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
-import org.chromium.build.annotations.EnsuresNonNullIf;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -72,13 +50,11 @@ import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.compositor.layouts.LayoutRenderHost;
 import org.chromium.chrome.browser.compositor.layouts.components.LayoutTab;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.fullscreen.BrowserControlsManager;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.layouts.EventFilter.EventType;
 import org.chromium.chrome.browser.layouts.SceneOverlay;
 import org.chromium.chrome.browser.layouts.components.VirtualView;
-import org.chromium.chrome.browser.layouts.components.VirtualView.VirtualViewPriority;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
@@ -92,17 +68,12 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelectorTabModelObserver;
 import org.chromium.chrome.browser.theme.ToolbarThemeColorProvider;
 import org.chromium.chrome.browser.toolbar.ControlContainer;
 import org.chromium.chrome.browser.ui.side_panel.AndroidSidePanelEnabledFn;
-import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.AnchorSide;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs;
-import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
-import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest.UpdateReason;
-import org.chromium.chrome.browser.ui.side_ui.SideUiObserver;
 import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
 import org.chromium.components.browser_ui.widget.TouchEventObserver;
 import org.chromium.components.browser_ui.widget.TouchEventProvider;
 import org.chromium.components.content_capture.OnscreenContentProvider;
-import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.content_public.browser.WebContents;
@@ -111,31 +82,21 @@ import org.chromium.ui.UiUtils;
 import org.chromium.ui.base.ApplicationViewportInsetTracker;
 import org.chromium.ui.base.EventOffsetHandler;
 import org.chromium.ui.base.SPenSupport;
-import org.chromium.ui.base.ViewAndroidDelegate;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.base.ViewportInsets;
 import org.chromium.ui.base.WindowAndroid;
-import org.chromium.ui.dragdrop.DragAndDropPermissionsUtils;
-import org.chromium.ui.dragdrop.DragStateTracker;
 import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.mojom.VirtualKeyboardMode;
 import org.chromium.ui.resources.AndroidResourceType;
 import org.chromium.ui.resources.ResourceManager;
 import org.chromium.ui.resources.dynamics.DynamicResourceLoader;
 import org.chromium.ui.util.AccessibilityUtil;
-import org.chromium.ui.util.MotionEventUtils;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Set;
 
 /**
  * This class holds a {@link CompositorView}. This level of indirection is needed to benefit from
- * the {@link android.view.ViewGroup#onInterceptTouchEvent(android.view.MotionEvent)} capability on
+ * the {@link android.view.ViewGroup#onInterceptTouchEvent(android.view.MotionEvent)} capability
  * available on {@link android.view.ViewGroup}s. This class also holds the {@link LayoutManagerImpl}
  * responsible to describe the items to be drawn by the UI compositor on the native side.
  */
@@ -147,11 +108,7 @@ public class CompositorViewHolder extends FrameLayout
                 BrowserControlsStateProvider.Observer,
                 AccessibilityUtil.Observer,
                 TabObscuringHandler.Observer,
-                SideUiObserver,
                 ViewGroup.OnHierarchyChangeListener {
-    private static final long SYSTEM_UI_VIEWPORT_UPDATE_DELAY_MS = 500;
-    private static final long BACKGROUND_REMOVAL_TIMEOUT_MS = 2500;
-
     /**
      * Initializer interface used to decouple initialization from the class that owns the
      * CompositorViewHolder.
@@ -173,6 +130,7 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     /** Interface for the observer of frame requests. */
+    @VisibleForTesting
     public interface FrameRequestObserver {
         void onFrameRequested();
     }
@@ -194,7 +152,7 @@ public class CompositorViewHolder extends FrameLayout
     private Activity mActivity;
     private CompositorView mCompositorView;
 
-    private boolean mContentOverlayVisiblity = true;
+    private boolean mContentOverlayVisibility = true;
     private boolean mCanBeFocusable = true;
 
     /** A task to be performed after a resize event. */
@@ -207,19 +165,9 @@ public class CompositorViewHolder extends FrameLayout
 
     private @Nullable TabModelSelectorTabModelObserver mTabModelSelectorTabModelObserver;
     private @Nullable BrowserControlsManager mBrowserControlsManager;
-    @VisibleForTesting @Nullable View mAccessibilityView;
-    private @Nullable CompositorAccessibilityProvider mNodeProvider;
-
-    // State for SideUI.
-    private @Nullable OneshotSupplier<SideUiStateProvider> mSideUiStateProviderSupplier;
-    private @Nullable SideUiStateProvider mSideUiStateProvider;
-    private @Nullable Runnable mResetClipToPaddingRunnable;
 
     /** The toolbar control container. */
     private @Nullable ControlContainer mControlContainer;
-
-    private boolean mShowingFullscreen;
-    private @Nullable Runnable mSystemUiFullscreenResizeRunnable;
 
     /**
      * Holders of the states of the foreground tabs. The first one holds the tab that this view
@@ -231,19 +179,6 @@ public class CompositorViewHolder extends FrameLayout
      */
     // TODO(crbug.com/590252660): Set the tab of the second holder when Split View shows two tabs.
     @VisibleForTesting final ForegroundTabHolder[] mForegroundTabHolders;
-
-    /** The index of the {@link VirtualView} that has keyboard focus. */
-    private int mKeyboardFocusIndex;
-
-    /** Which {@link SceneOverlay} currently holds the keyboard focus, or null. */
-    private @Nullable SceneOverlay mSceneOverlay;
-
-    /**
-     * The ContentView that the current drag started from. Used to send it ACTION_DRAG_ENDED if it
-     * was removed from the view hierarchy during the drag (e.g. its tab was switched away from),
-     * since Android only sends that event to attached views.
-     */
-    private @Nullable ContentView mDragSourceContentView;
 
     // Cache objects that should not be created frequently.
     private final Rect mCacheRect = new Rect();
@@ -259,21 +194,28 @@ public class CompositorViewHolder extends FrameLayout
     private @Nullable ApplicationViewportInsetTracker mApplicationBottomInsetSupplier;
 
     // Handler for changes to viewport insets.
-    private @Nullable Callback<ViewportInsets> mOnViewportInsetsChanged;
+    private final Callback<ViewportInsets> mOnViewportInsetsChanged =
+            _ -> handleWindowInsetChanged();
 
     // Tracks the effective WebContents height inset currently applied while keyboard and Android
     // layout transitions are in progress.
     private int mAppliedWebContentsHeightInset;
-    // Deferred update to apply once Android finishes the keyboard-driven layout transition.
-    private @Nullable Runnable mDeferredWebContentsHeightInsetUpdate;
+
+    // Deferred inset value to apply once Android finishes the keyboard-driven layout transition.
+    private @Nullable Integer mDeferredWebContentsHeightInset;
+
     // Last viewport height seen by updateWebContentsSize(). Used to determine whether Android
     // layout has already applied a keyboard transition when insets are delivered.
     private @Nullable Integer mLastViewportHeightForWebContentsSizing;
+
     private @Nullable InsetObserver mInsetObserver;
+
     // The keyboard insets animation that is running, if any, and the view height when it was
     // prepared. See sVirtualKeyboardLiveHeightOnceSettled.
     private @Nullable WindowInsetsAnimationCompat mRunningKeyboardAnimation;
+
     private int mViewportHeightAtKeyboardAnimationStart;
+
     private final InsetObserver.WindowInsetsAnimationListener mKeyboardAnimationListener =
             new InsetObserver.WindowInsetsAnimationListener() {
                 @Override
@@ -319,21 +261,28 @@ public class CompositorViewHolder extends FrameLayout
 
     private @Nullable OnscreenContentProvider mOnscreenContentProvider;
 
-    private final Set<Runnable> mOnCompositorLayoutCallbacks = new HashSet<>();
-    private final Set<Runnable> mDidSwapFrameCallbacks = new HashSet<>();
-    private final Set<Runnable> mDidSwapBuffersCallbacks = new HashSet<>();
+    private final CompositorTempBackgroundRemover mTempBackgroundRemover =
+            new CompositorTempBackgroundRemover(
+                    this, () -> mCompositorView, () -> mControlContainer);
 
-    /** Used to remove the temporary tab strip on startup, once the composited one is ready. */
-    private @Nullable Runnable mSetBackgroundRunnable;
+    private final CompositorFocusController mFocusController =
+            new CompositorFocusController(
+                    /* hostView= */ this,
+                    /* layoutManagerHost= */ this,
+                    () -> mLayoutManager,
+                    () -> mNativeInitialized,
+                    () -> mCanBeFocusable);
 
-    private boolean mHasDrawnOnce;
+    private final CompositorBufferSwapCallbackTracker mBufferSwapCallbackTracker =
+            new CompositorBufferSwapCallbackTracker(() -> mCompositorView);
+
+    private final CompositorDragAndDropHandler mDragAndDropHandler;
+
+    private final CompositorFullscreenTracker mFullscreenTracker;
+
+    private final CompositorAdjusterForSideUi mAdjusterForSideUi;
 
     private @Nullable ToolbarThemeColorProvider mToolbarThemeColorProvider;
-
-    // Permissions for content URIs from drop events. Permissions are held until this view is
-    // shut down (when the activity is destroyed) so that tabs opened from a drop can load and
-    // reload the dropped URIs. Android also revokes them when the activity is destroyed.
-    private final List<DragAndDropPermissions> mDragAndDropPermissions = new ArrayList<>();
 
     private final ForegroundTabHolder.Listener mForegroundTabListener =
             new ForegroundTabHolder.Listener() {
@@ -406,7 +355,7 @@ public class CompositorViewHolder extends FrameLayout
 
                 @Override
                 public boolean isKeyboardInsetTransitionInProgress() {
-                    return mDeferredWebContentsHeightInsetUpdate != null
+                    return mDeferredWebContentsHeightInset != null
                             || getRawWebContentsHeightInset() != mAppliedWebContentsHeightInset;
                 }
 
@@ -459,6 +408,20 @@ public class CompositorViewHolder extends FrameLayout
                 new ForegroundTabHolder[] {
                     createForegroundTabHolder(), createForegroundTabHolder()
                 };
+        mDragAndDropHandler =
+                new CompositorDragAndDropHandler(() -> mActivity, mForegroundTabHolders);
+        mFullscreenTracker =
+                new CompositorFullscreenTracker(
+                        /* hostView= */ this,
+                        () -> mActivity,
+                        mForegroundTabHolders,
+                        /* listener= */ this::handleWindowInsetChanged);
+        mAdjusterForSideUi =
+                new CompositorAdjusterForSideUi(
+                        /* hostView= */ this,
+                        mForegroundTabHolders,
+                        () -> mLayoutManager,
+                        /* webContentsSizeUpdater= */ this::updateWebContentsSize);
         internalInit();
     }
 
@@ -491,12 +454,11 @@ public class CompositorViewHolder extends FrameLayout
 
                     onViewportChanged();
 
-                    // If there's an event that needs to occur after the keyboard is hidden, post
-                    // it as a delayed event.  Otherwise this happens in the midst of the
-                    // ContentView's relayout, which causes the ContentView to relayout on top of
-                    // the
-                    // stack view.  The 30ms is arbitrary, hoping to let the view get one repaint
-                    // in so the full page is shown.
+                    // If there's an event that needs to occur after the keyboard is hidden, post it
+                    // as a delayed event. Otherwise this happens in the midst of the ContentView's
+                    // relayout, which causes the ContentView to relayout on top of the stack view.
+                    // The 30ms is arbitrary, hoping to let the view get one repaint in so the full
+                    // page is shown.
                     if (mPostHideKeyboardTask != null) {
                         new Handler().postDelayed(mPostHideKeyboardTask, 30);
                         mPostHideKeyboardTask = null;
@@ -510,15 +472,7 @@ public class CompositorViewHolder extends FrameLayout
                 0,
                 new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        setOnSystemUiVisibilityChangeListener(visibility -> handleSystemUiVisibilityChange());
-        if (isFullscreenApiMigrationEnabled()) {
-            setOnApplyWindowInsetsListener(
-                    (view, windowInsets) -> {
-                        handleSystemUiVisibilityChange();
-                        return windowInsets;
-                    });
-        }
-        handleSystemUiVisibilityChange();
+        mFullscreenTracker.init();
 
         setDefaultFocusHighlightEnabled(false);
     }
@@ -541,7 +495,7 @@ public class CompositorViewHolder extends FrameLayout
         //
         // [1] -
         // https://developer.android.com/reference/android/view/WindowManager.LayoutParams.html#FLAG_FULLSCREEN
-        if (mShowingFullscreen
+        if (mFullscreenTracker.isFullscreen()
                 && KeyboardVisibilityDelegate.getInstance().isKeyboardObscuring(this)) {
             getWindowVisibleDisplayFrame(mCacheRect);
 
@@ -566,88 +520,6 @@ public class CompositorViewHolder extends FrameLayout
             if (mLastNormalSize.x != width || mLastNormalSize.y != height) {
                 mLastNormalSize.set(width, height);
             }
-        }
-    }
-
-    @VisibleForTesting
-    void handleSystemUiVisibilityChange() {
-        // TODO(crbug.com/590252660): Decide which ContentView to use when two tabs are shown.
-        View view = getFirstForegroundTabHolder().getContentView();
-        if (view == null || !ViewCompat.isAttachedToWindow(view)) view = this;
-
-        int uiVisibility = 0;
-        while (view != null) {
-            uiVisibility |= view.getSystemUiVisibility();
-            if (!(view.getParent() instanceof View)) break;
-            view = (View) view.getParent();
-        }
-
-        boolean isInFullscreen = isInFullscreenMode(uiVisibility, view);
-        boolean layoutFullscreen = isLayoutFullscreen(uiVisibility);
-
-        if (mShowingFullscreen == isInFullscreen) return;
-        mShowingFullscreen = isInFullscreen;
-
-        if (mSystemUiFullscreenResizeRunnable == null) {
-            mSystemUiFullscreenResizeRunnable = this::handleWindowInsetChanged;
-        } else {
-            assumeNonNull(getHandler()).removeCallbacks(mSystemUiFullscreenResizeRunnable);
-        }
-
-        // If SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN is set, defer updating the viewport to allow
-        // Android's animations to complete.  The getWindowVisibleDisplayFrame values do not get
-        // updated until a fair amount after onSystemUiVisibilityChange is broadcast.
-        //
-        // SYSTEM_UI_VIEWPORT_UPDATE_DELAY_MS was chosen by increasing the time until the UI did
-        // not reliably jump from updating the viewport too early.
-        long delay = layoutFullscreen ? SYSTEM_UI_VIEWPORT_UPDATE_DELAY_MS : 0;
-        postDelayed(mSystemUiFullscreenResizeRunnable, delay);
-    }
-
-    private static boolean isFullscreenApiMigrationEnabled() {
-        return ChromeFeatures.FullscreenInsetsApiMigration.isEnabled() || DeviceInfo.isAutomotive();
-    }
-
-    private boolean isInFullscreenMode(int uiVisibility, View view) {
-        // If the fullscreen api migration is enabled, check the updated API instead.
-        if (isFullscreenApiMigrationEnabled()) {
-            if (view != null
-                    && view.getRootWindowInsets() != null
-                    && mActivity != null
-                    && mActivity.getWindow() != null
-                    && mActivity.getWindow().getDecorView() != null) {
-                Window window = mActivity.getWindow();
-                return !WindowInsetsCompat.toWindowInsetsCompat(view.getRootWindowInsets(), view)
-                                .isVisible(WindowInsetsCompat.Type.statusBars())
-                        || WindowCompat.getInsetsController(window, window.getDecorView())
-                                        .getSystemBarsBehavior()
-                                == BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE;
-            } else {
-                return false;
-            }
-        } else {
-            // SYSTEM_UI_FLAG_FULLSCREEN is cleared when showing the soft keyboard in older version
-            // of
-            // Android (prior to P).  The immersive mode flags are not cleared, so use those in
-            // combination to detect this state.
-            return (uiVisibility & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
-                    || (uiVisibility & View.SYSTEM_UI_FLAG_IMMERSIVE) != 0
-                    || (uiVisibility & View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) != 0;
-        }
-    }
-
-    private boolean isLayoutFullscreen(int uiVisibility) {
-        if (isFullscreenApiMigrationEnabled()) {
-            if (mActivity != null
-                    && mActivity.getWindow() != null
-                    && mActivity.getWindow().getDecorView() != null) {
-                // TODO(crbug.com/41492646): Coordinate usage of #setDecorFitsSystemWindows
-                return !mActivity.getWindow().getDecorView().getFitsSystemWindows();
-            } else {
-                return false;
-            }
-        } else {
-            return (uiVisibility & View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) != 0;
         }
     }
 
@@ -684,49 +556,7 @@ public class CompositorViewHolder extends FrameLayout
                     R.id.control_container, mControlContainer.getToolbarResourceAdapter());
         }
 
-        scheduleTempBackgroundRemoval();
-    }
-
-    /**
-     * Schedules removal of the temporary compositor background, unless a removal is already
-     * pending.
-     */
-    private void scheduleTempBackgroundRemoval() {
-        if (mSetBackgroundRunnable != null) return;
-
-        mSetBackgroundRunnable = this::removeTempBackground;
-        // Request a render. The temporary background will be removed once we are confident that the
-        // composited frame has been drawn. We'll also post a runnable to remove the background
-        // after a timeout, if the requested render is still not yet effective.
-        requestRender(this::runSetBackgroundRunnable);
-        new Handler()
-                .postDelayed(this::timeoutRunSetBackgroundRunnable, BACKGROUND_REMOVAL_TIMEOUT_MS);
-    }
-
-    private void timeoutRunSetBackgroundRunnable() {
-        if (mSetBackgroundRunnable == null) {
-            // The background was already removed, so mark that we did not time out.
-            RecordHistogram.recordBooleanHistogram(
-                    "Android.TabStrip.TempBackgroundTimedOut", false);
-            return;
-        }
-        // The background has not yet been removed, so mark that we timed out and remove the
-        // background now.
-        RecordHistogram.recordBooleanHistogram("Android.TabStrip.TempBackgroundTimedOut", true);
-        runSetBackgroundRunnable();
-    }
-
-    private void runSetBackgroundRunnable() {
-        // Whichever of the render callback and the timeout fires first consumes the runnable.
-        if (mSetBackgroundRunnable == null) return;
-
-        new Handler().post(mSetBackgroundRunnable);
-        mSetBackgroundRunnable = null;
-    }
-
-    private void removeTempBackground() {
-        mCompositorView.setBackgroundResource(0);
-        if (mControlContainer != null) mControlContainer.setCompositorBackgroundInitialized();
+        mTempBackgroundRemover.schedule();
     }
 
     /**
@@ -748,13 +578,12 @@ public class CompositorViewHolder extends FrameLayout
         int initialWebContentsInset =
                 mApplicationBottomInsetSupplier.getInsets().webContentsHeightInset;
         mAppliedWebContentsHeightInset = initialWebContentsInset;
-        mDeferredWebContentsHeightInsetUpdate = null;
+        mDeferredWebContentsHeightInset = null;
         mLastViewportHeightForWebContentsSizing = null;
         for (ForegroundTabHolder holder : mForegroundTabHolders) {
             holder.getVirtualKeyboardState().clearStableWebContentsHeights();
         }
 
-        mOnViewportInsetsChanged = _ -> handleWindowInsetChanged();
         mApplicationBottomInsetSupplier
                 .getSupplier()
                 .addSyncObserverAndPostIfNonNull(mOnViewportInsetsChanged);
@@ -791,7 +620,7 @@ public class CompositorViewHolder extends FrameLayout
         if (!ChromeFeatureList.sVirtualKeyboardTransientInnerHeightFix.isEnabled()
                 || !VirtualKeyboardState.isOutsetWebContentsMode(mVirtualKeyboardMode)) {
             mAppliedWebContentsHeightInset = newWebContentsHeightInset;
-            mDeferredWebContentsHeightInsetUpdate = null;
+            mDeferredWebContentsHeightInset = null;
             return;
         }
 
@@ -808,14 +637,13 @@ public class CompositorViewHolder extends FrameLayout
                     mLastViewportHeightForWebContentsSizing != null
                             && getViewportSize().y == mLastViewportHeightForWebContentsSizing;
             if (viewportHeightUnchangedSinceLastWebContentsSize) {
-                mDeferredWebContentsHeightInsetUpdate =
-                        () -> mAppliedWebContentsHeightInset = newWebContentsHeightInset;
+                mDeferredWebContentsHeightInset = newWebContentsHeightInset;
                 return;
             }
         }
 
         mAppliedWebContentsHeightInset = newWebContentsHeightInset;
-        mDeferredWebContentsHeightInsetUpdate = null;
+        mDeferredWebContentsHeightInset = null;
     }
 
     private int getEffectiveWebContentsHeightInset() {
@@ -823,17 +651,16 @@ public class CompositorViewHolder extends FrameLayout
         if (!ChromeFeatureList.sVirtualKeyboardTransientInnerHeightFix.isEnabled()) {
             return mApplicationBottomInsetSupplier.getInsets().webContentsHeightInset;
         }
-        if (mDeferredWebContentsHeightInsetUpdate != null) {
+        if (mDeferredWebContentsHeightInset != null) {
             return mAppliedWebContentsHeightInset;
         }
         return mApplicationBottomInsetSupplier.getInsets().webContentsHeightInset;
     }
 
     private void commitDeferredWebContentsHeightInsetAfterLayout() {
-        if (mDeferredWebContentsHeightInsetUpdate == null) return;
-        Runnable deferredUpdate = mDeferredWebContentsHeightInsetUpdate;
-        mDeferredWebContentsHeightInsetUpdate = null;
-        deferredUpdate.run();
+        if (mDeferredWebContentsHeightInset == null) return;
+        mAppliedWebContentsHeightInset = mDeferredWebContentsHeightInset;
+        mDeferredWebContentsHeightInset = null;
     }
 
     private static boolean isLiveHeightOnceSettledEnabled() {
@@ -871,8 +698,7 @@ public class CompositorViewHolder extends FrameLayout
                     mApplicationBottomInsetSupplier.getInsets().webContentsHeightInset);
             if (mApplicationBottomInsetSupplier.insetsAffectWebContentsSize()) {
                 tryUpdateControlsAndWebContentsSizing();
-            } else if (BaseFeatureList.sVirtualKeyboardGeometryAndInsetFixes.isEnabled()
-                    && mVirtualKeyboardMode == VirtualKeyboardMode.OVERLAYS_CONTENT) {
+            } else if (mVirtualKeyboardMode == VirtualKeyboardMode.OVERLAYS_CONTENT) {
                 for (ForegroundTabHolder holder : mForegroundTabHolders) {
                     WebContents webContents = holder.getWebContents();
                     if (webContents == null) continue;
@@ -890,9 +716,7 @@ public class CompositorViewHolder extends FrameLayout
 
     /** Should be called for cleanup when the CompositorView instance is no longer used. */
     public void shutDown() {
-        if (mSystemUiFullscreenResizeRunnable != null) {
-            assumeNonNull(getHandler()).removeCallbacks(mSystemUiFullscreenResizeRunnable);
-        }
+        mFullscreenTracker.destroy();
         if (mInsetObserver != null) {
             mInsetObserver.removeWindowInsetsAnimationListener(mKeyboardAnimationListener);
             mInsetObserver = null;
@@ -916,25 +740,22 @@ public class CompositorViewHolder extends FrameLayout
         }
         // Clearing a ForegroundTabHolder resets its motion state without telling the listener.
         updateInMotion();
-        releaseDragAndDropPermissions();
+        mDragAndDropHandler.releasePermissions();
         if (mApplicationBottomInsetSupplier != null) {
-            assert mOnViewportInsetsChanged != null;
             mApplicationBottomInsetSupplier.getSupplier().removeObserver(mOnViewportInsetsChanged);
         }
 
         mCompositorView.shutDown();
         if (mLayoutManager != null) mLayoutManager.destroy();
         if (mOnscreenContentProvider != null) mOnscreenContentProvider.destroy();
-        if (mSideUiStateProvider != null) {
-            mSideUiStateProvider.removeObserver(this);
-        }
+        mAdjusterForSideUi.destroy();
         if (mTabModelSelectorTabModelObserver != null) {
             mTabModelSelectorTabModelObserver.destroy();
             mTabModelSelectorTabModelObserver = null;
         }
     }
 
-    /** This is called when the native library are ready. */
+    /** This is called when the native library is ready. */
     @org.chromium.build.annotations.Initializer
     public void onNativeLibraryReady(
             WindowAndroid windowAndroid,
@@ -956,13 +777,14 @@ public class CompositorViewHolder extends FrameLayout
 
     /** Perform any initialization necessary for showing a reparented tab. */
     public void prepareForTabReparenting() {
-        if (mHasDrawnOnce) return;
+        if (mBufferSwapCallbackTracker.hasDrawnOnce()) return;
 
         // Set the background to white while we wait for the first swap of buffers.
         mCompositorView.setBackgroundColor(Color.WHITE);
+
         // The removal scheduled by setControlContainer() may have already timed out if the
         // activity was stopped before its first draw, so make sure one is pending.
-        scheduleTempBackgroundRemoval();
+        mTempBackgroundRemover.schedule();
     }
 
     @Override
@@ -970,18 +792,11 @@ public class CompositorViewHolder extends FrameLayout
         return mCompositorView.getResourceManager();
     }
 
-    /**
-     * @return The {@link DynamicResourceLoader} for registering resources.
-     */
-    public DynamicResourceLoader getDynamicResourceLoader() {
-        return mCompositorView.getResourceManager().getDynamicResourceLoader();
-    }
-
-    public void addFrameRequestObserver(FrameRequestObserver o) {
+    public void addFrameRequestObserverForTesting(FrameRequestObserver o) {
         mFrameRequestObservers.addObserver(o);
     }
 
-    public void removeFrameRequestObserver(FrameRequestObserver o) {
+    public void removeFrameRequestObserverForTesting(FrameRequestObserver o) {
         mFrameRequestObservers.removeObserver(o);
     }
 
@@ -1115,84 +930,15 @@ public class CompositorViewHolder extends FrameLayout
 
     @Override
     public boolean dispatchHoverEvent(MotionEvent e) {
-        if (mNodeProvider != null) {
-            if (mNodeProvider.dispatchHoverEvent(e)) {
-                return true;
-            }
-        }
-        return super.dispatchHoverEvent(e);
+        return mFocusController.dispatchHoverEvent(e) || super.dispatchHoverEvent(e);
     }
 
     @Override
     public boolean dispatchDragEvent(DragEvent e) {
-        // A drag can move from one foreground tab to the other, so every foreground tab gets the
-        // offsets.
-        for (ForegroundTabHolder holder : mForegroundTabHolders) {
-            EventOffsetHandler handler = holder.getEventOffsetHandler();
-            if (handler != null) handler.onPreDispatchDragEvent(e.getAction(), 0.f, 0.f);
-        }
-        if (e.getAction() == DragEvent.ACTION_DRAG_STARTED) {
-            trackDragSource();
-        } else if (e.getAction() == DragEvent.ACTION_DROP) {
-            DragAndDropPermissions permissions =
-                    DragAndDropPermissionsUtils.requestPermissions(mActivity, e);
-            if (permissions != null) mDragAndDropPermissions.add(permissions);
-            // Content URIs in the drop are only used if this drop granted permissions for them.
-            // TODO(crbug.com/590252660): Tell the foreground tab that gets the drop.
-            WebContents webContents = getFirstForegroundTabHolder().getWebContents();
-            if (webContents != null) {
-                webContents.getEventForwarder().setDropUriPermissionsGranted(permissions != null);
-            }
-        }
+        mDragAndDropHandler.prepareDispatch(e);
         boolean ret = super.dispatchDragEvent(e);
-        if (e.getAction() == DragEvent.ACTION_DRAG_ENDED) {
-            maybeEndDragInDetachedSource(e);
-        }
-        for (ForegroundTabHolder holder : mForegroundTabHolders) {
-            EventOffsetHandler handler = holder.getEventOffsetHandler();
-            if (handler != null) handler.onPostDispatchDragEvent(e.getAction());
-        }
+        mDragAndDropHandler.finishDispatch(e);
         return ret;
-    }
-
-    /**
-     * Remembers the ContentView of the foreground tab that the starting drag came from, if it came
-     * from one.
-     */
-    private void trackDragSource() {
-        mDragSourceContentView = null;
-        for (ForegroundTabHolder holder : mForegroundTabHolders) {
-            ContentView contentView = holder.getContentView();
-            if (isDragStartedFrom(contentView)) {
-                mDragSourceContentView = contentView;
-                return;
-            }
-        }
-    }
-
-    /**
-     * Sends ACTION_DRAG_ENDED to the drag source if it didn't get it from Android. Without this,
-     * the source web contents stays in drag mode and ignores input.
-     */
-    private void maybeEndDragInDetachedSource(DragEvent e) {
-        ContentView source = mDragSourceContentView;
-        mDragSourceContentView = null;
-        // The drag state resets once the source handles ACTION_DRAG_ENDED, so this only runs if the
-        // source didn't get the event, e.g. because it was removed from the view hierarchy.
-        if (source == null || !isDragStartedFrom(source)) return;
-        // Detaching a view mid-drag clears its interest in the drag, so ViewGroup#dispatchDragEvent
-        // would drop this event. Deliver it the way View#dispatchDragEvent does: to the drag
-        // listeners, then to the view itself.
-        if (!source.onDrag(source, e)) source.onDragEvent(e);
-    }
-
-    /** Returns whether a drag started from the given ContentView and hasn't ended there yet. */
-    private static boolean isDragStartedFrom(@Nullable ContentView contentView) {
-        WebContents webContents = contentView != null ? contentView.getWebContents() : null;
-        if (webContents == null || webContents.isDestroyed()) return false;
-        ViewAndroidDelegate delegate = webContents.getViewAndroidDelegate();
-        DragStateTracker tracker = delegate != null ? delegate.getDragStateTracker() : null;
-        return tracker != null && tracker.isDragStarted();
     }
 
     @Override
@@ -1241,8 +987,7 @@ public class CompositorViewHolder extends FrameLayout
         return new Size(mLastNormalSize.x, mLastNormalSize.y);
     }
 
-    @VisibleForTesting
-    @Nullable Tab getCurrentTab() {
+    private @Nullable Tab getCurrentTab() {
         if (mLayoutManager == null || mTabModelSelector == null) return null;
         Tab currentTab = mTabModelSelector.getCurrentTab();
 
@@ -1400,13 +1145,12 @@ public class CompositorViewHolder extends FrameLayout
                 AndroidSidePanelEnabledFn.isEnabled()
                         || VerticalTabUtils.isVerticalTabsEligible(mActivity);
         if (sideUiEnabled
-                && mSideUiStateProvider == null
-                && mSideUiStateProviderSupplier != null
+                && mAdjusterForSideUi.isWaitingForSideUiStateProvider()
                 && webContents.getWidth() > 0
                 && !webContents.isBeingCaptured()) {
             // During Activity recreation, reparented tabs are attached in
             // ChromeTabbedActivity.initializeState() before
-            // TabbedRootUiCoordinator.initializeSideUi() resolves mSideUiStateProviderSupplier
+            // TabbedRootUiCoordinator.initializeSideUi() resolves the SideUiStateProvider supplier
             // during ChromeTabbedActivity.finishNativeInitialization(). Defer resizing
             // already-sized WebContents until the provider is available so we don't transiently
             // expand to full window width and clamp scroll position.
@@ -1418,7 +1162,7 @@ public class CompositorViewHolder extends FrameLayout
         int height = viewportSize.y;
 
         if (ChromeFeatureList.sVirtualKeyboardTransientInnerHeightFix.isEnabled()
-                && mDeferredWebContentsHeightInsetUpdate != null
+                && mDeferredWebContentsHeightInset != null
                 && mLastViewportHeightForWebContentsSizing != null
                 && height != mLastViewportHeightForWebContentsSizing) {
             commitDeferredWebContentsHeightInsetAfterLayout();
@@ -1427,21 +1171,10 @@ public class CompositorViewHolder extends FrameLayout
 
         // The view size takes into account side-anchored UI whose width should be subtracted from
         // the view if they are visible, therefore shrinking the Blink-side view size.
-        int horizontalViewportInsets = 0;
-        int sideUiLeftMargin = 0;
-        if (sideUiEnabled && mSideUiStateProvider != null) {
-            SideUiSpecs sideUiSpecs = mSideUiStateProvider.getExpectedSideUiSpecsForTab(tab);
-            sideUiLeftMargin = sideUiSpecs.getReservedWidth(AnchorSide.LEFT);
-            horizontalViewportInsets =
-                    sideUiLeftMargin + sideUiSpecs.getReservedWidth(AnchorSide.RIGHT);
-        }
-        if (ChromeFeatureList.sSkipDetachedTabResizeOnSizeChanged.isEnabled()) {
-            view.setContentOffsetXPix(sideUiLeftMargin);
-        } else {
-            // TODO(crbug.com/590252660): Handle every foreground tab here.
-            ContentView cv = getFirstForegroundTabHolder().getContentView();
-            if (cv != null) cv.setContentOffsetXPix(sideUiLeftMargin);
-        }
+        SideUiSpecs sideUiSpecs =
+                sideUiEnabled ? mAdjusterForSideUi.getExpectedSideUiSpecs(tab) : null;
+        mAdjusterForSideUi.setContentOffsetX(tab, sideUiSpecs);
+        int horizontalViewportInsets = CompositorAdjusterForSideUi.getReservedWidth(sideUiSpecs);
 
         // The view size takes into account of the browser controls whose height should be
         // subtracted from the view if they are visible, therefore shrink Blink-side view size.
@@ -1482,12 +1215,8 @@ public class CompositorViewHolder extends FrameLayout
             // TODO(bokan): This doesn't belong in updateWebContentsSize. Ideally the content/ layer
             // would listen to changes in keyboard state and dispatch this event itself.
             if (mVirtualKeyboardMode == VirtualKeyboardMode.OVERLAYS_CONTENT) {
-                int geometryChangeWidth =
-                        BaseFeatureList.sVirtualKeyboardGeometryAndInsetFixes.isEnabled()
-                                ? webContentsWidth
-                                : width;
                 notifyVirtualKeyboardOverlayGeometryChangeEvent(
-                        virtualKeyboardState, geometryChangeWidth, webContentsHeight, webContents);
+                        virtualKeyboardState, webContentsWidth, webContentsHeight, webContents);
             }
         } else {
             // Need to call layout() for the following View if it is not attached to the view
@@ -1538,9 +1267,7 @@ public class CompositorViewHolder extends FrameLayout
         // reported by the delegate may not match the actual IME inset. Retrieve the raw IME inset
         // from WindowInsets to ensure we have the correct keyboard height, which also correctly
         // accounts for different navigation bar modes (e.g., 3-button vs gesture).
-        if (BaseFeatureList.sVirtualKeyboardGeometryAndInsetFixes.isEnabled()
-                && mShowingFullscreen
-                && getRootView().getRootWindowInsets() != null) {
+        if (mFullscreenTracker.isFullscreen() && getRootView().getRootWindowInsets() != null) {
             WindowInsetsCompat windowInsetsCompat =
                     WindowInsetsCompat.toWindowInsetsCompat(
                             getRootView().getRootWindowInsets(), getRootView());
@@ -1557,24 +1284,15 @@ public class CompositorViewHolder extends FrameLayout
 
         virtualKeyboardState.setIsLastOverlayRectEmpty(!keyboardVisible);
         if (keyboardVisible) {
-            // Fire geometrychange event to JS.
-            if (BaseFeatureList.sVirtualKeyboardGeometryAndInsetFixes.isEnabled()) {
-                // The virtual keyboard rectangle is specified relative to the application
-                // viewport's origin. Assuming a bottom-docked keyboard, y is the top edge from
-                // that origin.
-                int keyboardTop = Math.max(0, viewportHeight - keyboardHeight);
-                notifyVirtualKeyboardOverlayRect(
-                        webContents, 0, keyboardTop, viewportWidth, keyboardHeight);
-            } else {
-                // Legacy behavior uses root visible frame origin.
-                Rect appRect = new Rect();
-                getRootView().getWindowVisibleDisplayFrame(appRect);
-                notifyVirtualKeyboardOverlayRect(
-                        webContents, appRect.left, appRect.top, viewportWidth, keyboardHeight);
-            }
+            // Fire geometrychange event to JS. The virtual keyboard rectangle is specified relative
+            // to the application viewport's origin. Assuming a bottom-docked keyboard, y is the top
+            // edge from that origin.
+            int keyboardTop = Math.max(0, viewportHeight - keyboardHeight);
+            mCompositorView.notifyVirtualKeyboardOverlayRect(
+                    webContents, 0, keyboardTop, viewportWidth, keyboardHeight);
         } else {
             // Keyboard has hidden.
-            notifyVirtualKeyboardOverlayRect(webContents, 0, 0, 0, 0);
+            mCompositorView.notifyVirtualKeyboardOverlayRect(webContents, 0, 0, 0, 0);
         }
     }
 
@@ -1585,7 +1303,7 @@ public class CompositorViewHolder extends FrameLayout
         View view = holder.getContentView();
         WebContents activeWebContents = holder.getWebContents();
         if (view != null && activeWebContents != null) {
-            onPhysicalBackingSizeChanged(activeWebContents, width, height);
+            mCompositorView.onPhysicalBackingSizeChanged(activeWebContents, width, height);
         }
 
         // Background tabs skip physical surface updates to save resources.
@@ -1607,55 +1325,9 @@ public class CompositorViewHolder extends FrameLayout
                 if (tabWebContents != null
                         && tabWebContents != activeWebContents
                         && tabWebContents.isBeingCaptured()) {
-                    onPhysicalBackingSizeChanged(tabWebContents, width, height);
+                    mCompositorView.onPhysicalBackingSizeChanged(tabWebContents, width, height);
                 }
             }
-        }
-    }
-
-    private void onPhysicalBackingSizeChanged(WebContents webContents, int width, int height) {
-        if (mCompositorView != null) {
-            mCompositorView.onPhysicalBackingSizeChanged(webContents, width, height);
-        }
-    }
-
-    private void onControlsResizeViewChanged(
-            @Nullable WebContents webContents, boolean controlsResizeView) {
-        if (webContents != null && mCompositorView != null) {
-            mCompositorView.onControlsResizeViewChanged(webContents, controlsResizeView);
-        }
-    }
-
-    /**
-     * Fires geometrychange event to JS with the keyboard rectangle.
-     *
-     * @param webContents Active WebContent for which this event needs to be fired.
-     * @param x Keyboard rectangle left in viewport client coordinates, or 0 when hidden.
-     * @param y Keyboard rectangle top in viewport client coordinates, or 0 when hidden.
-     * @param width Keyboard rectangle width, or 0 when hidden.
-     * @param height Keyboard rectangle height, or 0 when hidden.
-     */
-    @VisibleForTesting
-    void notifyVirtualKeyboardOverlayRect(
-            WebContents webContents, int x, int y, int width, int height) {
-        if (mCompositorView != null) {
-            mCompositorView.notifyVirtualKeyboardOverlayRect(webContents, x, y, width, height);
-        }
-    }
-
-    /** Called whenever the host activity is started. */
-    public void onStart() {
-        if (mBrowserControlsManager != null) {
-            mBrowserControlsManager.addObserver(this);
-        }
-        requestRender();
-    }
-
-    /** Called whenever the host activity is stopped. */
-    public void onStop() {
-        if (mBrowserControlsManager != null
-                && !ChromeFeatureList.sBrowserControlsPersistsOnCvh.isEnabled()) {
-            mBrowserControlsManager.removeObserver(this);
         }
     }
 
@@ -1690,30 +1362,27 @@ public class CompositorViewHolder extends FrameLayout
     @Override
     public void onBottomControlsHeightChanged(
             int bottomControlsHeight, int bottomControlsMinHeight) {
-        if (!hasForegroundTab()) return;
         onBrowserControlsHeightChanged();
-        updateWebContentsSize();
-        onViewportChanged();
     }
 
     @Override
     public void onTopControlsHeightChanged(int topControlsHeight, int topControlsMinHeight) {
-        if (!hasForegroundTab()) return;
         onBrowserControlsHeightChanged();
-        updateWebContentsSize();
-        onViewportChanged();
     }
 
-    /**
-     * Notify the {@link WebContents} of every foreground tab of the browser controls height
-     * changes. Unlike #updateWebContentsSize, this will make sure the renderer's properties are
-     * updated even if the size didn't change.
-     */
+    /** Updates every foreground tab and the viewport when browser controls heights change. */
     private void onBrowserControlsHeightChanged() {
+        if (!hasForegroundTab()) return;
+
+        // Explicitly notify each WebContents so it syncs the new browser controls heights even when
+        // updateWebContentsSize() computes the same size and becomes a no-op (e.g. when controls
+        // don't resize the view or only min-height changes).
         for (ForegroundTabHolder holder : mForegroundTabHolders) {
             WebContents webContents = holder.getWebContents();
             if (webContents != null) webContents.notifyBrowserControlsHeightChanged();
         }
+        updateWebContentsSize();
+        onViewportChanged();
     }
 
     /**
@@ -1722,7 +1391,10 @@ public class CompositorViewHolder extends FrameLayout
      */
     private void notifyControlsResizeViewChanged() {
         for (ForegroundTabHolder holder : mForegroundTabHolders) {
-            onControlsResizeViewChanged(holder.getWebContents(), mControlsResizeView);
+            WebContents webContents = holder.getWebContents();
+            if (webContents != null) {
+                mCompositorView.onControlsResizeViewChanged(webContents, mControlsResizeView);
+            }
         }
     }
 
@@ -1746,216 +1418,13 @@ public class CompositorViewHolder extends FrameLayout
                 controlsResizeViewChanged = true;
             }
         }
-        // Reflect the changes that may have happened in in view/control size.
+        // Reflect the changes that may have happened in view/control size.
         updateWebContentsSize();
         if (controlsResizeViewChanged) {
             // Send this after updateWebContentsSize, so that RenderWidgetHost doesn't
             // SynchronizeVisualProperties in a partly-updated state.
             notifyControlsResizeViewChanged();
         }
-    }
-
-    ///////////////////////////////////////////////////////////////////////////////////////////////
-    //                 Start of SideUiObserver Implementation                                    //
-    ///////////////////////////////////////////////////////////////////////////////////////////////
-
-    @Override
-    public @Nullable Transition onPreSideUiSpecsChange(
-            SideUiSpecs sideUiSpecs, UiUpdateRequest request) {
-        // TODO(crbug.com/590252660): Animate the view of every foreground tab.
-        ForegroundTabHolder holder = getFirstForegroundTabHolder();
-        View trackedTabView = holder.getTrackedTabView();
-        Tab foregroundTab = holder.getTab();
-        if (mSideUiStateProvider == null || foregroundTab == null || trackedTabView == null) {
-            return null;
-        }
-
-        WebContents webContents = foregroundTab.getWebContents();
-        if (webContents == null) return null;
-
-        // TODO(crbug.com/515834044): Investigate adding a Transition to instead resize WebContents
-        //  in the middle of the Transition to make the transition a bit smoother.
-
-        // TODO(crbug.com/513304704): Add tests covering the Java View Transitions.
-        // Apply a ChangeBounds() to the view and all its descendants to make sure any changes are
-        // properly animated. If this isn't applied to all the descendant Views, the animation may
-        // not be triggered at all.
-        ChangeBounds changeBounds = new ChangeBounds();
-        Collection<View> descendants = new ArrayList<>();
-        changeBounds.addTarget(trackedTabView);
-        ViewUtils.getAllDescendants(trackedTabView, descendants, emptySet());
-        for (View view : descendants) {
-            changeBounds.addTarget(view);
-        }
-        return changeBounds;
-    }
-
-    @Override
-    public void onSideUiSpecsChangeStarted(SideUiSpecs sideUiSpecs, UiUpdateRequest request) {
-        if (request.mSuppressAnimations) return;
-        // Trigger changes to Java Views, but delay any direct changes to composited views until
-        // #onSideUiSpecsChangeCompleted().
-        repositionTabViewForSideUi(sideUiSpecs);
-        // Padding will not be animated by the Transition as doing so would request a layout on
-        // every frame. Instead, padding is allowed to remain at its final state during a
-        // Transition. Disable clipToPadding to prevent clipping during the Transition. This will
-        // be reset on Transition end.
-        // TODO(crbug.com/521963994): Investigate alternatives, as this would still cause jank if a
-        //  native page relies on padding clipping.
-        disableClipToPaddingForVisibleTab();
-    }
-
-    @Override
-    public void onSideUiSpecsChangeCompleted(SideUiSpecs sideUiSpecs, UiUpdateRequest request) {
-        updateForSideUiSpecs(
-                sideUiSpecs, /* isLiveResize= */ request.mUpdateReason == UpdateReason.RESIZE_LIVE);
-        if (!request.mSuppressAnimations) {
-            resetClipToPadding();
-        }
-    }
-
-    ///////////////////////////////////////////////////////////////////////////////////////////////
-    //                 End of SideUiObserver Implementation                                      //
-    ///////////////////////////////////////////////////////////////////////////////////////////////
-
-    /**
-     * Resizes and repositions the content to account for the given {@link SideUiSpecs}.
-     *
-     * @param sideUiSpecs The {@link SideUiSpecs} to apply.
-     * @param isLiveResize Whether the update is part of a live resize drag.
-     */
-    private void updateForSideUiSpecs(SideUiSpecs sideUiSpecs, boolean isLiveResize) {
-        if (isLiveResize) {
-            // Translate the composited layer without resizing WebContents during a live drag,
-            // avoiding per-frame layout passes that cause jank.
-            applySideUiContentOffsetX(sideUiSpecs);
-        } else {
-            // Delay #updateWebContentsSize to the end of the task queue. Some side panel instances
-            // rapidly close and re-open the side panel, which can cause a flicker if the web
-            // contents are updated synchronously.
-            post(
-                    () -> {
-                        updateWebContentsSize();
-                        applySideUiContentOffsetX(sideUiSpecs);
-                    });
-        }
-
-        repositionTabViewForSideUi(sideUiSpecs, isLiveResize);
-        onViewportChanged();
-        // TODO(crbug.com/483748424): Update #getWindowViewport and #getVisibleViewport through
-        //  #onViewportChanged as well. This change is not trivial, since other items, such as
-        //  the tab strip, infer their bounds from the viewport. For SidePanel, however, we only
-        //  want to resize the WebContents, and not the tab strip. As such, we need to decouple
-        //  the viewport bounds from these items.
-    }
-
-    private void repositionTabViewForSideUi() {
-        // TODO(crbug.com/590252660): Reposition the view of every foreground tab.
-        Tab foregroundTab = getFirstForegroundTabHolder().getTab();
-        if (mSideUiStateProvider == null || foregroundTab == null) return;
-
-        repositionTabViewForSideUi(
-                mSideUiStateProvider.getExpectedSideUiSpecsForTab(foregroundTab),
-                /* isLiveResize= */ false);
-    }
-
-    private void repositionTabViewForSideUi(SideUiSpecs sideUiSpecs) {
-        repositionTabViewForSideUi(sideUiSpecs, /* isLiveResize= */ false);
-    }
-
-    /**
-     * Repositions the visible tab's custom view or native page to account for the given {@link
-     * SideUiSpecs}.
-     *
-     * @param sideUiSpecs The {@link SideUiSpecs} to apply.
-     * @param isLiveResize Whether the update is part of a live resize drag. If true, the view is
-     *     only translated, keeping its committed width, the same way the composited web contents
-     *     are only offset during a drag. This avoids a layout pass of the view on every drag frame.
-     *     The margins are applied once the resize is committed.
-     */
-    private void repositionTabViewForSideUi(SideUiSpecs sideUiSpecs, boolean isLiveResize) {
-        // TODO(crbug.com/590252660): Reposition the view of every foreground tab.
-        ForegroundTabHolder holder = getFirstForegroundTabHolder();
-        View trackedTabView = holder.getTrackedTabView();
-        Tab foregroundTab = holder.getTab();
-        if (mSideUiStateProvider == null || trackedTabView == null || foregroundTab == null) {
-            return;
-        }
-
-        // Only reposition custom views and native pages. Do not reposition ContentView.
-        if (!foregroundTab.isShowingCustomView() && !foregroundTab.isNativePage()) {
-            return;
-        }
-
-        MarginLayoutParams layoutParams = (MarginLayoutParams) trackedTabView.getLayoutParams();
-        // Layout parameters can be null if the view is not yet attached to the view hierarchy
-        // or fully initialized (e.g. during tab reparenting).
-        // TODO(b/496307238): verify if need to explicitly trigger repositionTabViewForSideUi again
-        // after layout params are set.
-        if (layoutParams == null) return;
-        @Px int leftReservedWidth = sideUiSpecs.getReservedWidth(AnchorSide.LEFT);
-        if (isLiveResize) {
-            trackedTabView.setTranslationX(leftReservedWidth - layoutParams.leftMargin);
-            return;
-        }
-        // Drop any translation left over from a live resize drag.
-        trackedTabView.setTranslationX(0);
-        layoutParams.leftMargin = leftReservedWidth;
-        layoutParams.rightMargin = sideUiSpecs.getReservedWidth(AnchorSide.RIGHT);
-        trackedTabView.setLayoutParams(layoutParams);
-    }
-
-    /** Calls {@code #setClipToPadding(false)} for the visible tab's View subtree. */
-    private void disableClipToPaddingForVisibleTab() {
-        // TODO(crbug.com/590252660): Do this for the view of every foreground tab.
-        ForegroundTabHolder holder = getFirstForegroundTabHolder();
-        View trackedTabView = holder.getTrackedTabView();
-        if (trackedTabView == null) return;
-        if (mResetClipToPaddingRunnable != null) resetClipToPadding();
-
-        // Skip for NTP as the scrollable MV tiles depend on padding clipping.
-        Tab foregroundTab = holder.getTab();
-        if (foregroundTab != null && UrlUtilities.isNtpUrl(foregroundTab.getUrl())) {
-            return;
-        }
-
-        Map<ViewGroup, Boolean> initialClipToPadding = new ArrayMap<>();
-        Collection<View> descendants = new ArrayList<>();
-
-        ViewUtils.getAllDescendants(trackedTabView, descendants, emptySet());
-        for (View view : descendants) {
-            if (view instanceof ViewGroup viewGroup) {
-                initialClipToPadding.put(viewGroup, viewGroup.getClipToPadding());
-                viewGroup.setClipToPadding(false);
-            }
-        }
-
-        mResetClipToPaddingRunnable =
-                () -> {
-                    for (Entry<ViewGroup, Boolean> entry : initialClipToPadding.entrySet()) {
-                        entry.getKey().setClipToPadding(entry.getValue());
-                    }
-                };
-    }
-
-    /** Runs then nulls the reset runnable from {@link #disableClipToPaddingForVisibleTab()}. */
-    private void resetClipToPadding() {
-        if (mResetClipToPaddingRunnable == null) return;
-
-        mResetClipToPaddingRunnable.run();
-        mResetClipToPaddingRunnable = null;
-    }
-
-    /**
-     * Shifts the composited web contents and its touch coordinate space to sit next to the Side UI
-     * on the left, without resizing the web contents.
-     */
-    private void applySideUiContentOffsetX(SideUiSpecs sideUiSpecs) {
-        @Px int leftSideUiWidth = sideUiSpecs.getReservedWidth(AnchorSide.LEFT);
-        mLayoutManager.setContentOffsetX(leftSideUiWidth);
-        // TODO(crbug.com/590252660): Do this for the ContentView of every foreground tab.
-        ContentView contentView = getFirstForegroundTabHolder().getContentView();
-        if (contentView != null) contentView.setContentOffsetXPix(leftSideUiWidth);
     }
 
     // View.OnHierarchyChangeListener implementation
@@ -1991,9 +1460,9 @@ public class CompositorViewHolder extends FrameLayout
             ViewGroup contentView, float topMargin, float bottomMargin) {
         for (int i = 0; i < contentView.getChildCount(); i++) {
             View child = contentView.getChildAt(i);
-            if (!(child.getLayoutParams() instanceof FrameLayout.LayoutParams)) continue;
-            FrameLayout.LayoutParams layoutParams =
-                    (FrameLayout.LayoutParams) child.getLayoutParams();
+            if (!(child.getLayoutParams() instanceof FrameLayout.LayoutParams layoutParams)) {
+                continue;
+            }
 
             if (layoutParams.height == LayoutParams.MATCH_PARENT
                     && (layoutParams.topMargin != (int) topMargin
@@ -2009,9 +1478,7 @@ public class CompositorViewHolder extends FrameLayout
 
     /** Sets the overlay mode. */
     public void setOverlayMode(boolean useOverlayMode) {
-        if (mCompositorView != null) {
-            mCompositorView.setOverlayVideoMode(useOverlayMode);
-        }
+        mCompositorView.setOverlayVideoMode(useOverlayMode);
     }
 
     private void onViewportChanged() {
@@ -2027,9 +1494,7 @@ public class CompositorViewHolder extends FrameLayout
             mCompositorView.finalizeLayers(mLayoutManager);
         }
 
-        mDidSwapFrameCallbacks.addAll(mOnCompositorLayoutCallbacks);
-        mOnCompositorLayoutCallbacks.clear();
-        updateNeedsSwapBuffersCallback();
+        mBufferSwapCallbackTracker.recordCompositorLayout();
 
         TraceEvent.end("CompositorViewHolder:layout");
     }
@@ -2042,36 +1507,43 @@ public class CompositorViewHolder extends FrameLayout
 
     @Override
     public void getVisibleViewport(RectF outRect) {
-        getWindowViewport(outRect);
-
-        if (mApplicationBottomInsetSupplier != null) {
-            outRect.bottom -= mApplicationBottomInsetSupplier.getInsets().viewVisibleHeightInset;
-        }
-
-        // mApplicationBottomInsetSupplier doesn't include browser controls.
         if (mBrowserControlsManager != null) {
-            // All of these values are in pixels.
-            outRect.top += mBrowserControlsManager.getTopVisibleContentOffset();
-            float bottomControlOffset = mBrowserControlsManager.getBottomControlOffset();
-            outRect.bottom -= (getBottomControlsHeightPixels() - bottomControlOffset);
+            getViewportWithControlsOffset(
+                    outRect,
+                    mBrowserControlsManager.getTopVisibleContentOffset(),
+                    BrowserControlsUtils.getBottomContentOffset(mBrowserControlsManager));
+        } else {
+            getViewportWithControlsOffset(
+                    outRect, /* topControlsOffset= */ 0, /* bottomControlsOffset= */ 0);
         }
-
-        adjustRectForSideUi(outRect);
     }
 
     @Override
     public void getViewportFullControls(RectF outRect) {
-        getWindowViewport(outRect);
+        if (mBrowserControlsManager != null) {
+            getViewportWithControlsOffset(
+                    outRect,
+                    mBrowserControlsManager.getTopControlsHeight(),
+                    mBrowserControlsManager.getBottomControlsHeight());
+        } else {
+            getViewportWithControlsOffset(
+                    outRect, /* topControlsOffset= */ 0, /* bottomControlsOffset= */ 0);
+        }
+    }
 
+    private void getViewportWithControlsOffset(
+            RectF outRect, float topControlsOffset, float bottomControlsOffset) {
+        getWindowViewport(outRect);
         if (mApplicationBottomInsetSupplier != null) {
             outRect.bottom -= mApplicationBottomInsetSupplier.getInsets().viewVisibleHeightInset;
         }
 
         // mApplicationBottomInsetSupplier doesn't include browser controls.
-        outRect.top += getTopControlsHeightPixels();
-        outRect.bottom -= getBottomControlsHeightPixels();
+        outRect.top += topControlsOffset;
+        outRect.bottom -= bottomControlsOffset;
 
-        adjustRectForSideUi(outRect);
+        // Inset the horizontal bounds to exclude any width reserved by Side UI.
+        mAdjusterForSideUi.insetViewport(outRect);
     }
 
     /**
@@ -2083,14 +1555,6 @@ public class CompositorViewHolder extends FrameLayout
         if (mLayoutManager != null) mLayoutManager.getViewportPixel(outRect);
     }
 
-    private void adjustRectForSideUi(RectF outRect) {
-        if (mSideUiStateProvider != null) {
-            SideUiSpecs sideUiSpecs = mSideUiStateProvider.getCurrentSideUiSpecs();
-            outRect.left += sideUiSpecs.getReservedWidth(AnchorSide.LEFT);
-            outRect.right -= sideUiSpecs.getReservedWidth(AnchorSide.RIGHT);
-        }
-    }
-
     @Override
     public void requestRender() {
         requestRender(null);
@@ -2099,8 +1563,7 @@ public class CompositorViewHolder extends FrameLayout
     @Override
     public void requestRender(@Nullable Runnable onUpdateEffective) {
         if (onUpdateEffective != null) {
-            mOnCompositorLayoutCallbacks.add(onUpdateEffective);
-            updateNeedsSwapBuffersCallback();
+            mBufferSwapCallbackTracker.addCompositorLayoutCallback(onUpdateEffective);
         }
         for (FrameRequestObserver o : mFrameRequestObservers) {
             o.onFrameRequested();
@@ -2109,31 +1572,22 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     @Override
-    public void didSwapFrame(int pendingFrameCount) {
+    public void didSwapFrame() {
         TraceEvent.instant("didSwapFrame");
-
-        mHasDrawnOnce = true;
-
-        mDidSwapBuffersCallbacks.addAll(mDidSwapFrameCallbacks);
-        mDidSwapFrameCallbacks.clear();
-        updateNeedsSwapBuffersCallback();
+        mBufferSwapCallbackTracker.recordFrameSwapped();
     }
 
     @Override
-    public void didSwapBuffers(boolean swappedCurrentSize, int framesUntilHideBackground) {
-        for (Runnable runnable : mDidSwapBuffersCallbacks) {
-            runnable.run();
-        }
-        mDidSwapBuffersCallbacks.clear();
-        updateNeedsSwapBuffersCallback();
+    public void didSwapBuffers() {
+        mBufferSwapCallbackTracker.runBufferSwapCallbacks();
     }
 
     @Override
     public void setContentOverlayVisibility(boolean show, boolean canBeFocusable) {
-        if (show != mContentOverlayVisiblity || canBeFocusable != mCanBeFocusable) {
-            mContentOverlayVisiblity = show;
+        if (show != mContentOverlayVisibility || canBeFocusable != mCanBeFocusable) {
+            mContentOverlayVisibility = show;
             mCanBeFocusable = canBeFocusable;
-            updateContentOverlayVisibility(mContentOverlayVisiblity);
+            updateContentOverlayVisibility(mContentOverlayVisibility);
         }
     }
 
@@ -2174,14 +1628,13 @@ public class CompositorViewHolder extends FrameLayout
         return mBrowserControlsManager.getFullscreenManager();
     }
 
-    /** Add a callback to be run on the next didSwapBuffers. */
+    /**
+     * Runs {@code runnable} immediately if a compositor frame has already been drawn, or queues it
+     * to run on the next {@link #didSwapBuffers()}. See {@link CompositorBufferSwapCallbackTracker}
+     * for details.
+     */
     public void addDidSwapBuffersCallback(Runnable runnable) {
-        if (mHasDrawnOnce) {
-            runnable.run();
-            return;
-        }
-        mDidSwapBuffersCallbacks.add(runnable);
-        updateNeedsSwapBuffersCallback();
+        mBufferSwapCallbackTracker.addBufferSwapCallback(runnable);
     }
 
     /**
@@ -2206,25 +1659,7 @@ public class CompositorViewHolder extends FrameLayout
      */
     public void setSideUiStateProviderSupplier(
             OneshotSupplier<SideUiStateProvider> sideUiStateProviderSupplier) {
-        mSideUiStateProviderSupplier = sideUiStateProviderSupplier;
-        mSideUiStateProviderSupplier.onAvailable(
-                (sideUiStateProvider) -> {
-                    mSideUiStateProvider = sideUiStateProvider;
-                    mSideUiStateProvider.addObserver(this);
-                    updateForSideUiSpecs(
-                            mSideUiStateProvider.getCurrentSideUiSpecs(),
-                            /* isLiveResize= */ false);
-                });
-    }
-
-    public int getTopControlsHeightPixels() {
-        return mBrowserControlsManager != null ? mBrowserControlsManager.getTopControlsHeight() : 0;
-    }
-
-    public int getBottomControlsHeightPixels() {
-        return mBrowserControlsManager != null
-                ? mBrowserControlsManager.getBottomControlsHeight()
-                : 0;
+        mAdjusterForSideUi.init(sideUiStateProviderSupplier);
     }
 
     /**
@@ -2235,7 +1670,7 @@ public class CompositorViewHolder extends FrameLayout
     }
 
     /**
-     * Sets the URL bar. This is needed so that the ContentViewHolder can find out whether it can
+     * Sets the URL bar. This is needed so that the CompositorViewHolder can find out whether it can
      * claim focus.
      */
     public void setUrlBar(View urlBar) {
@@ -2245,15 +1680,7 @@ public class CompositorViewHolder extends FrameLayout
     @Override
     public void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-
-        // Removes the accessibility node provider from this view.
-        if (mNodeProvider != null) {
-            assumeNonNull(mAccessibilityView);
-            mAccessibilityView.setAccessibilityDelegate(null);
-            mNodeProvider = null;
-            removeView(mAccessibilityView);
-            mAccessibilityView = null;
-        }
+        mFocusController.removeAccessibilityProvider();
     }
 
     @Override
@@ -2349,7 +1776,7 @@ public class CompositorViewHolder extends FrameLayout
             // CompositorView always has index of 0.
             // TODO(crbug.com/40770763): Look into enforcing the z-order of the views.
             addView(trackedTabView, 1);
-            repositionTabViewForSideUi();
+            mAdjusterForSideUi.repositionTabView();
             // Claim focus for the new view unless the user is currently using the URL bar.
             if (mUrlBar == null || !mUrlBar.hasFocus()) trackedTabView.requestFocus();
             updateFocusability(/* focusable= */ false, /* blockDescendants= */ false);
@@ -2373,7 +1800,7 @@ public class CompositorViewHolder extends FrameLayout
     public void onContentChanged() {
         if (mTabModelSelector == null) {
             // Not yet initialized, onContentChanged() will eventually get called by
-            // setTabModelSelector.
+            // onFinishNativeInitialization.
             return;
         }
         Tab tab = mTabModelSelector.getCurrentTab();
@@ -2437,7 +1864,7 @@ public class CompositorViewHolder extends FrameLayout
             holder.updateTrackedTabView();
         }
 
-        updateContentOverlayVisibility(mContentOverlayVisiblity);
+        updateContentOverlayVisibility(mContentOverlayVisibility);
 
         Tab foregroundTab = holder.getTab();
         if (foregroundTab != null) initializeTab(foregroundTab);
@@ -2489,9 +1916,9 @@ public class CompositorViewHolder extends FrameLayout
     private void initializeTab(Tab tab) {
         WebContents webContents = tab.getWebContents();
         if (webContents != null) {
-            onPhysicalBackingSizeChanged(
+            mCompositorView.onPhysicalBackingSizeChanged(
                     webContents, mCompositorView.getWidth(), mCompositorView.getHeight());
-            onControlsResizeViewChanged(webContents, mControlsResizeView);
+            mCompositorView.onControlsResizeViewChanged(webContents, mControlsResizeView);
         }
 
         // The virtual keyboard mode is the mode of the visible tab. A tab that is not shown must
@@ -2517,70 +1944,19 @@ public class CompositorViewHolder extends FrameLayout
 
     @Override
     public void invalidateAccessibilityProvider() {
-        if (mNodeProvider != null) mNodeProvider.invalidateRoot();
+        mFocusController.invalidateAccessibilityProvider();
     }
 
     // ChromeAccessibilityUtil.Observer
 
     @Override
     public void onAccessibilityModeChanged(boolean enabled) {
-        // Instantiate and install the accessibility node provider on this view if necessary.
-        // This overrides any hover event listeners or accessibility delegates
-        // that may have been added elsewhere.
         assert mLayoutManager != null;
-        if (enabled && (mNodeProvider == null)) {
-            mAccessibilityView =
-                    new View(getContext()) {
-                        boolean mIsCheckingForVirtualViews;
-                        final List<VirtualView> mVirtualViews = new ArrayList<>();
-
-                        /**
-                         * Checks if there are any a11y focusable VirtualViews. If there are, set
-                         * the view to be View.IMPORTANT_FOR_ACCESSIBILITY_AUTO (and therefore
-                         * return true). If there are not, set the view to be
-                         * View.IMPORTANT_FOR_ACCESSIBILITY_NO (and therefore return false).
-                         *
-                         * @return Whether or not the view should be a11y focusable.
-                         */
-                        @Override
-                        public boolean isImportantForAccessibility() {
-                            if (mNativeInitialized && !mIsCheckingForVirtualViews) {
-                                mIsCheckingForVirtualViews = true;
-                                mVirtualViews.clear();
-                                mLayoutManager.getVirtualViews(mVirtualViews);
-                                int importantForAccessibility =
-                                        mVirtualViews.isEmpty()
-                                                ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                                                : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;
-                                if (getImportantForAccessibility() != importantForAccessibility) {
-                                    setImportantForAccessibility(importantForAccessibility);
-                                    sendAccessibilityEvent(
-                                            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
-                                }
-                                mIsCheckingForVirtualViews = false;
-                            }
-
-                            return super.isImportantForAccessibility();
-                        }
-
-                        @Override
-                        public void onFocusChanged(
-                                boolean gainFocus,
-                                int direction,
-                                @Nullable Rect previouslyFocusedRect) {
-                            super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
-                            // Clear focus ring indicators.
-                            if (!gainFocus) resetKeyboardFocus();
-                        }
-                    };
-            addView(mAccessibilityView);
-            mNodeProvider = new CompositorAccessibilityProvider(mAccessibilityView);
-            ViewCompat.setAccessibilityDelegate(mAccessibilityView, mNodeProvider);
-        }
+        if (enabled) mFocusController.installAccessibilityProvider();
     }
 
     private void updateFocusability(boolean focusable, boolean blockDescendants) {
-        // Prevent nothing is focusable when the view is obscured.
+        // Prevent nothing from being focusable when the view is obscured.
         boolean shouldBeFocusable = focusable || blockDescendants;
         setFocusable(shouldBeFocusable);
         setFocusableInTouchMode(shouldBeFocusable);
@@ -2611,129 +1987,31 @@ public class CompositorViewHolder extends FrameLayout
 
     @Override
     public void resetKeyboardFocus() {
-        mKeyboardFocusIndex = Integer.MIN_VALUE;
-        updateKeyboardFocus(getVirtualViewsForCurrentSceneOverlay());
-        mSceneOverlay = null;
+        mFocusController.resetKeyboardFocus();
     }
 
     @Override
     public void requestKeyboardFocus(SceneOverlay sceneOverlay) {
-        mSceneOverlay = sceneOverlay;
-        mKeyboardFocusIndex = 0;
-        updateKeyboardFocus(getVirtualViewsForCurrentSceneOverlay());
+        mFocusController.requestKeyboardFocus(sceneOverlay);
     }
 
     @Override
     public void requestKeyboardFocus(SceneOverlay sceneOverlay, VirtualView view) {
-        mSceneOverlay = sceneOverlay;
-        mKeyboardFocusIndex = 0; // Focus on the first item by default
-        List<VirtualView> virtualViews = getVirtualViewsForCurrentSceneOverlay();
-        for (int i = 0; i < virtualViews.size(); i++) {
-            if (view.equals(virtualViews.get(i))) {
-                mKeyboardFocusIndex = i;
-                break;
-            }
-        }
-        updateKeyboardFocus(virtualViews);
+        mFocusController.requestKeyboardFocus(sceneOverlay, view);
     }
 
     @Override
     public boolean containsKeyboardFocus(SceneOverlay sceneOverlay) {
-        return sceneOverlay.equals(mSceneOverlay)
-                && (isA11ySetUp() ? mAccessibilityView.hasFocus() : hasFocus());
+        return mFocusController.containsKeyboardFocus(sceneOverlay);
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        // If mSceneOverlay == null, i.e. we're not handling keyboard focus, return early.
-        // If the event is not one of the ones we need to process, return early.
-        // Returning early allows us to avoid getting the list of virtual views.
-        if ((mSceneOverlay == null)
-                || (!isMoveFocusForward(event)
-                        && !isMoveFocusBackward(event)
-                        && !isButtonActivate(event))) {
-            return super.dispatchKeyEvent(event);
-        }
-        List<VirtualView> keyboardFocusableViews = getVirtualViewsForCurrentSceneOverlay();
-        int keyboardFocusableViewCount = keyboardFocusableViews.size();
-        if (isMoveFocusForward(event)) {
-            mKeyboardFocusIndex++;
-            if (mKeyboardFocusIndex >= keyboardFocusableViewCount) {
-                mKeyboardFocusIndex = 0;
-            }
-            updateKeyboardFocus(keyboardFocusableViews);
-            return true;
-        }
-        if (isMoveFocusBackward(event)) {
-            mKeyboardFocusIndex--;
-            if (mKeyboardFocusIndex < 0) {
-                mKeyboardFocusIndex = keyboardFocusableViewCount - 1;
-            }
-            updateKeyboardFocus(keyboardFocusableViews);
-            return true;
-        }
-        if (isButtonActivate(event)
-                && 0 <= mKeyboardFocusIndex
-                && mKeyboardFocusIndex < keyboardFocusableViews.size()) {
-            keyboardFocusableViews
-                    .get(mKeyboardFocusIndex)
-                    .handleClick(
-                            LayoutManagerImpl.time(),
-                            MotionEventUtils.MOTION_EVENT_BUTTON_NONE,
-                            event.getMetaState());
-            return true;
-        }
-        return super.dispatchKeyEvent(event);
+        return mFocusController.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
     }
 
-    /** Requests keyboard focus for the {@link VirtualView} at mKeyboardFocusIndex. */
-    private void updateKeyboardFocus(List<VirtualView> virtualViews) {
-        // Always update the rendering of the virtual views.
-        for (int i = 0; i < virtualViews.size(); i++) {
-            virtualViews.get(i).setKeyboardFocused(i == mKeyboardFocusIndex);
-        }
-        requestRender();
-        // If index is invalid, return early.
-        if (mKeyboardFocusIndex < 0 || virtualViews.size() <= mKeyboardFocusIndex) return;
-        if (isA11ySetUp()) {
-            // If a11y is set up, mAccessibilityView needs to hold keyboard focus.
-            // mNodeProvider.requestKeyboardFocusForVirtualView will fail otherwise.
-            if (!mAccessibilityView.hasFocus()) mAccessibilityView.requestFocus();
-            // We must manually change the accessibility focus to keep it aligned with the
-            // input/keyboard focus. We do this before moving the keyboard focus because otherwise
-            // TalkBack does not honor the request for unknown reasons.
-            mNodeProvider.sendEventForVirtualView(
-                    mKeyboardFocusIndex, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
-            mNodeProvider.requestKeyboardFocusForVirtualView(mKeyboardFocusIndex);
-        } else {
-            // If a11y is not set up, CompositorViewHolder needs to hold the keyboard focus so that
-            // it can respond to key events.
-            if (!hasFocus()) {
-                // Manually make this focusable, even if it usually wouldn't be.
-                setFocusable(true);
-                setFocus(this);
-                // Then reset focusability (focus stays on the element).
-                setFocusable(mCanBeFocusable);
-            }
-        }
-    }
-
-    /**
-     * @return Whether a11y is set up.
-     */
-    @EnsuresNonNullIf({"mNodeProvider", "mAccessibilityView"})
-    private boolean isA11ySetUp() {
-        return mNodeProvider != null && mAccessibilityView != null;
-    }
-
-    /**
-     * @return The visible virtual views belonging to the currently-focused {@link SceneOverlay}.
-     */
-    private List<VirtualView> getVirtualViewsForCurrentSceneOverlay() {
-        if (mSceneOverlay == null) return List.of();
-        List<VirtualView> virtualViews = new ArrayList<>();
-        mSceneOverlay.getVirtualViews(virtualViews);
-        return virtualViews;
+    @Nullable View getAccessibilityViewForTesting() {
+        return mFocusController.getAccessibilityViewForTesting(); // IN-TEST
     }
 
     /** Sets keyboard focus on the first content view item. */
@@ -2749,178 +2027,6 @@ public class CompositorViewHolder extends FrameLayout
         }
     }
 
-    /**
-     * Class used to provide a virtual view hierarchy to the Accessibility framework for this view
-     * and its contained items.
-     *
-     * <p><strong>NOTE:</strong> This class is fully backwards compatible for compilation, but will
-     * only provide touch exploration on devices running Ice Cream Sandwich and above.
-     */
-    private class CompositorAccessibilityProvider extends ExploreByTouchHelper {
-        private final float mDpToPx;
-        final List<VirtualView> mVirtualViews = new ArrayList<>();
-        private final Rect mPlaceHolderRect = new Rect(0, 0, 1, 1);
-        private static final String PLACE_HOLDER_STRING = "";
-        private final RectF mTouchTarget = new RectF();
-        private final Rect mPixelRect = new Rect();
-
-        public CompositorAccessibilityProvider(View forView) {
-            super(forView);
-            mDpToPx = getContext().getResources().getDisplayMetrics().density;
-        }
-
-        @Override
-        protected int getVirtualViewAt(float x, float y) {
-            if (mVirtualViews == null) return INVALID_ID;
-
-            int id = INVALID_ID;
-            @VirtualViewPriority int priority = VirtualViewPriority.INVALID;
-            for (int i = 0; i < mVirtualViews.size(); i++) {
-                final VirtualView view = mVirtualViews.get(i);
-                if (view.getVirtualViewPriority() > priority
-                        && view.checkClickedOrHovered(x / mDpToPx, y / mDpToPx)) {
-                    id = i;
-                    priority = view.getVirtualViewPriority();
-
-                    // If the maximum priority is found, we can stop iterating.
-                    if (priority == VirtualViewPriority.HIGH) break;
-                }
-            }
-
-            return id;
-        }
-
-        @Override
-        protected void getVisibleVirtualViews(List<Integer> virtualViewIds) {
-            if (mLayoutManager == null) return;
-            mVirtualViews.clear();
-            mLayoutManager.getVirtualViews(mVirtualViews);
-            for (int i = 0; i < mVirtualViews.size(); i++) {
-                virtualViewIds.add(i);
-            }
-        }
-
-        @Override
-        protected boolean onPerformActionForVirtualView(
-                int virtualViewId, int action, @Nullable Bundle arguments) {
-            switch (action) {
-                case AccessibilityNodeInfoCompat.ACTION_CLICK:
-                    mVirtualViews
-                            .get(virtualViewId)
-                            .handleClick(
-                                    LayoutManagerImpl.time(),
-                                    MotionEventUtils.MOTION_EVENT_BUTTON_NONE,
-                                    0);
-                    return true;
-                case AccessibilityNodeInfoCompat.ACTION_LONG_CLICK:
-                    VirtualView view = mVirtualViews.get(virtualViewId);
-                    if (view.hasLongClickAction()) {
-                        return view.handleLongClick();
-                    }
-                    return false;
-            }
-            return false;
-        }
-
-        @Override
-        protected void onPopulateEventForVirtualView(int virtualViewId, AccessibilityEvent event) {
-            if (mVirtualViews == null || mVirtualViews.size() <= virtualViewId) {
-                // TODO(clholgat): Remove this work around when the Android bug is fixed.
-                // crbug.com/40387595
-                event.setContentDescription(PLACE_HOLDER_STRING);
-                return;
-            }
-            VirtualView view = mVirtualViews.get(virtualViewId);
-
-            event.setContentDescription(getAccessibilityDescription(view));
-            event.setClassName(CompositorViewHolder.class.getName());
-
-            if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
-                // TODO(crbug.com/522892476): This is not the "proper" place to respond to a11y
-                // events. It's intended to be a place to augment the AccessibilityEvent before it's
-                // actually fired. We listen here, since ExploreByTouchHelper does not emit
-                // #onPerformActionForVirtualView events on a11y focus. If we refactor to instead
-                // use an AccessibilityNodeProvider, we likely can listen to this event in the
-                // "proper" location.
-                view.onAccessibilityFocused();
-            }
-        }
-
-        @Override
-        protected void onPopulateNodeForVirtualView(
-                int virtualViewId, AccessibilityNodeInfoCompat node) {
-            if (mVirtualViews == null || mVirtualViews.size() <= virtualViewId) {
-                // TODO(clholgat): Remove this work around when the Android bug is fixed.
-                // crbug.com/40387595
-                node.setBoundsInParent(mPlaceHolderRect);
-                node.setContentDescription(PLACE_HOLDER_STRING);
-                return;
-            }
-            VirtualView view = mVirtualViews.get(virtualViewId);
-            view.getTouchTarget(mTouchTarget);
-
-            node.setBoundsInParent(rectToPx(mTouchTarget));
-            node.setContentDescription(getAccessibilityDescription(view));
-            node.setEnabled(view.isEnabled());
-            node.setClassName(view.getAccessibilityClassName());
-            if (view.hasClickAction()) {
-                node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
-                node.setClickable(true);
-            }
-            node.addAction(AccessibilityNodeInfoCompat.ACTION_FOCUS);
-            if (view.hasLongClickAction()) {
-                node.addAction(AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
-                node.setLongClickable(true);
-            }
-        }
-
-        private String getAccessibilityDescription(VirtualView view) {
-            String accessibilityDescription = view.getAccessibilityDescription();
-            // TODO(crbug.com/456622040): Prevent this from being null. It's unclear when that might
-            //  be the case, so add an assert and fallback logic to prevent crashes in the meantime.
-            if (accessibilityDescription == null) {
-                assert false
-                        : String.format(
-                                "VirtualView of type %s unexpectedly had a null a11y description.",
-                                view.getClass().getName());
-                return PLACE_HOLDER_STRING;
-            }
-            return accessibilityDescription;
-        }
-
-        private Rect rectToPx(RectF rect) {
-            RectF rectInPx =
-                    new RectF(
-                            rect.left * mDpToPx,
-                            rect.top * mDpToPx,
-                            rect.right * mDpToPx,
-                            rect.bottom * mDpToPx);
-
-            rectInPx.roundOut(mPixelRect);
-
-            // Ensure the Rect has a valid size to prevent an exception in ExploreByTouchHelper. See
-            // crbug.com/559728348.
-            if (mPixelRect.width() <= 0) {
-                mPixelRect.right = mPixelRect.left + 1;
-            }
-            if (mPixelRect.height() <= 0) {
-                mPixelRect.bottom = mPixelRect.top + 1;
-            }
-            return mPixelRect;
-        }
-    }
-
-    // Should be called any time inputs used to compute `needsSwapCallback` changes.
-    private void updateNeedsSwapBuffersCallback() {
-        boolean needsSwapCallback =
-                !mHasDrawnOnce
-                        || !mOnCompositorLayoutCallbacks.isEmpty()
-                        || !mDidSwapFrameCallbacks.isEmpty()
-                        || !mDidSwapBuffersCallbacks.isEmpty()
-                        || mSetBackgroundRunnable != null;
-        mCompositorView.setRenderHostNeedsDidSwapBuffersCallback(needsSwapCallback);
-    }
-
     void setCompositorViewForTesting(CompositorView compositorView) {
         mCompositorView = compositorView;
     }
@@ -2930,15 +2036,15 @@ public class CompositorViewHolder extends FrameLayout
         return mVirtualKeyboardMode;
     }
 
-    /** Release any DragAndDropPermissions currently held. */
-    private void releaseDragAndDropPermissions() {
-        for (DragAndDropPermissions permissions : mDragAndDropPermissions) {
-            permissions.release();
-        }
-        mDragAndDropPermissions.clear();
+    void setContentViewScrollingStateForTesting(boolean scrolling) {
+        getFirstForegroundTabHolder().setContentViewScrollingForTesting(scrolling); // IN-TEST
     }
 
-    public void setContentViewScrollingStateForTesting(boolean scrolling) {
-        getFirstForegroundTabHolder().setContentViewScrollingForTesting(scrolling); // IN-TEST
+    CompositorFullscreenTracker getFullscreenTrackerForTesting() {
+        return mFullscreenTracker;
+    }
+
+    CompositorAdjusterForSideUi getAdjusterForSideUiForTesting() {
+        return mAdjusterForSideUi;
     }
 }

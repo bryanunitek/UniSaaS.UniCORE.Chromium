@@ -8,9 +8,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,6 +27,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
@@ -43,6 +47,7 @@ import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServi
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingCaller;
 import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
@@ -50,6 +55,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.components.browser_ui.notifications.BaseNotificationManagerProxyFactory;
 import org.chromium.components.browser_ui.notifications.NotificationManagerProxy;
 import org.chromium.components.browser_ui.notifications.NotificationProxyUtils;
+import org.chromium.content_public.browser.WebContents;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -65,8 +71,10 @@ public class ActorTaskHelperTest {
     @Mock private ActorTask mActorTask;
     @Mock private TabModelSelector mTabModelSelector;
     @Mock private Tab mTab;
+    @Mock private WebContents mWebContents;
     @Mock private ActivityLifecycleDispatcher mActivityLifecycleDispatcher;
     @Mock private OffscreenRenderingManager mOffscreenRenderingManager;
+    @Mock private OffscreenRenderingManager.Hold mOffscreenHold;
 
     private Activity mActivity;
     private SettableMonotonicObservableSupplier<Profile> mProfileSupplier;
@@ -84,6 +92,13 @@ public class ActorTaskHelperTest {
         mSelectorSupplier.set(mTabModelSelector);
 
         when(mTabModelSelector.getTabById(1)).thenReturn(mTab);
+        when(mTab.getWebContents()).thenReturn(mWebContents);
+        when(mOffscreenRenderingManager.acquire(
+                        eq(mWebContents),
+                        anyInt(),
+                        anyInt(),
+                        eq(OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED)))
+                .thenReturn(mOffscreenHold);
         when(mActorTask.getTabs()).thenReturn(Collections.singleton(1));
         ActorKeyedServiceFactory.setForTesting(mActorService);
         OffscreenRenderingManager.setInstanceForTesting(mOffscreenRenderingManager);
@@ -568,7 +583,32 @@ public class ActorTaskHelperTest {
 
         mActorTaskHelper.onStopWithNative();
 
-        verify(mOffscreenRenderingManager).startOffscreenRendering(mTab, 800, 1200);
+        verify(mOffscreenRenderingManager)
+                .acquire(mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED);
+    }
+
+    @Test
+    public void testOnStop_Desktop_ConsecutiveStops_AcquiresNewHoldBeforeClosingPrevious() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        OffscreenRenderingManager.Hold firstHold = mock(OffscreenRenderingManager.Hold.class);
+        OffscreenRenderingManager.Hold secondHold = mock(OffscreenRenderingManager.Hold.class);
+        when(mOffscreenRenderingManager.acquire(
+                        mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED))
+                .thenReturn(firstHold)
+                .thenReturn(secondHold);
+        when(mActorService.getCurrentActiveTask()).thenReturn(mActorTask);
+        when(mActorTask.getLastActedTabs()).thenReturn(Collections.singleton(1));
+        when(mTabModelSelector.getTabById(1)).thenReturn(mTab);
+        mActivity.findViewById(android.R.id.content).layout(0, 0, 800, 1200);
+
+        mActorTaskHelper.onStopWithNative();
+        mActorTaskHelper.onStopWithNative();
+
+        InOrder inOrder = inOrder(mOffscreenRenderingManager, firstHold);
+        inOrder.verify(mOffscreenRenderingManager, times(2))
+                .acquire(mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED);
+        inOrder.verify(firstHold).close();
+        verify(secondHold, never()).close();
     }
 
     @Test
@@ -579,8 +619,7 @@ public class ActorTaskHelperTest {
 
         mActorTaskHelper.onStopWithNative();
 
-        verify(mOffscreenRenderingManager, never())
-                .startOffscreenRendering(any(), anyInt(), anyInt());
+        verify(mOffscreenRenderingManager, never()).acquire(any(), anyInt(), anyInt(), anyInt());
     }
 
     @Test
@@ -596,8 +635,7 @@ public class ActorTaskHelperTest {
         mActorTaskHelper.onStopWithNative();
 
         verify(mActorTask).pause();
-        verify(mOffscreenRenderingManager, never())
-                .startOffscreenRendering(any(), anyInt(), anyInt());
+        verify(mOffscreenRenderingManager, never()).acquire(any(), anyInt(), anyInt(), anyInt());
     }
 
     @Test
@@ -612,8 +650,7 @@ public class ActorTaskHelperTest {
         mActorTaskHelper.onStopWithNative();
 
         verify(mockFgsController).transitionActiveTasksToBackground(mTabModelSelector);
-        verify(mOffscreenRenderingManager, never())
-                .startOffscreenRendering(any(), anyInt(), anyInt());
+        verify(mOffscreenRenderingManager, never()).acquire(any(), anyInt(), anyInt(), anyInt());
     }
 
     @Test
@@ -625,11 +662,12 @@ public class ActorTaskHelperTest {
         mActivity.findViewById(android.R.id.content).layout(0, 0, 800, 1200);
 
         mActorTaskHelper.onStopWithNative();
-        verify(mOffscreenRenderingManager).startOffscreenRendering(mTab, 800, 1200);
+        verify(mOffscreenRenderingManager)
+                .acquire(mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED);
 
         mActorTaskHelper.onStartWithNative();
 
-        verify(mOffscreenRenderingManager).stopOffscreenRendering(mTab);
+        verify(mOffscreenHold).close();
     }
 
     @Test
@@ -641,11 +679,12 @@ public class ActorTaskHelperTest {
         mActivity.findViewById(android.R.id.content).layout(0, 0, 800, 1200);
 
         mActorTaskHelper.onStopWithNative();
-        verify(mOffscreenRenderingManager).startOffscreenRendering(mTab, 800, 1200);
+        verify(mOffscreenRenderingManager)
+                .acquire(mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED);
 
         mActorTaskHelper.onTaskStateChanged(1, ActorTaskState.FINISHED);
 
-        verify(mOffscreenRenderingManager).stopOffscreenRendering(mTab);
+        verify(mOffscreenHold).close();
     }
 
     @Test
@@ -657,11 +696,12 @@ public class ActorTaskHelperTest {
         mActivity.findViewById(android.R.id.content).layout(0, 0, 800, 1200);
 
         mActorTaskHelper.onStopWithNative();
-        verify(mOffscreenRenderingManager).startOffscreenRendering(mTab, 800, 1200);
+        verify(mOffscreenRenderingManager)
+                .acquire(mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED);
 
         mActorTaskHelper.onTaskStateChanged(1, ActorTaskState.ACTING);
 
-        verify(mOffscreenRenderingManager, never()).stopOffscreenRendering(mTab);
+        verify(mOffscreenHold, never()).close();
     }
 
     @Test
@@ -673,11 +713,12 @@ public class ActorTaskHelperTest {
         mActivity.findViewById(android.R.id.content).layout(0, 0, 800, 1200);
 
         mActorTaskHelper.onStopWithNative();
-        verify(mOffscreenRenderingManager).startOffscreenRendering(mTab, 800, 1200);
+        verify(mOffscreenRenderingManager)
+                .acquire(mWebContents, 800, 1200, OffscreenRenderingCaller.ACTOR_WINDOW_STOPPED);
 
         mActorTaskHelper.destroy();
 
-        verify(mOffscreenRenderingManager).stopOffscreenRendering(mTab);
+        verify(mOffscreenHold).close();
     }
 
     @Test

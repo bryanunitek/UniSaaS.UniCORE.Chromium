@@ -345,7 +345,7 @@ class ThreadedInputConnection extends BaseInputConnection implements ChromiumBas
         return updateComposingText(text, newCursorPosition, false, isTextSuggestionSelected);
     }
 
-    /** Sends composing update to the InputMethodManager. */
+    /** Sends composing update to native via ImeAdapter. */
     @VisibleForTesting
     public boolean updateComposingText(
             final CharSequence text,
@@ -745,7 +745,7 @@ class ThreadedInputConnection extends BaseInputConnection implements ChromiumBas
      * @see InputConnection#commitCorrection(android.view.inputmethod.CorrectionInfo)
      *     <p>Note: Android spec requires committing the replacement and calling updateSelection(),
      *     we omit the synchronous call here to avoid high input latency. There is no requirement
-     *     for this update to be synchronous. So we reply on Blink’s asynchronous calls. This also
+     *     for this update to be synchronous. So we rely on Blink's asynchronous calls. This also
      *     accommodates Gboard, which treats commitCorrection as a signal rather than following the
      *     official spec to replace text.
      */
@@ -783,7 +783,8 @@ class ThreadedInputConnection extends BaseInputConnection implements ChromiumBas
     public boolean reportFullscreenMode(boolean enabled) {
         if (DEBUG_LOGS) Log.i(TAG, "reportFullscreenMode [%b]", enabled);
         // We ignore fullscreen mode for now. That's why we set
-        // EditorInfo.IME_FLAG_NO_FULLSCREEN in constructor.
+        // EditorInfo.IME_FLAG_NO_FULLSCREEN in ImeAdapterImpl#onCreateInputConnection()
+        // by default.
         // Note that this may be called on UI thread.
         return false;
     }

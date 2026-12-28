@@ -32,15 +32,16 @@
 #include "chrome/browser/ui/cocoa/applescript/error_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/profile_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/tab_applescript.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/common/url_constants.h"
 #include "components/sessions/core/session_id.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
+#include "ui/gfx/native_ui_types.h"
 #include "url/gurl.h"
 
 namespace {
@@ -134,9 +135,9 @@ Profile* GetLoadedProfileForProfileAppleScript(ProfileAppleScript* profile) {
   }
 
   BrowserWindowInterface* browser =
-      waap::CreateBrowserWindowAndRecordCreationSource(
+      initial_webui::CreateBrowserWindowAndRecordCreationSource(
           BrowserWindowCreateParams(aProfile, /*from_user_gesture=*/false),
-          waap::NewWindowCreationSource::kNewEmptyWindow);
+          initial_webui::NewWindowCreationSource::kNewEmptyWindow);
   // TODO(crbug.com/452431839): Make a new NewTabTypes enum value for new tabs
   // made with AppleScript requests.
   chrome::NewTab(browser, NewTabTypes::kNewTabCommand);
@@ -399,7 +400,8 @@ NSArray<WindowAppleScript*>* GetWindowsForContainer(
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser) {
         if (browser->IsDeleteScheduled() ||
-            browser->capabilities()->IsAttemptingToCloseBrowser()) {
+            (browser->capabilities() &&
+             browser->capabilities()->IsAttemptingToCloseBrowser())) {
           return true;
         }
 
@@ -409,9 +411,18 @@ NSArray<WindowAppleScript*>* GetWindowsForContainer(
           return true;
         }
 
-        browsers.emplace(
-            browser->GetWindow()->GetNativeWindow().GetNativeNSWindow(),
-            browser);
+        // GetWindow() can return null during startup.
+        ui::BaseWindow* window = browser->GetWindow();
+        if (!window) {
+          return true;
+        }
+
+        NSWindow* native_window = window->GetNativeWindow().GetNativeNSWindow();
+        if (!native_window) {
+          return true;
+        }
+
+        browsers.emplace(native_window, browser);
         return true;
       });
 
@@ -487,6 +498,23 @@ void InsertWindowInContainerAtIndex(
     // behavior. Perhaps another, better, way can be discovered.
     [NSApp.orderedWindows.firstObject makeKeyWindow];
   }
+}
+
+void RemoveWindowFromContainerAtIndex(
+    int index,
+    std::optional<base::FilePath> profile_path) {
+  if (index < 0) {
+    AppleScript::SetError(AppleScript::Error::kWrongIndex);
+    return;
+  }
+
+  NSArray<WindowAppleScript*>* windows = GetWindowsForContainer(profile_path);
+  if (static_cast<NSUInteger>(index) >= windows.count) {
+    AppleScript::SetError(AppleScript::Error::kWrongIndex);
+    return;
+  }
+
+  [windows[index] handlesCloseScriptCommand:nil];
 }
 
 }  // namespace AppleScript

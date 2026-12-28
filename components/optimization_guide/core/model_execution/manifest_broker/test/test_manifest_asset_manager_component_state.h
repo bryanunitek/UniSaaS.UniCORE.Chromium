@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,8 @@ class TestManifestAssetManagerComponentState final {
     bool has_background_update_requested = false;
     // Number of times RegisterOnDemandComponent was called for this key.
     int registration_count = 0;
+    // Number of times `Uninstall()` was called for this key.
+    int uninstall_count = 0;
   };
 
   TestManifestAssetManagerComponentState();
@@ -112,7 +115,7 @@ class TestManifestAssetManagerComponentState final {
   // Behavior configuration  //
   /////////////////////////////
 
-  void SetFreeDiskSpace(base::ByteSize free_space_bytes) {
+  void SetFreeDiskSpace(std::optional<base::ByteSize> free_space_bytes) {
     free_disk_space_ = free_space_bytes;
   }
 
@@ -146,6 +149,11 @@ class TestManifestAssetManagerComponentState final {
   void SetDeferRegistrationCallbacks(bool defer) {
     defer_registration_callbacks_ = defer;
   }
+
+  // Sets whether simulated uninstalls report leftover files.
+  void set_uninstall_leaves_files(bool leaves_files) {
+    uninstall_leaves_files_ = leaves_files;
+  }
   // Runs deferred callbacks for the given public key.
   void RunPendingRegistrations(const std::string& public_key);
   void RunPendingRegistrations(Registration& registration);
@@ -164,6 +172,7 @@ class TestManifestAssetManagerComponentState final {
   // Methods for making components installable.
   // These will also cause installations to complete based on the download
   // scenario and active registrations.
+  // Pass `nullptr` to clear any manifest and report it missing.
   void UpdateManifest(std::unique_ptr<ManifestComponentDirectory> manifest_dir);
   void UpdateBaseModel(const std::string& public_key,
                        std::unique_ptr<FakeBaseModelAsset> asset);
@@ -190,6 +199,8 @@ class TestManifestAssetManagerComponentState final {
   // Returns how many times RegisterOnDemandComponent was called for
   // `public_key`.
   int GetRegistrationCount(const std::string& public_key) const;
+  // Returns how many times `Uninstall()` was called for `public_key`.
+  int GetUninstallCount(const std::string& public_key) const;
 
   //////////////////////
   // Test assertions  //
@@ -224,6 +235,10 @@ class TestManifestAssetManagerComponentState final {
     return component_update_service_;
   }
 
+  void SendAssetReady(const std::string& public_key,
+                      const base::Version& version,
+                      const base::FilePath& install_dir);
+
   void SendUpdateEvent(const std::string& public_key,
                        update_client::ComponentState state,
                        update_client::ErrorCategory error_category =
@@ -255,8 +270,9 @@ class TestManifestAssetManagerComponentState final {
   absl::flat_hash_map<InstallTarget, InstallableComponent>
       installable_components_;
 
-  // The amount of free disk space we are pretending is available.
-  base::ByteSize free_disk_space_ = base::GiB(30);
+  // The amount of free disk space we are pretending is available (`std::nullopt`
+  // simulates a disk-space query failure).
+  std::optional<base::ByteSize> free_disk_space_ = base::GiB(30);
   // The amount of staging free disk space we are pretending is available.
   base::ByteSize staging_free_disk_space_ = base::GiB(30);
   // Effective disk-check priority changes, in order.
@@ -271,9 +287,13 @@ class TestManifestAssetManagerComponentState final {
   absl::flat_hash_map<std::string, InstallableComponent> installed_components_;
   // The path for the installed manifest.
   std::optional<base::FilePath> manifest_path_;
+  // True once `UpdateManifest()` runs, so new subscribers get the latest state.
+  bool manifest_install_completed_ = false;
 
   // Whether to defer calling OnInstallerRegistered/OnAssetUninstalled.
   bool defer_registration_callbacks_ = false;
+  // Whether simulated uninstalls report that leftover files remain on disk.
+  bool uninstall_leaves_files_ = false;
   // Whether the simulated network connection is metered.
   bool is_connection_metered_ = false;
   // The simulated state of CUS registrations for on-demand components.
@@ -282,7 +302,8 @@ class TestManifestAssetManagerComponentState final {
   base::WeakPtr<ManifestAssetManagerDelegate::AssetManager> manager_;
 
   // All registrations for the Manifest component.
-  base::RepeatingCallbackList<void(base::FilePath)> manifest_ready_callbacks_;
+  base::RepeatingCallbackList<void(std::optional<base::FilePath>)>
+      manifest_ready_callbacks_;
 
   // Owned assets for simulations.
   std::vector<std::unique_ptr<ManifestComponentDirectory>> manifest_assets_;

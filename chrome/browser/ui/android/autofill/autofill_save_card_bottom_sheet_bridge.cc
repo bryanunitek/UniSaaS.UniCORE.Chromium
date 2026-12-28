@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/android/autofill/autofill_save_card_bottom_sheet_bridge.h"
 
+#include <jni.h>
+
 #include <memory>
 
 #include "base/android/jni_string.h"
@@ -28,11 +30,11 @@ namespace autofill {
 
 namespace {
 
-jni_zero::ScopedJavaLocalRef<jobject> ConvertUiInfoToJavaObject(
+jni_zero::ScopedJavaLocalRef<JAutofillSaveCardUiInfo> ConvertUiInfoToJavaObject(
     JNIEnv* env,
     const AutofillSaveCardUiInfo& ui_info) {
   // LINT.IfChange
-  return Java_AutofillSaveCardUiInfo_Constructor(
+  return AutofillSaveCardUiInfoJni::New(
       env, ui_info.is_for_upload,
       ResourceMapper::MapToJavaDrawableId(ui_info.logo_icon_id),
       ui_info.logo_icon_description,
@@ -53,40 +55,59 @@ AutofillSaveCardBottomSheetBridge::AutofillSaveCardBottomSheetBridge(
   CHECK(window_android);
   CHECK(tab_model);
   java_autofill_save_card_bottom_sheet_bridge_ =
-      Java_AutofillSaveCardBottomSheetBridge_Constructor(
-          jni_zero::AttachCurrentThread(), jni_zero::MakeRaw(this),
-          window_android, tab_model);
+      AutofillSaveCardBottomSheetBridgeJni::New(jni_zero::AttachCurrentThread(),
+                                                jni_zero::MakeRaw(this),
+                                                window_android, tab_model);
 }
 
 AutofillSaveCardBottomSheetBridge::~AutofillSaveCardBottomSheetBridge() {
   if (java_autofill_save_card_bottom_sheet_bridge_) {
-    Java_AutofillSaveCardBottomSheetBridge_destroy(
-        jni_zero::AttachCurrentThread(),
-        java_autofill_save_card_bottom_sheet_bridge_);
+    java_autofill_save_card_bottom_sheet_bridge_->destroy(
+        jni_zero::AttachCurrentThread());
   }
 }
 
 void AutofillSaveCardBottomSheetBridge::RequestShowContent(
     const AutofillSaveCardUiInfo& ui_info,
     std::unique_ptr<AutofillSaveCardDelegateAndroid> delegate) {
+  // A previous prompt is still pending. Every bottom sheet created by this
+  // bridge reports back through the same bridge object, so replacing the
+  // delegate would let the sheet on screen run the callbacks of a request the
+  // user never saw. Drop the new request without running its callback (the
+  // user never saw a prompt, so this must not count as a strike), mirroring
+  // the desktop SaveCardBubbleControllerImpl behavior.
+  //
+  // This only protects the delegate. CreditCardSaveManager still keeps the
+  // card to save in mutable members, see crbug.com/503467128.
+  if (save_card_delegate_) {
+    return;
+  }
+
   // Skip loading if additional fix flows are needed after save.
   bool skip_loading = delegate->requires_fix_flow();
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
+  // The delegate is set before the call because Java may synchronously report
+  // the UI as shown, or as ignored when the bottom sheet controller refuses it.
   save_card_delegate_ = std::move(delegate);
-  Java_AutofillSaveCardBottomSheetBridge_requestShowContent(
-      env, java_autofill_save_card_bottom_sheet_bridge_,
-      ConvertUiInfoToJavaObject(env, ui_info), skip_loading);
+  if (!java_autofill_save_card_bottom_sheet_bridge_->requestShowContent(
+          env, ConvertUiInfoToJavaObject(env, ui_info), skip_loading)) {
+    // No prompt could be created. Drop the delegate without running its
+    // callback so that later prompts are not blocked.
+    ResetSaveCardDelegate();
+  }
 }
 
 void AutofillSaveCardBottomSheetBridge::Hide() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_AutofillSaveCardBottomSheetBridge_hide(
-      env, java_autofill_save_card_bottom_sheet_bridge_);
+  java_autofill_save_card_bottom_sheet_bridge_->hide(env);
+  // Hiding dismisses whatever prompt is currently showing without a user
+  // decision. Drop its delegate so that it cannot block later prompts.
+  ResetSaveCardDelegate();
 }
 
 AutofillSaveCardBottomSheetBridge::AutofillSaveCardBottomSheetBridge(
-    jni_zero::ScopedJavaGlobalRef<jobject>
+    jni_zero::ScopedJavaGlobalRef<JAutofillSaveCardBottomSheetBridge>
         java_autofill_save_card_bottom_sheet_bridge)
     : java_autofill_save_card_bottom_sheet_bridge_(
           java_autofill_save_card_bottom_sheet_bridge) {}

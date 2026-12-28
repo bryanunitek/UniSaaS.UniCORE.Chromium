@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "chrome/browser/ui/views/payments/payment_request_dialog_view.h"
@@ -22,6 +23,7 @@
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/test_utils/test_event_waiter.h"
 #include "components/payments/content/payment_request.h"
+#include "components/payments/content/payment_ui_observer.h"
 #include "components/payments/core/const_csp_checker.h"
 #include "components/sync/test/test_sync_service.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
@@ -66,6 +68,7 @@ class PaymentRequestBrowserTestBase
     : public InProcessBrowserTest,
       public PaymentRequest::ObserverForTest,
       public PaymentRequestDialogView::ObserverForTest,
+      public PaymentUIObserver,
       public content::WebContentsObserver {
  public:
   // Various events that can be waited on by the EventWaiter.
@@ -103,6 +106,9 @@ class PaymentRequestBrowserTestBase
     PAYMENT_HANDLER_TITLE_SET,
     DIALOG_SIZE_CHECK_AFTER_BROWSER_RESIZE,
     PAYMENT_HANDLER_THEME_COLOR_SET,
+    // Signaled via PaymentUIObserver::OnUIDisplayed() (used by SPC; standard
+    // PaymentRequestDialogView emits DIALOG_OPENED instead).
+    UI_DISPLAYED,
   };
 
   PaymentRequestBrowserTestBase(const PaymentRequestBrowserTestBase&) = delete;
@@ -170,6 +176,9 @@ class PaymentRequestBrowserTestBase
   void OnPaymentHandlerThemeColorSet() override;
   void OnDialogSizeCheckAfterBrowserResize() override;
 
+  // PaymentUIObserver:
+  void OnUIDisplayed() const override;
+
   void InstallPaymentApp(const std::string& hostname,
                          const std::string& service_worker_filename,
                          std::string* url_method_output);
@@ -203,6 +212,9 @@ class PaymentRequestBrowserTestBase
 
   // Convenience method to get all the `PaymentRequest`s that are still alive.
   const std::vector<PaymentRequest*> GetPaymentRequests();
+
+  // Waits until all tracked `PaymentRequest` instances have been destroyed.
+  void WaitForAllPaymentRequestsDestroyed();
 
   autofill::PersonalDataManager* GetDataManager();
   autofill::AddressDataManager* address_data_manager();
@@ -313,9 +325,6 @@ class PaymentRequestBrowserTestBase
     delegate_->OverrideRegionDataLoader(region_data_loader);
   }
 
-  // Sets the value of the payments.can_make_payment_enabled pref.
-  void SetCanMakePaymentEnabledPref(bool can_make_payment_enabled);
-
   // Resets the event waiter for a given |event| or |event_sequence|.
   void ResetEventWaiter(DialogEvent event);
   void ResetEventWaiterForSequence(std::list<DialogEvent> event_sequence);
@@ -338,6 +347,7 @@ class PaymentRequestBrowserTestBase
   bool is_valid_ssl_ = true;
   bool is_browser_window_active_ = true;
   std::vector<base::WeakPtr<PaymentRequest>> requests_;
+  base::RepeatingClosure on_connection_terminated_callback_;
   ConstCSPChecker const_csp_checker_{/*allow=*/true};
 
   // Determines whether or not PaymentRequest will enforce the minimum window

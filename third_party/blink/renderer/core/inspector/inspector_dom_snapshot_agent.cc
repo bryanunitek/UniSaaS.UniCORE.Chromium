@@ -295,9 +295,9 @@ protocol::Response InspectorDOMSnapshotAgent::captureSnapshot(
   if (!main_window)
     return protocol::Response::ServerError("Document is not available");
 
-  // Update layout before traversal of document so that we inspect a
-  // current and consistent state of all trees.
-  inspected_frames_->Root()->View()->UpdateLifecycleToCompositingInputsClean(
+  // Update layout and pre-paint before traversal of document so that we inspect
+  // a current and consistent state of all trees.
+  inspected_frames_->Root()->View()->UpdateAllLifecyclePhasesExceptPaint(
       DocumentUpdateReason::kInspector);
 
   strings_ = std::make_unique<protocol::Array<String>>();
@@ -675,7 +675,8 @@ int InspectorDOMSnapshotAgent::BuildLayoutTreeNode(
     if (element)
       colors = contrast.GetBackgroundColors(element, &opacity);
     if (include_blended_background_colors_) {
-      if (colors.size()) {
+      // Match inspect_tools.cc and skip multi-stop gradients.
+      if (colors.size() == 1) {
         layout_tree_snapshot->getBlendedBackgroundColors(nullptr)->emplace_back(
             AddString(colors[0].SerializeAsCSSColor()));
       } else {

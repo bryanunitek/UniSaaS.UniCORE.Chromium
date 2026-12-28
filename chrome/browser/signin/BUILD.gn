@@ -265,6 +265,7 @@ source_set("impl") {
     "//components/profile_metrics",
     "//components/signin/core/browser",
     "//components/signin/public/base",
+    "//components/signin/public/browser",
     "//components/signin/public/webdata",
     "//components/site_token_provider",
     "//components/skills:features",
@@ -334,6 +335,7 @@ source_set("impl") {
       "//components/prefs",
       "//components/search_engines",
       "//components/signin/public/identity_manager",
+      "//components/sync/base:features",
       "//google_apis",
       "//net",
       "//ui/base",
@@ -374,9 +376,13 @@ source_set("impl") {
       "//chrome/browser/reading_list",
       "//chrome/browser/signin/services/android:jni_headers",
       "//chrome/browser/unified_consent",
+
+      # For chrome_signin_proxying_url_loader_factory.cc ->
+      # tab_web_contents_delegate_android.h ->
+      # WebContentsDelegateAndroid_shared_jni.h.
+      "//components/embedder_support/android:web_contents_delegate_jni",
       "//components/password_manager/core/browser/features:password_features",
       "//components/signin/public/android:jni_headers",
-      "//components/signin/public/browser",
     ]
   }
 
@@ -696,14 +702,13 @@ source_set("unit_tests") {
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/offline_pages",
       "//chrome/browser/password_manager/factories",
+      "//chrome/browser/policy",
       "//chrome/browser/reading_list",
       "//chrome/browser/ui/android/tab_model:test_support",
       "//components/contextual_tasks/public:feature_list",
-      "//components/policy/core/common:test_support",
       "//components/prefs:test_support",
       "//components/reading_list/core",
       "//components/reading_list/core:test_support",
-      "//services/network:test_support",
       "//services/tracing/public/cpp/background_tracing",
     ]
   }

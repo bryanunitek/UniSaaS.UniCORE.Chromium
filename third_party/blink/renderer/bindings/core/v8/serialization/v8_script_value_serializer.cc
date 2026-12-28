@@ -53,6 +53,7 @@
 #include "third_party/blink/renderer/core/messaging/message_port.h"
 #include "third_party/blink/renderer/core/mojo/mojo_handle.h"
 #include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
+#include "third_party/blink/renderer/core/script_tools/tool_execution_error.h"
 #include "third_party/blink/renderer/core/streams/readable_stream.h"
 #include "third_party/blink/renderer/core/streams/transform_stream.h"
 #include "third_party/blink/renderer/core/streams/writable_stream.h"
@@ -823,6 +824,33 @@ bool V8ScriptValueSerializer::WriteDOMObject(ScriptWrappable* wrappable,
     WriteDouble(quota_exceeded_error->quota().value_or(0.0));
     WriteUint32(quota_exceeded_error->requested().has_value() ? 1 : 0);
     WriteDouble(quota_exceeded_error->requested().value_or(0.0));
+    return true;
+  }
+  if (auto* tool_execution_error =
+          dispatcher.ToMostDerived<ToolExecutionError>()) {
+    WriteAndRequireInterfaceTag(kToolExecutionErrorTag);
+    WriteUTF8String(tool_execution_error->message());
+    // Like every DOMException format above, this reserves a slot for the stack,
+    // which isn't serialized, so that serializing it later doesn't change the
+    // format. (Stored serializations, e.g. in IndexedDB, outlive the code.)
+    String stack_unused;
+    WriteUTF8String(stack_unused);
+    // `cause` is an arbitrary JavaScript value, so serialize it as part of this
+    // serialization (https://html.spec.whatwg.org/C#sub-serialization), which
+    // also handles references between it and the rest of the value.
+    //
+    // The tool's Errors lost their stacks before `cause` reached this realm
+    // (see `SerializeToolRejectionReason()`), so this doesn't strip stacks
+    // again: any Error in `cause` that has one was given it, or added, by
+    // script in this realm, which may send its own stacks, as with any Error.
+    v8::TryCatch try_catch(script_state_->GetIsolate());
+    if (serializer_
+            .WriteValue(script_state_->GetContext(),
+                        tool_execution_error->cause(script_state_).V8Value())
+            .IsNothing()) {
+      exception_state.RethrowV8Exception(try_catch);
+      return false;
+    }
     return true;
   }
   if (auto* config = dispatcher.ToMostDerived<FencedFrameConfig>()) {

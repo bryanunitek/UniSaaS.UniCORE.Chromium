@@ -115,11 +115,11 @@ class MODULES_EXPORT AudioParam final : public ScriptWrappable,
   BaseAudioContext* Context() const { return context_.Get(); }
 
  private:
-  void WarnIfOutsideRange(const String& param_methd, float value);
+  void WarnIfOutsideRange(const String& param_methd, float value) const;
 
   scoped_refptr<AudioParamHandler> handler_;
   Member<BaseAudioContext> context_;
-  scoped_refptr<DeferredTaskHandler> deferred_task_handler_;
+  const scoped_refptr<DeferredTaskHandler> deferred_task_handler_;
 };
 
 }  // namespace blink

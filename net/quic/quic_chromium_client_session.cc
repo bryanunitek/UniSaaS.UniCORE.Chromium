@@ -97,6 +97,8 @@ namespace net {
 
 namespace features {
 
+BASE_FEATURE(kQuicCloseGoingAwayIdleSessions, base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kQuicMigrationIgnoreDisconnectSignalDuringProbing,
              "kQuicMigrationIgnoreDisconnectSignalDuringProbing",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -676,6 +678,7 @@ void QuicChromiumClientSession::Handle::OnSessionClosed(
     bool was_ever_used,
     bool was_ever_used_to_create_streams,
     bool http3_goaway_received,
+    bool local_going_away,
     const ConnectionMigrationInformation& migration_info) {
   session_ = nullptr;
   port_migration_detected_ = port_migration_detected;
@@ -689,6 +692,7 @@ void QuicChromiumClientSession::Handle::OnSessionClosed(
   was_ever_used_ = was_ever_used;
   was_ever_used_to_create_streams_ = was_ever_used_to_create_streams;
   was_http3_goaway_received_ = http3_goaway_received;
+  was_local_going_away_ = local_going_away;
   last_migration_information_ = migration_info;
 }
 
@@ -856,6 +860,25 @@ bool QuicChromiumClientSession::Handle::Http3GoAwayReceived() const {
   }
 
   return session_->http3_goaway_received();
+}
+
+bool QuicChromiumClientSession::Handle::LocalGoingAway() const {
+  if (!session_) {
+    return was_local_going_away_;
+  }
+
+  return session_->local_going_away();
+}
+
+int QuicChromiumClientSession::Handle::MaybeMapLocalGoingAwayError(
+    int rv) const {
+  if ((rv == ERR_CONNECTION_CLOSED || rv == ERR_SOCKET_NOT_CONNECTED) &&
+      LocalGoingAway() &&
+      base::FeatureList::IsEnabled(
+          features::kRetryPreStreamRequestsOnSessionGoingAway)) {
+    return ERR_SESSION_GOING_AWAY;
+  }
+  return rv;
 }
 
 const base::flat_set<std::string>&
@@ -1522,7 +1545,7 @@ void QuicChromiumClientSession::AddHandle(Handle* handle) {
         port_migration_detected_, quic_connection_migration_attempted_,
         quic_connection_migration_successful_, GetConnectTiming(),
         WasConnectionEverUsed(), was_ever_used_to_create_streams(),
-        http3_goaway_received_, migration_info_);
+        http3_goaway_received_, local_going_away_, migration_info_);
     return;
   }
 
@@ -1569,6 +1592,10 @@ int QuicChromiumClientSession::WaitForHandshakeConfirmation(
 
   if (http3_goaway_received_) {
     return ERR_QUIC_GOAWAY_REQUEST_CAN_BE_RETRIED;
+  }
+
+  if (going_away_) {
+    return ERR_CONNECTION_CLOSED;
   }
 
   if (OneRttKeysAvailable()) {
@@ -1938,6 +1965,7 @@ void QuicChromiumClientSession::OnStreamClosed(quic::QuicStreamId stream_id) {
                                        stream->num_duplicate_frames_received());
   }
   quic::QuicSpdyClientSessionBase::OnStreamClosed(stream_id);
+  MaybeCloseGoingAwaySession();
 }
 
 bool QuicChromiumClientSession::ShouldKeepConnectionAlive() const {
@@ -3615,6 +3643,13 @@ void QuicChromiumClientSession::CloseSessionOnErrorLater(
   NotifyFactoryOfSessionClosedLater();
 }
 
+void QuicChromiumClientSession::MarkGoingAway() {
+  local_going_away_ = true;
+  NotifyFactoryOfSessionGoingAway();
+  CancelAllRequests(ERR_CONNECTION_CLOSED);
+  NotifyRequestsOfConfirmation(ERR_CONNECTION_CLOSED);
+}
+
 void QuicChromiumClientSession::NotifyAllStreamsOfError(int net_error) {
   PerformActionOnActiveStreams([net_error](quic::QuicStream* stream) {
     static_cast<QuicChromiumClientStreamBase*>(stream)->OnError(net_error);
@@ -3631,7 +3666,7 @@ void QuicChromiumClientSession::CloseAllHandles(int net_error) {
         port_migration_detected_, quic_connection_migration_attempted_,
         quic_connection_migration_successful_, GetConnectTiming(),
         WasConnectionEverUsed(), was_ever_used_to_create_streams(),
-        http3_goaway_received_, migration_info_);
+        http3_goaway_received_, local_going_away_, migration_info_);
   }
 }
 
@@ -4090,7 +4125,7 @@ void QuicChromiumClientSession::FinishTryMigrateBackToDefaultNetwork(
   if (result != ProbingResult::PENDING) {
     // Session is not allowed to migrate, mark session as going away, cancel
     // migrate back to default timer.
-    NotifyFactoryOfSessionGoingAway();
+    MarkGoingAway();
     CancelMigrateBackToDefaultNetworkTimer();
     return;
   }
@@ -4119,7 +4154,7 @@ void QuicChromiumClientSession::MaybeRetryMigrateBackToDefaultNetwork(
   }
   if (retry_migrate_back_timeout > max_time_on_non_default_network_) {
     // Mark session as going away to accept no more streams.
-    NotifyFactoryOfSessionGoingAway();
+    MarkGoingAway();
     return;
   }
   TryMigrateBackToDefaultNetwork(migration_cause, retry_migrate_back_timeout);
@@ -4452,6 +4487,31 @@ void QuicChromiumClientSession::NotifyFactoryOfSessionGoingAway() {
   if (session_pool_) {
     session_pool_->OnSessionGoingAway(this);
   }
+  MaybeCloseGoingAwaySession();
+}
+
+void QuicChromiumClientSession::MaybeCloseGoingAwaySession() {
+  if (!going_away_ || close_if_idle_pending_ || !connection()->connected() ||
+      HasActiveRequestStreams() ||
+      !base::FeatureList::IsEnabled(
+          features::kQuicCloseGoingAwayIdleSessions)) {
+    return;
+  }
+  close_if_idle_pending_ = true;
+  task_runner_->PostTask(
+      FROM_HERE,
+      base::BindOnce(&QuicChromiumClientSession::CloseIfGoingAwayAndIdle,
+                     weak_factory_.GetWeakPtr()));
+}
+
+void QuicChromiumClientSession::CloseIfGoingAwayAndIdle() {
+  close_if_idle_pending_ = false;
+  if (!going_away_ || !connection()->connected() || HasActiveRequestStreams()) {
+    return;
+  }
+  connection()->CloseConnection(
+      quic::QUIC_PEER_GOING_AWAY, "Going away with no active streams",
+      quic::ConnectionCloseBehavior::SEND_CONNECTION_CLOSE_PACKET);
 }
 
 void QuicChromiumClientSession::NotifyFactoryOfSessionClosedLater() {

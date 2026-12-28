@@ -34,9 +34,9 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/hats/hats_service.h"
 #include "chrome/browser/ui/hats/hats_service_factory.h"
-#include "chrome/browser/ui/lens/lens_composebox_controller.h"
 #include "chrome/browser/ui/lens/lens_overlay_controller.h"
 #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
 #include "chrome/browser/ui/lens/lens_overlay_event_handler.h"
@@ -169,7 +169,7 @@ void RemoveUncommittedTabAttachments(
   const std::vector<contextual_search::TabInfo> attached_tabs =
       session_handle.GetTabContextState().attached;
   for (const contextual_search::TabInfo& attached_tab : attached_tabs) {
-    if (attached_tab.tab_id == session_id.id() &&
+    if (attached_tab.tab_id == session_id &&
         (attached_tab.pending_delayed_upload ||
          std::ranges::contains(uploaded_tokens, attached_tab.context_token))) {
       user_data.OnTabContextRemoved(attached_tab.context_token);
@@ -286,8 +286,6 @@ void LensSearchController::Initialize(
       CreateLensOverlaySidePanelCoordinator();
 
   lens_searchbox_controller_ = CreateLensSearchboxController();
-
-  lens_composebox_controller_ = CreateLensComposeboxController();
 
   lens_contextualization_controller_ =
       CreateLensSearchContextualizationController();
@@ -412,38 +410,6 @@ void LensSearchController::OpenLensOverlayWithPendingRegion(
       invocation_source, std::move(region), region_bitmap);
 }
 
-void LensSearchController::OpenLensOverlayInCurrentSession() {
-  if (IsOff() || lens_overlay_controller_->IsOverlayShowing()) {
-    return;
-  }
-
-  // If the current tab origin does not match the session origin, do not allow
-  // opening the overlay in this session.
-  if (!IsCurrentTabSameOrigin()) {
-    return;
-  }
-
-  auto invocation_source = lens_session_metrics_logger_->GetInvocationSource();
-  if (!RunLensEligibilityChecks(
-          invocation_source,
-          base::BindRepeating(
-              &LensSearchController::OpenLensOverlayInCurrentSession,
-              weak_ptr_factory_.GetWeakPtr()))) {
-    return;
-  }
-
-  // If the overlay was already initialized, but hidden, reshow the overlay.
-  if (lens_overlay_controller_->state() ==
-      LensOverlayController::State::kHidden) {
-    lens_overlay_controller_->ReshowOverlay();
-    return;
-  }
-
-  // Otherwise, the overlay must be fully closed. Open the overlay as normal.
-  will_open_callbacks_.Notify();
-  lens_overlay_controller_->ShowUI(invocation_source);
-}
-
 void LensSearchController::StartContextualization(
     lens::LensOverlayInvocationSource invocation_source) {
   // If the eligibility checks fail, do not procced with opening any UI.
@@ -549,7 +515,9 @@ void LensSearchController::StartZeroStateSessionInSidePanel(
     omnibox::ChromeAimEntryPoint entry_point,
     lens::LensOverlayInvocationSource invocation_source,
     ZeroStateSidePanelOptions options) {
-  if (!tab_ || !tab_->GetContents() || !tab_->GetBrowserWindowInterface()) {
+  if (!tab_ || !tab_->GetContents() || !tab_->GetBrowserWindowInterface() ||
+      BrowserWindowFullscreenController::IsLockedFullscreen(
+          tab_->GetBrowserWindowInterface())) {
     return;
   }
 
@@ -617,7 +585,9 @@ bool LensSearchController::StartContextualAimQueryInSidePanel(
         session_handle,
     omnibox::ChromeAimEntryPoint aim_entry_point) {
   if (!tab_ || !tab_->GetContents() || !tab_->GetBrowserWindowInterface() ||
-      !session_handle) {
+      !session_handle ||
+      BrowserWindowFullscreenController::IsLockedFullscreen(
+          tab_->GetBrowserWindowInterface())) {
     return false;
   }
 
@@ -655,7 +625,7 @@ bool LensSearchController::StartContextualAimQueryInSidePanel(
   auto* entry_point_controller = lens::LensOverlayEntryPointController::From(
       tab_->GetBrowserWindowInterface());
   if (!entry_point_controller || !entry_point_controller->IsEnabled() ||
-      !lens::IsAimM3Enabled(profile)) {
+      !lens::IsAimAndCsbEligible(profile)) {
     return false;
   }
 
@@ -732,6 +702,7 @@ void LensSearchController::CloseLensAsync(
 
 void LensSearchController::CloseLensSync(
     lens::LensOverlayDismissalSource dismissal_source) {
+  lens_permission_bubble_controller_.reset();
   if (state() == State::kOff) {
     return;
   }
@@ -903,12 +874,6 @@ LensSearchController::lens_searchbox_controller() {
   return lens_searchbox_controller_.get();
 }
 
-lens::LensComposeboxController*
-LensSearchController::lens_composebox_controller() {
-  CheckInitialized(initialized_);
-  return lens_composebox_controller_.get();
-}
-
 lens::LensOverlayEventHandler*
 LensSearchController::lens_overlay_event_handler() {
   CheckInitialized(initialized_);
@@ -985,13 +950,6 @@ LensSearchController::CreateLensOverlaySidePanelCoordinator() {
 std::unique_ptr<lens::LensSearchboxController>
 LensSearchController::CreateLensSearchboxController() {
   return std::make_unique<lens::LensSearchboxController>(this);
-}
-
-std::unique_ptr<lens::LensComposeboxController>
-LensSearchController::CreateLensComposeboxController() {
-  Profile* profile =
-      Profile::FromBrowserContext(tab_->GetContents()->GetBrowserContext());
-  return std::make_unique<lens::LensComposeboxController>(this, profile);
 }
 
 std::unique_ptr<lens::LensQueryFlowRouter>
@@ -1080,6 +1038,11 @@ bool LensSearchController::RunLensEligibilityChecks(
     return false;
   }
 
+  if (BrowserWindowFullscreenController::IsLockedFullscreen(
+          tab_->GetBrowserWindowInterface())) {
+    return false;
+  }
+
   // The non-blocking privacy notice permits the overlay to open without
   // requesting user permission via the bubble.
   if (lens::features::IsLensOverlayNonBlockingPrivacyNoticeEnabled() &&
@@ -1154,10 +1117,6 @@ void LensSearchController::OnThumbnailProcessed(
   if (lens_searchbox_controller_) {
     lens_searchbox_controller_->SetSearchboxThumbnail(thumbnail_uri);
   }
-  if (lens_composebox_controller_ && is_region_selection &&
-      lens_overlay_controller_->use_aim_for_visual_search()) {
-    lens_composebox_controller_->AddVisualSelectionContext(thumbnail_uri);
-  }
 }
 
 void LensSearchController::CloseLensPart2(
@@ -1175,7 +1134,6 @@ void LensSearchController::CloseLensPart2(
   }
   lens_overlay_controller_->CloseUI();
   lens_searchbox_controller_->CloseUI();
-  lens_composebox_controller_->CloseUI();
   lens_permission_bubble_controller_.reset();
   lens_contextualization_controller_->ResetState();
   lens_overlay_side_panel_coordinator_->DeregisterEntryAndCleanup();
@@ -1226,9 +1184,6 @@ void LensSearchController::OnOverlayHidden(
   // the overlay to restore state to the live page.
   lens_overlay_controller_->HideOverlayAndSetHiddenState();
   lens_overlay_controller_->ClearAllSelections();
-  // Any pending visual selection that had not yet been submitted should be
-  // cleared whenever the overlay is hidden.
-  lens_composebox_controller_->ClearVisualSelectionContext();
 }
 
 void LensSearchController::OnSidePanelWillHide(
@@ -1433,26 +1388,26 @@ void LensSearchController::MaybeUploadActiveTabContextForZeroState() {
   RemoveUncommittedTabAttachments(*target->session_handle, *target->user_data,
                                   target->session_id);
 
-  const int32_t tab_handle_id = tab_->GetHandle().raw_value();
+  const tabs::TabHandle tab_handle = tab_->GetHandle();
   base::RepeatingClosure on_context_uploaded =
       base::BindRepeating(&RefreshPanelContext, target->user_data->AsWeakPtr());
 
   base::expected<base::UnguessableToken,
                  contextual_search::ContextUploadErrorType>
       result = contextual_tasks::CaptureAndUploadTabContext(
-          tab_handle_id, &target->profile.get(), &target->session_handle.get(),
+          tab_handle, &target->profile.get(), &target->session_handle.get(),
           std::move(on_context_uploaded), &target->bwi.get(),
           &target->user_data.get());
   if (!result.has_value()) {
     return;
   }
 
-  target->user_data->RecordTabIdMapping(tab_handle_id, target->session_id.id());
+  target->user_data->RecordTabIdMapping(tab_handle, target->session_id);
   target->user_data->AssociateTabWithTask(target->session_id);
   if (!contextual_search::TabInfo::ContainsToken(
           target->session_handle->GetTabContextState().attached, *result)) {
     target->session_handle->AttachTabPendingUpload(
-        *result, target->session_id.id(), target->tab_url,
+        *result, target->session_id, target->tab_url,
         base::UTF16ToUTF8(target->tab_contents->GetTitle()));
   }
   target->user_data->PreservePreStagedContext();

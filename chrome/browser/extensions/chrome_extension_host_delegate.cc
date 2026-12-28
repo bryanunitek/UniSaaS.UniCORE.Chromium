@@ -40,7 +40,7 @@
 #include "extensions/browser/view_type_utils.h"
 #include "extensions/common/mojom/view_type.mojom.h"
 #else
-#include "chrome/browser/ui/waap/window_creation.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #endif
 
 // This file contains code shared between Android and non-Android platforms.
@@ -135,8 +135,8 @@ void ChromeExtensionHostDelegate::CreateTab(
   return;
 #else
   // Other platforms create windows synchronously.
-  browser = waap::CreateBrowserWindowAndRecordCreationSource(
-      std::move(params), waap::NewWindowCreationSource::kExtension);
+  browser = initial_webui::CreateBrowserWindowAndRecordCreationSource(
+      std::move(params), initial_webui::NewWindowCreationSource::kExtension);
   NavigateBrowser(/*browser_created=*/true, std::move(web_contents), target_url,
                   extension_id, disposition, window_features, user_gesture,
                   browser);

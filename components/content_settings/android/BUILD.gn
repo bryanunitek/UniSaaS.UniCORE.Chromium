@@ -36,8 +36,8 @@ source_set("android") {
     "cookie_controls_bridge.cc",
     "cookie_controls_bridge.h",
   ]
+  public_deps = [ ":content_settings_jni_headers" ]
   deps = [
-    ":content_settings_jni_headers",
     "//base",
     "//components/content_settings/browser/ui",
     "//components/content_settings/core/browser",

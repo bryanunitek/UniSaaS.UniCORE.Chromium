@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "base/containers/flat_set.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -652,11 +654,12 @@ TEST_F(StandaloneTrustedVaultBackendTest,
 
   const CoreAccountInfo kAccountInfo = MakeAccountInfoWithGaiaId("user");
   SetPrimaryAccountWithUnknownAuthError(kAccountInfo);
-  EXPECT_CALL(*connection(), DownloadIsRecoverabilityDegraded)
-      .WillOnce([](const CoreAccountInfo&, SecurityDomainId,
-                   TrustedVaultConnection::IsRecoverabilityDegradedCallback
-                       callback) {
-        std::move(callback).Run(TrustedVaultRecoverabilityStatus::kDegraded);
+  TrustedVaultConnection::DownloadSecurityDomainStateCallback state_cb;
+  EXPECT_CALL(*connection(), DownloadSecurityDomainState)
+      .WillOnce([&](const CoreAccountInfo&, SecurityDomainId,
+                    TrustedVaultConnection::DownloadSecurityDomainStateCallback
+                        callback) {
+        state_cb = std::move(callback);
         return std::make_unique<TrustedVaultConnection::Request>();
       });
   base::MockCallback<base::OnceCallback<void(bool)>> cb;
@@ -665,6 +668,9 @@ TEST_F(StandaloneTrustedVaultBackendTest,
   EXPECT_CALL(cb, Run(true));
   backend()->GetIsRecoverabilityDegraded(kAccountInfo, security_domain_id(),
                                          cb.Get());
+  ASSERT_FALSE(state_cb.is_null());
+  std::move(state_cb).Run(SecurityDomainState{
+      .recoverability_status = TrustedVaultRecoverabilityStatus::kDegraded});
   environment.FastForwardBy(base::Milliseconds(1));
 }
 
@@ -695,12 +701,13 @@ TEST_F(
 
   Mock::VerifyAndClearExpectations(&cb);
 
-  ON_CALL(*connection(), DownloadIsRecoverabilityDegraded(
-                             Eq(kAccountInfo), Eq(security_domain_id()), _))
-      .WillByDefault([](const CoreAccountInfo&, SecurityDomainId,
-                        TrustedVaultConnection::IsRecoverabilityDegradedCallback
-                            callback) {
-        std::move(callback).Run(TrustedVaultRecoverabilityStatus::kDegraded);
+  TrustedVaultConnection::DownloadSecurityDomainStateCallback state_cb;
+  EXPECT_CALL(*connection(), DownloadSecurityDomainState(
+                                 Eq(kAccountInfo), Eq(security_domain_id()), _))
+      .WillOnce([&](const CoreAccountInfo&, SecurityDomainId,
+                    TrustedVaultConnection::DownloadSecurityDomainStateCallback
+                        callback) {
+        state_cb = std::move(callback);
         return std::make_unique<TrustedVaultConnection::Request>();
       });
 
@@ -708,6 +715,9 @@ TEST_F(
   // GetIsRecoverabilityDegraded() was called with the same account.
   EXPECT_CALL(cb, Run(true));
   SetPrimaryAccountWithUnknownAuthError(kAccountInfo);
+  ASSERT_FALSE(state_cb.is_null());
+  std::move(state_cb).Run(SecurityDomainState{
+      .recoverability_status = TrustedVaultRecoverabilityStatus::kDegraded});
   environment.FastForwardBy(base::Milliseconds(1));
 }
 
@@ -722,7 +732,7 @@ TEST_F(StandaloneTrustedVaultBackendTest,
   base::test::SingleThreadTaskEnvironment environment{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
-  EXPECT_CALL(*connection(), DownloadIsRecoverabilityDegraded).Times(0);
+  EXPECT_CALL(*connection(), DownloadSecurityDomainState).Times(0);
   base::MockCallback<base::OnceCallback<void(bool)>> cb;
   // The callback should not be invoked because GetIsRecoverabilityDegraded()
   // and SetPrimaryAccount() are invoked with different accounts.
@@ -849,18 +859,27 @@ TEST_F(StandaloneTrustedVaultBackendTest, ShouldStoreKeys) {
   const std::vector<uint8_t> kKey3 = {2, 3, 4};
   const std::vector<uint8_t> kKey4 = {3, 4};
 
-  EXPECT_CALL(*delegate(),
-              NotifyVaultKeysChanged(security_domain_id(), Eq(std::nullopt)));
-  backend()->StoreKeys(kGaiaId1, security_domain_id(), {kKey1},
-                       /*last_key_version=*/7);
-  EXPECT_CALL(*delegate(),
-              NotifyVaultKeysChanged(
-                  security_domain_id(),
-                  Eq(TrustedVaultUserActionTriggerForUMA::kProfileMenu)));
-  backend()->StoreKeys(kGaiaId2, security_domain_id(), {kKey2},
-                       /*last_key_version=*/8,
-                       TrustedVaultUserActionTriggerForUMA::kProfileMenu);
-  Mock::VerifyAndClearExpectations(delegate());
+  const std::string store_keys_status_histogram =
+      "TrustedVault.StoreKeysStatus." + security_domain_name_for_uma();
+
+  {
+    base::HistogramTester histogram_tester;
+    EXPECT_CALL(*delegate(),
+                NotifyVaultKeysChanged(security_domain_id(), Eq(std::nullopt)));
+    backend()->StoreKeys(kGaiaId1, security_domain_id(), {kKey1},
+                         /*last_key_version=*/7);
+    EXPECT_CALL(*delegate(),
+                NotifyVaultKeysChanged(
+                    security_domain_id(),
+                    Eq(TrustedVaultUserActionTriggerForUMA::kProfileMenu)));
+    backend()->StoreKeys(kGaiaId2, security_domain_id(), {kKey2},
+                         /*last_key_version=*/8,
+                         TrustedVaultUserActionTriggerForUMA::kProfileMenu);
+    Mock::VerifyAndClearExpectations(delegate());
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kNoPriorNonConstantKeys, 2);
+  }
 
   // Storing the same keys again should clear the stale state without notifying
   // the delegate.
@@ -868,22 +887,34 @@ TEST_F(StandaloneTrustedVaultBackendTest, ShouldStoreKeys) {
       MakeAccountInfoWithGaiaId("user2"), security_domain_id()));
   ASSERT_TRUE(storage()->GetKeysMarkedAsStaleByConsumer(kGaiaId2,
                                                         security_domain_id()));
-  EXPECT_CALL(*delegate(), NotifyVaultKeysChanged).Times(0);
-  backend()->StoreKeys(kGaiaId2, security_domain_id(), {kKey2},
-                       /*last_key_version=*/8,
-                       TrustedVaultUserActionTriggerForUMA::kProfileMenu);
-  Mock::VerifyAndClearExpectations(delegate());
-  EXPECT_FALSE(storage()->GetKeysMarkedAsStaleByConsumer(kGaiaId2,
-                                                         security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    EXPECT_CALL(*delegate(), NotifyVaultKeysChanged).Times(0);
+    backend()->StoreKeys(kGaiaId2, security_domain_id(), {kKey2},
+                         /*last_key_version=*/8,
+                         TrustedVaultUserActionTriggerForUMA::kProfileMenu);
+    Mock::VerifyAndClearExpectations(delegate());
+    EXPECT_FALSE(storage()->GetKeysMarkedAsStaleByConsumer(
+        kGaiaId2, security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kKeysUnchanged, 1);
+  }
 
   // Keys for |kGaiaId2| overridden, so |kKey2| should be lost.
-  EXPECT_CALL(*delegate(),
-              NotifyVaultKeysChanged(
-                  security_domain_id(),
-                  Eq(TrustedVaultUserActionTriggerForUMA::kSettings)));
-  backend()->StoreKeys(kGaiaId2, security_domain_id(), {kKey3, kKey4},
-                       /*last_key_version=*/9,
-                       TrustedVaultUserActionTriggerForUMA::kSettings);
+  {
+    base::HistogramTester histogram_tester;
+    EXPECT_CALL(*delegate(),
+                NotifyVaultKeysChanged(
+                    security_domain_id(),
+                    Eq(TrustedVaultUserActionTriggerForUMA::kSettings)));
+    backend()->StoreKeys(kGaiaId2, security_domain_id(), {kKey3, kKey4},
+                         /*last_key_version=*/9,
+                         TrustedVaultUserActionTriggerForUMA::kSettings);
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kDisjointKeys, 1);
+  }
 
   // Read the content from storage.
   trusted_vault_pb::LocalDomainsData proto =
@@ -1300,16 +1331,20 @@ TEST_F(StandaloneTrustedVaultBackendTest,
       GetOrCreateRecoveryFactor(kAccountInfo);
   ASSERT_TRUE(recovery_factor->HasOngoingRegistration(security_domain_id()));
 
-  EXPECT_CALL(*connection(), DownloadIsRecoverabilityDegraded(
+  TrustedVaultConnection::DownloadSecurityDomainStateCallback state_cb;
+  EXPECT_CALL(*connection(), DownloadSecurityDomainState(
                                  Eq(kAccountInfo), Eq(security_domain_id()), _))
-      .WillOnce(
-          [](const CoreAccountInfo&, SecurityDomainId,
-             TrustedVaultConnection::IsRecoverabilityDegradedCallback cb) {
-            std::move(cb).Run(TrustedVaultRecoverabilityStatus::kDegraded);
-            return std::make_unique<TrustedVaultConnection::Request>();
-          });
+      .WillOnce([&](const CoreAccountInfo&, SecurityDomainId,
+                    TrustedVaultConnection::DownloadSecurityDomainStateCallback
+                        callback) {
+        state_cb = std::move(callback);
+        return std::make_unique<TrustedVaultConnection::Request>();
+      });
   backend()->GetIsRecoverabilityDegraded(kAccountInfo, security_domain_id(),
                                          base::DoNothing());
+  ASSERT_FALSE(state_cb.is_null());
+  std::move(state_cb).Run(SecurityDomainState{
+      .recoverability_status = TrustedVaultRecoverabilityStatus::kDegraded});
   environment.FastForwardBy(base::Milliseconds(1));
 
   // Throttle subsequent registration attempts so `MaybeRegister()` returns
@@ -1362,17 +1397,21 @@ TEST_F(StandaloneTrustedVaultBackendTest,
   ASSERT_TRUE(recovery_factor->IsRegistered(SecurityDomainId::kChromeSync));
   ASSERT_TRUE(recovery_factor->IsRegistered(SecurityDomainId::kPasskeys));
 
+  TrustedVaultConnection::DownloadSecurityDomainStateCallback state_cb;
   EXPECT_CALL(*connection(),
-              DownloadIsRecoverabilityDegraded(
-                  Eq(kPrimaryAccount), Eq(SecurityDomainId::kChromeSync), _))
-      .WillOnce(
-          [](const CoreAccountInfo&, SecurityDomainId,
-             TrustedVaultConnection::IsRecoverabilityDegradedCallback cb) {
-            std::move(cb).Run(TrustedVaultRecoverabilityStatus::kDegraded);
-            return std::make_unique<TrustedVaultConnection::Request>();
-          });
+              DownloadSecurityDomainState(Eq(kPrimaryAccount),
+                                          Eq(SecurityDomainId::kChromeSync), _))
+      .WillOnce([&](const CoreAccountInfo&, SecurityDomainId,
+                    TrustedVaultConnection::DownloadSecurityDomainStateCallback
+                        callback) {
+        state_cb = std::move(callback);
+        return std::make_unique<TrustedVaultConnection::Request>();
+      });
   backend()->GetIsRecoverabilityDegraded(
       kPrimaryAccount, SecurityDomainId::kChromeSync, base::DoNothing());
+  ASSERT_FALSE(state_cb.is_null());
+  std::move(state_cb).Run(SecurityDomainState{
+      .recoverability_status = TrustedVaultRecoverabilityStatus::kDegraded});
   environment.FastForwardBy(base::Milliseconds(1));
 
   // Disjoint keys for a non-primary account reset only that account's persisted
@@ -1447,35 +1486,68 @@ TEST_F(StandaloneTrustedVaultBackendTest,
       /*had_local_keys=*/false, security_domain_id());
   ASSERT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
 
+  const std::string store_keys_status_histogram =
+      "TrustedVault.StoreKeysStatus." + security_domain_name_for_uma();
+
   // Upgrading from constant-key pre-enrollment, extending with overlapping
   // keys, and pruning older keys all preserve registration.
-  backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
-                       {GetConstantTrustedVaultKey(), kKey1},
-                       /*last_key_version=*/1);
-  EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
+                         {GetConstantTrustedVaultKey(), kKey1},
+                         /*last_key_version=*/1);
+    EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kNoPriorNonConstantKeys, 1);
+  }
 
-  backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
-                       {GetConstantTrustedVaultKey(), kKey1, kKey2},
-                       /*last_key_version=*/2);
-  EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
+                         {GetConstantTrustedVaultKey(), kKey1, kKey2},
+                         /*last_key_version=*/2);
+    EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kOverlappingKeys, 1);
+  }
 
-  backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(), {kKey2, kKey3},
-                       /*last_key_version=*/3);
-  EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
+                         {kKey2, kKey3}, /*last_key_version=*/3);
+    EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kOverlappingKeys, 1);
+  }
 
   // Mismatched earlier overlapping key resets registration.
-  backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
-                       {kOtherKey, kKey3}, /*last_key_version=*/3);
-  EXPECT_FALSE(recovery_factor->IsRegistered(security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
+                         {kOtherKey, kKey3}, /*last_key_version=*/3);
+    EXPECT_FALSE(recovery_factor->IsRegistered(security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kDisjointKeys, 1);
+  }
 
   // Same key bytes at a mismatched version also reset registration.
   recovery_factor->ExpectMaybeRegisterAndRunCallback(
       TrustedVaultRegistrationStatus::kSuccess, /*key_version=*/3,
       /*had_local_keys=*/true, security_domain_id());
   ASSERT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
-  backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(), {kKey3},
-                       /*last_key_version=*/4);
-  EXPECT_FALSE(recovery_factor->IsRegistered(security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(), {kKey3},
+                         /*last_key_version=*/4);
+    EXPECT_FALSE(recovery_factor->IsRegistered(security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kDisjointKeys, 1);
+  }
 
   // Sharing only the constant key is not treated as overlap and resets
   // registration.
@@ -1486,10 +1558,16 @@ TEST_F(StandaloneTrustedVaultBackendTest,
       TrustedVaultRegistrationStatus::kSuccess, /*key_version=*/1,
       /*had_local_keys=*/true, security_domain_id());
   ASSERT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
-  backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
-                       {GetConstantTrustedVaultKey(), kKey2},
-                       /*last_key_version=*/1);
-  EXPECT_FALSE(recovery_factor->IsRegistered(security_domain_id()));
+  {
+    base::HistogramTester histogram_tester;
+    backend()->StoreKeys(kAccountInfo.gaia, security_domain_id(),
+                         {GetConstantTrustedVaultKey(), kKey2},
+                         /*last_key_version=*/1);
+    EXPECT_FALSE(recovery_factor->IsRegistered(security_domain_id()));
+    histogram_tester.ExpectUniqueSample(
+        store_keys_status_histogram,
+        TrustedVaultStoreKeysStatusForUMA::kDisjointKeys, 1);
+  }
 }
 
 TEST_F(StandaloneTrustedVaultBackendTest,
@@ -1515,7 +1593,8 @@ TEST_F(StandaloneTrustedVaultBackendTest,
 
   // Verified recovery returns `{kRotatedKey1, kRotatedKey2}` where the server
   // pruned `kOldKey`. Even though the key sets are disjoint, registration must
-  // remain intact.
+  // remain intact, and internal recovery does not emit external StoreKeys UMA.
+  base::HistogramTester histogram_tester;
   EXPECT_CALL(fetch_cb,
               Run(ElementsAre(TrustedVaultKeyAndVersion(kRotatedKey1, 2),
                               TrustedVaultKeyAndVersion(kRotatedKey2, 3))));
@@ -1525,6 +1604,8 @@ TEST_F(StandaloneTrustedVaultBackendTest,
       security_domain_id());
 
   EXPECT_TRUE(recovery_factor->IsRegistered(security_domain_id()));
+  histogram_tester.ExpectTotalCount(
+      "TrustedVault.StoreKeysStatus." + security_domain_name_for_uma(), 0);
 }
 
 TEST_F(StandaloneTrustedVaultBackendTest,
@@ -2615,16 +2696,22 @@ TEST_F(StandaloneTrustedVaultBackendTest, ShouldCallEnrollmentHandlerInEnroll) {
 
   // Start the degraded recoverability scheduler so that
   // HintDegradedRecoverabilityChanged() records its reason histogram.
+  TrustedVaultConnection::DownloadSecurityDomainStateCallback initial_state_cb;
   EXPECT_CALL(*connection(),
-              DownloadIsRecoverabilityDegraded(Eq(kAccountInfo), _, _))
-      .WillOnce(
-          [](const CoreAccountInfo&, SecurityDomainId,
-             TrustedVaultConnection::IsRecoverabilityDegradedCallback cb) {
-            std::move(cb).Run(TrustedVaultRecoverabilityStatus::kDegraded);
-            return std::make_unique<TrustedVaultConnection::Request>();
-          });
+              DownloadSecurityDomainState(Eq(kAccountInfo), _, _))
+      .WillOnce([&](const CoreAccountInfo&, SecurityDomainId,
+                    TrustedVaultConnection::DownloadSecurityDomainStateCallback
+                        callback) {
+        initial_state_cb = std::move(callback);
+        return std::make_unique<TrustedVaultConnection::Request>();
+      });
   backend()->GetIsRecoverabilityDegraded(
       kAccountInfo, SecurityDomainId::kChromeSync, base::DoNothing());
+  ASSERT_FALSE(initial_state_cb.is_null());
+  std::move(initial_state_cb)
+      .Run(
+          SecurityDomainState{.recoverability_status =
+                                  TrustedVaultRecoverabilityStatus::kDegraded});
   environment.FastForwardBy(base::Milliseconds(1));
 
   base::HistogramTester histogram_tester;
@@ -2633,14 +2720,15 @@ TEST_F(StandaloneTrustedVaultBackendTest, ShouldCallEnrollmentHandlerInEnroll) {
       .WillOnce(base::test::RunOnceCallback<0>(
           kRotatedKey, kNewKeyVersion,
           TrustedVaultEnrollOutcomeForUMA::kSuccess));
+  TrustedVaultConnection::DownloadSecurityDomainStateCallback hint_state_cb;
   EXPECT_CALL(*connection(),
-              DownloadIsRecoverabilityDegraded(Eq(kAccountInfo), _, _))
-      .WillOnce(
-          [](const CoreAccountInfo&, SecurityDomainId,
-             TrustedVaultConnection::IsRecoverabilityDegradedCallback cb) {
-            std::move(cb).Run(TrustedVaultRecoverabilityStatus::kNotDegraded);
-            return std::make_unique<TrustedVaultConnection::Request>();
-          });
+              DownloadSecurityDomainState(Eq(kAccountInfo), _, _))
+      .WillOnce([&](const CoreAccountInfo&, SecurityDomainId,
+                    TrustedVaultConnection::DownloadSecurityDomainStateCallback
+                        callback) {
+        hint_state_cb = std::move(callback);
+        return std::make_unique<TrustedVaultConnection::Request>();
+      });
   EXPECT_CALL(*delegate(),
               NotifyVaultKeysChanged(
                   Eq(SecurityDomainId::kChromeSync),
@@ -2650,6 +2738,11 @@ TEST_F(StandaloneTrustedVaultBackendTest, ShouldCallEnrollmentHandlerInEnroll) {
   EXPECT_CALL(enroll_cb, Run(Eq(kRotatedKey), kNewKeyVersion));
   backend()->Enroll(kAccountInfo, SecurityDomainId::kChromeSync,
                     enroll_cb.Get());
+  ASSERT_FALSE(hint_state_cb.is_null());
+  std::move(hint_state_cb)
+      .Run(SecurityDomainState{
+          .recoverability_status =
+              TrustedVaultRecoverabilityStatus::kNotDegraded});
   environment.FastForwardBy(base::Milliseconds(1));
 
   histogram_tester.ExpectUniqueSample("TrustedVault.EnrollOutcome.ChromeSync",

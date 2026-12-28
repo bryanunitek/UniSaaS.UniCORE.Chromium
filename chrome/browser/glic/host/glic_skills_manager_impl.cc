@@ -41,8 +41,8 @@
 #include "ui/base/base_window.h"
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
-#include "chrome/browser/ui/waap/waap_utils.h"  // nogncheck
+#include "chrome/browser/ui/initial_webui/initial_webui_utils.h"  // nogncheck
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #endif
 
 namespace glic {
@@ -177,7 +177,7 @@ void GlicSkillsManagerImpl::OnBrowserWindowCreatedForSkills(
 #if !BUILDFLAG(IS_ANDROID)
   if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_window)) {
     manager->SetWindowCreationInfo(
-        waap::NewWindowCreationSource::kNewEmptyWindow, creation_time);
+        initial_webui::NewWindowCreationSource::kNewEmptyWindow, creation_time);
   }
 #endif
   browser_window->GetWindow()->Show();
@@ -201,8 +201,8 @@ void GlicSkillsManagerImpl::LaunchSkillsDialogWithTab(
     skills::Skill skill,
     skills::mojom::SkillsDialogType dialog_type,
     base::OnceCallback<void(bool)> callback) {
-  auto target = std::make_unique<glic::Target>(
-      instance_->GetInvokeTarget(/*fallback_surface=*/target_tab->GetHandle()));
+  auto target = std::make_unique<glic::Target>(instance_->GetInvokeTarget(
+      /*fallback_surface=*/glic::ExistingTab{target_tab->GetHandle()}));
   skills::SkillsDialogLauncher::CreateForTab(target_tab, std::move(skill),
                                              dialog_type, std::move(target),
                                              std::move(callback));
@@ -286,7 +286,7 @@ void GlicSkillsManagerImpl::ShowSkillsUiAtRelativePath(
                 if (auto* manager = InitialWebUIWindowMetricsManager::From(
                         browser_window)) {
                   manager->SetWindowCreationInfo(
-                      waap::NewWindowCreationSource::kNewEmptyWindow,
+                      initial_webui::NewWindowCreationSource::kNewEmptyWindow,
                       creation_time);
                 }
 #endif

@@ -18,6 +18,7 @@ namespace {
 // components/browser_ui/bottomsheet/android/features.h or in other
 // locations in the code base.
 const base::Feature* const kFeaturesExposedToJava[] = {
+    &kBottomSheetDeduplicateContainerLayoutParams,
     &kBottomSheetDeferContentSwapOnHidden,
     &kBottomSheetSmoothKeyboardTransition,
     &kBottomSheetTypes,
@@ -32,7 +33,7 @@ base::android::FeatureMap* GetFeatureMap() {
 
 }  // namespace
 
-static int64_t JNI_BottomSheetFeatureMap_GetNativeMap(JNIEnv* env) {
+static int64_t JNI_BottomSheetFeatureMap_GetNativeMap() {
   return reinterpret_cast<int64_t>(GetFeatureMap());
 }
 

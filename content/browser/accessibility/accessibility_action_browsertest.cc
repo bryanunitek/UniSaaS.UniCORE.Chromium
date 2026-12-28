@@ -55,7 +55,8 @@
 #include <cstdint>
 
 #include "content/browser/accessibility/browser_accessibility_android.h"
-#include "content/browser/accessibility/web_contents_accessibility_base.h"
+#include "content/browser/accessibility/web_contents_accessibility_android.h"
+#include "content/browser/accessibility/web_contents_accessibility_helper.h"
 #include "content/public/browser/web_contents_observer.h"
 #endif
 
@@ -1739,11 +1740,11 @@ IN_PROC_BROWSER_TEST_F(AccessibilityAsyncActionAndroidBrowserTest,
       R"HTML(<input id="edit" type="text" value="hello">)HTML");
 
   auto* web_contents = static_cast<WebContentsImpl*>(shell()->web_contents());
-  auto* wcax = static_cast<WebContentsAccessibilityBase*>(
+  auto* wcax = static_cast<WebContentsAccessibilityHelper*>(
       web_contents->GetPrimaryMainFrame()
           ->AccessibilityGetWebContentsAccessibility());
   if (!wcax) {
-    wcax = new WebContentsAccessibilityBase(web_contents);
+    wcax = &(new WebContentsAccessibilityAndroid(web_contents))->helper();
   }
   ui::BrowserAccessibility* input = FindNode(ax::mojom::Role::kTextField, "");
   ASSERT_NE(nullptr, input);
@@ -1772,24 +1773,21 @@ IN_PROC_BROWSER_TEST_F(AccessibilityAsyncActionAndroidBrowserTest,
   {
     auto ignore_input = web_contents->IgnoreInputEvents(std::nullopt);
     EXPECT_TRUE(wcax->PerformEditAction(
-        /*env=*/nullptr, unique_id,
-        static_cast<int32_t>(ax::mojom::Action::kPaste)));
+        unique_id, static_cast<int32_t>(ax::mojom::Action::kPaste)));
     EXPECT_FALSE(web_contents->HasRecentInteraction());
     EXPECT_EQ(0, observer.paste_count());
   }
 
   // kCopy updates HasRecentInteraction() without firing OnPaste().
   EXPECT_TRUE(wcax->PerformEditAction(
-      /*env=*/nullptr, unique_id,
-      static_cast<int32_t>(ax::mojom::Action::kCopy)));
+      unique_id, static_cast<int32_t>(ax::mojom::Action::kCopy)));
   EXPECT_TRUE(web_contents->HasRecentInteraction());
   EXPECT_EQ(0, observer.paste_count());
 
   // kPaste updates HasRecentInteraction() and fires
   // WebContentsObserver::OnPaste().
   EXPECT_TRUE(wcax->PerformEditAction(
-      /*env=*/nullptr, unique_id,
-      static_cast<int32_t>(ax::mojom::Action::kPaste)));
+      unique_id, static_cast<int32_t>(ax::mojom::Action::kPaste)));
   EXPECT_TRUE(web_contents->HasRecentInteraction());
   EXPECT_EQ(1, observer.paste_count());
 }

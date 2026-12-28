@@ -134,6 +134,21 @@ bool ShouldDeprecateDocumentStructureRoleDescriptions() {
                  kAccessibilityDeprecateDocumentStructureRoleDescriptions);
 }
 
+BASE_FEATURE(kAccessibilityMapToNewTextFormattingClassNames,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilityMapToNewTextFormattingClassNamesEnabled() {
+  return base::FeatureList::IsEnabled(
+      ::features::kAccessibilityMapToNewTextFormattingClassNames);
+}
+
+BASE_FEATURE(kAccessibilityDeprecateTextFormattingRoleDescriptions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool ShouldDeprecateTextFormattingRoleDescriptions() {
+  return IsAccessibilityMapToNewTextFormattingClassNamesEnabled() &&
+         base::FeatureList::IsEnabled(
+             ::features::kAccessibilityDeprecateTextFormattingRoleDescriptions);
+}
+
 BASE_FEATURE(kAccessibilityTreeForViews, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsAccessibilityTreeForViewsEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityTreeForViews);
@@ -186,7 +201,6 @@ bool IsCollectAccessibilityHeuristicInCanvasUkmEnabled() {
       ::features::kEnableCollectAccessibilityHeuristicInCanvasUkm);
 }
 
-// TODO(crbug.com/580855300): Remove this kill switch after M164.
 BASE_FEATURE(kAccessibilityAsyncActions, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsAccessibilityAsyncActionsEnabled() {

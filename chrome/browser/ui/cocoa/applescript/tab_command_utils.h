@@ -19,8 +19,9 @@ class TabStripModel;
 @class TabAppleScript;
 @class WindowAppleScript;
 
-// This file contains common utilities for tab-related AppleScript commands. It
-// is used by the `clone` and `move` commands to hold common logic.
+// This file contains common utilities for AppleScript commands. It is used by
+// the `clone`, `create`, and `move` commands to share specifier, validation,
+// and tab insertion logic.
 
 namespace AppleScript {
 
@@ -48,7 +49,7 @@ struct TabSourceResult {
   bool is_multiple = false;
   // Populated when `kind == TabSourceKind::kTabs`; always non-nil in that
   // case, and may be empty for a 0-match query or empty list.
-  NSMutableArray<TabAppleScript*>* tabs = nil;
+  NSArray<TabAppleScript*>* tabs = nil;
 };
 
 struct TabDestination {
@@ -74,15 +75,67 @@ struct TabInsertionPlacement {
   std::optional<tab_groups::TabGroupId> group;
 };
 
-// Returns true if `spec` identifies `TabAppleScript`.
-bool IsTabSpecifier(NSScriptObjectSpecifier* spec);
+// Tracks separate insertion gaps for the pinned and unpinned sections of a
+// destination tab strip so multi-tab `move` and `duplicate` commands preserve
+// relative order while respecting `TabStripModel`'s pinned-before-unpinned
+// invariant.
+class TabInsertionCursor {
+ public:
+  // Initializes the pinned and unpinned insertion gaps from `tab_strip` and
+  // `desired_index`. Does not retain a reference to `tab_strip`.
+  TabInsertionCursor(const TabStripModel& tab_strip, int desired_index);
 
-// Returns true if `spec` identifies `WindowAppleScript`.
-bool IsWindowSpecifier(NSScriptObjectSpecifier* spec);
+  // Computes a clamped insertion index and surrounding tab group for inserting
+  // a new or detached tab into `tab_strip` at the cursor's current gap for the
+  // given `pinned` section.
+  TabInsertionPlacement NextInsertionPlacement(const TabStripModel& tab_strip,
+                                               bool pinned) const;
+
+  // Advances the cursor after inserting a tab at `actual_index` in the given
+  // `pinned` section. Inserting a pinned tab also shifts the unpinned insertion
+  // gap right by 1.
+  void AdvanceAfterInsert(int actual_index, bool pinned);
+
+  // Computes the destination index for moving an existing tab at `from_index`
+  // within `tab_strip`, adjusting for the removal of `from_index` when it lies
+  // before the cursor's current gap.
+  int NextSameWindowMoveIndex(const TabStripModel& tab_strip,
+                              int from_index,
+                              bool pinned) const;
+
+  // Advances the cursor after moving an existing tab within the same window to
+  // `actual_index`. Same-window moves do not change the pinned tab count, so
+  // only the moved tab's section gap is updated.
+  void AdvanceAfterSameWindowMove(int actual_index, bool pinned);
+
+ private:
+  int pinned_gap_ = 0;
+  int unpinned_gap_ = 0;
+};
+
+// Returns true if `class_description` describes `expected_class`.
+bool IsClassDescriptionForClass(NSScriptClassDescription* class_description,
+                                Class expected_class);
+
+// Returns true if `spec` identifies `expected_class`.
+bool IsSpecifierForClass(NSScriptObjectSpecifier* spec, Class expected_class);
+
+// Resolves an AppleScript object specifier (`spec`, e.g. `window 1` or
+// `URL of tab 1`) to the underlying Objective-C object(s). Because
+// `NSScriptObjectSpecifier` stores failures in a sticky
+// `evaluationErrorNumber` property without propagating them to the running
+// command, this clears any prior error on `spec`, evaluates it, and on failure
+// sets `fallback_error` on `command` (preserving any error already recorded)
+// and returns `nil`. May also return `nil` without setting an error if `spec`
+// legitimately resolves to no value.
+id EvaluateSpecifier(NSScriptCommand* command,
+                     NSScriptObjectSpecifier* spec,
+                     NSInteger fallback_error);
 
 // Returns true if `browser` is a live, normal tabbed browser window that is
-// not closing or scheduled for deletion.
-bool CanMutateNormalBrowser(BrowserWindowInterface* browser);
+// not closing or scheduled for deletion and whose profile's tab lists are
+// currently editable (e.g. no tab drag session is active).
+bool CanEditTabStrip(BrowserWindowInterface* browser);
 
 // Extracts the source tabs targeted by a `move` or `duplicate` command.
 // `key_specifier` is the innermost specifier split off from
@@ -104,9 +157,10 @@ std::optional<TabDestination> ResolveTabDestination(NSScriptCommand* command,
 
 // Computes a valid insertion index (clamped to the pinned or unpinned section)
 // and surrounding tab group for inserting a tab into `tab_strip`.
-TabInsertionPlacement ComputeTabInsertionPlacement(TabStripModel* tab_strip,
-                                                   int desired_index,
-                                                   bool pinned);
+TabInsertionPlacement ComputeTabInsertionPlacement(
+    const TabStripModel& tab_strip,
+    int desired_index,
+    bool pinned);
 
 }  // namespace AppleScript
 

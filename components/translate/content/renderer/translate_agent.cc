@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -14,6 +15,8 @@
 #include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/i18n/language_tag.h"
+#include "base/i18n/tag_converters.h"
 #include "base/json/string_escape.h"
 #include "base/location.h"
 #include "base/metrics/histogram_functions.h"
@@ -43,6 +46,7 @@
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
 #include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_frame_content_dumper.h"
 #include "third_party/blink/public/web/web_language_detection_details.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_script_source.h"
@@ -57,6 +61,10 @@ using blink::WebScriptSource;
 using blink::WebString;
 
 namespace {
+
+// Maximum number of characters to extract from the frame tree for language
+// detection. Any text beyond this point will be clipped.
+constexpr size_t kMaxIndexChars = 65535;
 
 // The delay in milliseconds that we'll wait before checking to see if the
 // translate library injected in the page is ready.
@@ -139,8 +147,7 @@ void TranslateAgent::PrepareForNewDocument() {
   ResetPage();
 }
 
-void TranslateAgent::PageCaptured(
-    scoped_refptr<const base::RefCountedString16> contents) {
+void TranslateAgent::PageCaptured() {
   TRACE_EVENT("browser", "TranslateAgent::PageCaptured");
   // Get the document language as set by WebKit from the http-equiv
   // meta tag for "content-language".  This may or may not also
@@ -151,9 +158,6 @@ void TranslateAgent::PageCaptured(
   // language of the intended audience (a distinction really only
   // relevant for things like language textbooks). This distinction
   // shouldn't affect translation.
-  if (!contents) {
-    return;
-  }
   WebLocalFrame* main_frame = GetWebLocalFrame();
   if (!main_frame)
     return;
@@ -191,8 +195,16 @@ void TranslateAgent::PageCaptured(
   std::string content_language = web_detection_details.content_language.Utf8();
   std::string html_lang = web_detection_details.html_language.Utf8();
 
+  std::u16string contents;
+  {
+    TRACE_EVENT("renderer", "TranslateAgent::CapturePageText");
+    contents = blink::WebFrameContentDumper::DumpFrameTreeAsText(main_frame,
+                                                                 kMaxIndexChars)
+                   .Utf16();
+  }
+
   RunLanguageDetectionAndRegisterPage(
-      contents->as_string(), content_language, html_lang, url,
+      contents, content_language, html_lang, url,
       web_detection_details.has_no_translate_meta);
 }
 
@@ -256,12 +268,18 @@ void TranslateAgent::RunLanguageDetectionAndRegisterPage(
 
   LanguageDetectionDetails details;
   std::string language;
+  const std::optional<base::i18n::LanguageTag> content_language_tag =
+      base::i18n::GetLanguageTagFromString(content_language);
+  const std::optional<base::i18n::LanguageTag> html_lang_tag =
+      base::i18n::GetLanguageTagFromString(html_lang);
   if (page_contents_length_ == 0) {
     // If captured content is empty do not run language detection and
     // only use page-provided languages.
-    language = translate::DeterminePageLanguageNoModel(
-        content_language, html_lang,
-        translate::LanguageVerificationType::kNoPageContent);
+    language =
+        std::string(translate::DeterminePageLanguageNoModel(
+                        content_language_tag, html_lang_tag,
+                        translate::LanguageVerificationType::kNoPageContent)
+                        .tag_string());
   } else if (translate::IsTFLiteLanguageDetectionEnabled()) {
     // Use TFLite and page contents to assist with language detection.
     bool is_available = translate_language_detection_model_->IsAvailable();
@@ -273,9 +291,11 @@ void TranslateAgent::RunLanguageDetectionAndRegisterPage(
                   model_reliability_score)
             // If the model is not available do not run language
             // detection and only use page-provided languages.
-            : translate::DeterminePageLanguageNoModel(
-                  content_language, html_lang,
-                  translate::LanguageVerificationType::kModelNotAvailable);
+            : std::string(
+                  translate::DeterminePageLanguageNoModel(
+                      content_language_tag, html_lang_tag,
+                      translate::LanguageVerificationType::kModelNotAvailable)
+                      .tag_string());
     UMA_HISTOGRAM_BOOLEAN(
         "LanguageDetection.TFLiteModel.WasModelAvailableForDetection",
         is_available);
@@ -288,9 +308,14 @@ void TranslateAgent::RunLanguageDetectionAndRegisterPage(
     details.has_run_lang_detection = true;
   } else {
     // Use CLD3 and page contents to assist with language detection.
-    language = DeterminePageLanguage(
-        content_language, html_lang, contents, &model_detected_language,
-        &is_model_reliable, model_reliability_score);
+    base::i18n::LanguageTag model_detected_tag =
+        base::i18n::GetKnownLanguageTag("und");
+    language = std::string(
+        DeterminePageLanguage(content_language_tag, html_lang_tag, contents,
+                              &model_detected_tag, &is_model_reliable,
+                              model_reliability_score)
+            .tag_string());
+    model_detected_language = std::string(model_detected_tag.tag_string());
     detection_model_version = kCLDModelVersion;
     details.has_run_lang_detection = true;
   }

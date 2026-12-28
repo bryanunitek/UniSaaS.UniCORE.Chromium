@@ -33,16 +33,16 @@ BluetoothRemoteGattCharacteristicAndroid::Create(
     BluetoothAdapterAndroid* adapter,
     BluetoothRemoteGattServiceAndroid* service,
     const std::string& instance_id,
-    JavaRef<jobject> /* BluetoothGattCharacteristicWrapper */
+    JavaRef<JBluetoothGattCharacteristicWrapper>
         bluetooth_gatt_characteristic_wrapper,
-    JavaRef<jobject> /* ChromeBluetoothDevice */ chrome_bluetooth_device) {
+    JavaRef<JChromeBluetoothDevice> chrome_bluetooth_device) {
   std::unique_ptr<BluetoothRemoteGattCharacteristicAndroid> characteristic(
       new BluetoothRemoteGattCharacteristicAndroid(adapter, service,
                                                    instance_id));
 
   JNIEnv* env = AttachCurrentThread();
   characteristic->j_characteristic_.Reset(
-      Java_ChromeBluetoothRemoteGattCharacteristic_create(
+      ChromeBluetoothRemoteGattCharacteristicJni::create(
           env, jni_zero::MakeRaw(characteristic.get()),
           bluetooth_gatt_characteristic_wrapper,
           base::android::ConvertUTF8ToJavaString(env, instance_id),
@@ -53,8 +53,8 @@ BluetoothRemoteGattCharacteristicAndroid::Create(
 
 BluetoothRemoteGattCharacteristicAndroid::
     ~BluetoothRemoteGattCharacteristicAndroid() {
-  Java_ChromeBluetoothRemoteGattCharacteristic_onBluetoothRemoteGattCharacteristicAndroidDestruction(
-      AttachCurrentThread(), j_characteristic_);
+  j_characteristic_->onBluetoothRemoteGattCharacteristicAndroidDestruction(
+      AttachCurrentThread());
   if (read_callback_) {
     std::move(read_callback_)
         .Run(BluetoothGattService::GattErrorCode::kFailed,
@@ -68,9 +68,10 @@ BluetoothRemoteGattCharacteristicAndroid::
   }
 }
 
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JChromeBluetoothRemoteGattCharacteristic>
 BluetoothRemoteGattCharacteristicAndroid::GetJavaObject() {
-  return jni_zero::ScopedJavaLocalRef<jobject>(j_characteristic_);
+  return jni_zero::ScopedJavaLocalRef<JChromeBluetoothRemoteGattCharacteristic>(
+      j_characteristic_);
 }
 
 std::string BluetoothRemoteGattCharacteristicAndroid::GetIdentifier() const {
@@ -79,8 +80,7 @@ std::string BluetoothRemoteGattCharacteristicAndroid::GetIdentifier() const {
 
 BluetoothUUID BluetoothRemoteGattCharacteristicAndroid::GetUUID() const {
   return device::BluetoothUUID(
-      Java_ChromeBluetoothRemoteGattCharacteristic_getUUID(
-          AttachCurrentThread(), j_characteristic_));
+      j_characteristic_->getUUID(AttachCurrentThread()));
 }
 
 const std::vector<uint8_t>& BluetoothRemoteGattCharacteristicAndroid::GetValue()
@@ -95,8 +95,7 @@ BluetoothRemoteGattCharacteristicAndroid::GetService() const {
 
 BluetoothRemoteGattCharacteristic::Properties
 BluetoothRemoteGattCharacteristicAndroid::GetProperties() const {
-  return Java_ChromeBluetoothRemoteGattCharacteristic_getProperties(
-      AttachCurrentThread(), j_characteristic_);
+  return j_characteristic_->getProperties(AttachCurrentThread());
 }
 
 BluetoothRemoteGattCharacteristic::Permissions
@@ -136,8 +135,7 @@ void BluetoothRemoteGattCharacteristicAndroid::ReadRemoteCharacteristic(
     return;
   }
 
-  if (!Java_ChromeBluetoothRemoteGattCharacteristic_readRemoteCharacteristic(
-          AttachCurrentThread(), j_characteristic_)) {
+  if (!j_characteristic_->readRemoteCharacteristic(AttachCurrentThread())) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback),
                                   BluetoothGattService::GattErrorCode::kFailed,
@@ -173,8 +171,8 @@ void BluetoothRemoteGattCharacteristicAndroid::WriteRemoteCharacteristic(
   }
 
   JNIEnv* env = AttachCurrentThread();
-  if (!Java_ChromeBluetoothRemoteGattCharacteristic_writeRemoteCharacteristic(
-          env, j_characteristic_, base::android::ToJavaByteArray(env, value),
+  if (!j_characteristic_->writeRemoteCharacteristic(
+          env, base::android::ToJavaByteArray(env, value),
           static_cast<int>(android_write_type))) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -201,8 +199,8 @@ void BluetoothRemoteGattCharacteristicAndroid::
   }
 
   JNIEnv* env = AttachCurrentThread();
-  if (!Java_ChromeBluetoothRemoteGattCharacteristic_writeRemoteCharacteristic(
-          env, j_characteristic_, base::android::ToJavaByteArray(env, value),
+  if (!j_characteristic_->writeRemoteCharacteristic(
+          env, base::android::ToJavaByteArray(env, value),
           static_cast<int>(AndroidWriteType::kNone))) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -218,7 +216,7 @@ void BluetoothRemoteGattCharacteristicAndroid::
 
 void BluetoothRemoteGattCharacteristicAndroid::OnChanged(
     JNIEnv* env,
-    JavaRef<jbyteArray> value) {
+    JavaRef<JArray<int8_t>> value) {
   base::android::JavaByteArrayToByteVector(env, value, &value_);
   adapter_->NotifyGattCharacteristicValueChanged(this, value_);
 }
@@ -226,7 +224,7 @@ void BluetoothRemoteGattCharacteristicAndroid::OnChanged(
 void BluetoothRemoteGattCharacteristicAndroid::OnRead(
     JNIEnv* env,
     int32_t status,
-    JavaRef<jbyteArray> value) {
+    JavaRef<JArray<int8_t>> value) {
   read_pending_ = false;
 
   // Clear callbacks before calling to avoid reentrancy issues.
@@ -244,8 +242,7 @@ void BluetoothRemoteGattCharacteristicAndroid::OnRead(
   }
 }
 
-void BluetoothRemoteGattCharacteristicAndroid::OnWrite(JNIEnv* env,
-                                                       int32_t status) {
+void BluetoothRemoteGattCharacteristicAndroid::OnWrite(int32_t status) {
   write_pending_ = false;
 
   // Clear callbacks before calling to avoid reentrancy issues.
@@ -264,10 +261,8 @@ void BluetoothRemoteGattCharacteristicAndroid::OnWrite(JNIEnv* env,
 void BluetoothRemoteGattCharacteristicAndroid::CreateGattRemoteDescriptor(
     JNIEnv* env,
     JavaRef<jstring> instanceId,
-    JavaRef<jobject> /* BluetoothGattDescriptorWrapper */
-        bluetooth_gatt_descriptor_wrapper,
-    JavaRef<jobject> /* ChromeBluetoothDevice */
-        chrome_bluetooth_device) {
+    JavaRef<JBluetoothGattDescriptorWrapper> bluetooth_gatt_descriptor_wrapper,
+    JavaRef<JChromeBluetoothDevice> chrome_bluetooth_device) {
   std::string instanceIdString = ConvertJavaStringToUTF8(env, instanceId);
 
   DCHECK(!descriptors_.contains(instanceIdString));
@@ -280,8 +275,8 @@ void BluetoothRemoteGattCharacteristicAndroid::SubscribeToNotifications(
     BluetoothRemoteGattDescriptor* ccc_descriptor,
     base::OnceClosure callback,
     ErrorCallback error_callback) {
-  if (!Java_ChromeBluetoothRemoteGattCharacteristic_setCharacteristicNotification(
-          AttachCurrentThread(), j_characteristic_, true)) {
+  if (!j_characteristic_->setCharacteristicNotification(AttachCurrentThread(),
+                                                        true)) {
     LOG(ERROR) << "Error enabling characteristic notification";
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -302,8 +297,8 @@ void BluetoothRemoteGattCharacteristicAndroid::UnsubscribeFromNotifications(
     BluetoothRemoteGattDescriptor* ccc_descriptor,
     base::OnceClosure callback,
     ErrorCallback error_callback) {
-  if (!Java_ChromeBluetoothRemoteGattCharacteristic_setCharacteristicNotification(
-          AttachCurrentThread(), j_characteristic_, false)) {
+  if (!j_characteristic_->setCharacteristicNotification(AttachCurrentThread(),
+                                                        false)) {
     LOG(ERROR) << "Error disabling characteristic notification";
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -331,8 +326,7 @@ void BluetoothRemoteGattCharacteristicAndroid::EnsureDescriptorsCreated()
   if (!descriptors_.empty())
     return;
 
-  Java_ChromeBluetoothRemoteGattCharacteristic_createDescriptors(
-      AttachCurrentThread(), j_characteristic_);
+  j_characteristic_->createDescriptors(AttachCurrentThread());
 }
 
 }  // namespace device

@@ -47,6 +47,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"
+#include "chrome/browser/ui/webui/theme_source.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/pref_names.h"
@@ -116,7 +117,6 @@
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
-#include "chrome/browser/ui/webui/theme_source.h"
 #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.h"
 #include "chrome/grit/webui_toolbar_shared_resources.h"
 #include "chrome/grit/webui_toolbar_shared_resources_map.h"
@@ -666,8 +666,8 @@ content::WebUIDataSource* ContextualTasksUIBase::RegisterWebUIDataSource(
 
   content::URLDataSource::Add(profile,
                               std::make_unique<SanitizedImageSource>(profile));
-#if !BUILDFLAG(IS_ANDROID)
   content::URLDataSource::Add(profile, std::make_unique<ThemeSource>(profile));
+#if !BUILDFLAG(IS_ANDROID)
   source->AddResourcePaths(kWebuiToolbarSharedResources);
 #endif
   source->SetRequestFilter(
@@ -780,6 +780,10 @@ base::DictValue ContextualTasksUIBase::GetContextualTasksLoadTimeData(
       aim_eligibility_service && aim_eligibility_service->IsAimEligible();
   dict.Set("isAimEligible", is_aim_eligible);
 
+  // Profile-scoped default: GetContextualTasksLoadTimeData() has no WebContents
+  // (and WebUIDataSource is shared per profile). Callers with a WebContents
+  // override "darkMode" using ShouldUseDarkMode(), and toolbar_app uses
+  // //theme/colors.css with ColorChangeUpdater for live per-window colors.
   dict.Set("darkMode", contextual_tasks::ShouldUseDarkModeForProfile(profile));
   dict.Set("isAiPage", false);
   signin::IdentityManager* identity_manager =
@@ -789,13 +793,7 @@ base::DictValue ContextualTasksUIBase::GetContextualTasksLoadTimeData(
   dict.Set("isSignedIn", cookie_account.has_value() &&
                              !cookie_account->signed_out &&
                              cookie_account->valid);
-  dict.Set(
-      "expandButtonEnabled",
-      contextual_tasks::
-              IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled() &&
-          is_eligible &&
-          contextual_tasks::GetExpandButtonOption() ==
-              contextual_tasks::ExpandButtonOption::kSidePanelExpandButton);
+  dict.Set("expandButtonEnabled", false);
   dict.Set("profileAvatarUrl",
            contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()
                ? GetProfileAvatarUrl(profile, GURL()).spec()
@@ -895,12 +893,6 @@ void ContextualTasksUIBase::CreatePageHandler(
 #endif
   if (IsAiPage()) {
     NotifyAiPageStatusChanged(true);
-  }
-  if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
-    if (ContextualTasksPanelController* panel_controller =
-            GetPanelController()) {
-      panel_controller->NotifyExpandToFullTabStateChanged();
-    }
   }
   if (GetThreadTitle().has_value() && toolbar_page_) {
     toolbar_page_->SetThreadTitle(*GetThreadTitle());
@@ -1423,9 +1415,6 @@ void ContextualTasksUIBase::SetIsAiPage(bool is_ai_page) {
   if (!panel_controller) {
     return;
   }
-  if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
-    panel_controller->NotifyExpandToFullTabStateChanged();
-  }
   // This runs on every committed navigation of the results page, in both the
   // inner-frame and rearchitected panel layouts, so it doubles as the
   // results-page-changed signal.
@@ -1433,9 +1422,7 @@ void ContextualTasksUIBase::SetIsAiPage(bool is_ai_page) {
 }
 
 bool ContextualTasksUIBase::CanExpandToFullTab() const {
-  return contextual_tasks::
-             IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled() &&
-         is_ai_page_ && is_contextual_tasks_eligible_on_init_;
+  return false;
 }
 
 void ContextualTasksUIBase::UpdateExpandButtonEnabled(bool enabled) {
@@ -1453,12 +1440,6 @@ void ContextualTasksUIBase::SetThreadTitle(std::optional<std::string> title) {
   thread_title_ = std::move(title);
   if (auto* toolbar_page = GetToolbarPageRemote()) {
     toolbar_page->SetThreadTitle(thread_title_.value_or(std::string()));
-  }
-}
-
-void ContextualTasksUIBase::NotifySidePanelStateChanged() {
-  if (auto* toolbar_page = GetToolbarPageRemote()) {
-    toolbar_page->OnSidePanelStateChanged();
   }
 }
 

@@ -40,8 +40,9 @@
 @property(nonatomic, strong) ToolbarButtonFactory* buttonFactory;
 
 // Actions of the buttons, shared with the other surfaces showing them. Must be
-// set before the view loads.
-@property(nonatomic, strong) ToolbarButtonActions* buttonActions;
+// set before the view loads. Weak, so that the buttons stop acting once their
+// owner releases them, even if the toolbar is still on screen.
+@property(nonatomic, weak) ToolbarButtonActions* buttonActions;
 
 // The height delegate.
 @property(nonatomic, weak) id<ToolbarHeightDelegate> toolbarHeightDelegate;
@@ -57,6 +58,13 @@
 
 // Whether this toolbar is currently showing a promo banner.
 @property(nonatomic, readonly) BOOL bannerPromoVisible;
+
+// Height of the promo banner, excluding the top safe area inset and the spacing
+// below the banner, which grows with Dynamic Type so that the banner's text
+// fits. Only valid when initialized with `topPosition` set to YES. Returns at
+// least `kToolbarPromoBannerHeight` even while `bannerPromoVisible` is NO;
+// callers should check `bannerPromoVisible` first.
+@property(nonatomic, readonly) CGFloat bannerPromoHeight;
 
 // Delegate for banner promo interactions.
 @property(nonatomic, weak) id<BannerPromoViewDelegate> bannerPromoDelegate;

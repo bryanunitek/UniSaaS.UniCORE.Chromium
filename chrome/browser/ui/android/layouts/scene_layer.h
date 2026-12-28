@@ -7,7 +7,6 @@
 
 #include <jni.h>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "cc/slim/layer.h"
 #include "chrome/browser/ui/android/layouts/layouts_jni_headers/SceneLayer_shared_jni.h"
@@ -22,14 +21,14 @@ namespace android {
 class SceneLayer {
  public:
   static SceneLayer* FromJavaObject(JNIEnv* env,
-                                    jni_zero::JavaRef<jobject> jobj);
+                                    jni_zero::JavaRef<JSceneLayer> jobj);
 
   // Create SceneLayer and creates an empty cc::slim::Layer.
-  SceneLayer(JNIEnv* env, jni_zero::JavaRef<jobject> jobj);
+  SceneLayer(JNIEnv* env, jni_zero::JavaRef<JSceneLayer> jobj);
   // Create SceneLayer with the already-instantiated |layer|.
 
   SceneLayer(JNIEnv* env,
-             jni_zero::JavaRef<jobject> jobj,
+             jni_zero::JavaRef<JSceneLayer> jobj,
              scoped_refptr<cc::slim::Layer> layer);
 
   SceneLayer(const SceneLayer&) = delete;
@@ -42,10 +41,10 @@ class SceneLayer {
   virtual void OnDetach();
 
   // Remove this SceneLayer from its current parent.
-  virtual void RemoveFromParent(JNIEnv* env);
+  virtual void RemoveFromParent();
 
   // Java SceneLayer can use this method to destroy its native-side counterpart.
-  virtual void Destroy(JNIEnv* env);
+  virtual void Destroy();
 
   // Returns cc::slim::Layer object that this SceneLayer contains.
   scoped_refptr<cc::slim::Layer> layer() { return layer_; }

@@ -113,11 +113,11 @@ AwPreconnector::AwPreconnector(content::BrowserContext* browser_context)
 AwPreconnector::~AwPreconnector() {
   if (java_obj_) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_AwPreconnector_destroy(env, java_obj_);
+    java_obj_->destroy(env);
   }
 }
 
-bool AwPreconnector::Preconnect(JNIEnv* env, const GURL& url) {
+bool AwPreconnector::Preconnect(const GURL& url) {
   // Network anonymization isn't implemented for WebView, so we can use an empty
   // key.
   net::NetworkAnonymizationKey key = net::NetworkAnonymizationKey();
@@ -194,14 +194,15 @@ bool AwPreconnector::IsPreconnectEnabled() {
   return true;
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> AwPreconnector::GetJavaAwPreconnector() {
+jni_zero::ScopedJavaLocalRef<JAwPreconnector>
+AwPreconnector::GetJavaAwPreconnector() {
   if (!java_obj_) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
     java_obj_ =
-        Java_AwPreconnector_create(env, reinterpret_cast<intptr_t>(this));
+        AwPreconnectorJni::create(env, reinterpret_cast<intptr_t>(this));
   }
 
-  return jni_zero::ScopedJavaLocalRef<jobject>(java_obj_);
+  return jni_zero::ScopedJavaLocalRef<JAwPreconnector>(java_obj_);
 }
 
 content::PreconnectManager& AwPreconnector::GetPreconnectManager() {

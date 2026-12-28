@@ -155,6 +155,10 @@ public final class ProductionSupportedFlagList {
         Flag.commandLine(
                 AwSwitches.DEBUG_BSA,
                 "Override and enable features useful for BSA library testing/debugging."),
+        Flag.commandLine(
+                ContentSwitches.DISABLE_DOMAIN_BLOCKING_FOR3DAP_IS,
+                "Disable the per-domain blocking for 3D APIs after GPU reset. "
+                        + "This switch is intended only for tests."),
         // Add new commandline switches and features below.
         // Entries below are sorted alphabetically by the feature/switch identifier
         // (ignoring any Java class prefix and '_'/'-' characters, case-insensitively).
@@ -190,6 +194,11 @@ public final class ProductionSupportedFlagList {
                         + " the role string in roleDescription for landmark roles"
                         + " (aria-roledescription is preserved)."),
         Flag.baseFeature(
+                AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_TEXT_FORMATTING_ROLE_DESCRIPTIONS,
+                "When enabled alongside AccessibilityMapToNewTextFormattingClassNames, stops"
+                        + " populating the role string in roleDescription for text formatting"
+                        + " roles (aria-roledescription is preserved)."),
+        Flag.baseFeature(
                 AccessibilityFeatures.ACCESSIBILITY_MAGNIFICATION_FOLLOWS_FOCUS_KEYBOARD_ATTACHED,
                 "When enabled, the Android framework will be notified when the text cursor or input"
                         + " focus moves and a physical keyboard is attached."),
@@ -211,6 +220,10 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
                 "When enabled, maps Android a11y landmark roles to their new className strings."),
+        Flag.baseFeature(
+                AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_TEXT_FORMATTING_CLASS_NAMES,
+                "When enabled, maps Android a11y text formatting roles to their new className"
+                        + " strings."),
         Flag.baseFeature(
                 ContentFeatures.ACCESSIBILITY_SEQUENTIAL_FOCUS,
                 "When enabled, keyboard focus starting point will be synchronized with"
@@ -335,6 +348,14 @@ public final class ProductionSupportedFlagList {
                 "Enable the use of overlays on devices which support them for HDR content"
                         + " playback."),
         Flag.baseFeature(
+                "AndroidSurfaceControlLegacySetSecure",
+                "Uses the legacy SurfaceControl.Transaction setFlags reflection path to mark"
+                        + " secure overlays on Android versions before the NDK API."),
+        Flag.baseFeature(
+                "AndroidSurfaceControlSetSecure",
+                "Marks software-protected video SurfaceControl overlays secure to prevent"
+                        + " screen capture."),
+        Flag.baseFeature(
                 BlinkFeatures.ANDROID_SYSTEM_FONT_PREWARMING,
                 "Prewarms system fonts on Android to improve initial rendering latency."),
         Flag.baseFeature(
@@ -386,10 +407,6 @@ public final class ProductionSupportedFlagList {
                 AutofillFeatures.AUTOFILL_DEFER_SAME_DOCUMENT_SUBMISSION_INFERENCE,
                 "When enabled, defers same-document navigation form submission inference"
                         + " to avoid forcing synchronous style and layout updates."),
-        Flag.baseFeature(
-                AutofillFeatures.AUTOFILL_DELAY_APC_FOR_PREDICTIONS,
-                "APC will be delayed by up to 1 second to give Autofill time to generate"
-                        + " predictions."),
         Flag.baseFeature(
                 AutofillFeatures.AUTOFILL_DISALLOW_MORE_HYPHEN_LIKE_LABELS,
                 "Disallows labels that only contain em dashes, minuses, fullwidth hyphens and other"
@@ -502,6 +519,10 @@ public final class ProductionSupportedFlagList {
                 "BatteryStatusManagerBroadcastReceiverInBackground",
                 "Register, unregister Battery Status Manager broadcast receiver on a background"
                         + " thread."),
+        Flag.baseFeature(
+                AutofillFeatures.BETTER_VALIDATION_FOR_STRINGS_FROM_RENDERER,
+                "When enabled, stricter validation is applied to strings received from the"
+                        + " renderer."),
         Flag.baseFeature(
                 BlinkFeatures.BF_CACHE_OPEN_BROADCAST_CHANNEL,
                 "Start putting pages with broadcast channel into bfcache."),
@@ -619,10 +640,6 @@ public final class ProductionSupportedFlagList {
                 NetworkServiceFeatures.DEPRECATE_UNLOAD_BY_ALLOW_LIST,
                 "Unload Deprecation respects a list of allowed origins."),
         Flag.baseFeature(
-                ContentSwitches.DISABLE_DOMAIN_BLOCKING_FOR3DAP_IS,
-                "Disable the per-domain blocking for 3D APIs after GPU reset. "
-                        + "This switch is intended only for tests."),
-        Flag.baseFeature(
                 "DisableMemoryCacheRevalidation",
                 "Disables Blink MemoryCache revalidation, falling back to reload."),
         Flag.baseFeature(
@@ -689,6 +706,10 @@ public final class ProductionSupportedFlagList {
                         + " instance."),
         Flag.baseFeature(BlinkFeatures.EXPAND_COMPOSITED_CULL_RECT),
         Flag.baseFeature(
+                MediaFeatures.EXTENDED_AUDIO_BITSTREAM_VALIDATION,
+                "Enables extended audio bitstream validation (e.g., USAC/xHE-AAC) and disables"
+                        + " encrypted xHE-AAC on Android."),
+        Flag.baseFeature(
                 GwpAsanFeatures.EXTREME_LIGHTWEIGHT_UAF_DETECTOR,
                 "Enables the Extreme Lightweight UAF Detector."),
         Flag.baseFeature(BlinkFeatures.FENCED_FRAMES, "Enable Fenced Frames HTML Element."),
@@ -704,6 +725,10 @@ public final class ProductionSupportedFlagList {
                 MetricsFeatures.FLUSH_PERSISTENT_SYSTEM_PROFILE_ON_WRITE,
                 "Controls whether to schedule a flush of persistent histogram memory "
                         + "immediately after writing a system profile to it."),
+        Flag.baseFeature(
+                "FontDataServiceAndroid",
+                "Enables fetching system fonts from the browser's FontDataService in Android "
+                        + "renderers."),
         Flag.baseFeature(
                 BlinkFeatures.FONT_RESOURCE_DECODED_MEMORY_ACCOUNTING,
                 "Counts decoded font data in MemoryCache size accounting."),
@@ -751,6 +776,10 @@ public final class ProductionSupportedFlagList {
                 BlinkFeatures.HEAP_VECTOR_PROMPTLY_FREE,
                 "Whether blink::HeapVector promptly frees its backing store via"
                         + " Allocator::FreeVectorBacking()."),
+        Flag.baseFeature(
+                "HighPriorityInternalMediaTaskType",
+                "Runs TaskType::kInternalMedia and TaskType::kInternalMediaRealTime at high"
+                        + " priority for visible non-ad frames."),
         Flag.baseFeature(
                 "HistogramDenylist",
                 "Disables or overrides the denylist for UMA histogram uploads "
@@ -1327,6 +1356,8 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 "UseIcu4xNormalizer", "Enables using the ICU4X normalizer instead of ICU4C."),
         Flag.baseFeature(
+                "UseIcu4xTransliterator", "Migration ICU4C transliterator to use ICU4X's one"),
+        Flag.baseFeature(
                 MediaFeatures.USE_MEDIA_FORMAT_CODED_SIZE,
                 "Use MediaFormat provided size instead of guessing the correct alignment"),
         Flag.baseFeature(
@@ -1381,6 +1412,9 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature("V8Flag_sqrt_allocation_limits"),
         Flag.baseFeature("V8Flag_turbofan"),
         Flag.baseFeature("V8Flag_turbolev"),
+        Flag.baseFeature(
+                "V8Flag_use_icu4x_normalizer",
+                "Enables using the ICU4X normalizer in V8 instead of ICU4C."),
         Flag.baseFeature("V8Flag_verify_bytecode_light"),
         Flag.baseFeature("V8FlushBaselineCode"),
         Flag.baseFeature("V8FlushCodeBasedOnTabVisibility"),
@@ -1560,6 +1594,10 @@ public final class ProductionSupportedFlagList {
                 "Lowers the priority of the renderer process warmed up during startup if it is"
                         + " still unused after a delay (10 seconds by default)."),
         Flag.baseFeature(
+                AwFeatures.WEBVIEW_MEDIA_ACCESS_ENFORCE_PERMISSIONS_POLICY,
+                "Enforces camera and microphone Permissions-Policy checks before prompting for"
+                        + " media access in WebView."),
+        Flag.baseFeature(
                 AwFeatures.WEBVIEW_MEDIA_ACCESS_REQUIRES_SECURE_ORIGIN,
                 "Requires potentially trustworthy origins for media capture permission requests"
                         + " in WebView."),
@@ -1606,7 +1644,7 @@ public final class ProductionSupportedFlagList {
                 AwFeatures.WEBVIEW_OBSERVE_ACCESSIBILITY_STATE,
                 "When enabled, WebView starts observing for Android OS accessibility changes on"
                         + " startup."),
-        Flag.baseFeature(
+        Flag.commandLine(
                 AwSwitches.WEBVIEW_OPT_IN_TO_GMS_BIND_SERVICE_OPTIMIZATION,
                 "Opt-in WebView to GMSCore's bindService optimizations"),
         Flag.baseFeature(
@@ -1641,7 +1679,7 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 AwFeatures.WEBVIEW_PROFILE_STORE_NOT_TRIGGER_STARTUP,
                 "When enabled, accessing the ProfileStore does not trigger WebView startup."),
-        Flag.baseFeature(
+        Flag.commandLine(
                 AwSwitches.WEBVIEW_PROFILE_STORE_NOT_TRIGGER_STARTUP,
                 "When enabled, profile store methods do not trigger startup."),
         Flag.baseFeature(
@@ -1680,10 +1718,6 @@ public final class ProductionSupportedFlagList {
                 AwFeatures.WEBVIEW_RESTRICT_CONTENT_URL_SUBRESOURCES,
                 "Only lets renderers permitted by ChildProcessSecurityPolicy load content://"
                         + " subresources."),
-        Flag.baseFeature(
-                AwFeatures.WEBVIEW_REUSE_ISOLATED_SITE_RENDERER,
-                "Reuses the isolated sites' renderer in new WebViews when isolated sites are"
-                        + " configured."),
         Flag.commandLine(
                 AwSwitches.WEBVIEW_RUN_STARTUP_TASKS_SYNC,
                 "Forces WebView startup tasks to run synchronously on the UI thread instead of "
@@ -1710,7 +1744,7 @@ public final class ProductionSupportedFlagList {
         Flag.baseFeature(
                 AwFeatures.WEBVIEW_SKIP_INTERCEPTS_FOR_PREFETCH,
                 "Skip shouldInterceptRequest and other checks for prefetch requests."),
-        Flag.baseFeature(
+        Flag.commandLine(
                 AwSwitches.WEBVIEW_STATIC_METHODS_NOT_TRIGGER_STARTUP,
                 "When enabled, static methods in SharedStatics do not trigger startup."),
         Flag.baseFeature(

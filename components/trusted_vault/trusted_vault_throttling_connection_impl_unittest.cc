@@ -4,7 +4,9 @@
 
 #include "components/trusted_vault/trusted_vault_throttling_connection_impl.h"
 
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "base/functional/callback_helpers.h"
 #include "base/test/simple_test_clock.h"
@@ -14,6 +16,7 @@
 #include "components/trusted_vault/test/fake_local_domains_storage_file_access.h"
 #include "components/trusted_vault/test/mock_trusted_vault_throttling_connection.h"
 #include "components/trusted_vault/trusted_vault_connection.h"
+#include "components/trusted_vault/trusted_vault_key_and_version.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace trusted_vault {
@@ -206,6 +209,19 @@ TEST_F(TrustedVaultThrottlingConnectionImplTest,
   EXPECT_THAT(request, NotNull());
 }
 
+TEST_F(TrustedVaultThrottlingConnectionImplTest,
+       ShouldCallReregisterLocalDevice) {
+  EXPECT_CALL(*delegate(), ReregisterLocalDevice).WillOnce([]() {
+    return std::make_unique<TrustedVaultConnection::Request>();
+  });
+  std::unique_ptr<TrustedVaultConnection::Request> request =
+      throttling_connection()->ReregisterLocalDevice(
+          account_info(), SecurityDomainId::kChromeSync,
+          {TrustedVaultKeyAndVersion(std::vector<uint8_t>{1, 2, 3}, 1)},
+          SecureBoxKeyPair::GenerateRandom()->public_key(), base::DoNothing());
+  EXPECT_THAT(request, NotNull());
+}
+
 TEST_F(TrustedVaultThrottlingConnectionImplTest, ShouldCallDownloadNewKeys) {
   EXPECT_CALL(*delegate(), DownloadNewKeys).WillOnce([]() {
     return std::make_unique<TrustedVaultConnection::Request>();
@@ -219,12 +235,12 @@ TEST_F(TrustedVaultThrottlingConnectionImplTest, ShouldCallDownloadNewKeys) {
 }
 
 TEST_F(TrustedVaultThrottlingConnectionImplTest,
-       ShouldCallDownloadIsRecoverabilityDegraded) {
-  EXPECT_CALL(*delegate(), DownloadIsRecoverabilityDegraded).WillOnce([]() {
+       ShouldCallDownloadSecurityDomainState) {
+  EXPECT_CALL(*delegate(), DownloadSecurityDomainState).WillOnce([]() {
     return std::make_unique<TrustedVaultConnection::Request>();
   });
   std::unique_ptr<TrustedVaultConnection::Request> request =
-      throttling_connection()->DownloadIsRecoverabilityDegraded(
+      throttling_connection()->DownloadSecurityDomainState(
           account_info(), SecurityDomainId::kChromeSync, base::DoNothing());
   EXPECT_THAT(request, NotNull());
 }
@@ -276,6 +292,31 @@ TEST_F(TrustedVaultThrottlingConnectionImplTest, ShouldCallRotateSharedKey) {
           account_info(), SecurityDomainId::kChromeSync,
           TrustedVaultKeyAndVersion(std::vector<uint8_t>{1, 2, 3}, 1),
           std::vector<uint8_t>{4, 5, 6}, base::DoNothing());
+  EXPECT_THAT(request, NotNull());
+}
+
+TEST_F(TrustedVaultThrottlingConnectionImplTest,
+       ShouldCallDownloadProductKeys) {
+  EXPECT_CALL(*delegate(), DownloadProductKeys).WillOnce([]() {
+    return std::make_unique<TrustedVaultConnection::Request>();
+  });
+  std::unique_ptr<TrustedVaultConnection::Request> request =
+      throttling_connection()->DownloadProductKeys(
+          account_info(), "test_product",
+          {TrustedVaultKeyAndVersion(std::vector<uint8_t>(32, 1), 1)},
+          base::DoNothing());
+  EXPECT_THAT(request, NotNull());
+}
+
+TEST_F(TrustedVaultThrottlingConnectionImplTest, ShouldCallUploadProductKey) {
+  EXPECT_CALL(*delegate(), UploadProductKey).WillOnce([]() {
+    return std::make_unique<TrustedVaultConnection::Request>();
+  });
+  std::unique_ptr<TrustedVaultConnection::Request> request =
+      throttling_connection()->UploadProductKey(
+          account_info(), "test_product",
+          TrustedVaultKeyAndVersion(std::vector<uint8_t>(32, 1), 1),
+          std::vector<uint8_t>(32, 2), base::DoNothing());
   EXPECT_THAT(request, NotNull());
 }
 

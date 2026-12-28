@@ -61,6 +61,13 @@ public class TtcKeyedService {
 
         /** Which windows show the session UI changed, see {@link #shouldShowSessionUi}. */
         default void onSessionUiWindowChanged() {}
+
+        /**
+         * The service shut down, because its profile is being destroyed. No session can run against
+         * it any longer. An observer must let go of the service and of whatever else it holds of
+         * the profile, e.g. objects that observe the profile's prefs.
+         */
+        default void onServiceShutdown() {}
     }
 
     private long mNativePtr;
@@ -106,8 +113,9 @@ public class TtcKeyedService {
     }
 
     /**
-     * Starts a session. No-op if the service is disabled or a session is already active. The caller
-     * is responsible for making sure the RECORD_AUDIO permission has been granted.
+     * Starts a session. No-op if the service is disabled or this profile already has an active
+     * session. Ends another profile's session first, since only one runs at a time. The caller is
+     * responsible for making sure the RECORD_AUDIO permission has been granted.
      */
     public void startSession() {
         ThreadUtils.assertOnUiThread();
@@ -187,9 +195,14 @@ public class TtcKeyedService {
     }
 
     @CalledByNative
-    private void clearNativePtr() {
+    @VisibleForTesting
+    void clearNativePtr() {
         mNativePtr = 0;
         mWindowTracker.destroy();
+        // An observer may remove itself here, which ObserverList allows while it is iterated.
+        for (Observer observer : mObservers) {
+            observer.onServiceShutdown();
+        }
     }
 
     /**

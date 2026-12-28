@@ -29,7 +29,6 @@
 #include "components/optimization_guide/public/mojom/model_broker.mojom.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/bookmarks/android/bookmark_bridge.h"
 #include "chrome/browser/optimization_guide/android/jni_headers/OptimizationGuideBridge_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -56,7 +55,6 @@ class ModelExecutionLiveTest;
 class ModelExecutionManager;
 class ModelQualityLogsUploaderService;
 class ModelValidatorKeyedService;
-class OnDeviceModelAvailabilityObserver;
 class OptimizationGuideStore;
 class OptimizationGuideKeyedServiceBrowserTest;
 class PredictionManagerBrowserTestBase;
@@ -162,12 +160,6 @@ class OptimizationGuideKeyedService
       optimization_guide::mojom::OnDeviceFeature feature,
       const optimization_guide::SessionConfigParams& config_params,
       base::WeakPtr<OptimizationGuideLogger> logger) override;
-  void AddOnDeviceModelAvailabilityChangeObserver(
-      optimization_guide::mojom::OnDeviceFeature feature,
-      optimization_guide::OnDeviceModelAvailabilityObserver* observer) override;
-  void RemoveOnDeviceModelAvailabilityChangeObserver(
-      optimization_guide::mojom::OnDeviceFeature feature,
-      optimization_guide::OnDeviceModelAvailabilityObserver* observer) override;
   optimization_guide::OnDeviceModelEligibilityReason
   GetOnDeviceModelEligibility(
       optimization_guide::mojom::OnDeviceFeature feature) override;
@@ -379,8 +371,9 @@ class OptimizationGuideKeyedService
   std::unique_ptr<optimization_guide::OptimizationGuideStore> hint_store_;
 
   // The logger that plumbs the debug logs to the optimization guide
-  // internals page. Must outlive `prediction_manager_` and `hints_manager_`.
-  raw_ptr<OptimizationGuideLogger> optimization_guide_logger_;
+  // internals page. Must outlive `hints_manager_` and
+  // `model_execution_manager_`.
+  std::unique_ptr<OptimizationGuideLogger> optimization_guide_logger_;
 
   // Keep a reference to this so it stays alive.
   // Even though this can be obtained from OptimizationGuideGlobalFeature, we

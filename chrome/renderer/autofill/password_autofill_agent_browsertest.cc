@@ -693,16 +693,6 @@ class PasswordAutofillAgentTest : public ChromeRenderViewTest {
     ChangeFocusToNull(GetMainFrame()->GetDocument());
   }
 
-  void ConfigurePasswordSuggestionFiltering(bool enabled) {
-    if (enabled) {
-      scoped_feature_list_.InitAndEnableFeature(
-          password_manager::features::kNoPasswordSuggestionFiltering);
-    } else {
-      scoped_feature_list_.InitAndDisableFeature(
-          password_manager::features::kNoPasswordSuggestionFiltering);
-    }
-  }
-
   void EnableShowAutofillSignatures() {
     base::CommandLine::ForCurrentProcess()->AppendSwitch(
         switches::kShowAutofillSignatures);
@@ -834,7 +824,8 @@ class PasswordAutofillAgentTest : public ChromeRenderViewTest {
     FocusElement(kUsernameName);
     autofill_agent_->ApplyFieldAction(
         mojom::FieldActionType::kReplaceAll, mojom::ActionPersistence::kFill,
-        form_util::GetFieldRendererId(username_element_), text);
+        form_util::GetFieldRendererId(username_element_), text,
+        /*is_sensitive=*/false);
   }
 
   void SimulateUsernameFormAutofill(const std::u16string& text) {
@@ -2485,7 +2476,8 @@ TEST_F(PasswordAutofillAgentTest, FillIntoReadonlyTextField) {
   EXPECT_CALL(mock_reply, Run(false));
   password_autofill_agent_->FillField(
       form_util::GetFieldRendererId(username_element_), kAliceUsername16,
-      FieldPropertiesFlags::kAutofilledOnUserTrigger, mock_reply.Get());
+      FieldPropertiesFlags::kAutofilledOnUserTrigger, /*is_sensitive=*/false,
+      mock_reply.Get());
   CheckTextFieldsDOMState(
       /*username=*/std::string(), /*username_autofilled=*/false,
       /*password=*/std::string(), /*password_autofilled=*/false);
@@ -2505,7 +2497,8 @@ TEST_F(PasswordAutofillAgentTest, FillIntoUsernameField_FlagOn) {
   EXPECT_CALL(mock_reply, Run(true));
   password_autofill_agent_->FillField(
       form_util::GetFieldRendererId(username_element_), kAliceUsername16,
-      FieldPropertiesFlags::kAutofilledOnUserTrigger, mock_reply.Get());
+      FieldPropertiesFlags::kAutofilledOnUserTrigger, /*is_sensitive=*/false,
+      mock_reply.Get());
 
   CheckTextFieldsDOMState(
       /*username=*/kAliceUsername, /*username_autofilled=*/true,
@@ -2527,7 +2520,8 @@ TEST_F(PasswordAutofillAgentTest, FillIntoUsernameField_FlagOff) {
   EXPECT_CALL(mock_reply, Run(true));
   password_autofill_agent_->FillField(
       form_util::GetFieldRendererId(username_element_), kAliceUsername16,
-      FieldPropertiesFlags::kAutofilledOnUserTrigger, mock_reply.Get());
+      FieldPropertiesFlags::kAutofilledOnUserTrigger, /*is_sensitive=*/false,
+      mock_reply.Get());
 
   CheckTextFieldsDOMState(
       /*username=*/kAliceUsername, /*username_autofilled=*/true,
@@ -2547,10 +2541,13 @@ TEST_F(PasswordAutofillAgentTest, FillIntoPasswordField) {
   EXPECT_CALL(mock_reply, Run(true));
   password_autofill_agent_->FillField(
       form_util::GetFieldRendererId(password_element_), kAlicePassword16,
-      FieldPropertiesFlags::kAutofilledOnUserTrigger, mock_reply.Get());
+      FieldPropertiesFlags::kAutofilledOnUserTrigger, /*is_sensitive=*/true,
+      mock_reply.Get());
   CheckTextFieldsDOMState(
       /*username=*/std::string(), /*username_autofilled=*/false,
       /*password=*/kAlicePassword, /*password_autofilled=*/true);
+  EXPECT_TRUE(password_element_.SensitiveValueFilled());
+  EXPECT_FALSE(username_element_.SensitiveValueFilled());
 }
 
 // Tests that `FillInfoField` can fill into a random field.
@@ -2564,8 +2561,10 @@ TEST_F(PasswordAutofillAgentTest, FillIntoRandomField) {
   EXPECT_CALL(mock_reply, Run(true));
   password_autofill_agent_->FillField(
       form_util::GetFieldRendererId(random_element), kAliceUsername16,
-      FieldPropertiesFlags::kAutofilledOnUserTrigger, mock_reply.Get());
+      FieldPropertiesFlags::kAutofilledOnUserTrigger, /*is_sensitive=*/false,
+      mock_reply.Get());
   EXPECT_EQ(kAliceUsername, random_element.Value().Utf8());
+  EXPECT_FALSE(random_element.SensitiveValueFilled());
 }
 
 // Tests that `FillInfoField` doesn't fill non-existent fields.
@@ -2582,7 +2581,8 @@ TEST_F(PasswordAutofillAgentTest, FillIntoNonExistingField) {
   EXPECT_CALL(mock_reply, Run(false));
   password_autofill_agent_->FillField(
       FieldRendererId(), kAliceUsername16,
-      FieldPropertiesFlags::kAutofilledOnUserTrigger, mock_reply.Get());
+      FieldPropertiesFlags::kAutofilledOnUserTrigger, /*is_sensitive=*/false,
+      mock_reply.Get());
   // Neither field should be autocompleted.
   CheckTextFieldsDOMState(
       /*username=*/std::string(), /*username_autofilled=*/false,
@@ -2674,10 +2674,7 @@ TEST_F(PasswordAutofillAgentTest, ClickAndSelect) {
 }
 
 // Tests that password suggestions are prefix matched against typed username.
-// TODO(b:322923603): Clean up when the feature is launched.
 TEST_F(PasswordAutofillAgentTest, SuggestionsPrefixMatchedByTypedUsername) {
-  ConfigurePasswordSuggestionFiltering(/*enabled=*/false);
-
   ClearUsernameAndPasswordFieldValues();
   // Make sure there's password data to fill in the field.
   SimulateOnFillPasswordForm(fill_data_);
@@ -2689,26 +2686,6 @@ TEST_F(PasswordAutofillAgentTest, SuggestionsPrefixMatchedByTypedUsername) {
   // message with all the usernames.
   SimulateElementClick(username_element_);
   CheckSuggestions(u"ali", /*show_all=*/false);
-  base::RunLoop().RunUntilIdle();
-}
-
-// Tests that all password suggestiona are shown when suggestion filtering is
-// disabled.
-TEST_F(PasswordAutofillAgentTest,
-       SuggestionsNotPrefixMatchedWhenFeatureEnabled) {
-  ConfigurePasswordSuggestionFiltering(/*enabled=*/true);
-
-  ClearUsernameAndPasswordFieldValues();
-  // Make sure there's password data to fill in the field.
-  SimulateOnFillPasswordForm(fill_data_);
-  // Enter the value manually.
-  SimulateUsernameTyping("ali");
-  task_environment_.FastForwardBy(base::Seconds(1));
-
-  // Simulate a user clicking on the username element. This should produce a
-  // message with all the usernames.
-  SimulateElementClick(username_element_);
-  CheckSuggestions(u"ali", /*show_all=*/true);
   base::RunLoop().RunUntilIdle();
 }
 
@@ -4695,10 +4672,6 @@ TEST_F(PasswordAutofillAgentTest, PSLMatchedPasswordIsNotAutofill) {
 // browser, and `FillPasswordSuggestion()` still fills both fields.
 TEST_F(PasswordAutofillAgentTest,
        GroupedFillDataStillTriggersSuggestionsAndFills) {
-  // Disable `kNoPasswordSuggestionFiltering` so renderer-side username prefix
-  // filtering is active.
-  ConfigurePasswordSuggestionFiltering(/*enabled=*/false);
-
   // Start from `fill_data_` (populated in `SetUp()` with `kAliceUsername16` /
   // `kAlicePassword16` and the page's form/field renderer IDs) and mark all
   // credentials as grouped-affiliation matches.
@@ -4776,10 +4749,6 @@ TEST_F(PasswordAutofillAgentTest,
 // requests suggestions from the browser rather than being filtered out locally.
 TEST_F(PasswordAutofillAgentTest,
        MixedExactAndGroupedFillDataTriggersSuggestionsOnGroupedPrefixTyping) {
-  // Disable `kNoPasswordSuggestionFiltering` so renderer-side username prefix
-  // filtering is active.
-  ConfigurePasswordSuggestionFiltering(/*enabled=*/false);
-
   // Start from `fill_data_` (populated in `SetUp()` with exact credential
   // `kAliceUsername16` / `kAlicePassword16` and the page's form/field renderer
   // IDs) and add a grouped credential (`kBobUsername16`).
@@ -5672,6 +5641,74 @@ TEST_F(PasswordAutofillAgentTest, FillChangePasswordFormWithTextFields) {
             new_password.FormControlTypeForAutofill());
   EXPECT_EQ(blink::mojom::FormControlType::kInputPassword,
             confirmation_password.FormControlTypeForAutofill());
+  EXPECT_TRUE(password.SensitiveValueFilled());
+  EXPECT_TRUE(new_password.SensitiveValueFilled());
+  EXPECT_TRUE(confirmation_password.SensitiveValueFilled());
+}
+
+// Tests that PasswordAutofillAgent marks filled passwords as sensitive while
+// leaving usernames and previews non-sensitive.
+TEST_F(PasswordAutofillAgentTest, SensitiveValueFilled) {
+  // Deferred page-load fill commits through PasswordValueGatekeeper on user
+  // gesture: only the password becomes sensitive.
+  SimulateOnFillPasswordForm(fill_data_);
+  EXPECT_FALSE(username_element_.SensitiveValueFilled());
+  EXPECT_FALSE(password_element_.SensitiveValueFilled());
+
+  password_autofill_agent_->UserGestureObserved();
+  EXPECT_FALSE(username_element_.SensitiveValueFilled());
+  EXPECT_TRUE(password_element_.SensitiveValueFilled());
+
+  // Previewing does not mark a field as holding a sensitive filled value.
+  WebInputElement random_element = GetInputElementByID("random_field");
+  password_autofill_agent_->PreviewField(
+      form_util::GetFieldRendererId(random_element), kAlicePassword16);
+  EXPECT_FALSE(random_element.SensitiveValueFilled());
+
+  // FillField() forwards `is_sensitive` even for plain text inputs (e.g.,
+  // manual fallback or actor login filling a password into type="text").
+  base::MockCallback<base::OnceCallback<void(bool)>> sensitive_reply;
+  EXPECT_CALL(sensitive_reply, Run(true));
+  password_autofill_agent_->FillField(
+      form_util::GetFieldRendererId(random_element), kAlicePassword16,
+      FieldPropertiesFlags::kAutofilledPasswordFormFilledViaManualFallback,
+      /*is_sensitive=*/true, sensitive_reply.Get());
+  EXPECT_TRUE(random_element.SensitiveValueFilled());
+
+  // Explicit FillPasswordSuggestion marks password sensitive, not username.
+  LoadHTML(kFormHTML);
+  UpdateUsernameAndPasswordElements();
+  fill_data_.wait_for_username = true;
+  SimulateOnFillPasswordForm(fill_data_);
+  ASSERT_TRUE(SimulateElementClick(kUsernameName));
+  password_autofill_agent_->FillPasswordSuggestion(
+      kAliceUsername16, kAlicePassword16, base::DoNothing());
+  EXPECT_FALSE(username_element_.SensitiveValueFilled());
+  EXPECT_TRUE(password_element_.SensitiveValueFilled());
+}
+
+// Tests that re-registering the same field in PasswordValueGatekeeper before a
+// user gesture (e.g., after server predictions reclassify a field between
+// username and password) updates its sensitivity flag in place rather than
+// committing with the stale first registration.
+TEST_F(PasswordAutofillAgentTest, GatekeeperReregisterUpdatesSensitivity) {
+  // Initial fill registers username_element_ as non-sensitive and
+  // password_element_ as sensitive, both gated until user gesture.
+  SimulateOnFillPasswordForm(fill_data_);
+  EXPECT_FALSE(username_element_.SensitiveValueFilled());
+  EXPECT_FALSE(password_element_.SensitiveValueFilled());
+
+  // Re-fill before user gesture with username and password roles swapped.
+  PasswordFormFillData reclassified_fill_data = fill_data_;
+  std::swap(reclassified_fill_data.username_element_renderer_id,
+            reclassified_fill_data.password_element_renderer_id);
+  SimulateOnFillPasswordForm(reclassified_fill_data);
+
+  password_autofill_agent_->UserGestureObserved();
+  EXPECT_EQ(kAlicePassword16, username_element_.Value().Utf16());
+  EXPECT_TRUE(username_element_.SensitiveValueFilled());
+  EXPECT_EQ(kAliceUsername16, password_element_.Value().Utf16());
+  EXPECT_FALSE(password_element_.SensitiveValueFilled());
 }
 
 // Tests that `FillChangePasswordForm` invokes callback with std::nullopt when

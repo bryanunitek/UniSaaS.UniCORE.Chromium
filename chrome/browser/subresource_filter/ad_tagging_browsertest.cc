@@ -33,6 +33,7 @@
 #include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/test_frame_navigation_observer.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "content/public/test/test_utils.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/frame/from_ad_state.h"
@@ -1164,7 +1165,9 @@ IN_PROC_BROWSER_TEST_F(AdClickMetricsBrowserTest,
   GURL new_url =
       embedded_test_server()->GetURL("c.com", "/ad_tagging/frame_factory.html");
 
-  content::TestNavigationObserver navigation_observer(GetWebContents());
+  content::TestNavigationObserver navigation_observer(
+      GetWebContents(), content::MessageLoopRunner::QuitMode::IMMEDIATE,
+      /*ignore_uncommitted_navigations=*/false);
   // Use a script that is tagged as an ad.
   EXPECT_TRUE(content::ExecJs(
       GetWebContents()->GetPrimaryMainFrame(),
@@ -1193,7 +1196,9 @@ IN_PROC_BROWSER_TEST_F(
   GURL redirect_url = embedded_test_server()->GetURL(
       "a.com", "/server-redirect?" + cross_site_url.spec());
 
-  content::TestNavigationObserver navigation_observer(GetWebContents());
+  content::TestNavigationObserver navigation_observer(
+      GetWebContents(), content::MessageLoopRunner::QuitMode::IMMEDIATE,
+      /*ignore_uncommitted_navigations=*/false);
   // Use a script that is tagged as an ad.
   EXPECT_TRUE(content::ExecJs(
       GetWebContents()->GetPrimaryMainFrame(),
@@ -2146,7 +2151,7 @@ IN_PROC_BROWSER_TEST_F(AdScriptNavigationInterventionBrowserTest,
 
   // Verify the W3C Intervention Report is delivered to JS ReportingObservers.
   EXPECT_EQ(
-      "AdScriptNavigationIntervention",
+      "GesturelessAdNavigationIntervention",
       WaitForInterventionReport(GetWebContents()->GetPrimaryMainFrame()).first);
 }
 
@@ -2175,11 +2180,11 @@ IN_PROC_BROWSER_TEST_F(AdScriptNavigationInterventionBrowserTest,
   // Both the initiating same-origin child frame and the main frame should
   // receive the W3C Intervention Report, with the main frame's report
   // identifying the child iframe.
-  EXPECT_EQ("AdScriptNavigationIntervention",
+  EXPECT_EQ("GesturelessAdNavigationIntervention",
             WaitForInterventionReport(ad_child).first);
   auto [main_report_id, main_report_message] =
       WaitForInterventionReport(GetWebContents()->GetPrimaryMainFrame());
-  EXPECT_EQ("AdScriptNavigationIntervention", main_report_id);
+  EXPECT_EQ("GesturelessAdNavigationIntervention", main_report_id);
   EXPECT_THAT(main_report_message, ::testing::HasSubstr(child_url.spec()));
 }
 
@@ -2221,11 +2226,11 @@ IN_PROC_BROWSER_TEST_F(AdScriptNavigationInterventionBrowserTest,
   // Both the initiating cross-origin (OOPIF) child frame and the main frame
   // should receive the W3C Intervention Report, with the main frame's report
   // identifying the child iframe.
-  EXPECT_EQ("AdScriptNavigationIntervention",
+  EXPECT_EQ("GesturelessAdNavigationIntervention",
             WaitForInterventionReport(ad_child).first);
   auto [main_report_id, main_report_message] =
       WaitForInterventionReport(GetWebContents()->GetPrimaryMainFrame());
-  EXPECT_EQ("AdScriptNavigationIntervention", main_report_id);
+  EXPECT_EQ("GesturelessAdNavigationIntervention", main_report_id);
   EXPECT_THAT(main_report_message, ::testing::HasSubstr(child_url.spec()));
 }
 

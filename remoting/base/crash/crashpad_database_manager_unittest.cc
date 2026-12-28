@@ -4,20 +4,36 @@
 
 #include "remoting/base/crash/crashpad_database_manager.h"
 
+#include <stddef.h>
+
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ref.h"
 #include "build/build_config.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/crashpad/crashpad/client/crash_report_database.h"
+#include "third_party/crashpad/crashpad/client/settings.h"
 
 #if BUILDFLAG(IS_LINUX)
+#include <errno.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
+
+#include "base/containers/span.h"
+#include "remoting/base/crash/crashpad_database_linux.h"
+#include "remoting/base/crash/crashpad_database_platform.h"
+#include "remoting/base/crash/crashpad_database_posix.h"
 #endif  // BUILDFLAG(IS_LINUX)
 
 namespace remoting {
@@ -73,8 +89,40 @@ TEST_F(CrashpadDatabaseManagerTest, EnableReportUploads) {
       temp_dir_.GetPath().Append(FILE_PATH_LITERAL("crash_db"));
 
   ASSERT_TRUE(manager.InitializeCrashpadDatabase(db_path));
+  std::unique_ptr<crashpad::CrashReportDatabase> database =
+      crashpad::CrashReportDatabase::InitializeWithoutCreating(db_path);
+  ASSERT_TRUE(database);
+  ASSERT_TRUE(database->GetSettings());
+
+  bool uploads_enabled = true;
+  ASSERT_TRUE(database->GetSettings()->GetUploadsEnabled(&uploads_enabled));
+  EXPECT_FALSE(uploads_enabled);
+
   EXPECT_TRUE(manager.EnableReportUploads());
+  ASSERT_TRUE(database->GetSettings()->GetUploadsEnabled(&uploads_enabled));
+  EXPECT_TRUE(uploads_enabled);
   EXPECT_TRUE(logger_.logged_errors().empty());
+}
+
+TEST_F(CrashpadDatabaseManagerTest, EnableReportUploadsFailsWithoutDatabase) {
+  CrashpadDatabaseManager manager(logger_);
+  EXPECT_FALSE(manager.EnableReportUploads());
+  ASSERT_EQ(logger_.logged_errors().size(), 1u);
+  EXPECT_THAT(logger_.logged_errors()[0], testing::HasSubstr("enable"));
+}
+
+TEST_F(CrashpadDatabaseManagerTest, EmptyDatabasePathFailsInitialization) {
+  CrashpadDatabaseManager manager(logger_);
+  const base::FilePath db_path =
+      temp_dir_.GetPath().Append(FILE_PATH_LITERAL("crash_db"));
+  ASSERT_TRUE(manager.InitializeCrashpadDatabase(db_path));
+
+  EXPECT_FALSE(
+      manager.InitializeCrashpadDatabaseAtResolvedPath(base::FilePath()));
+  ASSERT_EQ(logger_.logged_errors().size(), 1u);
+  EXPECT_THAT(logger_.logged_errors()[0], testing::HasSubstr("empty"));
+  // Failed re-initialization must reset the previously opened database handle.
+  EXPECT_FALSE(manager.EnableReportUploads());
 }
 
 TEST_F(CrashpadDatabaseManagerTest, LogAndCleanupReportsEmptyDatabase) {
@@ -211,6 +259,8 @@ TEST_F(CrashpadDatabaseManagerTest,
       temp_dir_.GetPath().Append(FILE_PATH_LITERAL("nonexistent_crash_db"));
 
   EXPECT_FALSE(manager.InitializeCrashpadDatabaseWithoutCreating(db_path));
+  ASSERT_EQ(logger_.logged_errors().size(), 1u);
+  EXPECT_THAT(logger_.logged_errors()[0], testing::HasSubstr("does not exist"));
   EXPECT_FALSE(base::PathExists(db_path));
   EXPECT_FALSE(IsInitializedCrashpadDatabase(base::FilePath()));
   EXPECT_FALSE(IsInitializedCrashpadDatabase(db_path));
@@ -221,7 +271,23 @@ TEST_F(CrashpadDatabaseManagerTest,
       temp_dir_.GetPath().Append(FILE_PATH_LITERAL("empty_dir"));
   ASSERT_TRUE(base::CreateDirectory(empty_dir));
   EXPECT_FALSE(IsInitializedCrashpadDatabase(empty_dir));
+  const size_t errors_before_empty_dir = logger_.logged_errors().size();
   EXPECT_FALSE(manager.InitializeCrashpadDatabaseWithoutCreating(empty_dir));
+  ASSERT_EQ(logger_.logged_errors().size(), errors_before_empty_dir + 1u);
+  bool empty_dir_trusted = true;
+#if BUILDFLAG(IS_LINUX)
+  if (geteuid() == 0 &&
+      !HasTrustedCrashpadDatabaseAncestors(empty_dir, geteuid())) {
+    empty_dir_trusted = false;
+  }
+#endif
+  if (empty_dir_trusted) {
+    EXPECT_THAT(logger_.logged_errors().back(),
+                testing::HasSubstr("not initialized"));
+  } else {
+    EXPECT_THAT(logger_.logged_errors().back(),
+                testing::HasSubstr("untrusted"));
+  }
   EXPECT_TRUE(base::IsDirectoryEmpty(empty_dir));
 
   ASSERT_NE(crashpad::CrashReportDatabase::Initialize(db_path), nullptr);
@@ -316,6 +382,45 @@ TEST_F(CrashpadDatabaseManagerTest,
 }
 
 #if BUILDFLAG(IS_LINUX)
+namespace {
+
+struct OwnerAndModeCase {
+  const char* name;
+  uid_t uid;
+  gid_t gid;
+  mode_t mode;
+  bool expected;
+};
+
+class TrustedCrashpadDatabaseOwnerAndModeTest
+    : public testing::TestWithParam<OwnerAndModeCase> {};
+
+TEST_P(TrustedCrashpadDatabaseOwnerAndModeTest, MatchesExpected) {
+  const OwnerAndModeCase& test_case = GetParam();
+  EXPECT_EQ(IsTrustedCrashpadDatabaseOwnerAndMode(test_case.uid, test_case.gid,
+                                                  test_case.mode),
+            test_case.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    TrustedCrashpadDatabaseOwnerAndModeTest,
+    testing::Values(
+        OwnerAndModeCase{"RootOwnerOnly0700", 0, 0, 0700, true},
+        OwnerAndModeCase{"RootWorldReadable0755", 0, 0, 0755, true},
+        OwnerAndModeCase{"RootGroupWritable0770", 0, 0, 0770, false},
+        OwnerAndModeCase{"RootWorldWritable0702", 0, 0, 0702, false},
+        OwnerAndModeCase{"NonRootGidZero0700", 501, 0, 0700, false},
+        OwnerAndModeCase{"NonRootOwnerOnly0700", 501, 20, 0700, true},
+        OwnerAndModeCase{"NonRootGroupWritable0770", 501, 20, 0770, true},
+        OwnerAndModeCase{"NonRootWorldWritable0702", 501, 20, 0702, false},
+        OwnerAndModeCase{"NonRootAllWritable0777", 501, 20, 0777, false}),
+    [](const testing::TestParamInfo<OwnerAndModeCase>& info) {
+      return info.param.name;
+    });
+
+}  // namespace
+
 TEST_F(CrashpadDatabaseManagerTest, HasTrustedCrashpadDatabaseAncestors) {
   // Top-level path has only `/` as an ancestor. Use `/`'s owner UID so the
   // positive check works both on standard Linux hosts (UID 0) and inside
@@ -361,6 +466,306 @@ TEST_F(CrashpadDatabaseManagerTest, HasTrustedCrashpadDatabaseAncestors) {
   EXPECT_FALSE(HasTrustedCrashpadDatabaseAncestorsForTesting(
       world_writable.Append("crashpad"), geteuid(), prefix));
 }
+
+TEST_F(CrashpadDatabaseManagerTest, IsSingleThreadedChecksProcessThreads) {
+  // `remoting_unittests` runs an IPC thread in `run_all_unittests.cc`, so the
+  // live OS thread-count query must succeed with at least 2 threads and report
+  // multi-threaded.
+  EXPECT_THAT(internal::GetCurrentProcessThreadCount(),
+              testing::Optional(testing::Ge(2u)));
+  EXPECT_FALSE(IsSingleThreadedForTesting());
+}
+
+namespace {
+
+struct SingleThreadCountCase {
+  const char* name;
+  std::optional<size_t> thread_count;
+  bool expected;
+};
+
+class IsSingleThreadCountTest
+    : public testing::TestWithParam<SingleThreadCountCase> {};
+
+TEST_P(IsSingleThreadCountTest, MatchesExpected) {
+  const SingleThreadCountCase& test_case = GetParam();
+  EXPECT_EQ(IsSingleThreadCountForTesting(test_case.thread_count),
+            test_case.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    IsSingleThreadCountTest,
+    testing::Values(SingleThreadCountCase{"Unavailable", std::nullopt, false},
+                    SingleThreadCountCase{"ZeroThreads", 0u, false},
+                    SingleThreadCountCase{"SingleThread", 1u, true},
+                    SingleThreadCountCase{"MultiThread", 2u, false}),
+    [](const testing::TestParamInfo<SingleThreadCountCase>& info) {
+      return info.param.name;
+    });
+
+struct ProcTaskLinkCountCase {
+  const char* name;
+  nlink_t link_count;
+  std::optional<size_t> expected;
+};
+
+class ProcTaskLinkCountTest
+    : public testing::TestWithParam<ProcTaskLinkCountCase> {};
+
+TEST_P(ProcTaskLinkCountTest, ConvertsLinkCount) {
+  const ProcTaskLinkCountCase& test_case = GetParam();
+  EXPECT_EQ(internal::ThreadCountFromProcTaskLinkCountForTesting(
+                test_case.link_count),
+            test_case.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ProcTaskLinkCountTest,
+    testing::Values(ProcTaskLinkCountCase{"ZeroLinks", 0, std::nullopt},
+                    ProcTaskLinkCountCase{"OneLink", 1, std::nullopt},
+                    ProcTaskLinkCountCase{"TwoLinksZeroThreads", 2, 0u},
+                    ProcTaskLinkCountCase{"ThreeLinksOneThread", 3, 1u},
+                    ProcTaskLinkCountCase{"FiveLinksThreeThreads", 5, 3u}),
+    [](const testing::TestParamInfo<ProcTaskLinkCountCase>& info) {
+      return info.param.name;
+    });
+
+}  // namespace
+
+TEST_F(CrashpadDatabaseManagerTest,
+       PrepareDatabaseForInspectionBindsGuardOnPosix) {
+  const base::FilePath existing_dir =
+      temp_dir_.GetPath().Append(FILE_PATH_LITERAL("existing_dir"));
+  ASSERT_TRUE(base::CreateDirectory(existing_dir));
+  std::optional<base::ScopedClosureRunner> guard =
+      internal::PrepareDatabaseForInspection(existing_dir, logger_);
+  if (geteuid() == 0 &&
+      !HasTrustedCrashpadDatabaseAncestors(existing_dir, geteuid())) {
+    EXPECT_FALSE(guard.has_value());
+    return;
+  }
+  ASSERT_TRUE(guard.has_value());
+  // On POSIX, the inspection guard must bind the `ScopedEffectiveCredentials`
+  // cleanup closure rather than returning an empty `ScopedClosureRunner`.
+  EXPECT_TRUE(static_cast<bool>(*guard));
+}
+
+namespace {
+
+// Stateful fake modeling macOS/XNU credential semantics: `setgroups()`
+// normalizes an empty list to `{0}` and overwrites `egid` (`cr_groups[0]`),
+// while `setegid()` updates both `egid` and `cr_groups[0]`.
+class FakeXnuCredentialSyscalls : public ScopedEffectiveCredentials::Syscalls {
+ public:
+  uid_t euid_ = 0;
+  gid_t egid_ = 0;
+  std::optional<size_t> thread_count_ = 1u;
+  std::vector<gid_t> groups_;
+  bool fail_next_set_egid_ = false;
+  bool fail_next_set_euid_ = false;
+
+  uid_t GetEuid() const override { return euid_; }
+  gid_t GetEgid() const override { return egid_; }
+  std::optional<size_t> GetThreadCount() const override {
+    return thread_count_;
+  }
+  std::optional<std::vector<gid_t>> GetGroups() const override {
+    return groups_;
+  }
+
+  int SetGroups(base::span<const gid_t> new_groups) override {
+    if (euid_ != 0) {
+      errno = EPERM;
+      return -1;
+    }
+    if (new_groups.empty()) {
+      groups_ = {0};
+    } else {
+      groups_.assign(new_groups.begin(), new_groups.end());
+    }
+    egid_ = groups_[0];
+    return 0;
+  }
+
+  int SetEgid(gid_t gid) override {
+    if (fail_next_set_egid_) {
+      fail_next_set_egid_ = false;
+      errno = EPERM;
+      return -1;
+    }
+    egid_ = gid;
+    if (!groups_.empty()) {
+      groups_[0] = gid;
+    }
+    return 0;
+  }
+
+  int SetEuid(uid_t uid) override {
+    if (fail_next_set_euid_) {
+      fail_next_set_euid_ = false;
+      errno = EPERM;
+      return -1;
+    }
+    euid_ = uid;
+    return 0;
+  }
+};
+
+}  // namespace
+
+TEST(ScopedEffectiveCredentialsTest, RejectsNonRootUidWithGidZero) {
+  FakeXnuCredentialSyscalls fake;
+  fake.euid_ = 0;
+  fake.egid_ = 0;
+  fake.groups_ = {0, 20};
+
+  EXPECT_FALSE(ScopedEffectiveCredentials::SwitchToForTesting(
+                   /*uid=*/501, /*gid=*/0, fake)
+                   .has_value());
+  EXPECT_EQ(fake.euid_, 0u);
+  EXPECT_EQ(fake.egid_, 0u);
+  EXPECT_EQ(fake.groups_, (std::vector<gid_t>{0, 20}));
+}
+
+TEST(ScopedEffectiveCredentialsTest, RestoresXnuEgidOnDestruction) {
+  FakeXnuCredentialSyscalls fake;
+  fake.euid_ = 0;
+  fake.egid_ = 0;
+  fake.groups_ = {20, 80};  // First group differs from saved egid (0).
+
+  {
+    std::optional<ScopedEffectiveCredentials> creds =
+        ScopedEffectiveCredentials::SwitchToForTesting(/*uid=*/501, /*gid=*/20,
+                                                       fake);
+    ASSERT_TRUE(creds.has_value());
+    EXPECT_EQ(fake.euid_, 501u);
+    EXPECT_EQ(fake.egid_, 20u);
+    EXPECT_EQ(fake.groups_, (std::vector<gid_t>{20}));
+  }
+
+  EXPECT_EQ(fake.euid_, 0u);
+  EXPECT_EQ(fake.egid_, 0u);
+  EXPECT_EQ(fake.groups_, (std::vector<gid_t>{0, 80}));
+}
+
+TEST(ScopedEffectiveCredentialsTest,
+     RestoresNonZeroXnuEgidWhenOrigGroupsEmpty) {
+  FakeXnuCredentialSyscalls fake;
+  fake.euid_ = 0;
+  fake.egid_ = 20;
+  fake.groups_.clear();
+
+  {
+    std::optional<ScopedEffectiveCredentials> creds =
+        ScopedEffectiveCredentials::SwitchToForTesting(/*uid=*/501, /*gid=*/50,
+                                                       fake);
+    ASSERT_TRUE(creds.has_value());
+    EXPECT_EQ(fake.euid_, 501u);
+    EXPECT_EQ(fake.egid_, 50u);
+    EXPECT_EQ(fake.groups_, (std::vector<gid_t>{50}));
+  }
+
+  EXPECT_EQ(fake.euid_, 0u);
+  EXPECT_EQ(fake.egid_, 20u);
+  EXPECT_EQ(fake.groups_, (std::vector<gid_t>{20}));
+}
+
+TEST(ScopedEffectiveCredentialsTest, RestoresXnuEgidOnSetEgidFailure) {
+  FakeXnuCredentialSyscalls fake;
+  fake.euid_ = 0;
+  fake.egid_ = 0;
+  fake.groups_ = {20, 80};
+  fake.fail_next_set_egid_ = true;
+
+  EXPECT_FALSE(ScopedEffectiveCredentials::SwitchToForTesting(
+                   /*uid=*/501, /*gid=*/20, fake)
+                   .has_value());
+  EXPECT_EQ(fake.euid_, 0u);
+  EXPECT_EQ(fake.egid_, 0u);
+  EXPECT_EQ(fake.groups_, (std::vector<gid_t>{0, 80}));
+}
+
+TEST(ScopedEffectiveCredentialsTest, RestoresXnuEgidOnSetEuidFailure) {
+  FakeXnuCredentialSyscalls fake;
+  fake.euid_ = 0;
+  fake.egid_ = 0;
+  fake.groups_ = {20, 80};
+  fake.fail_next_set_euid_ = true;
+
+  EXPECT_FALSE(ScopedEffectiveCredentials::SwitchToForTesting(
+                   /*uid=*/501, /*gid=*/20, fake)
+                   .has_value());
+  EXPECT_EQ(fake.euid_, 0u);
+  EXPECT_EQ(fake.egid_, 0u);
+  EXPECT_EQ(fake.groups_, (std::vector<gid_t>{0, 80}));
+}
 #endif  // BUILDFLAG(IS_LINUX)
+
+TEST_F(CrashpadDatabaseManagerTest,
+       InspectionGuardRemainsLiveUntilInspectionCompletes) {
+  const base::FilePath empty_dir =
+      temp_dir_.GetPath().Append(FILE_PATH_LITERAL("empty_dir"));
+  ASSERT_TRUE(base::CreateDirectory(empty_dir));
+
+  // Failed preparation must short-circuit before layout validation.
+  {
+    CrashpadDatabaseManager manager(logger_);
+    EXPECT_FALSE(
+        manager.InspectPreparedCrashpadDatabase(empty_dir, std::nullopt));
+    EXPECT_TRUE(logger_.logged_errors().empty());
+  }
+
+  // On an uninitialized directory, the guard must still be live when the layout
+  // error is logged, and must be released when inspection returns.
+  {
+    bool guard_released = false;
+    bool guard_released_during_error = true;
+    class ObservingLogger : public CrashpadDatabaseManager::Logger {
+     public:
+      ObservingLogger(raw_ref<const bool> guard_released,
+                      raw_ref<bool> guard_released_during_error)
+          : guard_released_(guard_released),
+            guard_released_during_error_(guard_released_during_error) {}
+      void Log(std::string_view) const override {}
+      void LogError(std::string_view) const override {
+        *guard_released_during_error_ = *guard_released_;
+      }
+
+     private:
+      const raw_ref<const bool> guard_released_;
+      const raw_ref<bool> guard_released_during_error_;
+    };
+    ObservingLogger observing_logger{
+        raw_ref<const bool>(guard_released),
+        raw_ref<bool>(guard_released_during_error)};
+    CrashpadDatabaseManager manager(observing_logger);
+    base::ScopedClosureRunner sentinel(
+        base::BindOnce([](bool* released) { *released = true; },
+                       base::Unretained(&guard_released)));
+    EXPECT_FALSE(manager.InspectPreparedCrashpadDatabase(empty_dir,
+                                                         std::move(sentinel)));
+    EXPECT_FALSE(guard_released_during_error);
+    EXPECT_TRUE(guard_released);
+  }
+
+  // On an initialized database, verify `manager` does not retain the guard
+  // past return and drops the database handle after report loading completes.
+  {
+    const base::FilePath db_path =
+        temp_dir_.GetPath().Append(FILE_PATH_LITERAL("valid_db"));
+    ASSERT_NE(crashpad::CrashReportDatabase::Initialize(db_path), nullptr);
+    bool guard_released = false;
+    CrashpadDatabaseManager manager(logger_);
+    base::ScopedClosureRunner sentinel(
+        base::BindOnce([](bool* released) { *released = true; },
+                       base::Unretained(&guard_released)));
+    EXPECT_TRUE(
+        manager.InspectPreparedCrashpadDatabase(db_path, std::move(sentinel)));
+    EXPECT_TRUE(guard_released);
+    EXPECT_FALSE(manager.EnableReportUploads());
+  }
+}
 
 }  // namespace remoting

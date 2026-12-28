@@ -46,7 +46,10 @@
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/browser_app_menu_button.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/browser/user_education/user_education_service.h"
+#include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -64,6 +67,7 @@
 #include "components/sync/base/pref_names.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/engine/data_type_activation_response.h"
+#include "components/sync/engine/data_type_processor.h"
 #include "components/sync/model/data_type_activation_request.h"
 #include "components/sync/model/data_type_controller_delegate.h"
 #include "components/sync/service/sync_service.h"
@@ -71,7 +75,10 @@
 #include "components/sync/test/mock_commit_queue.h"
 #include "components/sync_device_info/device_info.h"
 #include "components/sync_sessions/open_tabs_ui_delegate.h"
+#include "components/sync_sessions/session_sync_prefs.h"
 #include "components/sync_sessions/session_sync_service.h"
+#include "components/user_education/common/user_education_data.h"
+#include "components/user_education/common/user_education_storage_service.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -85,6 +92,7 @@
 #include "ui/base/dragdrop/os_exchange_data.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/models/menu_model.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
@@ -93,15 +101,28 @@
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/color_palette.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/menu/menu_separator.h"
 #include "ui/views/controls/menu/submenu_view.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
+#include "url/gurl.h"
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "chrome/browser/signin/cross_device_signin_promo_manager.h"
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "base/test/run_until.h"
+#include "components/signin/public/base/signin_switches.h"
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 using ::testing::ElementsAre;
+using ::testing::Property;
 
 namespace {
 
@@ -206,6 +227,45 @@ class ActionAppMenuBrowserTest : public InProcessBrowserTest {
           identity_manager,
           signin::WithGeneratedUserInfo(account_info, "Test"));
     }
+  }
+
+  void SignInWithTabAndHistorySync() {
+    SignIn();
+    syncer::SyncUserSettings* user_settings =
+        SyncServiceFactory::GetForProfile(browser()->GetProfile())
+            ->GetUserSettings();
+    user_settings->SetSelectedType(syncer::UserSelectableType::kTabs, true);
+    user_settings->SetSelectedType(syncer::UserSelectableType::kHistory, true);
+  }
+
+  std::unique_ptr<syncer::DataTypeProcessor> StartSessionSync() {
+    SignInWithTabAndHistorySync();
+    sync_sessions::SessionSyncService* session_sync_service =
+        SessionSyncServiceFactory::GetForProfile(browser()->GetProfile());
+    syncer::DataTypeActivationRequest activation_request;
+    activation_request.cache_guid = "test_cache_guid";
+    activation_request.error_handler = base::DoNothing();
+
+    std::unique_ptr<syncer::DataTypeActivationResponse> activation_response;
+    base::RunLoop loop;
+    session_sync_service->GetControllerDelegate()->OnSyncStarting(
+        activation_request,
+        base::BindLambdaForTesting(
+            [&](std::unique_ptr<syncer::DataTypeActivationResponse> response) {
+              activation_response = std::move(response);
+              loop.Quit();
+            }));
+    loop.Run();
+    CHECK(activation_response);
+    CHECK(activation_response->type_processor);
+    std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+        std::move(activation_response->type_processor);
+    sync_processor->ConnectSync(
+        std::make_unique<testing::NiceMock<syncer::MockCommitQueue>>());
+    // Complete initial session sync with no foreign devices so
+    // `OpenTabsUIDelegate` becomes available.
+    RecentTabsBuilderTestHelper().ExportToSessionSync(sync_processor.get());
+    return sync_processor;
   }
 
  private:
@@ -648,43 +708,34 @@ class ActionAppMenuWithOtherDeviceTabsBrowserTest
     : public ActionAppMenuBrowserTest {
  public:
   ActionAppMenuWithOtherDeviceTabsBrowserTest() {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    feature_list_.InitWithFeatures({syncer::kCrossDeviceTabsInAppMenu,
+                                    switches::kCrossDeviceSigninFromDesktop},
+                                   {});
+#else
     feature_list_.InitAndEnableFeature(syncer::kCrossDeviceTabsInAppMenu);
+#endif
   }
 
-  void SignInWithTabAndHistorySync() {
-    SignIn();
-    syncer::SyncUserSettings* user_settings =
-        SyncServiceFactory::GetForProfile(browser()->GetProfile())
-            ->GetUserSettings();
-    user_settings->SetSelectedType(syncer::UserSelectableType::kTabs, true);
-    user_settings->SetSelectedType(syncer::UserSelectableType::kHistory, true);
+  void SetSessionVisibility(RecentTabsBuilderTestHelper& helper,
+                            size_t session_index,
+                            sync_sessions::SessionVisibility visibility) {
+    const std::string session_tag =
+        "session_tag" +
+        base::NumberToString(helper.GetSessionID(session_index).id());
+    sync_sessions::SessionSyncPrefs(browser()->GetProfile()->GetPrefs())
+        .SetSessionVisibility(session_tag, visibility);
   }
 
-  std::unique_ptr<syncer::DataTypeProcessor> StartSessionSync() {
-    SignInWithTabAndHistorySync();
-    sync_sessions::SessionSyncService* session_sync_service =
-        SessionSyncServiceFactory::GetForProfile(browser()->GetProfile());
-    syncer::DataTypeActivationRequest activation_request;
-    activation_request.cache_guid = "test_cache_guid";
-    activation_request.error_handler = base::DoNothing();
-
-    std::unique_ptr<syncer::DataTypeActivationResponse> activation_response;
-    base::RunLoop loop;
-    session_sync_service->GetControllerDelegate()->OnSyncStarting(
-        activation_request,
-        base::BindLambdaForTesting(
-            [&](std::unique_ptr<syncer::DataTypeActivationResponse> response) {
-              activation_response = std::move(response);
-              loop.Quit();
-            }));
-    loop.Run();
-    CHECK(activation_response);
-    CHECK(activation_response->type_processor);
-    std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
-        std::move(activation_response->type_processor);
-    sync_processor->ConnectSync(
-        std::make_unique<testing::NiceMock<syncer::MockCommitQueue>>());
-    return sync_processor;
+  // Returns the New badge storage, with the profile moved past the new-profile
+  // grace period that suppresses New badges.
+  user_education::UserEducationStorageService& GetNewBadgeStorage() {
+    auto& storage = UserEducationServiceFactory::GetForBrowserContext(
+                        browser()->GetProfile())
+                        ->user_education_storage_service();
+    storage.set_profile_creation_time_for_testing(base::Time::Now() -
+                                                  base::Days(30));
+    return storage;
   }
 
  private:
@@ -1197,6 +1248,201 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
+                       OtherDeviceTabsMiddleClickKeepsMenuOpen) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  // Add enough tabs (> kMaxInlineTabsSingleDevice) so that the device has both
+  // inline tabs and a "More tabs" overflow submenu.
+  for (int i = 0; i < 12; ++i) {
+    helper.AddTabWithInfo(0, 0, now - base::Minutes(20 - i),
+                          u"Remote Tab " + base::NumberToString16(i));
+  }
+  helper.ExportToSessionSync(sync_processor.get());
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_TRUE(other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+
+  views::MenuItemView* inline_tab_item =
+      FindMenuItemByTitle(other_device_tabs_item, u"Remote Tab 11");
+  ASSERT_TRUE(inline_tab_item);
+
+  auto make_mouse_release = [](int flags, int changed_flags) {
+    return ui::MouseEvent(ui::EventType::kMouseReleased, gfx::Point(),
+                          gfx::Point(), base::TimeTicks(), flags,
+                          changed_flags);
+  };
+  const ui::MouseEvent middle_click = make_mouse_release(
+      ui::EF_MIDDLE_MOUSE_BUTTON, ui::EF_MIDDLE_MOUSE_BUTTON);
+  const ui::MouseEvent shift_middle_click =
+      make_mouse_release(ui::EF_MIDDLE_MOUSE_BUTTON | ui::EF_SHIFT_DOWN,
+                         ui::EF_MIDDLE_MOUSE_BUTTON);
+  const ui::MouseEvent left_click =
+      make_mouse_release(ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+
+  EXPECT_TRUE(action_menu->IsTriggerableEvent(inline_tab_item, middle_click));
+  EXPECT_TRUE(action_menu->ShouldExecuteCommandWithoutClosingMenu(
+      inline_tab_item->GetCommand(), middle_click));
+  EXPECT_FALSE(action_menu->ShouldExecuteCommandWithoutClosingMenu(
+      inline_tab_item->GetCommand(), shift_middle_click));
+  EXPECT_FALSE(action_menu->ShouldExecuteCommandWithoutClosingMenu(
+      inline_tab_item->GetCommand(), left_click));
+
+  // Middle-clicking the remote tab opens it in the background (without
+  // switching away from the currently active WebContents).
+  const int initial_tab_count = browser()->GetTabStripModel()->count();
+  content::WebContents* const initial_active_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  action_menu->ExecuteCommand(inline_tab_item->GetCommand(),
+                              ui::EF_MIDDLE_MOUSE_BUTTON);
+  EXPECT_TRUE(menu_control->IsMenuShowing());
+  EXPECT_EQ(initial_tab_count + 1, browser()->GetTabStripModel()->count());
+  EXPECT_EQ(initial_active_contents,
+            browser()->GetTabStripModel()->GetActiveWebContents());
+
+  // Overflow tabs inside the "More tabs" flyout also support middle-click,
+  // while the flyout item itself does not.
+  views::MenuItemView* more_tabs_item = nullptr;
+  for (views::MenuItemView* item :
+       other_device_tabs_item->GetSubmenu()->GetMenuItems()) {
+    if (item->HasSubmenu()) {
+      more_tabs_item = item;
+      break;
+    }
+  }
+  ASSERT_TRUE(more_tabs_item);
+  EXPECT_FALSE(action_menu->ShouldExecuteCommandWithoutClosingMenu(
+      more_tabs_item->GetCommand(), middle_click));
+
+  views::MenuItemView* overflow_tab_item =
+      FindMenuItemByTitle(more_tabs_item, u"Remote Tab 0");
+  ASSERT_TRUE(overflow_tab_item);
+  EXPECT_TRUE(action_menu->IsTriggerableEvent(overflow_tab_item, middle_click));
+  EXPECT_TRUE(action_menu->ShouldExecuteCommandWithoutClosingMenu(
+      overflow_tab_item->GetCommand(), middle_click));
+
+  menu_control->CloseMenu();
+}
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
+                       OtherDeviceTabsSubmenuZeroOtherDevices) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_TRUE(other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+
+  const std::u16string expected_header = l10n_util::GetStringUTF16(
+      IDS_SEND_TAB_TO_SELF_NO_OTHER_DEVICE_FOUND_TITLE);
+  const std::u16string expected_action =
+      l10n_util::GetStringUTF16(IDS_SEND_TAB_TO_SELF_SIGN_IN_ON_PHONE);
+
+  views::SubmenuView* submenu = other_device_tabs_item->GetSubmenu();
+  ASSERT_TRUE(submenu);
+  ASSERT_THAT(
+      submenu->GetMenuItems(),
+      ElementsAre(Property(&views::MenuItemView::title, expected_header),
+                  Property(&views::MenuItemView::title, expected_action)));
+
+  views::MenuItemView* header_item = submenu->GetMenuItemAt(0);
+  EXPECT_EQ(views::MenuItemView::Type::kTitle, header_item->GetType());
+  EXPECT_FALSE(header_item->GetEnabled());
+
+  views::MenuItemView* sign_in_item = submenu->GetMenuItemAt(1);
+  EXPECT_TRUE(sign_in_item->GetEnabled());
+  EXPECT_FALSE(sign_in_item->GetIcon().IsEmpty());
+
+  base::HistogramTester histogram_tester;
+  action_menu->ExecuteCommand(sign_in_item->GetCommand(), 0);
+  menu_control->CloseMenu();
+
+  histogram_tester.ExpectBucketCount(
+      "WrenchMenu.MenuAction", MENU_ACTION_OTHER_DEVICE_TABS_SIGN_IN_ON_PHONE,
+      1);
+  histogram_tester.ExpectTotalCount(
+      "WrenchMenu.TimeToAction.OtherDeviceTabsSignInOnPhone", 1);
+  histogram_tester.ExpectBucketCount(
+      "Signin.CrossDeviceSigninPromo.OpenedQrCodeBubble",
+      CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu, 1);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return IsCrossDeviceSigninPromoBubbleOpen(browser()->GetProfile());
+  }));
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
+                       OtherDeviceTabsNewBadgeShownAndUsedOnOpenTab) {
+  auto& storage = GetNewBadgeStorage();
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+
+  // Hidden row (signed out): no impression is recorded.
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  menu_control->CloseMenu();
+  EXPECT_EQ(
+      0,
+      storage.ReadNewBadgeData(syncer::kCrossDeviceTabsInAppMenu).show_count);
+
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, base::Time::Now() - base::Minutes(5),
+                        u"Remote Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  // Visible row: the badge is shown. Opening the submenu does not mark the
+  // feature used; opening a tab does.
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_TRUE(other_device_tabs_item);
+  EXPECT_EQ(ui::NewBadgeType::kNew, other_device_tabs_item->new_badge_type());
+
+  action_menu->WillShowMenu(other_device_tabs_item);
+  EXPECT_EQ(
+      0,
+      storage.ReadNewBadgeData(syncer::kCrossDeviceTabsInAppMenu).used_count);
+
+  views::MenuItemView* tab_item =
+      FindMenuItemByTitle(other_device_tabs_item, u"Remote Tab");
+  ASSERT_TRUE(tab_item);
+  action_menu->ExecuteCommand(tab_item->GetCommand(), ui::EF_LEFT_MOUSE_BUTTON);
+  menu_control->CloseMenu();
+
+  EXPECT_EQ(
+      1,
+      storage.ReadNewBadgeData(syncer::kCrossDeviceTabsInAppMenu).used_count);
+}
+
 IN_PROC_BROWSER_TEST_F(ActionAppMenuWithoutOtherDeviceTabsBrowserTest,
                        OtherDeviceTabsSubmenuFlagOff) {
   SignIn();
@@ -1279,6 +1525,267 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuTabSearchPinningBrowserTest,
   ASSERT_TRUE(search_bar);
   search_bar->SetText(l10n_util::GetStringUTF16(IDS_TAB_SEARCH_MENU));
   EXPECT_NE(root->GetMenuItemByID(kActionTabSearch), nullptr);
+
+  menu_control->CloseMenu();
+}
+
+class ActionAppMenuWithDeviceVisibilityBrowserTest
+    : public ActionAppMenuWithOtherDeviceTabsBrowserTest {
+ public:
+  ActionAppMenuWithDeviceVisibilityBrowserTest() {
+    visibility_feature_.InitAndEnableFeature(
+        syncer::kDeviceTabVisibilitySettings);
+  }
+
+ private:
+  base::test::ScopedFeatureList visibility_feature_;
+};
+
+class ActionAppMenuWithDeviceVisibilityFlagOffBrowserTest
+    : public ActionAppMenuWithOtherDeviceTabsBrowserTest {
+ public:
+  ActionAppMenuWithDeviceVisibilityFlagOffBrowserTest() {
+    visibility_feature_.InitAndDisableFeature(
+        syncer::kDeviceTabVisibilitySettings);
+  }
+
+ private:
+  base::test::ScopedFeatureList visibility_feature_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithDeviceVisibilityBrowserTest,
+                       AllDevicesHiddenHidesSubmenuAndReappearsOnNewDevice) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(5), u"Hidden Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  EXPECT_NE(nullptr, menu_control->GetActionAppMenuForTesting()
+                         ->root_menu_item_for_testing()
+                         ->GetMenuItemByID(kActionOtherDeviceTabsSubmenu));
+  menu_control->CloseMenu();
+
+  // Hide the only device: the top-level row should be hidden.
+  SetSessionVisibility(helper, 0, sync_sessions::SessionVisibility::kHidden);
+
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  EXPECT_EQ(nullptr, menu_control->GetActionAppMenuForTesting()
+                         ->root_menu_item_for_testing()
+                         ->GetMenuItemByID(kActionOtherDeviceTabsSubmenu));
+  menu_control->CloseMenu();
+
+  // Adding a new non-hidden device restores the top-level row and shows only
+  // the visible device.
+  helper.AddSession();
+  helper.AddWindow(1);
+  helper.AddTabWithInfo(1, 0, now - base::Minutes(1), u"Visible Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_NE(nullptr, other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+  EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, u"Visible Tab"));
+  EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, u"Hidden Tab"));
+  menu_control->CloseMenu();
+}
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithDeviceVisibilityFlagOffBrowserTest,
+                       FlagOffIgnoresHiddenVisibilityPrefs) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(5), u"Remote Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  SetSessionVisibility(helper, 0, sync_sessions::SessionVisibility::kHidden);
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_NE(nullptr, other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+  EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, u"Remote Tab"));
+  menu_control->CloseMenu();
+}
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithDeviceVisibilityBrowserTest,
+                       OtherDeviceTabsSubmenuManageDeviceTabsVisibility) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(5), u"Remote Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_TRUE(other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+
+  views::SubmenuView* submenu = other_device_tabs_item->GetSubmenu();
+  ASSERT_TRUE(submenu);
+  ASSERT_EQ(3u, submenu->GetMenuItems().size());
+  ASSERT_EQ(4u, submenu->children().size());
+  EXPECT_TRUE(views::IsViewClass<views::MenuSeparator>(submenu->children()[2]));
+
+  views::MenuItemView* manage_item = submenu->GetMenuItemAt(2);
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_OTHER_DEVICE_TABS_MANAGE_VISIBILITY),
+            manage_item->title());
+  EXPECT_TRUE(manage_item->GetEnabled());
+  EXPECT_FALSE(manage_item->GetIcon().IsEmpty());
+
+  const GURL expected_url(chrome::kChromeUIDeviceTabVisibilitySettingsURL);
+  content::TestNavigationObserver navigation_observer(expected_url);
+  navigation_observer.StartWatchingNewWebContents();
+  navigation_observer.WatchExistingWebContents();
+
+  base::HistogramTester histogram_tester;
+  action_menu->ExecuteCommand(manage_item->GetCommand(), 0);
+  menu_control->CloseMenu();
+  navigation_observer.Wait();
+
+  EXPECT_EQ(expected_url, browser()
+                              ->GetTabStripModel()
+                              ->GetActiveWebContents()
+                              ->GetLastCommittedURL());
+  histogram_tester.ExpectBucketCount(
+      "WrenchMenu.MenuAction", MENU_ACTION_OTHER_DEVICE_TABS_MANAGE_VISIBILITY,
+      1);
+  histogram_tester.ExpectTotalCount(
+      "WrenchMenu.TimeToAction.OtherDeviceTabsManageVisibility", 1);
+}
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+IN_PROC_BROWSER_TEST_F(
+    ActionAppMenuWithDeviceVisibilityBrowserTest,
+    OtherDeviceTabsSubmenuOmitsManageVisibilityWhenHistorySyncOff) {
+  SignIn();
+
+  testing::NiceMock<MockAppMenuHost> host;
+  RecentTabsDynamicMenu dynamic_menu(browser(), &host);
+  std::unique_ptr<actions::ActionItem> root =
+      actions::ActionItem::Builder().Build();
+  dynamic_menu.BuildOtherDeviceTabsActions(root.get());
+
+  EXPECT_THAT(GetItemsDepthFirst(root.get()),
+              ElementsAre(l10n_util::GetStringUTF16(
+                              IDS_SEND_TAB_TO_SELF_NO_OTHER_DEVICE_FOUND_TITLE),
+                          l10n_util::GetStringUTF16(
+                              IDS_OTHER_DEVICE_TABS_SYNC_HISTORY)));
+}
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+IN_PROC_BROWSER_TEST_F(
+    ActionAppMenuWithDeviceVisibilityFlagOffBrowserTest,
+    OtherDeviceTabsSubmenuOmitsManageVisibilityWhenFlagDisabled) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(5), u"Remote Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_TRUE(other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+
+  views::SubmenuView* submenu = other_device_tabs_item->GetSubmenu();
+  ASSERT_TRUE(submenu);
+  ASSERT_EQ(2u, submenu->children().size());
+  ASSERT_EQ(2u, submenu->GetMenuItems().size());
+  EXPECT_EQ(GetSessionName(helper, 0), submenu->GetMenuItemAt(0)->title());
+  EXPECT_EQ(u"Remote Tab", submenu->GetMenuItemAt(1)->title());
+  EXPECT_EQ(nullptr,
+            FindMenuItemByTitle(other_device_tabs_item,
+                                l10n_util::GetStringUTF16(
+                                    IDS_OTHER_DEVICE_TABS_MANAGE_VISIBILITY)));
+
+  menu_control->CloseMenu();
+}
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithoutOtherDeviceTabsBrowserTest,
+                       RecentTabsRemoteTabMiddleClickClosesMenu) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  helper.AddSession();
+  helper.AddWindow(0);
+  helper.AddTabWithInfo(0, 0, now - base::Minutes(5), u"Remote Tab");
+  helper.ExportToSessionSync(sync_processor.get());
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* recent_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionRecentTabsSubmenu);
+  ASSERT_TRUE(recent_tabs_item);
+  action_menu->WillShowMenu(recent_tabs_item);
+
+  views::MenuItemView* device_item =
+      FindMenuItemByTitle(recent_tabs_item, GetSessionName(helper, 0));
+  ASSERT_TRUE(device_item);
+  views::MenuItemView* remote_tab_item =
+      FindMenuItemByTitle(device_item, u"Remote Tab");
+  ASSERT_TRUE(remote_tab_item);
+
+  const ui::MouseEvent middle_click(ui::EventType::kMouseReleased, gfx::Point(),
+                                    gfx::Point(), base::TimeTicks(),
+                                    ui::EF_MIDDLE_MOUSE_BUTTON,
+                                    ui::EF_MIDDLE_MOUSE_BUTTON);
+  EXPECT_FALSE(action_menu->ShouldExecuteCommandWithoutClosingMenu(
+      remote_tab_item->GetCommand(), middle_click));
 
   menu_control->CloseMenu();
 }

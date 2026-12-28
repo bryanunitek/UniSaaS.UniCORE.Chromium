@@ -8,8 +8,8 @@
 #include <array>
 #include <cstddef>
 #include <optional>
-#include <string>
 #include <string_view>
+#include <vector>
 
 #include "url/origin.h"
 
@@ -17,11 +17,8 @@ namespace password_manager {
 
 // Identifies the remote actor requesting credential sharing.
 //
-// In standard production use (when no Finch overrides are set), the actor type
-// is determined by matching the caller's HTTPS origin against the built-in
-// allowlist for each actor. When Finch per-actor `"allowed_hosts"` lists in
-// `gemini_config_json` or `search_config_json` are provided, those overrides
-// take precedence over (and augment or remap) the compiled-in default origins.
+// The actor type is determined by matching the caller's HTTPS origin against
+// the compiled-in allowlist for each actor.
 enum class RemoteActorType {
   kGemini,
   kSearch,
@@ -33,10 +30,6 @@ inline constexpr auto kAllRemoteActorTypes = std::to_array<RemoteActorType>({
     RemoteActorType::kSearch,
 });
 
-// Returns the raw Finch JSON configuration string (`gemini_config_json` or
-// `search_config_json`) for `actor_type`.
-std::string GetRemoteActorConfigJson(RemoteActorType actor_type);
-
 // Returns the `RemoteActorType` mapped to `origin`, or `std::nullopt` if
 // remote actor credential sharing is disabled or `origin` is not allowlisted
 // for any actor.
@@ -46,9 +39,28 @@ std::optional<RemoteActorType> GetRemoteActorTypeForOrigin(
 // Returns true if remote actor credential sharing is allowed for `origin`.
 bool IsRemoteActorCredentialSharingAllowedForOrigin(const url::Origin& origin);
 
+// Returns true if `origin` is allowed to embed a `https://search.google.com`
+// direct child iframe that invokes `chrome.requestAgentAuthentication()` or
+// `chrome.requestAgentManualAuthentication()`. Strictly matches
+// `https://www.google.com` (default HTTPS port 443, non-opaque).
+bool IsAllowedSearchIframeEmbedderOrigin(const url::Origin& origin);
+
+// Returns true if a direct child iframe with `origin` embedded in
+// `parent_origin` satisfies the origin-pair policy for isolated Search
+// iframes: non-opaque `origin`, `IsAllowedSearchIframeEmbedderOrigin` for
+// `parent_origin`, distinct from `parent_origin`, and
+// `RemoteActorType::kSearch` enabled for `origin`.
+bool IsAllowedSearchSubframeOriginPair(const url::Origin& origin,
+                                       const url::Origin& parent_origin);
+
 // Returns true if manual authentication is enabled for `actor_type`.
 bool IsRemoteActorManualAuthenticationEnabledForActor(
     RemoteActorType actor_type);
+
+// Returns the compiled-in remote actor origins that require a dedicated
+// renderer process on Desktop (for enabled actor types, when origin isolation
+// is enabled).
+std::vector<url::Origin> GetRemoteActorOriginsRequiringDedicatedProcess();
 
 // Inclusive length limits for remote actor credential sharing identifiers
 // (`gaia_id`, `domain`, `task_id`) and credential fields.

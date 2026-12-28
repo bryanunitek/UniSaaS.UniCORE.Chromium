@@ -514,19 +514,10 @@ void ActorTask::TransitionTo(InternalState::Variant next_state) {
   // Stopped (and stopping) tasks are tracked separately via
   // `UiEventDispatcher::StopTask`.
   if (!stopped_reason()) {
-    ActorTask::State ui_task_state = new_state;
-    // TODO(crbug.com/596037578): Remove this UI state rewrite once
-    // `UiEventDispatcher` distinguishes user-controlled interrupts directly.
-    if (const auto* waiting =
-            std::get_if<InternalState::WaitingOnUser>(&task_state_);
-        waiting &&
-        waiting->control != InternalState::WaitingOnUser::Control::kActor) {
-      ui_task_state = kPausedByActor;
-    }
     ui_event_dispatcher_->OnActorTaskSyncChange(
         ui::UiEventDispatcher::ChangeTaskState{.task_id = id_,
                                                .old_state = old_state,
-                                               .new_state = ui_task_state});
+                                               .new_state = GetUiTaskState()});
   }
   if (flow_logger_ && old_state != new_state) {
     RecordFlowStateTransition(old_state, new_state);
@@ -732,6 +723,10 @@ void ActorTask::PauseInternal(bool from_actor, bool taken_over) {
     return;
   }
 
+  // Suppress re-entrant `Uninterrupt()` while `callback_for_act_` and
+  // `CancelOngoingActions()` run, before entering `InternalState::Paused`.
+  base::AutoReset<bool> pausing(&is_pausing_, true);
+
   // Invoke the callback before changing states so that the client sees the Act
   // result before seeing the state transition.
   if (callback_for_act_) {
@@ -834,6 +829,9 @@ void ActorTask::Interrupt(bool retain_user_control,
 }
 
 void ActorTask::Uninterrupt(std::optional<State> new_state) {
+  if (stopping_reason_.has_value() || is_pausing_) {
+    return;
+  }
   const auto* waiting = std::get_if<InternalState::WaitingOnUser>(&task_state_);
   if (!waiting) {
     return;
@@ -1032,6 +1030,25 @@ void ActorTask::AddActorSurface(ActorSurfaceHandle actor_surface_handle,
     return;
   }
 
+  if (actor_surface->IsTab() && delegate_) {
+    const mojom::ActionResultCode code =
+        delegate_->CanAddTabToTask(id_, tab_handle);
+    if (code != mojom::ActionResultCode::kOk) {
+      journal_->Log(GURL(), id(), "ActorTask::AddTab",
+                    JournalDetailsBuilder()
+                        .Add("tab_id", tab_handle.raw_value())
+                        .Add("result_code", base::ToString(code))
+                        .AddError("Tab rejected by task delegate")
+                        .Build());
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(std::move(callback),
+                         MakeResult(code, /*requires_page_stabilization=*/false,
+                                    "The tab cannot be added to this task.")));
+      return;
+    }
+  }
+
   journal_->Log(
       GURL(), id(), "ActorTask::AddTab",
       JournalDetailsBuilder()
@@ -1057,13 +1074,27 @@ void ActorTask::AddActorSurface(ActorSurfaceHandle actor_surface_handle,
         FROM_HERE, base::BindOnce(std::move(callback), MakeOkResult()));
   }
 
-  // Post-task this delegate call to avoid any performance issues.
-  if (delegate_) {
+  // Post-task this delegate call to avoid any performance issues. Skip for
+  // headless surfaces; `OnActorSurfacePromoted()` notifies once it becomes a
+  // tab.
+  if (delegate_ && actor_surface->IsTab()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&ActorTaskDelegate::OnTabAddedToTask,
                                   delegate_, id_, tab_handle));
   }
   service_->NotifyTaskSurfacesChanged(*this);
+}
+
+ActorTask::State ActorTask::GetUiTaskState() const {
+  // TODO(crbug.com/596037578): Remove this UI state rewrite once
+  // `UiEventDispatcher` distinguishes user-controlled interrupts directly.
+  if (const auto* waiting =
+          std::get_if<InternalState::WaitingOnUser>(&task_state_);
+      waiting &&
+      waiting->control != InternalState::WaitingOnUser::Control::kActor) {
+    return State::kPausedByActor;
+  }
+  return GetState();
 }
 
 void ActorTask::OnActorSurfacePromoted(
@@ -1087,10 +1118,35 @@ void ActorTask::OnActorSurfacePromoted(
 
   // Discards are observed for as long as the surface is in the task.
   ObserveTabDiscard(*state, *tab);
-  NotifyUiOfAddedTab(tab_handle, base::DoNothing());
-  // The delegate already got `OnTabAddedToTask()` when the surface was added,
-  // and hears about the new visible tab through
-  // `OnTaskTabsVisibilityChanged()`.
+  if (IsStateActorControlledAndNotWaiting(GetState())) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ActorTask::NotifyUiOfPromotedTab,
+                                  weak_ptr_factory_.GetWeakPtr(), tab_handle));
+  } else if (!IsCompleted()) {
+    // When the task is paused or waiting on user, avoid dispatching `AddTab`
+    // (which activates the actor overlay/scrim) and instead sync the current
+    // task state to the newly promoted tab.
+    const State ui_task_state = GetUiTaskState();
+    ui_event_dispatcher_->OnActorTaskSyncChange(
+        ui::UiEventDispatcher::ChangeTaskState{.task_id = id_,
+                                               .old_state = ui_task_state,
+                                               .new_state = ui_task_state});
+  }
+  if (!IsCompleted() && flow_delegate_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ActorTask::NotifyFlowDelegateOfAddedTab,
+                                  weak_ptr_factory_.GetWeakPtr(), tab_handle));
+  }
+  // `AddActorSurface()` skips `OnTabAddedToTask()` while the surface is
+  // headless; notify now with the real tab.
+  if (delegate_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ActorTaskDelegate::OnTabAddedToTask,
+                                  delegate_, id_, tab_handle));
+  }
+  if (IsStateActorControlled(GetState())) {
+    UpdateVisibilityTimes();
+  }
   RecomputeHasVisibleTab();
   service_->NotifyTaskSurfacesChanged(*this);
 }
@@ -1108,6 +1164,22 @@ void ActorTask::NotifyUiOfAddedTab(tabs::TabHandle tab_handle,
         FROM_HERE, base::BindOnce(&ActorTask::NotifyFlowDelegateOfAddedTab,
                                   weak_ptr_factory_.GetWeakPtr(), tab_handle));
   }
+}
+
+void ActorTask::NotifyUiOfPromotedTab(tabs::TabHandle tab_handle) {
+  if (!IsStateActorControlledAndNotWaiting(GetState()) || !tab_handle.Get()) {
+    return;
+  }
+  ActorSurfaceHandle actor_surface_handle =
+      ActorSurfaceHandle::From(tab_handle);
+  ActorSurface* actor_surface = actor_surface_handle.Get();
+  if (!actor_surface || !actor_surface->IsTab() ||
+      !HasActorSurface(actor_surface_handle)) {
+    return;
+  }
+  ui_event_dispatcher_->OnActorTaskAsyncChange(
+      ui::UiEventDispatcher::AddTab{.task_id = id_, .handle = tab_handle},
+      base::DoNothing());
 }
 
 void ActorTask::NotifyFlowDelegateOfAddedTab(tabs::TabHandle tab_handle) {

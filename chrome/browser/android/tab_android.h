@@ -19,10 +19,12 @@
 #include "base/observer_list.h"
 #include "base/supports_user_data.h"
 #include "base/types/pass_key.h"
+#include "chrome/android/tab_web_contents_delegate_jni/TabWebContentsDelegateAndroidImpl_shared_jni.h"
 #include "chrome/browser/android/tab_android_data_provider.h"
 #include "chrome/browser/tab/jni_headers/Tab_shared_jni.h"
 #include "chrome/browser/tab/tab_destroy_status.h"
 #include "chrome/browser/tab/web_contents_state.h"
+#include "components/embedder_support/android/context_menu_jni/ContextMenuPopulatorFactory_shared_jni.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -101,10 +103,10 @@ class TabAndroid : public tabs::TabInterface,
 
   // Returns the native TabAndroid stored in the Java Tab represented by
   // |obj|.
-  static TabAndroid* GetNativeTab(JNIEnv* env, jni_zero::JavaRef<jobject> obj);
+  static TabAndroid* GetNativeTab(JNIEnv* env, jni_zero::JavaRef<JTab> obj);
 
   TabAndroid(JNIEnv* env,
-             jni_zero::JavaRef<jobject> obj,
+             jni_zero::JavaRef<JTab> obj,
              Profile* profile,
              int tab_id);
 
@@ -125,8 +127,8 @@ class TabAndroid : public tabs::TabInterface,
   std::unique_ptr<WebContentsStateByteBuffer> GetWebContentsByteBuffer()
       const override;
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() const;
+  jni_zero::ScopedJavaLocalRef<JTab> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<JTab> GetJavaObject() const;
 
   // Return the WebContents, if any, currently owned by this TabAndroid.
   content::WebContents* web_contents() const { return web_contents_.get(); }
@@ -209,20 +211,22 @@ class TabAndroid : public tabs::TabInterface,
   void Destroy();
   void AttachWebContentsToContentLayer(content::WebContents* web_contents);
   bool HasParentCollection();
-  void InitWebContents(
-      JNIEnv* env,
-      bool incognito,
-      bool is_background_tab,
-      content::WebContents* web_contents,
-      jni_zero::JavaRef<jobject> jweb_contents_delegate,
-      jni_zero::JavaRef<jobject> jcontext_menu_populator_factory);
+  void InitWebContents(JNIEnv* env,
+                       bool incognito,
+                       bool is_background_tab,
+                       content::WebContents* web_contents,
+                       jni_zero::JavaRef<JTabWebContentsDelegateAndroidImpl>
+                           jweb_contents_delegate,
+                       jni_zero::JavaRef<JContextMenuPopulatorFactory>
+                           jcontext_menu_populator_factory);
   void InitializeAutofillIfNecessary();
   void GetMemoryUsageBytes(base::OnceCallback<void(int64_t)> callback);
   void OnAlertStateChanged(std::optional<tabs::TabAlert> alert_state);
-  void UpdateDelegates(
-      JNIEnv* env,
-      jni_zero::JavaRef<jobject> jweb_contents_delegate,
-      jni_zero::JavaRef<jobject> jcontext_menu_populator_factory);
+  void UpdateDelegates(JNIEnv* env,
+                       jni_zero::JavaRef<JTabWebContentsDelegateAndroidImpl>
+                           jweb_contents_delegate,
+                       jni_zero::JavaRef<JContextMenuPopulatorFactory>
+                           jcontext_menu_populator_factory);
   void UpdateColorProviderSource();
   void SendDidActivateUpdate();
   void SendWillDeactivateUpdate();
@@ -337,7 +341,7 @@ class TabAndroid : public tabs::TabInterface,
   void UpdateProperties();
   void SetIsDragging(bool dragging);
 
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(JNIEnv* env) const;
+  jni_zero::ScopedJavaLocalRef<JTab> GetJavaObject(JNIEnv* env) const;
 
   tabs::TabDestroyStatus DestroyWebContentsSlowShutdown();
 

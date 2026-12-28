@@ -4,12 +4,14 @@
 
 #include "chrome/browser/ui/views/payments/payment_request_browsertest_base.h"
 
+#include <cstddef>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/barrier_closure.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/notimplemented.h"
@@ -191,7 +193,11 @@ void PaymentRequestBrowserTestBase::OnNotSupportedError() {
   }
 }
 
-void PaymentRequestBrowserTestBase::OnConnectionTerminated() {}
+void PaymentRequestBrowserTestBase::OnConnectionTerminated() {
+  if (on_connection_terminated_callback_) {
+    on_connection_terminated_callback_.Run();
+  }
+}
 
 void PaymentRequestBrowserTestBase::OnPayCalled() {}
 
@@ -344,6 +350,12 @@ void PaymentRequestBrowserTestBase::OnPaymentHandlerThemeColorSet() {
 void PaymentRequestBrowserTestBase::OnDialogSizeCheckAfterBrowserResize() {
   if (event_waiter_) {
     event_waiter_->OnEvent(DialogEvent::DIALOG_SIZE_CHECK_AFTER_BROWSER_RESIZE);
+  }
+}
+
+void PaymentRequestBrowserTestBase::OnUIDisplayed() const {
+  if (event_waiter_) {
+    event_waiter_->OnEvent(DialogEvent::UI_DISPLAYED);
   }
 }
 
@@ -541,6 +553,17 @@ PaymentRequestBrowserTestBase::GetPaymentRequests() {
   return ptrs;
 }
 
+void PaymentRequestBrowserTestBase::WaitForAllPaymentRequestsDestroyed() {
+  if (const size_t live_count = GetPaymentRequests().size(); live_count > 0) {
+    base::RunLoop run_loop;
+    on_connection_terminated_callback_ =
+        base::BarrierClosure(live_count, run_loop.QuitClosure());
+    run_loop.Run();
+    on_connection_terminated_callback_.Reset();
+  }
+  EXPECT_TRUE(GetPaymentRequests().empty());
+}
+
 autofill::PersonalDataManager* PaymentRequestBrowserTestBase::GetDataManager() {
   return autofill::PersonalDataManagerFactory::GetForBrowserContext(
       Profile::FromBrowserContext(GetActiveWebContents()->GetBrowserContext()));
@@ -587,6 +610,7 @@ void PaymentRequestBrowserTestBase::CreatePaymentRequestForTest(
   auto delegate =
       std::make_unique<TestChromePaymentRequestDelegate>(render_frame_host);
   delegate->set_payment_request_dialog_view_observer_for_test(GetWeakPtr());
+  delegate->set_payment_ui_observer(GetWeakPtr());
   delegate->OverridePrefService(&prefs_);
   delegate->OverrideOffTheRecord(is_incognito_);
   delegate->OverrideValidSSL(is_valid_ssl_);
@@ -904,11 +928,6 @@ std::u16string_view PaymentRequestBrowserTestBase::GetErrorLabelForType(
   return static_cast<views::Label*>(view)->GetText();
 }
 
-void PaymentRequestBrowserTestBase::SetCanMakePaymentEnabledPref(
-    bool can_make_payment_enabled) {
-  prefs_.SetBoolean(kCanMakePaymentEnabled, can_make_payment_enabled);
-}
-
 void PaymentRequestBrowserTestBase::ResetEventWaiter(DialogEvent event) {
   event_waiter_ = std::make_unique<autofill::EventWaiter<DialogEvent>>(
       std::list<DialogEvent>{event});
@@ -1034,6 +1053,9 @@ std::ostream& operator<<(
       break;
     case DialogEvent::DIALOG_SIZE_CHECK_AFTER_BROWSER_RESIZE:
       out << "DIALOG_SIZE_CHECK_AFTER_BROWSER_RESIZE";
+      break;
+    case DialogEvent::UI_DISPLAYED:
+      out << "UI_DISPLAYED";
       break;
   }
   return out;

@@ -14,20 +14,17 @@ using jni_zero::JavaRef;
 
 namespace net::android {
 
-void ExtractCertVerifyResult(JavaRef<jobject> result,
+void ExtractCertVerifyResult(JavaRef<JAndroidCertVerifyResult> result,
                              CertVerifyStatusAndroid* status,
                              bool* is_issued_by_known_root,
                              std::vector<std::string>* verified_chain) {
   JNIEnv* env = AttachCurrentThread();
 
-  *status = static_cast<CertVerifyStatusAndroid>(
-      Java_AndroidCertVerifyResult_getStatus(env, result));
+  *status = static_cast<CertVerifyStatusAndroid>(result->getStatus(env));
 
-  *is_issued_by_known_root =
-      Java_AndroidCertVerifyResult_isIssuedByKnownRoot(env, result);
+  *is_issued_by_known_root = result->isIssuedByKnownRoot(env);
 
-  *verified_chain =
-      Java_AndroidCertVerifyResult_getCertificateChainEncoded(env, result);
+  *verified_chain = result->getCertificateChainEncoded(env);
 }
 
 }  // namespace net::android

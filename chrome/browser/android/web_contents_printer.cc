@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <stdint.h>
+
 #include <memory>
 #include <utility>
 #include <vector>
@@ -71,8 +73,7 @@ content::RenderFrameHost* GetTargetFrame(content::WebContents* web_contents,
 }  // namespace
 
 static int64_t JNI_WebContentsPrinter_InitiatePrint(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents,
+    jni_zero::JavaRef<JWebContents> jweb_contents,
     int32_t render_process_id,
     int32_t render_frame_id,
     bool print_selection_only) {
@@ -107,7 +108,7 @@ static int64_t JNI_WebContentsPrinter_InitiatePrint(
 
 static bool JNI_WebContentsPrinter_Print(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents,
+    jni_zero::JavaRef<JWebContents> jweb_contents,
     int32_t render_process_id,
     int32_t render_frame_id,
     bool print_selection_only,
@@ -115,7 +116,7 @@ static bool JNI_WebContentsPrinter_Print(
     int32_t dpi,
     int32_t width,
     int32_t height,
-    jni_zero::JavaRef<jintArray> pages) {
+    jni_zero::JavaRef<JArray<int32_t>> pages) {
   base::ScopedFD scoped_fd(fd);
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
   CHECK(scoped_fd.is_valid());
@@ -174,8 +175,7 @@ static bool JNI_WebContentsPrinter_Print(
 }
 
 static void JNI_WebContentsPrinter_FinishPrint(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> jweb_contents,
+    jni_zero::JavaRef<JWebContents> jweb_contents,
     int32_t render_process_id,
     int32_t render_frame_id) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);

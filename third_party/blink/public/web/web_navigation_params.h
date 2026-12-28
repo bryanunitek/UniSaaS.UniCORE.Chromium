@@ -22,7 +22,6 @@
 #include "services/network/public/mojom/url_loader_factory.mojom-shared.h"
 #include "services/network/public/mojom/url_response_head.mojom-shared.h"
 #include "services/network/public/mojom/web_client_hints_types.mojom-shared.h"
-#include "third_party/blink/public/common/fenced_frame/redacted_fenced_frame_config.h"
 #include "third_party/blink/public/common/frame/frame_policy.h"
 #include "third_party/blink/public/common/frame/view_transition_state.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
@@ -30,6 +29,7 @@
 #include "third_party/blink/public/mojom/blob/blob_url_store.mojom-shared.h"
 #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom-shared.h"
 #include "third_party/blink/public/mojom/frame/policy_container.mojom-forward.h"
+#include "third_party/blink/public/mojom/frame/remote_frame.mojom-forward.h"
 #include "third_party/blink/public/mojom/frame/triggering_event_info.mojom-shared.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-shared.h"
 #include "third_party/blink/public/mojom/navigation/renderer_content_settings.mojom.h"
@@ -51,6 +51,7 @@
 #include "third_party/blink/public/web/web_form_element.h"
 #include "third_party/blink/public/web/web_frame_load_type.h"
 #include "third_party/blink/public/web/web_history_item.h"
+#include "third_party/blink/public/web/web_initiator_navigation_state_params.h"
 #include "third_party/blink/public/web/web_navigation_policy.h"
 #include "third_party/blink/public/web/web_navigation_timings.h"
 #include "third_party/blink/public/web/web_navigation_type.h"
@@ -138,10 +139,10 @@ struct BLINK_EXPORT WebNavigationInfo {
   // ScriptInjectionPolicy is kNavigationProtection.
   WebString script_injector_host;
 
-  // Used to retrieve data related to the initiator of the navigation stored in
-  // the browser process.
-  InitiatorStateToken initiator_state_token;
-  DocumentToken initiator_document_token;
+  // Used to retrieve the InitiatorNavigationState related to the
+  // initiator of the navigation stored in the browser process.
+  std::optional<WebInitiatorNavigationStateParams>
+      initiator_navigation_state_params;
 
   // Whether the navigation initiator frame has the
   // |network::mojom::blink::WebSandboxFlags::kDownloads| bit set in its sandbox
@@ -225,11 +226,6 @@ struct BLINK_EXPORT WebNavigationInfo {
 
   // The frame token of the initiator Frame.
   std::optional<LocalFrameToken> initiator_frame_token;
-
-  // A handle for keeping the initiator RenderFrameHost's
-  // NavigationStateKeepAlive alive until we create the NavigationRequest.
-  CrossVariantMojoRemote<mojom::NavigationStateKeepAliveHandleInterfaceBase>
-      initiator_navigation_state_keep_alive_handle;
 
   // Whether this navigation was initiated by the container, e.g. iframe changed
   // src. Only container-initiated navigation report resource timing to the
@@ -562,11 +558,6 @@ struct BLINK_EXPORT WebNavigationParams {
   // response Link headers).
   std::vector<WebPreconnectInfo> preconnects;
 
-  // If this is a navigation to fenced frame from an interest group auction,
-  // contains URNs mapped to the ad components returned by the winning bid.
-  // Null, otherwise.
-  std::optional<std::vector<WebURL>> ad_auction_components;
-
   // Whether the current context would be allowed to create an opaque-ads
   //  frame (based on the browser-side calculations). See
   // NavigatorAuction::canLoadAdAuctionFencedFrame for usage and
@@ -582,14 +573,6 @@ struct BLINK_EXPORT WebNavigationParams {
   // Provides cached state from the previous Document that will be replaced by
   // this navigation for a ViewTransition.
   std::optional<ViewTransitionState> view_transition_state;
-
-  // If this is a navigation to an "opaque-ads" fenced frame through an ad
-  // auction, this stores the collection of properties that were loaded into a
-  // fenced frame to specify its behavior. This is read into an inner
-  // `FencedFrameConfig` object to give a fenced frame access to the
-  // components associated with the winning bid in an auction.
-  std::optional<FencedFrame::RedactedFencedFrameProperties>
-      fenced_frame_properties;
 
   // Maps the blink runtime-enabled features modified in the browser process to
   // their new enabled/disabled status:

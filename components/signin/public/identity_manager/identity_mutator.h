@@ -12,6 +12,9 @@
 #include "build/build_config.h"
 #include "components/signin/public/identity_manager/primary_account_mutator.h"
 #if BUILDFLAG(IS_ANDROID)
+#include "components/signin/public/android/jni_headers/AccountInfo_shared_jni.h"
+#include "components/signin/public/android/jni_headers/IdentityMutator_shared_jni.h"
+#include "google_apis/gaia/android/jni_headers/CoreAccountId_shared_jni.h"
 #include "google_apis/gaia/core_account_id.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif
@@ -35,11 +38,11 @@ class IdentityMutator;
 class JniIdentityMutator {
  public:
   // JniIdentityMutator is non-copyable, non-movable
-  JniIdentityMutator(IdentityMutator&& other) = delete;
-  JniIdentityMutator const& operator=(IdentityMutator&& other) = delete;
+  JniIdentityMutator(JniIdentityMutator&& other) = delete;
+  JniIdentityMutator& operator=(JniIdentityMutator&& other) = delete;
 
-  JniIdentityMutator(const IdentityMutator& other) = delete;
-  JniIdentityMutator const& operator=(const IdentityMutator& other) = delete;
+  JniIdentityMutator(const JniIdentityMutator& other) = delete;
+  JniIdentityMutator& operator=(const JniIdentityMutator& other) = delete;
 
   // Called by java to mark the account with |account_id| as the primary
   // account, and returns PrimaryAccountMutator::PrimaryAccountError. To
@@ -48,8 +51,7 @@ class JniIdentityMutator {
   //   - setting the primary account is allowed,
   //   - the account username is allowed by policy,
   //   - there is not already a primary account set.
-  int32_t SetPrimaryAccount(JNIEnv* env,
-                            const CoreAccountId& primary_account_id,
+  int32_t SetPrimaryAccount(const CoreAccountId& primary_account_id,
                             int32_t access_point,
                             base::OnceClosure&& prefs_committed_callback);
 
@@ -61,7 +63,6 @@ class JniIdentityMutator {
   //   - the account username is allowed by policy,
   //   - there is not already a primary account set.
   int32_t SetPrimaryAccountWithSyncConsentForTesting(
-      JNIEnv* env,
       const CoreAccountId& primary_account_id,
       int32_t access_point,
       base::OnceClosure&& prefs_committed_callback);
@@ -69,14 +70,14 @@ class JniIdentityMutator {
   // Removes the primary account and revokes the sync consent, but keep the
   // accounts signed in to the web and the tokens. Returns true if the action
   // was successful and false if there was no primary account set.
-  bool RemovePrimaryAccountButKeepTokens(JNIEnv* env, int32_t source_metric);
+  bool RemovePrimaryAccountButKeepTokens(int32_t source_metric);
 
   // Called by java to seed the accounts in the token service with system
   // accounts.
   void SeedAccountsThenReloadAllAccountsWithPrimaryAccount(
       JNIEnv* env,
-      jni_zero::JavaRef<jobjectArray> j_account_infos,
-      jni_zero::JavaRef<jobject> j_primary_account_id);
+      jni_zero::JavaRef<JArray<JAccountInfo>> j_account_infos,
+      jni_zero::JavaRef<JCoreAccountId> j_primary_account_id);
 
  private:
   friend IdentityMutator;
@@ -113,7 +114,7 @@ class IdentityMutator {
 
 #if BUILDFLAG(IS_ANDROID)
   // Get the reference on the java IdentityManager.
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<JIdentityMutator> GetJavaObject();
 #endif
 
   // Returns pointer to the object used to change the signed-in state of the
@@ -140,7 +141,7 @@ class IdentityMutator {
   std::unique_ptr<JniIdentityMutator> jni_identity_mutator_;
 
   // Java-side IdentityMutator object.
-  jni_zero::ScopedJavaGlobalRef<jobject> java_identity_mutator_;
+  jni_zero::ScopedJavaGlobalRef<JIdentityMutator> java_identity_mutator_;
 #endif
 
   // PrimaryAccountMutator instance. May be null if mutation of the primary

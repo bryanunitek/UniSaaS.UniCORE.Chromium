@@ -1389,23 +1389,27 @@ _base = {
 
     deps += [
       ":base_jni",
-      ":base_shared_preferences_jni",
       ":build_info_jni",
       ":bundle_utils_jni",
-      ":content_uri_utils_jni",
       ":features_jni",
       ":file_utils_jni",
-      ":memory_coordinator_jni",
       ":memory_jni",
       ":path_utils_jni",
-      ":process_launcher_jni",
       ":screen_state_receiver_jni",
       ":sys_utils_jni",
       ":tasks_jni",
-      ":virtual_document_path_jni",
       "//base/android/linker:ashmem",
       "//base/version_info/android:version_constants_bridge_jni",
+      "//build:android_buildflags",
       "//third_party/cpu_features:ndk_compat",
+    ]
+    public_deps += [
+      ":base_shared_preferences_jni",
+      ":content_uri_utils_jni",
+      ":java_handler_thread_jni",
+      ":memory_coordinator_jni",
+      ":process_launcher_jni",
+      ":virtual_document_path_jni",
     ]
 
     if (android_ndk_api_level >= 29) {
@@ -1466,8 +1470,6 @@ _base = {
       "android/callback_android.h",
       "android/command_line_android.cc",
       "android/command_line_android.h",
-      "android/int_string_callback.cc",
-      "android/int_string_callback.h",
       "android/java_exception_reporter.cc",
       "android/java_exception_reporter.h",
       "android/jni_android.cc",
@@ -1480,7 +1482,6 @@ _base = {
       "android/jni_string.h",
       "android/jni_utils.cc",
       "android/jni_utils.h",
-      "android/jni_weak_ref.h",
       "android/library_loader/anchor_functions.cc",
       "android/library_loader/anchor_functions.h",
       "android/library_loader/library_loader_hooks.cc",
@@ -1489,7 +1490,6 @@ _base = {
       "android/library_loader/library_prefetcher.h",
       "android/library_loader/library_prefetcher_hooks.cc",
       "android/native_uma_recorder.cc",
-      "android/scoped_java_ref.h",
       "android/statistics_recorder_android.cc",
       "android/token_android.cc",
       "android/token_android.h",
@@ -4795,6 +4795,7 @@ test("base_unittests") {
       "apple/swift_unittest.mm",
       "process/process_apple_unittest.cc",
       "strings/sys_string_conversions_apple_unittest.mm",
+      "test/scoped_ns_user_defaults_override_apple_unittest.mm",
       "types/is_arc_pointer_unittest.mm",
     ]
     deps += [ "//base/apple:swift_test_support" ]
@@ -5247,7 +5248,6 @@ if (is_android) {
       "android/java/src/org/chromium/base/FieldTrialList.java",
       "android/java/src/org/chromium/base/ImportantFileWriterAndroid.java",
       "android/java/src/org/chromium/base/InputHintChecker.java",
-      "android/java/src/org/chromium/base/JavaHandlerThread.java",
       "android/java/src/org/chromium/base/LocaleUtils.java",
       "android/java/src/org/chromium/base/PathService.java",
       "android/java/src/org/chromium/base/PowerMonitor.java",
@@ -5258,7 +5258,6 @@ if (is_android) {
 
   generate_jni("jni_callback_jni") {
     sources = [
-      "android/java/src/org/chromium/base/IntStringCallback.java",
       "android/java/src/org/chromium/base/JniCallbackImpl.java",
       "android/java/src/org/chromium/base/JniOnceCallback.java",
       "android/java/src/org/chromium/base/JniOnceCallback2.java",
@@ -5272,7 +5271,6 @@ if (is_android) {
   android_library("jni_callback_java") {
     public_deps = [ ":jni_callback_jni_java" ]
     sources = [
-      "android/java/src/org/chromium/base/IntStringCallback.java",
       "android/java/src/org/chromium/base/JniCallbackImpl.java",
       "android/java/src/org/chromium/base/JniOnceCallback.java",
       "android/java/src/org/chromium/base/JniOnceCallback2.java",
@@ -5306,6 +5304,12 @@ if (is_android) {
     ]
   }
 
+  # Split out of base_jni so java_handler_thread.h can include its shared JNI
+  # header without exposing all of base_jni in //base's public_deps.
+  generate_jni("java_handler_thread_jni") {
+    sources = [ "android/java/src/org/chromium/base/JavaHandlerThread.java" ]
+  }
+
   generate_jni("token_jni") {
     sources = [
       "android/java/src/org/chromium/base/Token.java",
@@ -5330,8 +5334,9 @@ if (is_android) {
 
   generate_jar_jni("system_jni") {
     classes = [
-      "java/util/UUID.class",
+      "android/graphics/Bitmap.class",
       "android/os/Debug\$MemoryInfo.class",
+      "java/util/UUID.class",
     ]
   }
 
@@ -5464,6 +5469,7 @@ if (is_android) {
     ]
 
     deps = [
+      ":java_handler_thread_jni_java",
       "//third_party/android_deps:com_google_code_findbugs_jsr305_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/jni_zero:jni_zero_java",

@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,7 +17,6 @@
 #include "base/barrier_callback.h"
 #include "base/barrier_closure.h"
 #include "base/check.h"
-#include "base/containers/adapters.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/to_vector.h"
@@ -24,6 +24,7 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/scoped_refptr.h"
@@ -837,7 +838,7 @@ void ContextHubPageHandler::UploadMemoryBankEntries(
                                 },
                                 std::move(callback)));
 
-  for (auto& entry : base::Reversed(valid_entries)) {
+  for (auto& entry : std::views::reverse(valid_entries)) {
     service->SaveMemoryBankEntry(std::move(entry), barrier_callback);
   }
 }

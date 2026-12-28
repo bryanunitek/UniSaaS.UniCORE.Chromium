@@ -138,7 +138,6 @@ source_set("configs") {
       "//chrome/browser/ui/webui/commerce",
       "//chrome/browser/ui/webui/craft",
       "//chrome/browser/ui/webui/critical_actions",
-      "//chrome/browser/ui/webui/data_sharing",
       "//chrome/browser/ui/webui/drive_picker_host",
       "//chrome/browser/ui/webui/feedback",
       "//chrome/browser/ui/webui/indigo_internals",
@@ -850,8 +849,8 @@ if (!is_android) {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/browser_window:create_browser_window",
+      "//chrome/browser/ui/initial_webui:window_creation",
       "//chrome/browser/ui/navigator",
-      "//chrome/browser/ui/waap:window_creation",
       "//components/captive_portal/core:buildflags",
       "//content/public/browser",
       "//ui/base",
@@ -970,6 +969,7 @@ source_set("signin_internals_ui") {
     "//base",
     "//chrome/common",
     "//components/signin/public/base:signin_buildflags",
+    "//components/signin/public/browser",
     "//content/public/browser",
   ]
 

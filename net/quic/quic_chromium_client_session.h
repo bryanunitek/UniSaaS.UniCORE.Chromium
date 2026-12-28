@@ -306,6 +306,16 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
     // valid after the session is closed.
     bool Http3GoAwayReceived() const;
 
+    // Returns true if the session was marked going away locally (e.g. due to a
+    // network or SSL/certificate config change). Remains valid after the
+    // session is closed.
+    bool LocalGoingAway() const;
+
+    // If `LocalGoingAway()` is true and
+    // `kRetryPreStreamRequestsOnSessionGoingAway` is enabled, maps pre-stream
+    // connection/socket errors to `ERR_SESSION_GOING_AWAY`.
+    int MaybeMapLocalGoingAwayError(int rv) const;
+
     // Returns true if the underlying session was ever used to create a stream.
     // Remains valid after the session is closed.
     bool WasEverUsedToCreateStreams() const;
@@ -369,6 +379,7 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
                          bool was_ever_used,
                          bool was_ever_used_to_create_streams,
                          bool http3_goaway_received,
+                         bool local_going_away,
                          const ConnectionMigrationInformation& migration_info);
 
     // Called by |request| to create a stream.
@@ -423,6 +434,9 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
     // Cached value of the session's `http3_goaway_received()`, set when the
     // session is closed. Only read once `session_` is null.
     bool was_http3_goaway_received_ = false;
+    // Cached value of the session's `local_going_away()`, set when the session
+    // is closed. Only read once `session_` is null.
+    bool was_local_going_away_ = false;
   };
 
   // A helper class used to manage a request to create a stream.
@@ -710,6 +724,10 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   // close the connection.
   bool http3_goaway_received() const { return http3_goaway_received_; }
 
+  // Returns true if this session was marked going away locally (e.g. via
+  // `MarkGoingAway()`).
+  bool local_going_away() const { return local_going_away_; }
+
   // Returns true if this side closed the connection with
   // QUIC_CONNECTION_CANCELLED or cancelled it for proactive IP pooling. Unlike
   // error(), this is already set while the pool is notified that the session is
@@ -902,6 +920,11 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   void CloseSessionOnErrorLater(int net_error,
                                 quic::QuicErrorCode quic_error,
                                 quic::ConnectionCloseBehavior behavior);
+
+  // Marks this session as going away, notifies the session pool, cancels any
+  // pending stream or confirmation requests, and schedules closing the
+  // connection if there are no active request streams.
+  void MarkGoingAway();
 
   base::DictValue GetInfoAsValue(const std::set<HostPortPair>& aliases);
 
@@ -1236,6 +1259,14 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   // streams, because closing a stream may cause a new stream to be created.
   void NotifyFactoryOfSessionGoingAway();
 
+  // Schedules closing the connection if this session is going away and has no
+  // active request streams.
+  void MaybeCloseGoingAwaySession();
+
+  // Closes the connection if this session is still going away, connected, and
+  // has no active request streams.
+  void CloseIfGoingAwayAndIdle();
+
   // Posts a task to notify the factory that this session has been closed.
   void NotifyFactoryOfSessionClosedLater();
 
@@ -1373,8 +1404,14 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   // True when the session is going away, and streams may no longer be created
   // on this session. Existing stream will continue to be processed.
   bool going_away_ = false;
+  // True when a task has been posted to close this going-away session if it
+  // remains idle.
+  bool close_if_idle_pending_ = false;
   // True when a valid HTTP/3 GOAWAY frame has been received from the peer.
   bool http3_goaway_received_ = false;
+  // True when the session was marked going away locally (e.g. via
+  // `MarkGoingAway()`).
+  bool local_going_away_ = false;
   // The pool's IP address change count when this session's socket was created.
   uint64_t ip_address_change_generation_ = 0;
   // The local address this session last passed to
@@ -1509,6 +1546,10 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
 };
 
 namespace features {
+
+// When enabled, a QUIC session that is going away is closed once it has no
+// active request streams.
+NET_EXPORT BASE_DECLARE_FEATURE(kQuicCloseGoingAwayIdleSessions);
 
 // When enabled, network disconnect signals don't trigger immediate migration
 // when there is an ongoing migration with probing.

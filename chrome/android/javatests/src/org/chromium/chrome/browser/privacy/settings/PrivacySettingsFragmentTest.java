@@ -38,6 +38,7 @@ import androidx.test.filters.LargeTest;
 import androidx.test.filters.MediumTest;
 
 import org.hamcrest.Matcher;
+import org.hamcrest.Matchers;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -51,10 +52,10 @@ import org.mockito.junit.MockitoRule;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
+import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Feature;
@@ -69,8 +70,6 @@ import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthManager;
 import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthSettingUtils;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.privacy_guide.PrivacyGuideInteractions;
 import org.chromium.chrome.browser.profiles.ProfileManager;
@@ -86,6 +85,7 @@ import org.chromium.chrome.test.util.browser.signin.SigninTestRule;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
+import org.chromium.components.browser_ui.widget.RecyclerViewTestUtils;
 import org.chromium.components.content_settings.ContentSetting;
 import org.chromium.components.content_settings.ContentSettingsType;
 import org.chromium.components.policy.test.annotations.Policies;
@@ -162,7 +162,19 @@ public class PrivacySettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(() -> fragment.getListView().setItemAnimator(null));
     }
 
+    private void waitForRecyclerViewReady() {
+        PrivacySettings fragment = mSettingsActivityTestRule.getFragment();
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    RecyclerView listView = fragment.getListView();
+                    Criteria.checkThat(listView, Matchers.notNullValue());
+                    Criteria.checkThat(listView.getChildCount(), Matchers.greaterThan(0));
+                });
+        RecyclerViewTestUtils.waitForStableRecyclerView(fragment.getListView());
+    }
+
     private void scrollToSetting(Matcher<View> matcher) {
+        waitForRecyclerViewReady();
         onView(allOf(withId(R.id.recycler_view), isDescendantOfA(withId(R.id.preferences_detail))))
                 .perform(RecyclerViewActions.scrollTo(hasDescendant(matcher)));
     }
@@ -224,11 +236,6 @@ public class PrivacySettingsFragmentTest {
             ApplicationTestUtils.finishActivity(activity);
         }
         if (mActionTester != null) mActionTester.tearDown();
-        ChromeSharedPreferences.getInstance()
-                .getEditor()
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING)
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME)
-                .apply();
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(false);
         setPrivacyGuideViewed(false);
         ThreadUtils.runOnUiThreadBlocking(
@@ -238,6 +245,8 @@ public class PrivacySettingsFragmentTest {
                             ContentSettingsType.JAVASCRIPT_OPTIMIZER,
                             ContentSetting.DEFAULT);
                     getPrefService().clearPref(Pref.UNIVERSAL_OPT_OUT_ENABLED);
+                    getPrefService().clearPref(Pref.OS_ADVANCED_PROTECTION_SETTING_ENABLED);
+                    getPrefService().clearPref(Pref.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME);
                 });
     }
 
@@ -372,6 +381,7 @@ public class PrivacySettingsFragmentTest {
         assertFalse(isPrivacyGuideViewed());
 
         // Open the privacy guide
+        scrollToSetting(withText(R.string.privacy_guide_pref_summary));
         onView(withText(R.string.privacy_guide_pref_summary)).perform(click());
         // Tapping on the privacy guide row should mark the privacy guide as viewed
         assertTrue(isPrivacyGuideViewed());
@@ -528,13 +538,6 @@ public class PrivacySettingsFragmentTest {
     public void testInfoShown_AdvancedProtectionOn_FirstRun() {
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
 
-        SharedPreferencesManager preferences = ChromeSharedPreferences.getInstance();
-        preferences
-                .getEditor()
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING)
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME)
-                .apply();
-
         mSettingsActivityTestRule.startSettingsActivity();
         scrollToSetting(withText(R.string.prefs_safe_browsing_title));
         onView(withText(R.string.settings_privacy_and_security_advanced_protection_section_title))
@@ -549,11 +552,7 @@ public class PrivacySettingsFragmentTest {
     @LargeTest
     public void testInfoShown_AdvancedProtectionOn_1DayAfterFirstRun() {
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
-        SharedPreferencesManager preferences = ChromeSharedPreferences.getInstance();
-        preferences.writeBoolean(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING, true);
-        preferences.writeLong(
-                ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME,
-                System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1));
+        setAdvancedProtectionPrefs(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1));
 
         mSettingsActivityTestRule.startSettingsActivity();
         scrollToSetting(withText(R.string.prefs_safe_browsing_title));
@@ -569,11 +568,7 @@ public class PrivacySettingsFragmentTest {
     @LargeTest
     public void testInfoNotShown_AdvancedProtectionOn_91DaysAfterFirstRun() {
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
-        SharedPreferencesManager preferences = ChromeSharedPreferences.getInstance();
-        preferences.writeBoolean(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING, true);
-        preferences.writeLong(
-                ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME,
-                System.currentTimeMillis() - TimeUnit.DAYS.toMillis(91));
+        setAdvancedProtectionPrefs(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(91));
 
         mSettingsActivityTestRule.startSettingsActivity();
         scrollToSetting(withText(R.string.prefs_safe_browsing_title));
@@ -586,13 +581,6 @@ public class PrivacySettingsFragmentTest {
     @LargeTest
     public void testInfoNotShown_AdvancedProtectionOff_FirstRun() {
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(false);
-
-        SharedPreferencesManager preferences = ChromeSharedPreferences.getInstance();
-        preferences
-                .getEditor()
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING)
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME)
-                .apply();
 
         mSettingsActivityTestRule.startSettingsActivity();
         scrollToSetting(withText(R.string.prefs_safe_browsing_title));
@@ -612,13 +600,6 @@ public class PrivacySettingsFragmentTest {
     @DisableFeatures(ChromeFeatureList.AAPM_BLOCKS_WEB_GPU)
     public void testWebGpuStringNotShown_AdvancedProtectionOn_FeatureDisabled() {
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
-
-        SharedPreferencesManager preferences = ChromeSharedPreferences.getInstance();
-        preferences
-                .getEditor()
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING)
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME)
-                .apply();
 
         mSettingsActivityTestRule.startSettingsActivity();
 
@@ -642,13 +623,6 @@ public class PrivacySettingsFragmentTest {
     @EnableFeatures(ChromeFeatureList.AAPM_BLOCKS_WEB_GPU)
     public void testWebGpuStringShown_AdvancedProtectionOn_FeatureEnabled() {
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
-
-        SharedPreferencesManager preferences = ChromeSharedPreferences.getInstance();
-        preferences
-                .getEditor()
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING)
-                .remove(ChromePreferenceKeys.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME)
-                .apply();
 
         mSettingsActivityTestRule.startSettingsActivity();
 
@@ -767,6 +741,17 @@ public class PrivacySettingsFragmentTest {
 
     private PrefService getPrefService() {
         return UserPrefs.get(ProfileManager.getLastUsedRegularProfile());
+    }
+
+    private void setAdvancedProtectionPrefs(long updatedTimeMs) {
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    getPrefService().setBoolean(Pref.OS_ADVANCED_PROTECTION_SETTING_ENABLED, true);
+                    getPrefService()
+                            .setLong(
+                                    Pref.OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME,
+                                    updatedTimeMs);
+                });
     }
 
     @Test

@@ -13,6 +13,7 @@
 #include "printing/buildflags/buildflags.h"
 #include "third_party/blink/public/common/frame/frame_owner_element_type.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/blink/public/mojom/frame/lifecycle.mojom-shared.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -56,7 +57,9 @@ LocalFrameView* RemoteFrameView::ParentFrameView() const {
     return nullptr;
 
   HTMLFrameOwnerElement* owner = remote_frame_->DeprecatedLocalOwner();
-  if (owner && owner->OwnerType() == FrameOwnerElementType::kFencedframe) {
+  if (owner &&
+      (owner->OwnerType() == FrameOwnerElementType::kFencedframe ||
+       owner->OwnerType() == FrameOwnerElementType::kPersistentwidget)) {
     return owner->GetDocument().GetFrame()->View();
   }
 
@@ -74,7 +77,9 @@ LocalFrameView* RemoteFrameView::ParentLocalRootFrameView() const {
     return nullptr;
 
   HTMLFrameOwnerElement* owner = remote_frame_->DeprecatedLocalOwner();
-  if (owner && owner->OwnerType() == FrameOwnerElementType::kFencedframe) {
+  if (owner &&
+      (owner->OwnerType() == FrameOwnerElementType::kFencedframe ||
+       owner->OwnerType() == FrameOwnerElementType::kPersistentwidget)) {
     return owner->GetDocument().GetFrame()->LocalFrameRoot().View();
   }
 

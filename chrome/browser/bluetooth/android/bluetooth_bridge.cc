@@ -8,8 +8,7 @@
 #include "chrome/browser/bluetooth/android/jni_headers/BluetoothBridge_jni.h"
 
 static bool JNI_BluetoothBridge_IsWebContentsConnectedToBluetoothDevice(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> java_web_contents) {
+    jni_zero::JavaRef<JWebContents> java_web_contents) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(java_web_contents);
   return web_contents->IsCapabilityActive(
@@ -17,8 +16,7 @@ static bool JNI_BluetoothBridge_IsWebContentsConnectedToBluetoothDevice(
 }
 
 static bool JNI_BluetoothBridge_IsWebContentsScanningForBluetoothDevices(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> java_web_contents) {
+    jni_zero::JavaRef<JWebContents> java_web_contents) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(java_web_contents);
   return web_contents->IsCapabilityActive(

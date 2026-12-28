@@ -177,6 +177,8 @@ source_set("browser_sources") {
     "download_utils.h",
     "editable_level.h",
     "error_navigation_trigger.h",
+    "execution_context_data.cc",
+    "execution_context_data.h",
     "eye_dropper.h",
     "eye_dropper_listener.h",
     "favicon_status.cc",
@@ -677,9 +679,16 @@ source_set("browser_sources") {
   }
 
   if (is_android) {
-    public_deps += [ "//content/public/android:content_public_browser_jni" ]
+    public_deps += [
+      "//content/public/android:content_public_browser_jni",
+      "//ui/gl:surface_jni_headers",
+    ]
     deps += [
       "//cc/slim",
+
+      # For desktop_capture.cc -> desktop_capturer_android.h ->
+      # ScreenCapture_shared_jni.h.
+      "//content/public/android:content_jni_headers",
       "//third_party/jni_zero",
       "//ui/android",
     ]

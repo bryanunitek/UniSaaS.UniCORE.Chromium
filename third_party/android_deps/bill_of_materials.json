@@ -340,6 +340,11 @@
         "version": "1.14.0-SNAPSHOT"
     },
     {
+        "name": "concurrent",
+        "group": "androidx.concurrent",
+        "version": "1.4.0-SNAPSHOT"
+    },
+    {
         "name": "concurrent-futures",
         "group": "androidx.concurrent",
         "version": "1.4.0-beta01"
@@ -527,7 +532,7 @@
     {
         "name": "exifinterface",
         "group": "androidx.exifinterface",
-        "version": "1.5.0-SNAPSHOT"
+        "version": "1.6.0-SNAPSHOT"
     },
     {
         "name": "fragment",
@@ -1837,7 +1842,7 @@
     {
         "name": "okio-jvm",
         "group": "com.squareup.okio",
-        "version": "3.18.2"
+        "version": "3.19.0"
     },
     {
         "name": "wire-runtime",
@@ -1987,12 +1992,17 @@
     {
         "name": "kotlin-parcelize-runtime",
         "group": "org.jetbrains.kotlin",
-        "version": "2.5.0"
+        "version": "2.5.20-Beta1"
+    },
+    {
+        "name": "kotlin-parcelize-runtime-android",
+        "group": "org.jetbrains.kotlin",
+        "version": "2.5.20-Beta1"
     },
     {
         "name": "kotlin-stdlib",
         "group": "org.jetbrains.kotlin",
-        "version": "2.5.0"
+        "version": "2.5.20-Beta1"
     },
     {
         "name": "kotlin-stdlib-jdk7",

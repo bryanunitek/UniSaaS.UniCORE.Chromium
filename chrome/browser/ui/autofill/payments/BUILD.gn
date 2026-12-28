@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("//build/config/ui.gni")
+import("//components/signin/features.gni")
 
 assert(is_win || is_mac || is_linux || is_chromeos || is_android)
 
@@ -45,6 +46,7 @@ source_set("payments") {
       "payments_churned_users_controller_android.h",
     ]
     public_deps += [
+      "//chrome/browser/mandatory_reauth/android:jni_headers",
       "//chrome/browser/touch_to_fill/autofill/android:public",
       "//chrome/browser/ui/android/autofill/payments",
       "//components/autofill/android:autofill_core_browser_java_enums",
@@ -58,7 +60,6 @@ source_set("payments") {
       "omnibox_autofill_bubble_controller.h",
       "omnibox_autofill_page_action_controller.h",
       "payments_churned_users_bubble_controller.h",
-      "payments_churned_users_page_action_controller.h",
       "wallet_reminder_notice_bubble_controller.h",
       "wallet_reminder_notice_page_action_controller.h",
       "webauthn_dialog.h",
@@ -117,14 +118,13 @@ source_set("impl") {
     "//chrome/app:generated_resources_grit",
     "//chrome/browser:primitives",
     "//chrome/browser/autofill",
-    "//chrome/browser/feature_engagement",
     "//chrome/browser/signin",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/autofill",
     "//components/autofill/content/browser",
-    "//components/feature_engagement",
     "//components/feature_engagement/public:feature_constants",
+    "//components/signin/public/base:signin_buildflags",
     "//components/strings:components_strings_grit",
     "//components/user_prefs",
     "//components/webauthn/content/browser",
@@ -142,6 +142,7 @@ source_set("impl") {
     deps += [
       "//chrome/browser/android:resource_mapper",
       "//chrome/browser/android:settings_navigation_helper",
+      "//chrome/browser/feature_engagement",
       "//chrome/browser/keyboard_accessory/android",
       "//chrome/browser/mandatory_reauth/android:mandatory_reauth",
       "//chrome/browser/mandatory_reauth/android/internal:jni",
@@ -152,6 +153,7 @@ source_set("impl") {
       "//chrome/browser/ui/android/autofill/payments",
       "//chrome/browser/ui/android/tab_model",
       "//chrome/browser/ui/browser_window",
+      "//components/feature_engagement",
       "//components/infobars/core",
       "//components/signin/public/identity_manager",
       "//components/webauthn/android",
@@ -165,7 +167,6 @@ source_set("impl") {
       "omnibox_autofill_bubble_controller.cc",
       "omnibox_autofill_page_action_controller.cc",
       "payments_churned_users_bubble_controller.cc",
-      "payments_churned_users_page_action_controller.cc",
       "wallet_reminder_notice_bubble_controller.cc",
       "wallet_reminder_notice_page_action_controller.cc",
       "webauthn_dialog_controller_impl.cc",
@@ -195,6 +196,10 @@ source_set("impl") {
       "//components/user_prefs",
       "//components/webauthn/content/browser",
     ]
+
+    if (enable_dice_support) {
+      deps += [ "//chrome/browser/ui/signin:cross_device_signin_qr_promo_bubble_controller" ]
+    }
   }
 
   if (toolkit_views) {
@@ -278,6 +283,25 @@ if (!is_android) {
       "//testing/gtest",
     ]
 
+    if (enable_dice_support) {
+      sources += [ "chrome_payments_autofill_client_browsertest.cc" ]
+      deps += [
+        "//base/test:test_support",
+        "//chrome/browser/signin",
+        "//chrome/browser/signin:test_support",
+        "//chrome/browser/sync",
+        "//chrome/browser/ui/autofill",
+        "//chrome/browser/ui/tabs:tab_strip",
+        "//components/autofill/content/browser",
+        "//components/autofill/core/common:test_support",
+        "//components/signin/public/base",
+        "//components/signin/public/identity_manager:test_support",
+        "//components/sync/base",
+        "//components/sync/service",
+        "//testing/gmock",
+      ]
+    }
+
     if (toolkit_views) {
       deps += [
         "//chrome/browser/ui/views/autofill/payments:save_payment_method_and_virtual_card_enroll_confirmation_bubble_views",
@@ -312,7 +336,6 @@ source_set("unit_tests") {
     "//components/autofill/core/browser:test_support",
     "//components/autofill/core/browser/payments:card_unmask_challenge_option",
     "//components/autofill/core/common:features",
-    "//components/feature_engagement/test:test_support",
     "//components/strings:components_strings",
     "//components/strings:components_strings_grit",
     "//components/sync:test_support",
@@ -337,6 +360,8 @@ source_set("unit_tests") {
 
     deps += [
       "//chrome/browser/autofill:test_support",
+      "//chrome/browser/keyboard_accessory/android",
+      "//chrome/browser/keyboard_accessory/android:impl",
       "//chrome/browser/keyboard_accessory/test_utils/android",
       "//chrome/browser/touch_to_fill/autofill/android:test_support",
       "//chrome/browser/ui/android/autofill",
@@ -344,6 +369,7 @@ source_set("unit_tests") {
       "//chrome/browser/ui/android/tab_model:test_support",
       "//components/autofill/android:autofill_core_browser_java_enums",
       "//components/autofill/content/browser:test_support",
+      "//components/feature_engagement/test:test_support",
       "//components/resources:components_scaled_resources",
       "//components/resources:components_scaled_resources_grit",
       "//ui/android",

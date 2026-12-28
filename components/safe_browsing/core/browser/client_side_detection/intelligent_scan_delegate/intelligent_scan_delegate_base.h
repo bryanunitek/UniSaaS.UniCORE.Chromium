@@ -43,6 +43,7 @@ class IntelligentScanDelegateBase : public IntelligentScanDelegate {
   bool ShouldRequestIntelligentScan(ClientPhishingRequest* verdict) override;
   ModelType GetIntelligentScanModelType(
       bool log_failed_eligibility_reason) override;
+  bool IsAtIntelligentScanQuota() override;
   std::optional<base::UnguessableToken> StartIntelligentScan(
       std::string rendered_texts,
       std::string url,
@@ -52,6 +53,7 @@ class IntelligentScanDelegateBase : public IntelligentScanDelegate {
   bool ShouldShowScamWarning(
       std::optional<IntelligentScanVerdict> verdict) override;
   void OnScamWarningShown() override;
+  void RefundIntelligentScanQuota() override;
 
   // KeyedService:
   void Shutdown() override;
@@ -78,11 +80,7 @@ class IntelligentScanDelegateBase : public IntelligentScanDelegate {
   void ResetAllInquiries();
 
   // Functions related to intelligent scan quota:
-  // Returns true if we have reached the quota limit. Also clears expired
-  // timestamps.
-  bool IsAtIntelligentScanQuota();
   void AddIntelligentScanQuota();
-  void RemoveLastIntelligentScanQuota();
 
   const raw_ref<PrefService> pref_;
   // Used for server-side model execution. May be null after shutdown.

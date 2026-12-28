@@ -36,6 +36,11 @@ import {MIN_SEARCH_QUERY_LENGTH, SettingsSearchManagerImpl} from './settings_sea
 // CrA11yAnnouncer reads every message it receives within its own delay.
 const ANNOUNCE_SELECTED_RESULT_DELAY_MS = 100;
 
+interface TitleSegment {
+  text: string;
+  isMatch: boolean;
+}
+
 /** Returns the index of the result whose row `e` was fired on. */
 function getResultIndex(e: Event): number {
   return Number((e.currentTarget as HTMLElement).dataset['index']);
@@ -65,19 +70,24 @@ export class SettingsSearchDropdownElement extends
 
   static override get properties() {
     return {
+      open: {
+        type: Boolean,
+        reflect: true,
+      },
       query: {type: String},
       dismissed_: {type: Boolean},
       results_: {type: Array},
       selectedIndex_: {type: Number},
-      shouldHideDropdown_: {type: Boolean},
     };
   }
 
+  // Reflected as an `open` attribute so <settings-ui> can style the search
+  // field as part of the open card.
+  accessor open: boolean = false;
   accessor query: string = '';
   private accessor dismissed_: boolean = false;
   protected accessor results_: SearchResult[] = [];
   protected accessor selectedIndex_: number = -1;
-  protected accessor shouldHideDropdown_: boolean = true;
 
   private announceDebouncer_: Debouncer =
       new Debouncer(ANNOUNCE_SELECTED_RESULT_DELAY_MS);
@@ -101,7 +111,7 @@ export class SettingsSearchDropdownElement extends
 
     if (changedPrivateProperties.has('dismissed_') ||
         changedPrivateProperties.has('results_')) {
-      this.shouldHideDropdown_ = this.dismissed_ || !this.results_.length;
+      this.open = !this.dismissed_ && this.results_.length > 0;
     }
   }
 
@@ -121,7 +131,7 @@ export class SettingsSearchDropdownElement extends
     // `query` also changed (e.g. typing after dismissing), onQueryChanged_()
     // announces the new results instead.
     if (!queryChanged && changedPrivateProperties.get('dismissed_') === true &&
-        !this.shouldHideDropdown_) {
+        this.open) {
       this.announceResultCount_();
     }
   }
@@ -174,7 +184,7 @@ export class SettingsSearchDropdownElement extends
    * @return Whether a result was selected, i.e. whether results are shown.
    */
   selectPrevious(): boolean {
-    if (this.shouldHideDropdown_) {
+    if (!this.open) {
       return false;
     }
     this.selectedIndex_ = this.selectedIndex_ <= 0 ? this.results_.length - 1 :
@@ -189,7 +199,7 @@ export class SettingsSearchDropdownElement extends
    * @return Whether it navigated, i.e. whether results are shown.
    */
   navigateToSelected(): boolean {
-    if (this.shouldHideDropdown_) {
+    if (!this.open) {
       return false;
     }
     const result = this.results_[Math.max(this.selectedIndex_, 0)];
@@ -307,6 +317,28 @@ export class SettingsSearchDropdownElement extends
     const route = Router.getInstance().getRouteForPath(item.route);
     assert(route);
     return route.getIcon();
+  }
+
+  /**
+   * Splits `item.title` into plain and matched segments using the sorted,
+   * non-overlapping `titleMatchRanges` from FuzzyFinder.
+   */
+  protected getTitleSegments_(item: SearchResult): TitleSegment[] {
+    const {title, titleMatchRanges} = item;
+    const segments: TitleSegment[] = [];
+    let cursor = 0;
+    for (const {start, end} of titleMatchRanges) {
+      assert(start >= cursor && start < end && end <= title.length);
+      if (start > cursor) {
+        segments.push({text: title.slice(cursor, start), isMatch: false});
+      }
+      segments.push({text: title.slice(start, end), isMatch: true});
+      cursor = end;
+    }
+    if (cursor < title.length) {
+      segments.push({text: title.slice(cursor), isMatch: false});
+    }
+    return segments;
   }
 
   protected onResultClick_(e: Event) {

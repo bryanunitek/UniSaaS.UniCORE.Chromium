@@ -17,11 +17,25 @@
 }
 
 #header {
+  display: flex;
+  flex-direction: column;
   height: 116px;
   max-width: 680px;
-  overflow: hidden;
   position: relative;
   width: 100%;
+}
+
+#background {
+  left: 50%;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  user-select: none;
+}
+
+#background img {
+  display: block;
 }
 
 #avatar {
@@ -34,6 +48,35 @@
   transform: translate(-50%, -50%);
   width: 104px;
 }
+
+/* <if expr="not is_chromeos"> */
+#editButtonContainer {
+  display: flex;
+  height: 20px;
+  justify-content: center;
+  margin-inline-start: calc(50% + 22px);
+  margin-top: 90px;
+  width: 20px;
+}
+
+#editButton {
+  --cr-icon-button-fill-color: var(--color-sys-on-surface-subtle,
+      var(--cr-secondary-text-color));
+  --cr-icon-button-icon-size: 16px;
+  --cr-icon-button-size: 20px;
+  background-color: var(--color-sys-surface1);
+  border: 1px solid var(--color-sys-on-primary);
+  box-sizing: border-box;
+  margin: 0;
+  position: relative;
+}
+
+#editButton:hover {
+  background-color: color-mix(
+      in srgb, var(--color-sys-on-surface, currentColor) 8%,
+      var(--color-sys-surface1));
+}
+/* </if> */
 
 #accountInfo {
   align-items: center;
@@ -58,5 +101,13 @@
   margin: 0;
   min-height: 45px;
   padding: 0;
+  width: 100%;
+}
+
+#email {
+  color: var(--cr-secondary-text-color);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
   width: 100%;
 }

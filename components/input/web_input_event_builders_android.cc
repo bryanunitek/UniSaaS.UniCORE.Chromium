@@ -80,7 +80,7 @@ int WebInputEventToAndroidModifier(int web_modifier) {
 }
 
 ui::DomKey GetDomKeyFromEvent(JNIEnv* env,
-                              jni_zero::JavaRef<jobject> android_key_event,
+                              jni_zero::JavaRef<JKeyEvent> android_key_event,
                               int keycode,
                               int modifiers,
                               int unicode_character) {
@@ -111,7 +111,7 @@ ui::DomKey GetDomKeyFromEvent(JNIEnv* env,
 
 bool IsConfirmedPhysicalKeyboardEvent(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> android_key_event) {
+    jni_zero::JavaRef<JKeyEvent> android_key_event) {
   if (android_key_event.is_null()) {
     // Synthetic key event, not enough information to detect source.
     return false;
@@ -123,7 +123,7 @@ bool IsConfirmedPhysicalKeyboardEvent(
 
 WebKeyboardEvent WebKeyboardEventBuilder::Build(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> android_key_event,
+    jni_zero::JavaRef<JKeyEvent> android_key_event,
     WebInputEvent::Type type,
     int modifiers,
     base::TimeTicks time,
@@ -155,8 +155,7 @@ WebKeyboardEvent WebKeyboardEventBuilder::Build(
     // is apparently just how webkit handles it and what it expects.
     unmodified_text_str = u"\r";
   }
-  base::u16cstrlcpy(result.unmodified_text.data(), unmodified_text_str.c_str(),
-                    result.unmodified_text.size());
+  base::u16cstrlcpy(result.unmodified_text, unmodified_text_str);
   result.text = result.unmodified_text;
   result.is_system_key = is_system_key;
   result.is_confirmed_physical_keyboard_input =

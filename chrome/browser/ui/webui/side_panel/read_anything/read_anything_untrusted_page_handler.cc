@@ -22,6 +22,7 @@
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/not_fatal_until.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/types/pass_key.h"
 #include "base/values.h"
@@ -471,6 +472,11 @@ void ReadAnythingUntrustedPageHandler::PrimaryPageChanged(content::Page& page) {
     RecordListenToThisPagePlaybackMetric(/*successful_playback=*/false);
   }
   OnActiveAXTreeIDChanged();
+}
+
+void ReadAnythingUntrustedPageHandler::TitleWasSet(
+    content::NavigationEntry* entry) {
+  SendTabTitle();
 }
 
 void ReadAnythingUntrustedPageHandler::DidUpdateAudioMutingState(bool muted) {
@@ -1105,7 +1111,10 @@ void ReadAnythingUntrustedPageHandler::RequestReadabilityDistillation(
   auto wrapped_callback = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       std::move(callback),
       read_anything::mojom::ReadabilityDistillationResult::kIneligible, "", "");
-  if (!features::IsReadAnythingWithReadabilityEnabled()) {
+  // Return early when Readability is disabled or the active page is not
+  // allowed so `wrapped_callback` resolves with (kIneligible, "", "").
+  if (!features::IsReadAnythingWithReadabilityEnabled() ||
+      !accessibility_bridge_.IsAllowedPage()) {
     return;
   }
 
@@ -1301,9 +1310,12 @@ void ReadAnythingUntrustedPageHandler::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle->HasCommitted() ||
       !navigation_handle->IsInPrimaryMainFrame() ||
-      !navigation_handle->IsSameDocument()) {
+      !navigation_handle->IsSameDocument() ||
+      !accessibility_bridge_.IsAllowedPage()) {
     return;
   }
+
+  SendTabTitle();
 
   // When passing the URL to the untrusted renderer, make sure any credentials
   // are stripped out of the URL.
@@ -1380,8 +1392,15 @@ void ReadAnythingUntrustedPageHandler::OnActiveAXTreeIDChanged() {
         read_anything::mojom::ReadAnythingDistillationState::kNotAttempted;
   }
 
+  SendTabTitle();
+
   content::WebContents* contents = web_contents();
-  if (!contents) {
+  if (!contents || !accessibility_bridge_.IsAllowedPage()) {
+    // Stop observing the tab's translate driver while on a disallowed page and
+    // clear any prior translation state, since we return before Observe()
+    // below.
+    translate_observer_.Reset();
+    SendTranslationState(/*is_translated=*/false);
     accessibility_bridge_.SendActiveTree();
     return;
   }
@@ -1751,6 +1770,25 @@ void ReadAnythingUntrustedPageHandler::SendTranslationState(
   }
   last_sent_is_translated_ = is_translated;
   page_->OnTranslationStateChanged(is_translated);
+}
+
+void ReadAnythingUntrustedPageHandler::SendTabTitle() {
+  // Only forward titles for http, https, and file pages so privileged page
+  // titles do not cross into the untrusted WebUI.
+  // TODO(crbug.com/592285027): Follow the content-forwarding allowlist once
+  // it lands.
+  std::u16string title;
+  if (content::WebContents* contents = web_contents()) {
+    const GURL& url = contents->GetLastCommittedURL();
+    if (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile()) {
+      title = contents->GetTitle();
+    }
+  }
+  if (title == last_sent_tab_title_) {
+    return;
+  }
+  last_sent_tab_title_ = title;
+  page_->OnTabTitleChanged(base::UTF16ToUTF8(title));
 }
 
 translate::ContentTranslateDriver*

@@ -413,8 +413,6 @@ static_library("test_support") {
     "fake_network_url_loader_factory.h",
     "fake_renderer_compositor_frame_sink.cc",
     "fake_renderer_compositor_frame_sink.h",
-    "fenced_frame_test_utils.cc",
-    "fenced_frame_test_utils.h",
     "frame_host_interceptor.cc",
     "frame_host_interceptor.h",
     "gpu_browsertest_helpers.cc",
@@ -924,7 +922,7 @@ group("telemetry_gpu_integration_test_support") {
     "//tools/perf/page_sets/maps_perf_test/worker.js",
 
     # For GpuProcess.video
-    "//content/test/data/media/bear.ogv",
+    "//content/test/data/media/bear.webm",
 
     # For webgl_conformance
     "//third_party/webgl/",
@@ -1631,6 +1629,7 @@ test("content_browsertests") {
     "../browser/payments/payment_app_browsertest.cc",
     "../browser/performance_memory_browsertest.cc",
     "../browser/performance_timeline_browsertest.cc",
+    "../browser/persistent_widgets/persistent_widgets_browsertest.cc",
     "../browser/picture_in_picture/video_picture_in_picture_content_browsertest.cc",
     "../browser/pointer_lock_browsertest.cc",
     "../browser/pointer_lock_browsertest.h",
@@ -1930,7 +1929,6 @@ test("content_browsertests") {
     "//components/favicon/content",
     "//components/history/core/browser:features",
     "//components/input",
-    "//components/metrics/dwa:dwa_builders",
     "//components/metrics/private_metrics",
     "//components/network_session_configurator/common",
     "//components/os_crypt/browser:key_provider_interface",
@@ -2289,6 +2287,9 @@ test("content_browsertests") {
       ":android_test_message_pump_support",
       ":content_browsertests_java",
       "//components/origin_matcher",
+
+      # For transitive *_shared_jni.h includes from //content/browser headers.
+      "//content/public/android:content_jni_headers",
       "//content/shell:content_shell_app",
       "//content/shell/android:content_shell_assets",
       "//content/shell/android:content_shell_jni_headers",
@@ -2410,12 +2411,10 @@ test("content_browsertests") {
       "../browser/renderer_host/unbounded_element_mac_browsertest.mm",
       "../browser/scheduler/responsiveness/native_event_observer_browsertest.mm",
       "../browser/site_per_process_mac_browsertest.mm",
-      "../browser/speech/tts_mac_browsertest.mm",
       "../renderer/render_view_browsertest_mac.mm",
     ]
     deps += [
       "//components/remote_cocoa/app_shim",
-      "//content/services/tts_mac/public/mojom",
       "//third_party/ocmock",
       "//ui/base:features",
       "//ui/events/devices",
@@ -2714,8 +2713,6 @@ test("content_unittests") {
     "../browser/download/save_package_unittest.cc",
     "../browser/embedder_isolation_info_unittest.cc",
     "../browser/eye_dropper_chooser_impl_unittest.cc",
-    "../browser/fenced_frame/fenced_frame_url_mapping_unittest.cc",
-    "../browser/fenced_frame/redacted_fenced_frame_config_mojom_traits_unittest.cc",
     "../browser/field_trial_synchronizer_unittest.cc",
     "../browser/file_system/browser_file_system_helper_unittest.cc",
     "../browser/file_system/file_system_operation_runner_unittest.cc",
@@ -2776,6 +2773,7 @@ test("content_unittests") {
     "../browser/media/session/media_session_impl_unittest.cc",
     "../browser/media/session/media_session_uma_helper_unittest.cc",
     "../browser/media/system_media_controls/system_media_controls_notifier_unittest.cc",
+    "../browser/media/video_playback_metrics_unittest.cc",
     "../browser/media/webaudio/audio_context_manager_impl_unittest.cc",
     "../browser/memory_coordinator/browser_memory_coordinator_impl_unittest.cc",
     "../browser/memory_coordinator/child_memory_consumer_registry_host_unittest.cc",
@@ -3155,6 +3153,7 @@ test("content_unittests") {
     "../renderer/service_worker/service_worker_subresource_loader_unittest.cc",
     "../renderer/skia_benchmarking_extension_unittest.cc",
     "../renderer/v8_value_converter_impl_unittest.cc",
+    "../renderer/webui_jank_monitor_unittest.cc",
     "../renderer/worker/worker_thread_registry_unittest.cc",
     "navigation_simulator_unittest.cc",
     "test_page_unittest.cc",
@@ -3183,7 +3182,6 @@ test("content_unittests") {
       "../browser/renderer_host/text_input_client_mac_unittest.mm",
       "../browser/sandbox_mac_unittest.mm",
       "../browser/speech/tts_mac_unittest.mm",
-      "../browser/speech/tts_synthesizer_host_mac_unittest.cc",
       "../browser/web_contents/web_contents_view_mac_unittest.mm",
       "../browser/web_contents/web_drag_dest_mac_unittest.mm",
       "../browser/web_contents/web_drag_source_mac_unittest.mm",
@@ -3232,6 +3230,7 @@ test("content_unittests") {
       "../browser/renderer_host/navigation_transitions/navigation_entry_screenshot_cache_unittest.cc",
       "../browser/renderer_host/navigation_transitions/navigation_entry_screenshot_manager_unittest.cc",
       "../browser/renderer_host/navigation_transitions/navigation_entry_screenshot_unittest.cc",
+      "../browser/renderer_host/spare_render_process_host_manager_impl_unittest.cc",
       "../browser/screen_orientation/screen_orientation_delegate_android_unittest.cc",
       "../browser/web_contents/color_chooser_unittest.cc",
       "../common/android/child_process_id_unittest.cc",
@@ -3492,6 +3491,7 @@ test("content_unittests") {
     "//ui/gfx/geometry",
     "//ui/gfx/geometry:geometry_skia",
     "//ui/gfx/geometry/mojom:mojom_traits",
+    "//ui/gfx/image/mojom",
     "//ui/gfx/ipc",
     "//ui/gl",
     "//ui/gl:gl_headers",
@@ -3550,10 +3550,6 @@ test("content_unittests") {
   }
 
   if (is_mac) {
-    deps += [
-      "//content/services/tts_mac:tests",
-      "//content/services/tts_mac/public/mojom",
-    ]
     data_deps += [ "//device/fido/strings:fido_test_strings" ]
   }
 
@@ -3712,7 +3708,6 @@ test("content_unittests") {
       "//components/remote_cocoa/common:mojo",
       "//device/fido:icloud_keychain_test_support",
       "//sandbox/mac:seatbelt",
-      "//sandbox/mac:system_services",
       "//third_party/ocmock",
       "//ui/accelerated_widget_mac",
       "//ui/base",
@@ -3767,6 +3762,7 @@ test("content_unittests") {
       "//components/download/internal/common:internal_java",
       "//components/origin_matcher",
       "//content/browser:fontations_name_table_ffi",
+      "//content/browser:reflection_jni_headers",
       "//content/public/android:content_java",
       "//content/public/android:content_jni_headers",
       "//content/public/android:content_main_dex_jni",

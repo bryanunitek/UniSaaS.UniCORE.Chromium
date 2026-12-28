@@ -50,6 +50,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/device/tcp_device_provider.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/devtools/devtools_ui_bindings.h"
@@ -96,6 +97,9 @@
 #include "components/autofill/core/browser/foundations/browser_autofill_manager_test_delegate.h"
 #include "components/autofill/core/browser/studies/autofill_experiments.h"
 #include "components/autofill/core/common/autofill_features.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar.h"
 #include "components/infobars/core/infobar_delegate.h"
@@ -148,8 +152,8 @@
 #include "net/base/network_change_notifier.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/http/http_status_code.h"
-#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "net/test/embedded_test_server/expectation_handler.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "net/test/embedded_test_server/install_default_websocket_handlers.h"
@@ -157,6 +161,7 @@
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
+#include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -3846,8 +3851,11 @@ net::test_server::HttpRequest::HeaderMap OpenInNewTabAndGetRequestHeaders(
   // inspected. 127.0.0.1 is potentially trustworthy, so `Sec-Fetch-*` headers
   // are attached to requests to it.
   net::EmbeddedTestServer target_server;
-  net::test_server::ControllableHttpResponse response(&target_server,
-                                                      "/target");
+  net::test_server::ExpectationHandler handler(&target_server);
+  base::test::TestFuture<net::test_server::HttpRequest> request_future;
+  handler.OnRequest("/target")
+      .RespondWith(net::HTTP_OK)
+      .SetValue(request_future);
   EXPECT_TRUE(target_server.Start());
   const GURL target_url = target_server.GetURL("/target");
 
@@ -3859,13 +3867,8 @@ net::test_server::HttpRequest::HeaderMap OpenInNewTabAndGetRequestHeaders(
   open_in_new_tab(target_url);
   content::WebContents* new_wc = observer.GetWebContents();
 
-  response.WaitForRequest();
-  net::test_server::HttpRequest::HeaderMap headers =
-      response.http_request()->headers;
-  response.Send(net::HTTP_OK);
-  response.Done();
   EXPECT_TRUE(content::WaitForLoadStop(new_wc));
-  return headers;
+  return request_future.Get().headers;
 }
 
 // Same, via `window`'s OpenInNewTab attributed to `initiator_id`.
@@ -6923,6 +6926,48 @@ IN_PROC_BROWSER_TEST_F(DevToolsPopupOpenerTest,
       sibling, GURL("devtools://devtools/remote/serve_rev/@12345/empty.html")));
   EXPECT_EQ("HTTP/1.1 404 Not Found",
             content::EvalJs(sibling, "document.body.innerText.trim()"));
+}
+
+IN_PROC_BROWSER_TEST_F(DevToolsTest,
+                       ScopesAutoGrantedPermissionsToLocalFrontend) {
+  const GURL local_url("devtools://devtools/blank");
+  const GURL remote_url(
+      "devtools://devtools-remote/remote/serve_rev/@12345/empty.html");
+
+  ASSERT_TRUE(chrome_test_utils::NavigateToURL(
+      chrome_test_utils::GetActiveWebContents(this), local_url));
+
+  const HostContentSettingsMap* const settings_map =
+      HostContentSettingsMapFactory::GetForProfile(
+          chrome_test_utils::GetProfile(this));
+
+  struct PermissionExpectation {
+    ContentSettingsType type;
+    ContentSetting expected_default;
+  };
+  static constexpr std::array<PermissionExpectation, 5> kMovedPermissionTypes =
+      {{
+          {ContentSettingsType::POPUPS, CONTENT_SETTING_BLOCK},
+          {ContentSettingsType::MEDIASTREAM_MIC, CONTENT_SETTING_ASK},
+          {ContentSettingsType::MEDIASTREAM_CAMERA, CONTENT_SETTING_ASK},
+          {ContentSettingsType::AUTOMATIC_DOWNLOADS, CONTENT_SETTING_ASK},
+          {ContentSettingsType::FILE_SYSTEM_WRITE_GUARD, CONTENT_SETTING_ASK},
+      }};
+
+  for (const PermissionExpectation& expectation : kMovedPermissionTypes) {
+    SCOPED_TRACE(expectation.type);
+    content_settings::SettingInfo local_info;
+    EXPECT_EQ(CONTENT_SETTING_ALLOW,
+              settings_map->GetContentSetting(local_url, local_url,
+                                              expectation.type, &local_info));
+    EXPECT_EQ(content_settings::SettingSource::kAllowList, local_info.source);
+
+    content_settings::SettingInfo remote_info;
+    EXPECT_EQ(expectation.expected_default,
+              settings_map->GetContentSetting(remote_url, remote_url,
+                                              expectation.type, &remote_info));
+    EXPECT_NE(content_settings::SettingSource::kAllowList, remote_info.source);
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(DevToolsTest,

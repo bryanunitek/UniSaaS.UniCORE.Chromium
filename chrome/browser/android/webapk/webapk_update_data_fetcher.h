@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "base/memory/weak_ptr.h"
+#include "chrome/android/chrome_jni_headers/WebApkUpdateDataFetcher_shared_jni.h"
 #include "components/webapps/browser/android/shortcut_info.h"
 #include "components/webapps/browser/android/webapk/webapk_icons_hasher.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -29,8 +30,7 @@ struct InstallableData;
 // via a JNI (Initialize) call and is destroyed by Java through JniUniquePtr.
 class WebApkUpdateDataFetcher : public content::WebContentsObserver {
  public:
-  WebApkUpdateDataFetcher(JNIEnv* env,
-                          jni_zero::JavaRef<jobject> obj,
+  WebApkUpdateDataFetcher(jni_zero::JavaRef<JWebApkUpdateDataFetcher> obj,
                           const GURL& start_url,
                           const GURL& scope,
                           const GURL& web_manifest_url,
@@ -42,11 +42,10 @@ class WebApkUpdateDataFetcher : public content::WebContentsObserver {
   ~WebApkUpdateDataFetcher() override;
 
   // Replaces the WebContents that is being observed.
-  void ReplaceWebContents(JNIEnv* env,
-                          jni_zero::JavaRef<jobject> java_web_contents);
+  void ReplaceWebContents(jni_zero::JavaRef<JWebContents> java_web_contents);
 
   // Called by the Java counterpart to start checking web manifest changes.
-  void Start(JNIEnv* env, jni_zero::JavaRef<jobject> java_web_contents);
+  void Start(jni_zero::JavaRef<JWebContents> java_web_contents);
 
  private:
   // content::WebContentsObserver:
@@ -68,7 +67,7 @@ class WebApkUpdateDataFetcher : public content::WebContentsObserver {
   void OnWebManifestNotWebApkCompatible();
 
   // Points to the Java object.
-  jni_zero::ScopedJavaGlobalRef<jobject> java_ref_;
+  jni_zero::ScopedJavaGlobalRef<JWebApkUpdateDataFetcher> java_ref_;
 
   // The WebAPK's current start url. Used for recording UMA.
   const GURL start_url_;

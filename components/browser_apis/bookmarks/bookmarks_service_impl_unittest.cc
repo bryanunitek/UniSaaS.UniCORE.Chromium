@@ -11,9 +11,12 @@
 #include "build/build_config.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
+#include "components/bookmarks/common/bookmark_pref_names.h"
 #include "components/bookmarks/test/bookmark_test_helpers.h"
 #include "components/bookmarks/test/test_bookmark_client.h"
 #include "components/browser_apis/bookmarks/testing/default_bookmarks_view.h"
+#include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/testing_pref_service.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
@@ -34,13 +37,16 @@ class BookmarksServiceImplTest : public testing::Test {
 
  protected:
   BookmarksServiceImplTest() {
+    prefs_.registry()->RegisterBooleanPref(
+        bookmarks::prefs::kEditBookmarksEnabled, true);
     auto client = std::make_unique<bookmarks::TestBookmarkClient>();
     client_ = client.get();
     model_ = std::make_unique<bookmarks::BookmarkModel>(std::move(client));
     model_->LoadEmptyForTest();
     auto view = std::make_unique<DefaultBookmarksView>(model_.get());
     view_ = view.get();
-    service_ = std::make_unique<BookmarksServiceImpl>(std::move(view));
+    service_ = std::make_unique<BookmarksServiceImpl>(std::move(view), *client_,
+                                                      prefs_);
 
     mojo::PendingRemote<mojom::BookmarksService> pending_remote;
     service_->Accept(pending_remote.InitWithNewPipeAndPassReceiver());
@@ -55,6 +61,7 @@ class BookmarksServiceImplTest : public testing::Test {
   }
 
   base::test::TaskEnvironment task_environment_;
+  TestingPrefServiceSimple prefs_;
   raw_ptr<bookmarks::TestBookmarkClient> client_;
   std::unique_ptr<bookmarks::BookmarkModel> model_;
   raw_ptr<DefaultBookmarksView> view_;
@@ -758,6 +765,14 @@ mojom::BookmarkNodePtr MakeUrlNode(std::optional<base::Uuid> id,
   return mojom::BookmarkNode::NewUrl(std::move(url_node));
 }
 
+mojom::BookmarkNodePtr MakeFolderNode(std::optional<base::Uuid> id,
+                                      const std::string& title) {
+  auto folder_node = mojom::Folder::New();
+  folder_node->id = id;
+  folder_node->title = title;
+  return mojom::BookmarkNode::NewFolder(std::move(folder_node));
+}
+
 TEST_F(BookmarksServiceImplTest, CreateBookmarkNode_RejectsRootNodeParent) {
   auto result = service_->CreateBookmarkNode(
       GetUuid(model_->root_node()), 0,
@@ -806,6 +821,241 @@ TEST_F(BookmarksServiceImplTest, MoveBookmarkNode_RejectsSelfAndDescendant) {
   EXPECT_EQ(grandchild_result.error()->code,
             mojo_base::mojom::Code::kInvalidArgument);
   EXPECT_EQ(folder->parent(), bar);
+}
+
+TEST_F(BookmarksServiceImplTest, MutationsRejectedWhenEditingDisabled) {
+  const bookmarks::BookmarkNode* bar = model_->bookmark_bar_node();
+  const bookmarks::BookmarkNode* other = model_->other_node();
+  const bookmarks::BookmarkNode* node =
+      model_->AddURL(bar, 0, u"Title", GURL("https://example.com"));
+  prefs_.SetBoolean(bookmarks::prefs::kEditBookmarksEnabled, false);
+
+  // Reads still succeed when editing is disabled.
+  EXPECT_TRUE(service_->GetBookmark(GetUuid(node)).has_value());
+
+  // All mutation RPCs return `kPermissionDenied` without mutating the model.
+  auto create_result = service_->CreateBookmarkNode(
+      GetUuid(bar), 0,
+      MakeUrlNode(std::nullopt, "New", GURL("https://new.example.com")));
+  ASSERT_FALSE(create_result.has_value());
+  EXPECT_EQ(create_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto update_result = service_->UpdateBookmarkNode(
+      MakeUrlNode(GetUuid(node), "Updated", GURL("https://updated.com")));
+  ASSERT_FALSE(update_result.has_value());
+  EXPECT_EQ(update_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto move_result =
+      service_->MoveBookmarkNode(GetUuid(node), GetUuid(other), 0);
+  ASSERT_FALSE(move_result.has_value());
+  EXPECT_EQ(move_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto delete_result = service_->DeleteBookmarkNodes({GetUuid(node)});
+  ASSERT_FALSE(delete_result.has_value());
+  EXPECT_EQ(delete_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  // Policy enforcement runs before input validation (empty batches, null nodes,
+  // and unknown UUIDs all return `kPermissionDenied`).
+  auto empty_delete_result = service_->DeleteBookmarkNodes({});
+  ASSERT_FALSE(empty_delete_result.has_value());
+  EXPECT_EQ(empty_delete_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto null_create_result =
+      service_->CreateBookmarkNode(GetUuid(bar), 0, nullptr);
+  ASSERT_FALSE(null_create_result.has_value());
+  EXPECT_EQ(null_create_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto missing_move_result = service_->MoveBookmarkNode(
+      base::Uuid::GenerateRandomV4(), GetUuid(other), 0);
+  ASSERT_FALSE(missing_move_result.has_value());
+  EXPECT_EQ(missing_move_result.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  EXPECT_EQ(bar->children().size(), 1u);
+  EXPECT_EQ(node->GetTitle(), u"Title");
+
+  // Re-enabling editing allows mutations again.
+  prefs_.SetBoolean(bookmarks::prefs::kEditBookmarksEnabled, true);
+  EXPECT_TRUE(
+      service_
+          ->CreateBookmarkNode(GetUuid(bar), 1,
+                               MakeUrlNode(std::nullopt, "Allowed",
+                                           GURL("https://allowed.example.com")))
+          .has_value());
+  EXPECT_EQ(bar->children().size(), 2u);
+}
+
+TEST_F(BookmarksServiceImplTest, MutationsRejectedForManagedNodes) {
+  class RootRejectingBookmarkClient : public bookmarks::TestBookmarkClient {
+   public:
+    bool IsNodeManaged(const bookmarks::BookmarkNode* node) override {
+      EXPECT_NE(node, nullptr);
+      EXPECT_FALSE(node && node->is_root());
+      return bookmarks::TestBookmarkClient::IsNodeManaged(node);
+    }
+  };
+
+  auto managed_client = std::make_unique<RootRejectingBookmarkClient>();
+  bookmarks::BookmarkPermanentNode* managed_root =
+      managed_client->EnableManagedNode();
+  auto managed_model =
+      std::make_unique<bookmarks::BookmarkModel>(std::move(managed_client));
+  managed_model->LoadEmptyForTest();
+
+  const bookmarks::BookmarkNode* managed_subfolder =
+      managed_model->AddFolder(managed_root, 0, u"Managed Subfolder");
+  const bookmarks::BookmarkNode* managed_url = managed_model->AddURL(
+      managed_subfolder, 0, u"Managed Site", GURL("https://managed.example"));
+  const bookmarks::BookmarkNode* user_bar = managed_model->bookmark_bar_node();
+  const bookmarks::BookmarkNode* user_url = managed_model->AddURL(
+      user_bar, 0, u"User Site", GURL("https://user.example"));
+
+  auto managed_view_ptr =
+      std::make_unique<DefaultBookmarksView>(managed_model.get());
+  DefaultBookmarksView* managed_view = managed_view_ptr.get();
+  BookmarksServiceImpl managed_service(std::move(managed_view_ptr),
+                                       *managed_model->client(), prefs_);
+
+  // Creating under the managed root or a managed subfolder is rejected.
+  auto create_root = managed_service.CreateBookmarkNode(
+      managed_view->GetUuid(managed_root), 0,
+      MakeUrlNode(std::nullopt, "New", GURL("https://new.example")));
+  ASSERT_FALSE(create_root.has_value());
+  EXPECT_EQ(create_root.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto create_sub = managed_service.CreateBookmarkNode(
+      managed_view->GetUuid(managed_subfolder), 0,
+      MakeFolderNode(std::nullopt, "Sub"));
+  ASSERT_FALSE(create_sub.has_value());
+  EXPECT_EQ(create_sub.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  // Updating the managed root, a managed URL, or a managed subfolder is
+  // rejected with `kPermissionDenied`.
+  auto update_root = managed_service.UpdateBookmarkNode(
+      MakeFolderNode(managed_view->GetUuid(managed_root), "Edited Root"));
+  ASSERT_FALSE(update_root.has_value());
+  EXPECT_EQ(update_root.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto update_url = managed_service.UpdateBookmarkNode(
+      MakeUrlNode(managed_view->GetUuid(managed_url), "Edited",
+                  GURL("https://edited.example")));
+  ASSERT_FALSE(update_url.has_value());
+  EXPECT_EQ(update_url.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto update_folder = managed_service.UpdateBookmarkNode(MakeFolderNode(
+      managed_view->GetUuid(managed_subfolder), "Edited Folder"));
+  ASSERT_FALSE(update_folder.has_value());
+  EXPECT_EQ(update_folder.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+  EXPECT_EQ(managed_url->GetTitle(), u"Managed Site");
+  EXPECT_EQ(managed_url->url(), GURL("https://managed.example"));
+  EXPECT_EQ(managed_subfolder->GetTitle(), u"Managed Subfolder");
+  EXPECT_NE(managed_root->GetTitle(), u"Edited Root");
+
+  // Moving the managed root or a managed node out, reordering/moving within the
+  // managed subtree, or moving a user node into a managed folder are all
+  // rejected with `kPermissionDenied`.
+  auto reorder_managed = managed_service.MoveBookmarkNode(
+      managed_view->GetUuid(managed_url),
+      managed_view->GetUuid(managed_subfolder), 0);
+  ASSERT_FALSE(reorder_managed.has_value());
+  EXPECT_EQ(reorder_managed.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto move_between_managed =
+      managed_service.MoveBookmarkNode(managed_view->GetUuid(managed_url),
+                                       managed_view->GetUuid(managed_root), 0);
+  ASSERT_FALSE(move_between_managed.has_value());
+  EXPECT_EQ(move_between_managed.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto move_managed_root = managed_service.MoveBookmarkNode(
+      managed_view->GetUuid(managed_root), managed_view->GetUuid(user_bar), 0);
+  ASSERT_FALSE(move_managed_root.has_value());
+  EXPECT_EQ(move_managed_root.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto move_managed = managed_service.MoveBookmarkNode(
+      managed_view->GetUuid(managed_url), managed_view->GetUuid(user_bar), 0);
+  ASSERT_FALSE(move_managed.has_value());
+  EXPECT_EQ(move_managed.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto move_into_managed = managed_service.MoveBookmarkNode(
+      managed_view->GetUuid(user_url), managed_view->GetUuid(managed_root), 0);
+  ASSERT_FALSE(move_into_managed.has_value());
+  EXPECT_EQ(move_into_managed.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto move_into_managed_sub = managed_service.MoveBookmarkNode(
+      managed_view->GetUuid(user_url), managed_view->GetUuid(managed_subfolder),
+      0);
+  ASSERT_FALSE(move_into_managed_sub.has_value());
+  EXPECT_EQ(move_into_managed_sub.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  // Deleting the managed root or a managed node is rejected (even alongside a
+  // valid user node).
+  auto delete_managed_root = managed_service.DeleteBookmarkNodes(
+      {managed_view->GetUuid(managed_root)});
+  ASSERT_FALSE(delete_managed_root.has_value());
+  EXPECT_EQ(delete_managed_root.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+
+  auto delete_managed = managed_service.DeleteBookmarkNodes(
+      {managed_view->GetUuid(user_url), managed_view->GetUuid(managed_url)});
+  ASSERT_FALSE(delete_managed.has_value());
+  EXPECT_EQ(delete_managed.error()->code,
+            mojo_base::mojom::Code::kPermissionDenied);
+  // Validation is atomic and leaves both user and managed subtrees unchanged.
+  EXPECT_EQ(user_bar->children().size(), 1u);
+  EXPECT_EQ(managed_root->children().size(), 1u);
+  EXPECT_EQ(managed_subfolder->children().size(), 1u);
+
+  // Root-node mutations bypass `BookmarkClient::IsNodeManaged()` and return
+  // `kInvalidArgument` (rather than `kPermissionDenied`).
+  const base::Uuid model_root_id =
+      managed_view->GetUuid(managed_model->root_node());
+  auto create_under_root = managed_service.CreateBookmarkNode(
+      model_root_id, 0,
+      MakeUrlNode(std::nullopt, "Root", GURL("https://root.example")));
+  ASSERT_FALSE(create_under_root.has_value());
+  EXPECT_EQ(create_under_root.error()->code,
+            mojo_base::mojom::Code::kInvalidArgument);
+
+  auto update_model_root = managed_service.UpdateBookmarkNode(
+      MakeFolderNode(model_root_id, "Edited Model Root"));
+  ASSERT_FALSE(update_model_root.has_value());
+  EXPECT_EQ(update_model_root.error()->code,
+            mojo_base::mojom::Code::kInvalidArgument);
+
+  auto move_model_root = managed_service.MoveBookmarkNode(
+      model_root_id, managed_view->GetUuid(user_bar), 0);
+  ASSERT_FALSE(move_model_root.has_value());
+  EXPECT_EQ(move_model_root.error()->code,
+            mojo_base::mojom::Code::kInvalidArgument);
+
+  auto delete_model_root = managed_service.DeleteBookmarkNodes({model_root_id});
+  ASSERT_FALSE(delete_model_root.has_value());
+  EXPECT_EQ(delete_model_root.error()->code,
+            mojo_base::mojom::Code::kInvalidArgument);
+
+  // Unmanaged edits remain allowed when a managed root is enabled.
+  auto create_user = managed_service.CreateBookmarkNode(
+      managed_view->GetUuid(user_bar), 1,
+      MakeUrlNode(std::nullopt, "Allowed", GURL("https://allowed.example")));
+  EXPECT_TRUE(create_user.has_value());
+  EXPECT_EQ(user_bar->children().size(), 2u);
 }
 
 // Note: This test infers deduplication and descendant pruning indirectly from

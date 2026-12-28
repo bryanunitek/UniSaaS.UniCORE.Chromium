@@ -12,10 +12,15 @@ import {isMac, isWindows} from 'chrome://resources/js/platform.js';
 import {FocusOutlineManager} from 'chrome://resources/js/focus_outline_manager.js';
 import {getDeepActiveElement} from 'chrome://resources/js/util.js';
 import {keyDownOn} from 'chrome://webui-test/keyboard_mock_interactions.js';
+import {assertEquals, assertFalse, assertNear, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
+// <if expr="not is_android or is_desktop_android">
 import {html, css, CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-import {assertEquals, assertFalse, assertNear, assertNotEquals, assertThrows, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 import {getTrustedHtml} from 'chrome://webui-test/trusted_html.js';
+// </if>
+// <if expr="not is_android">
+import {assertThrows} from 'chrome://webui-test/chai_assert.js';
+// </if>
+import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 import {getTrustedHTML as getTrustedStaticHtml} from 'chrome://resources/js/static_types.js';
 // clang-format on
 
@@ -28,7 +33,6 @@ suite('CrActionMenu', function() {
   let dialog: HTMLDialogElement;
   let items: NodeListOf<HTMLElement>;
   let dots: HTMLElement;
-  let container: HTMLElement;
   let checkboxFocusableElement: Element|null = null;
 
   setup(function() {
@@ -528,7 +532,7 @@ suite('CrActionMenu', function() {
     document.body.style.direction = 'rtl';
     menu.showAtPosition(config);
     assertTrue(dialog.open);
-    assertEquals(config.left + config.width - menuWidth, dialog.offsetLeft);
+    assertNear(config.left + config.width - menuWidth, dialog.offsetLeft, 1);
     assertEquals(`${config.top}px`, dialog.style.top);
     menu.close();
   });
@@ -536,7 +540,9 @@ suite('CrActionMenu', function() {
   function autoRepositionTest(done: () => void) {
     menu.autoReposition = true;
 
-    dots.style.marginLeft = '800px';
+    const marginLeft =
+        Math.min(800, document.scrollingElement!.clientWidth - 100);
+    dots.style.marginLeft = `${marginLeft}px`;
 
     const dotsRect = dots.getBoundingClientRect();
 
@@ -544,10 +550,9 @@ suite('CrActionMenu', function() {
     menu.showAt(dots);
     assertTrue(dialog.open);
     let menuRect = dialog.getBoundingClientRect();
-    assertEquals(
-        Math.round(dotsRect.left + dotsRect.width),
-        Math.round(menuRect.left + menuRect.width));
-    assertEquals(dotsRect.top, menuRect.top);
+    assertNear(
+        dotsRect.left + dotsRect.width, menuRect.left + menuRect.width, 1);
+    assertNear(dotsRect.top, menuRect.top, 1);
 
     const lastMenuLeft = menuRect.left;
     const lastMenuWidth = menuRect.width;
@@ -560,10 +565,9 @@ suite('CrActionMenu', function() {
       // Test that menu upper-left moved further left.
       assertTrue(menuRect.left < lastMenuLeft);
       // Test that right and top did not move since it is anchored there.
-      assertEquals(
-          Math.round(dotsRect.left + dotsRect.width),
-          Math.round(menuRect.left + menuRect.width));
-      assertEquals(dotsRect.top, menuRect.top);
+      assertNear(
+          dotsRect.left + dotsRect.width, menuRect.left + menuRect.width, 1);
+      assertNear(dotsRect.top, menuRect.top, 1);
       done();
     });
 
@@ -637,7 +641,12 @@ suite('CrActionMenu', function() {
     assertFalse(menu.$.dialog.hasAttribute('aria-roledescription'));
   });
 
+  // <if expr="not is_android or is_desktop_android">
+  // Mobile Android uses a scaled dual visual/layout viewport for the
+  // 20000px-wide test document, causing scrollIntoViewIfNeeded() and
+  // document.scrollingElement bounds to diverge from desktop expectations.
   suite('offscreen scroll positioning', function() {
+    let container: HTMLElement;
     const bodyHeight = 10000;
     const bodyWidth = 20000;
     const containerLeft = 5000;
@@ -744,8 +753,8 @@ suite('CrActionMenu', function() {
       const buttonHeight = dots.offsetHeight;
       const menuWidth = dialog.offsetWidth;
       const menuHeight = dialog.offsetHeight;
-      assertEquals(containerLeft - menuWidth + buttonWidth, dialog.offsetLeft);
-      assertEquals(containerTop - menuHeight + buttonHeight, dialog.offsetTop);
+      assertNear(containerLeft - menuWidth + buttonWidth, dialog.offsetLeft, 1);
+      assertNear(containerTop - menuHeight + buttonHeight, dialog.offsetTop, 1);
       menu.close();
     });
 
@@ -778,6 +787,7 @@ suite('CrActionMenu', function() {
           menu.querySelector('.dropdown-item'), getDeepActiveElement());
     });
   });
+  // </if>
 
   suite('NonModal', function() {
     let menu: CrActionMenuElement;
@@ -825,8 +835,355 @@ suite('CrActionMenu', function() {
       keyDownOn(menu, 0, [], 'Escape');
       assertFalse(menu.getDialog().open);
     });
+
+    test('positions inside offset containing block', function() {
+      document.body.innerHTML = getTrustedStaticHtml`
+        <div id="offsetHost"
+            style="position: relative; top: 40px; left: 60px; width: 400px;
+                   height: 200px;">
+          <button id="dots">...</button>
+          <cr-action-menu non-modal>
+            <button class="dropdown-item">Item</button>
+          </cr-action-menu>
+        </div>
+      `;
+      menu = document.querySelector('cr-action-menu')!;
+      dots = document.querySelector('#dots')!;
+
+      menu.showAtPosition({top: 100, left: 200});
+      let dialogRect = menu.getDialog().getBoundingClientRect();
+      assertNear(100, dialogRect.top, 1);
+      assertNear(200, dialogRect.left, 1);
+
+      menu.showAt(dots, {
+        anchorAlignmentX: AnchorAlignment.AFTER_START,
+        anchorAlignmentY: AnchorAlignment.AFTER_END,
+        noOffset: true,
+      });
+      const dotsRect = dots.getBoundingClientRect();
+      dialogRect = menu.getDialog().getBoundingClientRect();
+      assertNear(dotsRect.left, dialogRect.left, 1);
+      assertNear(dotsRect.bottom, dialogRect.top, 1);
+    });
+
+    test('positions inside offset containing block in rtl', function() {
+      document.body.style.direction = 'rtl';
+      document.body.innerHTML = getTrustedStaticHtml`
+        <div id="offsetHost"
+            style="position: relative; top: 40px; inset-inline-start: 60px;
+                   width: 400px; height: 200px;">
+          <button id="dots">...</button>
+          <cr-action-menu non-modal>
+            <button class="dropdown-item">Item</button>
+          </cr-action-menu>
+        </div>
+      `;
+      menu = document.querySelector('cr-action-menu')!;
+      dots = document.querySelector('#dots')!;
+
+      // In RTL, the X alignment flips, so the menu ends at `left`.
+      menu.showAtPosition({top: 100, left: 200});
+      let dialogRect = menu.getDialog().getBoundingClientRect();
+      assertNear(100, dialogRect.top, 1);
+      assertNear(200, dialogRect.right, 1);
+
+      menu.showAt(dots, {
+        anchorAlignmentX: AnchorAlignment.AFTER_START,
+        anchorAlignmentY: AnchorAlignment.AFTER_END,
+        noOffset: true,
+      });
+      const dotsRect = dots.getBoundingClientRect();
+      dialogRect = menu.getDialog().getBoundingClientRect();
+      assertNear(dotsRect.right, dialogRect.right, 1);
+      assertNear(dotsRect.bottom, dialogRect.top, 1);
+    });
+
+    test('positions inside offset containing block when scrolled', function() {
+      const scrollingElement = document.scrollingElement!;
+      try {
+        document.body.innerHTML = getTrustedStaticHtml`
+          <div style="height: 4000px; width: 2000px;">
+            <div id="offsetHost"
+                style="position: relative; top: 140px; left: 60px;
+                       width: 400px; height: 200px;">
+              <button id="dots">...</button>
+              <cr-action-menu non-modal>
+                <button class="dropdown-item">Item</button>
+              </cr-action-menu>
+            </div>
+          </div>
+        `;
+        scrollingElement.scrollTop = 100;
+        assertNear(100, scrollingElement.scrollTop, 1);
+        menu = document.querySelector('cr-action-menu')!;
+        dots = document.querySelector('#dots')!;
+
+        menu.showAt(dots, {
+          anchorAlignmentX: AnchorAlignment.AFTER_START,
+          anchorAlignmentY: AnchorAlignment.AFTER_END,
+          noOffset: true,
+        });
+        const dotsRect = dots.getBoundingClientRect();
+        const dialogRect = menu.getDialog().getBoundingClientRect();
+        assertNear(dotsRect.left, dialogRect.left, 1);
+        assertNear(dotsRect.bottom, dialogRect.top, 1);
+      } finally {
+        scrollingElement.scrollTop = 0;
+      }
+    });
+
+    // <if expr="not is_android or is_desktop_android">
+    // Mobile/tablet Android uses a scaled shrink-to-fit viewport for the
+    // 3000px-wide test document, preventing horizontal overflow or shifting
+    // RTL `scrollingElement.scrollLeft` clamping relative to desktop.
+    // Scrolls the document horizontally by 100px towards the inline end,
+    // opens the menu below `#dots`, and checks that it's aligned with it.
+    function assertPositionedWhenScrolledHorizontally() {
+      const scrollingElement = document.scrollingElement!;
+      const rtl = document.body.style.direction === 'rtl';
+      try {
+        document.body.innerHTML = getTrustedStaticHtml`
+          <div style="height: 2000px; width: 3000px;">
+            <div id="offsetHost"
+                style="position: relative; top: 40px;
+                       inset-inline-start: 160px; width: 400px;
+                       height: 200px;">
+              <button id="dots">...</button>
+              <cr-action-menu non-modal>
+                <button class="dropdown-item">Item</button>
+              </cr-action-menu>
+            </div>
+          </div>
+        `;
+        // In RTL, `scrollLeft` is 0 at the start and negative towards the
+        // end.
+        scrollingElement.scrollLeft = rtl ? -100 : 100;
+        assertNear(rtl ? -100 : 100, scrollingElement.scrollLeft, 1);
+        menu = document.querySelector('cr-action-menu')!;
+        dots = document.querySelector('#dots')!;
+
+        menu.showAt(dots, {
+          anchorAlignmentX: AnchorAlignment.AFTER_START,
+          anchorAlignmentY: AnchorAlignment.AFTER_END,
+          noOffset: true,
+        });
+        const dotsRect = dots.getBoundingClientRect();
+        const dialogRect = menu.getDialog().getBoundingClientRect();
+        if (rtl) {
+          assertNear(dotsRect.right, dialogRect.right, 1);
+        } else {
+          assertNear(dotsRect.left, dialogRect.left, 1);
+        }
+        assertNear(dotsRect.bottom, dialogRect.top, 1);
+      } finally {
+        scrollingElement.scrollLeft = 0;
+      }
+    }
+
+    test(
+        'positions inside offset containing block when scrolled horizontally',
+        () => {
+          assertPositionedWhenScrolledHorizontally();
+        });
+
+    test(
+        'positions inside offset containing block when scrolled horizontally ' +
+            'in rtl',
+        () => {
+          document.body.style.direction = 'rtl';
+          assertPositionedWhenScrolledHorizontally();
+        });
+    // </if>
+
+    test('positions inside offset containing block in shadow root', () => {
+      document.body.innerHTML = getTrustedStaticHtml`<div id="host"></div>`;
+      const host = document.querySelector<HTMLElement>('#host')!;
+      const shadowRoot = host.attachShadow({mode: 'open'});
+      shadowRoot.innerHTML = getTrustedStaticHtml`
+        <div style="position: relative; top: 40px; left: 60px; width: 400px;
+                    height: 200px;">
+          <button id="dots">...</button>
+          <cr-action-menu non-modal>
+            <button class="dropdown-item">Item</button>
+          </cr-action-menu>
+        </div>
+      `;
+      menu = shadowRoot.querySelector('cr-action-menu')!;
+      dots = shadowRoot.querySelector<HTMLElement>('#dots')!;
+
+      menu.showAt(dots, {
+        anchorAlignmentX: AnchorAlignment.AFTER_START,
+        anchorAlignmentY: AnchorAlignment.AFTER_END,
+        noOffset: true,
+      });
+      const dotsRect = dots.getBoundingClientRect();
+      const dialogRect = menu.getDialog().getBoundingClientRect();
+      assertNear(dotsRect.left, dialogRect.left, 1);
+      assertNear(dotsRect.bottom, dialogRect.top, 1);
+    });
+
+    test('flips at viewport edge inside offset containing block', () => {
+      document.body.innerHTML = getTrustedStaticHtml`
+        <div id="offsetHost"
+            style="position: relative; top: 40px; left: 60px;
+                   width: calc(100vw - 80px); height: 200px;">
+          <button id="dots"
+              style="position: absolute; top: 0; inset-inline-end: 0;">
+            ...
+          </button>
+          <cr-action-menu non-modal>
+            <button class="dropdown-item">An item with a longer label</button>
+          </cr-action-menu>
+        </div>
+      `;
+      menu = document.querySelector('cr-action-menu')!;
+      dots = document.querySelector('#dots')!;
+
+      // There is no room after the start of `#dots`, so the menu flips to end
+      // at its end.
+      menu.showAt(dots, {
+        anchorAlignmentX: AnchorAlignment.AFTER_START,
+        anchorAlignmentY: AnchorAlignment.AFTER_END,
+        noOffset: true,
+      });
+      const dotsRect = dots.getBoundingClientRect();
+      const dialogRect = menu.getDialog().getBoundingClientRect();
+      assertTrue(
+          dialogRect.right <= document.scrollingElement!.clientWidth + 1);
+      assertNear(dotsRect.right, dialogRect.right, 1);
+      assertNear(dotsRect.bottom, dialogRect.top, 1);
+    });
+
+    test('fits its content with a border', () => {
+      document.body.innerHTML = getTrustedStaticHtml`
+        <div id="offsetHost"
+            style="position: relative; top: 40px; left: 60px; width: 400px;
+                   height: 200px;">
+          <button id="dots">...</button>
+          <cr-action-menu non-modal>
+            <button class="dropdown-item">An item with a longer label</button>
+          </cr-action-menu>
+        </div>
+      `;
+      menu = document.querySelector('cr-action-menu')!;
+      dots = document.querySelector('#dots')!;
+      // As in forced colors mode.
+      menu.getDialog().style.border = '2px solid';
+
+      menu.showAt(dots, {
+        anchorAlignmentX: AnchorAlignment.AFTER_START,
+        anchorAlignmentY: AnchorAlignment.AFTER_END,
+        noOffset: true,
+      });
+      // The border doesn't take room from the content.
+      const dialog = menu.getDialog();
+      assertTrue(dialog.scrollWidth <= dialog.clientWidth);
+      assertNear(
+          dots.getBoundingClientRect().left,
+          dialog.getBoundingClientRect().left, 1);
+    });
+
+    // Opens the menu at `#start`, then at `#end` near the end edge of
+    // `#offsetHost`, and checks that the menu keeps its full width there
+    // rather than shrinking to the room left in the host.
+    function assertKeepsFullWidthNearEndEdge() {
+      menu = document.querySelector('cr-action-menu')!;
+      const config = {
+        anchorAlignmentX: AnchorAlignment.AFTER_START,
+        anchorAlignmentY: AnchorAlignment.AFTER_END,
+        noOffset: true,
+      };
+      menu.showAt(document.querySelector<HTMLElement>('#start')!, config);
+      const fullWidth = menu.getDialog().getBoundingClientRect().width;
+      menu.close();
+
+      const end = document.querySelector<HTMLElement>('#end')!;
+      menu.showAt(end, config);
+      const host = document.querySelector<HTMLElement>('#offsetHost')!;
+      const hostRect = host.getBoundingClientRect();
+      const endRect = end.getBoundingClientRect();
+      const roomInHost = document.body.style.direction === 'rtl' ?
+          endRect.right - hostRect.left :
+          hostRect.right - endRect.left;
+      // The label is wider than the room left in the host, and than the
+      // menu's 128px `min-width` (cr_action_menu.css).
+      assertTrue(fullWidth > roomInHost);
+      assertTrue(fullWidth > 128);
+      assertNear(fullWidth, menu.getDialog().getBoundingClientRect().width, 1);
+    }
+
+    test('keeps full width near the end of offset containing block', () => {
+      document.body.innerHTML = getTrustedStaticHtml`
+        <div id="offsetHost"
+            style="position: relative; top: 40px; left: 20px; width: 300px;
+                   height: 200px;">
+          <button id="start">S</button>
+          <button id="end"
+              style="position: absolute; top: 0; inset-inline-end: 0;">
+            E
+          </button>
+          <cr-action-menu non-modal>
+            <button class="dropdown-item">An item with a longer label</button>
+          </cr-action-menu>
+        </div>
+      `;
+      assertKeepsFullWidthNearEndEdge();
+    });
+
+    test(
+        'keeps full width near the end of offset containing block in rtl',
+        () => {
+          document.body.style.direction = 'rtl';
+          document.body.innerHTML = getTrustedStaticHtml`
+            <div id="offsetHost"
+                style="position: relative; top: 40px;
+                       inset-inline-start: 20px; width: 300px;
+                       height: 200px;">
+              <button id="start">S</button>
+              <button id="end"
+                  style="position: absolute; top: 0; inset-inline-end: 0;">
+                E
+              </button>
+              <cr-action-menu non-modal>
+                <button class="dropdown-item">
+                  An item with a longer label
+                </button>
+              </cr-action-menu>
+            </div>
+          `;
+          assertKeepsFullWidthNearEndEdge();
+        });
+
+    test(
+        'keeps full width when nonModal is set synchronously before showAt',
+        () => {
+          document.body.innerHTML = getTrustedStaticHtml`
+            <div id="offsetHost"
+                style="position: relative; top: 40px; left: 20px; width: 300px;
+                       height: 200px;">
+              <button id="start">S</button>
+              <button id="end"
+                  style="position: absolute; top: 0; inset-inline-end: 0;">
+                E
+              </button>
+              <cr-action-menu>
+                <button class="dropdown-item">
+                  An item with a longer label
+                </button>
+              </cr-action-menu>
+            </div>
+          `;
+          menu = document.querySelector('cr-action-menu')!;
+          menu.nonModal = true;
+          assertFalse(menu.hasAttribute('non-modal'));
+          assertKeepsFullWidthNearEndEdge();
+          assertFalse(menu.getDialog().matches(':modal'));
+          assertFalse(menu.hasAttribute('non-modal'));
+        });
   });
 
+  // <if expr="not is_android">
+  // Unbounded elements are disabled on Android emulators / pre-U Android.
   suite('Unbounded', function() {
     let menu: CrActionMenuElement;
     let dots: HTMLElement;
@@ -1325,4 +1682,5 @@ suite('CrActionMenu', function() {
       boundedMenu.remove();
     });
   });
+  // </if>
 });

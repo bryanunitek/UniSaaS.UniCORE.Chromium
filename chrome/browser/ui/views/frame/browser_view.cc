@@ -102,6 +102,7 @@
 #include "chrome/browser/ui/global_error/global_error.h"
 #include "chrome/browser/ui/global_error/global_error_service.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -231,7 +232,6 @@
 #include "chrome/browser/ui/views/update_recommended_message_box.h"
 #include "chrome/browser/ui/views/user_education/browser_user_education_service.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_frame_toolbar_view.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_preload_manager.h"
 #include "chrome/browser/ui/window_close/tab_close_policy.h"
@@ -1475,11 +1475,10 @@ void BrowserView::Show() {
 
   // Keep the `OmniboxLatencyTracker` calls in this block directly around
   // `Show()`. On Windows and ChromeOS, `Show()` usually activates the window
-  // and restores its focus synchronously, so the StartupToReady journey must
-  // start before it, and `OnWindowShown()` drops the journey if `Show()` didn't
-  // activate the window. On macOS and Linux, `OnWindowShown()` notes when
-  // `Show()` returned, which `OmniboxLatencyTracker::kMaxShowToActivationDelay`
-  // is measured from.
+  // and restores its focus synchronously, so the ActivationToReady journey
+  // must be set up before it. On macOS and Linux, where the window is
+  // activated later, `OnWindowShown()` notes when `Show()` returned, which
+  // Omnibox.Latency.ShowToActivation is measured from.
   {
     OmniboxLatencyTracker::OnWindowWillShow(
         browser_, /*show_inactive=*/created_minimized);
@@ -3794,7 +3793,8 @@ void BrowserView::ReparentTopContainerToOverlayViewIfNeeded() {
 }
 
 void BrowserView::ReparentTopContainerToBrowserView() {
-  if (top_container()->parent() == this && tab_strip_view()->parent() == this) {
+  if (top_container()->parent() == this &&
+      horizontal_tab_strip_region_view_->parent() == this) {
     return;
   }
 
@@ -3863,13 +3863,7 @@ void BrowserView::ReparentTabStripAndWebAppViewsToBrowserView(
     return;
   }
 
-  // The TabStrip must be placed in the same position before the reparenting
-  // to maintain the correct Z-order to ensure it can receive mouse events.
-  // See crbug.com/454852658.
-  CHECK(horizontal_tab_strip_region_insertion_index_,
-        base::NotFatalUntil::M162);
-  AddChildViewAt(horizontal_tab_strip_region_view_.get(),
-                 horizontal_tab_strip_region_insertion_index_.value());
+  ReparentTabStripToBrowserView();
 
   // Reparent PWA views that were moved for immersive and ChromeOS tablet
   // mode.
@@ -3879,6 +3873,23 @@ void BrowserView::ReparentTabStripAndWebAppViewsToBrowserView(
   if (web_app_window_title_ && web_app_window_title_->parent() != this) {
     AddChildView(web_app_window_title_.get());
   }
+}
+
+void BrowserView::ReparentTabStripToBrowserView() {
+  if (horizontal_tab_strip_region_view_->parent() == this) {
+    return;
+  }
+
+  // The TabStrip must be placed in the same position before the reparenting
+  // to maintain the correct Z-order to ensure it can receive mouse events.
+  // See crbug.com/454852658.
+  CHECK(top_container_insertion_index_);
+  CHECK(horizontal_tab_strip_region_insertion_index_);
+  CHECK_LT(top_container_insertion_index_.value(),
+           horizontal_tab_strip_region_insertion_index_.value());
+  const size_t index = horizontal_tab_strip_region_insertion_index_.value() -
+                       (top_container_->parent() == this ? 0 : 1);
+  AddChildViewAt(horizontal_tab_strip_region_view_.get(), index);
 }
 
 void BrowserView::EnsureFocusOrder() {
@@ -4194,6 +4205,10 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                             bool active) {
   if (browser_->GetWindow()) {
     if (active) {
+      // Note the activation before `RestoreFocus()`, so
+      // Omnibox.Latency.ShowToActivation doesn't include focusing the omnibox
+      // or opening its popup.
+      OmniboxLatencyTracker::OnWindowActivated(browser_);
       if (restore_focus_on_activation_.has_value() &&
           restore_focus_on_activation_.value()) {
         restore_focus_on_activation_ = false;
@@ -6212,6 +6227,15 @@ void BrowserView::OnGlobalErrorsChanged() {
 
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView, ImmersiveModeController::Observer implementation:
+void BrowserView::OnImmersiveRevealStarted() {
+  if (browser_->IsDeleteScheduled()) {
+    return;
+  }
+  if (top_container_) {
+    top_container_->SchedulePaintIfPaintingFrame();
+  }
+}
+
 void BrowserView::OnImmersiveFullscreenEntered() {
   if (auto* controller =
           tabs::VerticalTabStripStateController::From(browser())) {
@@ -6291,6 +6315,9 @@ void BrowserView::PaintAsActiveChanged() {
         browser_widget_->ShouldPaintAsActive());
   }
   FrameColorsChanged();
+  if (top_container_) {
+    top_container_->SchedulePaintIfPaintingFrame();
+  }
 }
 
 void BrowserView::TreeActiveChanged() {

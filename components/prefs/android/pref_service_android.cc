@@ -15,7 +15,7 @@
 #include "components/prefs/scoped_user_pref_update.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
-#include "components/prefs/android/jni_headers/PrefService_jni.h"
+#include "components/prefs/android/pref_service_jni/PrefService_jni.h"
 
 using jni_zero::AttachCurrentThread;
 using jni_zero::JavaRef;
@@ -47,33 +47,34 @@ PrefServiceAndroid::PrefServiceAndroid(PrefService* pref_service)
 
 PrefServiceAndroid::~PrefServiceAndroid() {
   if (java_ref_) {
-    Java_PrefService_clearNativePtr(AttachCurrentThread(), java_ref_);
+    java_ref_->clearNativePtr(AttachCurrentThread());
     java_ref_.Reset();
   }
 }
 
 // static
-PrefService* PrefServiceAndroid::FromPrefServiceAndroid(JavaRef<jobject> obj) {
+PrefService* PrefServiceAndroid::FromPrefServiceAndroid(
+    JavaRef<JPrefService> obj) {
   if (obj.is_null()) {
     return nullptr;
   }
 
   PrefServiceAndroid* pref_service_android =
       reinterpret_cast<PrefServiceAndroid*>(
-          Java_PrefService_getNativePointer(AttachCurrentThread(), obj));
+          obj->getNativePointer(AttachCurrentThread()));
   if (!pref_service_android) {
     return nullptr;
   }
   return pref_service_android->pref_service_;
 }
 
-ScopedJavaLocalRef<jobject> PrefServiceAndroid::GetJavaObject() {
+ScopedJavaLocalRef<JPrefService> PrefServiceAndroid::GetJavaObject() {
   JNIEnv* env = AttachCurrentThread();
   if (!java_ref_) {
     java_ref_.Reset(
-        Java_PrefService_create(env, reinterpret_cast<intptr_t>(this)));
+        PrefServiceJni::create(env, reinterpret_cast<intptr_t>(this)));
   }
-  return ScopedJavaLocalRef<jobject>(java_ref_);
+  return ScopedJavaLocalRef<JPrefService>(java_ref_);
 }
 
 void PrefServiceAndroid::ClearPref(const std::string& preference) {

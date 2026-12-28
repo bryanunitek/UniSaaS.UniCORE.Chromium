@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <atomic>
+#include <limits>
 
 #include "base/memory/raw_ptr.h"
 #include "base/sync_socket.h"
@@ -26,6 +27,11 @@ namespace media {
 // audio thread via the AudioDeviceThread::Callback interface/class.
 class MEDIA_EXPORT AudioDeviceThread : public base::PlatformThread::Delegate {
  public:
+  // Special SyncSocket signal indicating that the writer is done and closing
+  // the connection cleanly, so subsequent EOF is not reported as an error.
+  static constexpr uint32_t kExitSignal =
+      std::numeric_limits<uint32_t>::max() - 1;
+
   // This is the callback interface/base class that Audio[Output|Input]Device
   // implements to render input/output data. The callbacks run on the
   // thread owned by AudioDeviceThread.
@@ -88,6 +94,11 @@ class MEDIA_EXPORT AudioDeviceThread : public base::PlatformThread::Delegate {
   // synchronous process and the thread will stop before the method returns.
   // Blocking call, see base/threading/thread_restrictions.h.
   ~AudioDeviceThread() override;
+
+  // Joins the audio thread without requesting shutdown, so tests can wait for
+  // the thread to exit on its own (e.g., after sending kExitSignal).
+  // Blocking call, see base/threading/thread_restrictions.h.
+  void JoinForTesting();
 
  private:
 #if BUILDFLAG(IS_APPLE)

@@ -27,11 +27,13 @@
 #include "chrome/browser/ui/views/agents/agent_tab_strip_button.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_button.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_control_button.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/views/chrome_views_test_base.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
@@ -41,14 +43,19 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_node_data.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
+#include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/event_utils.h"
+#include "ui/events/types/event_type.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia.h"
@@ -57,10 +64,12 @@
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/animation/ink_drop_state.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/style/platform_style.h"
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/test/views_drawing_test_utils.h"
 #include "ui/views/view.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
@@ -72,14 +81,18 @@ using ::testing::_;
 
 constexpr char kExtensionIdA[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 constexpr char kExtensionIdB[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+constexpr char kExtensionIdC[] = "cccccccccccccccccccccccccccccccc";
 
 class AgentToolbarButtonsContainerTest : public ChromeViewsTestBase {
  protected:
   void SetUp() override {
     ChromeViewsTestBase::SetUp();
     profile_ = std::make_unique<TestingProfile>();
+    SetShowNotificationCenterButton(true);
     ON_CALL(browser_, GetProfile())
         .WillByDefault(testing::Return(profile_.get()));
+    ON_CALL(browser_, GetSessionID())
+        .WillByDefault(testing::ReturnRef(session_id_));
     service_ = std::make_unique<AgentService>(profile_.get());
     Agent agent_a(kExtensionIdA);
     agent_a.title = u"Agent A";
@@ -151,8 +164,16 @@ class AgentToolbarButtonsContainerTest : public ChromeViewsTestBase {
     ASSERT_TRUE(service_->SetConversations(extension_id, {conversation}));
   }
 
+  // Sets the notification center button preference. When it is off, each agent
+  // button shows its own status indicator.
+  void SetShowNotificationCenterButton(bool show) {
+    profile_->GetPrefs()->SetBoolean(prefs::kAgentsShowNotificationCenterButton,
+                                     show);
+  }
+
   std::unique_ptr<TestingProfile> profile_;
   std::unique_ptr<AgentService> service_;
+  const SessionID session_id_ = SessionID::NewUnique();
   testing::NiceMock<MockBrowserWindowInterface> browser_;
   std::unique_ptr<views::Widget> widget_;
 };
@@ -339,7 +360,7 @@ TEST_F(AgentToolbarButtonsContainerTest,
        NotificationCenterButtonShowsUnseenFailedConversation) {
   AgentToolbarButtonsContainer* container = CreateContainerInWidget();
   SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kFailed);
-  EXPECT_EQ(Agent::Status::kFailed,
+  EXPECT_EQ(Agent::Status::kNeedsHumanInput,
             GetNotificationCenterButton(container)->GetDisplayState());
 }
 
@@ -366,6 +387,146 @@ TEST_F(AgentToolbarButtonsContainerTest,
   ASSERT_TRUE(service_->SetConversations(kExtensionIdA, {}));
   EXPECT_EQ(Agent::Status::kIdle,
             GetNotificationCenterButton(container)->GetDisplayState());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       NotificationCenterButtonHiddenByDefault) {
+  profile_->GetPrefs()->ClearPref(prefs::kAgentsShowNotificationCenterButton);
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  EXPECT_FALSE(GetNotificationCenterButton(container)->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, ShowsAgentStatusIndicatorByDefault) {
+  profile_->GetPrefs()->ClearPref(prefs::kAgentsShowNotificationCenterButton);
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  EXPECT_TRUE(GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       HidesAgentStatusIndicatorWithNotificationCenterButton) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  EXPECT_FALSE(
+      GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, PrefOffHidesNotificationCenterButton) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  EXPECT_FALSE(GetNotificationCenterButton(container)->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefOffResetsNotificationCenterButtonToIdle) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  EXPECT_EQ(Agent::Status::kIdle,
+            GetNotificationCenterButton(container)->GetDisplayState());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, PrefOffShowsAgentStatusIndicator) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  EXPECT_TRUE(GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefOffAtCreationShowsAgentStatusIndicator) {
+  SetShowNotificationCenterButton(false);
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  EXPECT_TRUE(GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefOffKeepsIdleAgentStatusIndicatorHidden) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  EXPECT_FALSE(
+      GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefBackOnShowsNotificationCenterButton) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  SetShowNotificationCenterButton(true);
+  EXPECT_TRUE(GetNotificationCenterButton(container)->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefBackOnRestoresNotificationCenterButtonDisplayState) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  SetShowNotificationCenterButton(true);
+  EXPECT_EQ(Agent::Status::kOngoing,
+            GetNotificationCenterButton(container)->GetDisplayState());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefOnAtCreationDoesNotRunAgentSpinner) {
+  auto rich_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  EXPECT_FALSE(GetButton(container, 0)->IsSpinnerRunningForTesting());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, PrefOffStartsAgentSpinner) {
+  auto rich_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  EXPECT_TRUE(GetButton(container, 0)->IsSpinnerRunningForTesting());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, PrefBackOnStopsAgentSpinner) {
+  auto rich_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  SetShowNotificationCenterButton(true);
+  EXPECT_FALSE(GetButton(container, 0)->IsSpinnerRunningForTesting());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, PrefBackOnHidesAgentStatusIndicator) {
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  SetShowNotificationCenterButton(true);
+  EXPECT_FALSE(
+      GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefOffAppliesToRecreatedAgentButtons) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  SetShowNotificationCenterButton(false);
+  std::vector<Agent> agents;
+  agents.emplace_back(kExtensionIdB);
+  service_->SetAgentsForTesting(std::move(agents));
+  SetConversationStatus(kExtensionIdB, Agent::Conversation::Status::kOngoing);
+  EXPECT_TRUE(GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PrefOnHidesRecreatedAgentButtonStatusIndicator) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  std::vector<Agent> agents;
+  agents.emplace_back(kExtensionIdB);
+  service_->SetAgentsForTesting(std::move(agents));
+  SetConversationStatus(kExtensionIdB, Agent::Conversation::Status::kOngoing);
+  EXPECT_FALSE(
+      GetButton(container, 0)->StatusOverlayForTesting()->GetVisible());
 }
 
 TEST_F(AgentToolbarButtonsContainerTest, UpdatesButtonsInPlace) {
@@ -416,6 +577,12 @@ class TestActionObserver : public AgentService::Observer {
     last_extension_id_ = extension_id;
     last_action_ = action;
   }
+  void OnEntryPointAction(
+      const extensions::ExtensionId& extension_id,
+      const AgentService::EntryPointAction& action) override {
+    last_entry_point_extension_id_ = extension_id;
+    last_entry_point_action_ = action;
+  }
 
   const extensions::ExtensionId& last_extension_id() const {
     return last_extension_id_;
@@ -423,10 +590,19 @@ class TestActionObserver : public AgentService::Observer {
   const std::optional<AgentService::FlyoutAction>& last_action() const {
     return last_action_;
   }
+  const extensions::ExtensionId& last_entry_point_extension_id() const {
+    return last_entry_point_extension_id_;
+  }
+  const std::optional<AgentService::EntryPointAction>& last_entry_point_action()
+      const {
+    return last_entry_point_action_;
+  }
 
  private:
   extensions::ExtensionId last_extension_id_;
   std::optional<AgentService::FlyoutAction> last_action_;
+  extensions::ExtensionId last_entry_point_extension_id_;
+  std::optional<AgentService::EntryPointAction> last_entry_point_action_;
 };
 
 TEST_F(AgentToolbarButtonsContainerTest, ClickDispatchesNewFullScreenChat) {
@@ -447,6 +623,12 @@ TEST_F(AgentToolbarButtonsContainerTest, ClickDispatchesNewFullScreenChat) {
   ASSERT_TRUE(observer.last_action().has_value());
   EXPECT_EQ(AgentService::FlyoutAction::Type::kNewConversation,
             observer.last_action()->type);
+  EXPECT_EQ(kExtensionIdA, observer.last_entry_point_extension_id());
+  ASSERT_TRUE(observer.last_entry_point_action().has_value());
+  EXPECT_EQ(AgentService::EntryPointAction::Type::kNewConversation,
+            observer.last_entry_point_action()->type);
+  EXPECT_EQ(session_id_.id(), observer.last_entry_point_action()->window_id);
+  EXPECT_EQ(std::nullopt, observer.last_entry_point_action()->tab_id);
 }
 
 TEST_F(AgentToolbarButtonsContainerTest, ClickDispatchesChatAboutCurrentTab) {
@@ -484,6 +666,12 @@ TEST_F(AgentToolbarButtonsContainerTest, ClickDispatchesChatAboutCurrentTab) {
   EXPECT_EQ(AgentService::FlyoutAction::Type::kChatAboutTab,
             observer.last_action()->type);
   EXPECT_EQ(expected_tab_id.id(), observer.last_action()->tab_id);
+  EXPECT_EQ(kExtensionIdA, observer.last_entry_point_extension_id());
+  ASSERT_TRUE(observer.last_entry_point_action().has_value());
+  EXPECT_EQ(AgentService::EntryPointAction::Type::kChatAboutTab,
+            observer.last_entry_point_action()->type);
+  EXPECT_EQ(session_id_.id(), observer.last_entry_point_action()->window_id);
+  EXPECT_EQ(expected_tab_id.id(), observer.last_entry_point_action()->tab_id);
 }
 
 TEST_F(AgentToolbarButtonsContainerTest, SetFlyoutArrowUpdatesControllerArrow) {
@@ -541,9 +729,9 @@ TEST_F(AgentToolbarButtonsContainerTest,
   AgentToolbarButton* button_a = GetButton(container, 0);
   AgentToolbarButton* button_b = GetButton(container, 1);
 
-  EXPECT_TRUE(container->HasButtonFor(kExtensionIdA));
-  EXPECT_TRUE(container->HasButtonFor(kExtensionIdB));
-  EXPECT_FALSE(container->HasButtonFor("cccccccccccccccccccccccccccccccc"));
+  EXPECT_TRUE(container->HandlesAgent(kExtensionIdA));
+  EXPECT_TRUE(container->HandlesAgent(kExtensionIdB));
+  EXPECT_FALSE(container->HandlesAgent("cccccccccccccccccccccccccccccccc"));
   EXPECT_FALSE(button_a->is_side_panel_active());
   EXPECT_FALSE(button_b->is_side_panel_active());
 
@@ -582,8 +770,8 @@ TEST_F(AgentToolbarButtonsContainerTest, ActiveSidePanelSurvivesButtonRebuild) {
   container->SetActiveSidePanelExtensionId(kExtensionIdB);
   ASSERT_TRUE(GetButton(container, 1)->is_side_panel_active());
 
-  // Removing Agent A forces UpdateButtons() to rebuild child views; Agent B
-  // must retain its active side panel highlight.
+  // Removing Agent A updates buttons in place; Agent B must retain its active
+  // side panel highlight.
   std::vector<Agent> agents;
   agents.emplace_back(kExtensionIdB);
   agents.back().title = u"Agent B";
@@ -644,6 +832,7 @@ TEST_F(AgentToolbarButtonsContainerTest,
 
 TEST_F(AgentToolbarButtonsContainerTest,
        ReflectsAgentStatusInTooltipAndSpinnerLifecycle) {
+  SetShowNotificationCenterButton(false);
   auto rich_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
       gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
   AgentToolbarButtonsContainer* container = CreateContainerInWidget();
@@ -729,9 +918,21 @@ TEST_F(AgentToolbarButtonsContainerTest,
   EXPECT_EQ(u"Agent A", button_a->GetTooltipText());
   EXPECT_EQ(u"Agent A", button_a->GetViewAccessibility().GetCachedName());
   EXPECT_FALSE(button_a->StatusOverlayForTesting()->GetVisible());
+
+  // Clicking the button also clears unseen failed notifications back to idle.
+  ASSERT_TRUE(service_->SetConversations(kExtensionIdA, {failed}));
+  ASSERT_EQ(Agent::Status::kFailed, button_a->status());
+  views::test::ButtonTestApi(button_a).NotifyClick(
+      ui::MouseEvent(ui::EventType::kMousePressed, gfx::Point(), gfx::Point(),
+                     ui::EventTimeForNow(), 0, 0));
+  EXPECT_EQ(Agent::Status::kIdle, button_a->status());
+  EXPECT_EQ(u"Agent A", button_a->GetTooltipText());
+  EXPECT_EQ(u"Agent A", button_a->GetViewAccessibility().GetCachedName());
+  EXPECT_FALSE(button_a->StatusOverlayForTesting()->GetVisible());
 }
 
 TEST_F(AgentToolbarButtonsContainerTest, PaintsStatusOverlayForEachState) {
+  SetShowNotificationCenterButton(false);
   auto disable_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
       gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED);
   AgentToolbarButtonsContainer* container = CreateContainerInWidget();
@@ -1104,6 +1305,7 @@ TEST_F(AgentToolbarButtonsContainerTest,
 
 TEST_F(AgentToolbarButtonsContainerTest,
        TabStripStyleRendersStatusOverlayInsideContentsBounds) {
+  SetShowNotificationCenterButton(false);
   auto rich_animation = gfx::AnimationTestApi::SetRichAnimationRenderMode(
       gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
   ON_CALL(browser_, GetProfile())
@@ -1259,6 +1461,325 @@ TEST_F(AgentToolbarButtonsContainerTest,
     }
   }
   EXPECT_GT(sibling_layer_count, 0);
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PreservesSurvivingButtonsOnAddAndRemove) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  AgentNotificationCenterToolbarButton* notification_center =
+      GetNotificationCenterButton(container);
+  std::vector<AgentToolbarButton*> initial = GetButtons(container);
+  ASSERT_EQ(2u, initial.size());
+  AgentToolbarButton* original_a = initial[0];
+  AgentToolbarButton* original_b = initial[1];
+
+  std::vector<Agent> updated = service_->agents();
+  Agent agent_c(kExtensionIdC);
+  agent_c.title = u"Agent C";
+  updated.push_back(std::move(agent_c));
+  service_->SetAgentsForTesting(std::move(updated));
+
+  std::vector<AgentToolbarButton*> after_add = GetButtons(container);
+  ASSERT_EQ(3u, after_add.size());
+  EXPECT_EQ(original_a, after_add[0]);
+  EXPECT_EQ(original_b, after_add[1]);
+  AgentToolbarButton* original_c = after_add[2];
+  EXPECT_EQ(kExtensionIdC, original_c->extension_id());
+  EXPECT_EQ(u"Agent C", original_c->GetTooltipText());
+  EXPECT_EQ(notification_center, container->children().front());
+
+  updated = service_->agents();
+  std::erase_if(updated, [](const Agent& agent) {
+    return agent.extension_id == kExtensionIdB;
+  });
+  updated[0].title = u"Agent A Updated";
+  service_->SetAgentsForTesting(std::move(updated));
+
+  std::vector<AgentToolbarButton*> after_remove = GetButtons(container);
+  ASSERT_EQ(2u, after_remove.size());
+  EXPECT_EQ(original_a, after_remove[0]);
+  EXPECT_EQ(original_c, after_remove[1]);
+  EXPECT_EQ(u"Agent A Updated", original_a->GetTooltipText());
+
+  // Inserting before an existing agent places it at the sorted index while
+  // keeping the notification center button on the configured edge.
+  using Edge = AgentToolbarButtonsContainer::NotificationCenterButtonEdge;
+  for (const Edge edge : {Edge::kLeading, Edge::kTrailing}) {
+    container->SetNotificationCenterButtonEdge(edge);
+    updated = service_->agents();
+    Agent agent_b(kExtensionIdB);
+    agent_b.title = u"Agent B";
+    updated.push_back(std::move(agent_b));
+    service_->SetAgentsForTesting(std::move(updated));
+
+    std::vector<AgentToolbarButton*> after_insert = GetButtons(container);
+    ASSERT_EQ(3u, after_insert.size());
+    EXPECT_EQ(original_a, after_insert[0]);
+    EXPECT_EQ(kExtensionIdB, after_insert[1]->extension_id());
+    EXPECT_EQ(original_c, after_insert[2]);
+    EXPECT_EQ(notification_center, edge == Edge::kLeading
+                                       ? container->children().front()
+                                       : container->children().back());
+
+    updated = service_->agents();
+    std::erase_if(updated, [](const Agent& agent) {
+      return agent.extension_id == kExtensionIdB;
+    });
+    service_->SetAgentsForTesting(std::move(updated));
+  }
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       PreservesSurvivingHoverTimerOnAddAndRemove) {
+  profile_->GetPrefs()->SetInteger(
+      prefs::kAgentsHoverBehavior,
+      static_cast<int>(prefs::HoverBehavior::kOpenFlyoutNotPersistent));
+  profile_->GetPrefs()->SetInteger(prefs::kAgentsHoverDelayMs, 300);
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  if (!widget_->IsActive()) {
+    GTEST_SKIP() << "The test widget isn't active on this platform.";
+  }
+
+  AgentToolbarButton* button_a = GetButtons(container)[0];
+  button_a->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered,
+                                          gfx::Point(), gfx::Point(),
+                                          ui::EventTimeForNow(), 0, 0));
+  ASSERT_TRUE(button_a->IsShowFlyoutTimerRunningForTesting());
+
+  std::vector<Agent> updated = service_->agents();
+  updated.emplace_back(kExtensionIdC).title = u"Agent C";
+  service_->SetAgentsForTesting(std::move(updated));
+  ASSERT_EQ(3u, GetButtons(container).size());
+  AgentToolbarButton* surviving_a = GetButtons(container)[0];
+  ASSERT_EQ(button_a, surviving_a);
+  EXPECT_TRUE(surviving_a->IsShowFlyoutTimerRunningForTesting());
+
+  updated = service_->agents();
+  std::erase_if(updated, [](const Agent& agent) {
+    return agent.extension_id == kExtensionIdB;
+  });
+  service_->SetAgentsForTesting(std::move(updated));
+  ASSERT_EQ(2u, GetButtons(container).size());
+  surviving_a = GetButtons(container)[0];
+  ASSERT_EQ(button_a, surviving_a);
+  EXPECT_TRUE(surviving_a->IsShowFlyoutTimerRunningForTesting());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest, UnpinningHidesButtonsAndEmpty) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  ASSERT_EQ(2u, GetButtons(container).size());
+  AgentToolbarButton* button_a = GetButton(container, 0);
+  AgentToolbarButton* button_b = GetButton(container, 1);
+  EXPECT_TRUE(container->GetVisible());
+  EXPECT_TRUE(button_a->GetVisible());
+  EXPECT_TRUE(button_b->GetVisible());
+  EXPECT_TRUE(container->HandlesAgent(kExtensionIdA));
+  EXPECT_TRUE(container->HandlesAgent(kExtensionIdB));
+
+  // Unpinning one agent hides only its button in place without rebuilding the
+  // sibling button or canceling a sibling agent's pending flyout.
+  const bool check_hover_timers = widget_->IsActive();
+  if (check_hover_timers) {
+    profile_->GetPrefs()->SetInteger(
+        prefs::kAgentsHoverBehavior,
+        static_cast<int>(prefs::HoverBehavior::kOpenFlyoutNotPersistent));
+    ui::MouseEvent enter(ui::EventType::kMouseEntered, gfx::Point(),
+                         gfx::Point(), ui::EventTimeForNow(), 0, 0);
+    button_a->OnMouseEntered(enter);
+    button_b->OnMouseEntered(enter);
+    ASSERT_TRUE(button_a->IsShowFlyoutTimerRunningForTesting());
+    ASSERT_TRUE(button_b->IsShowFlyoutTimerRunningForTesting());
+  }
+
+  prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdA, false);
+  ASSERT_EQ(2u, GetButtons(container).size());
+  EXPECT_EQ(button_a, GetButton(container, 0));
+  EXPECT_EQ(button_b, GetButton(container, 1));
+  EXPECT_FALSE(button_a->GetVisible());
+  EXPECT_TRUE(button_b->GetVisible());
+  EXPECT_TRUE(container->HandlesAgent(kExtensionIdA));
+  EXPECT_TRUE(container->GetVisible());
+  if (check_hover_timers) {
+    EXPECT_FALSE(button_a->IsShowFlyoutTimerRunningForTesting());
+    EXPECT_TRUE(button_b->IsShowFlyoutTimerRunningForTesting());
+  }
+
+  // Unpinning the last agent hides its button, cancels its pending flyout, and
+  // hides the container when the notification center button is also hidden.
+  prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdB, false);
+  EXPECT_FALSE(button_b->GetVisible());
+  if (check_hover_timers) {
+    EXPECT_FALSE(button_b->IsShowFlyoutTimerRunningForTesting());
+  }
+  EXPECT_FALSE(container->GetVisible());
+
+  // The notification center button keeps the container visible even when all
+  // agents are unpinned.
+  SetConversationStatus(kExtensionIdA, Agent::Conversation::Status::kOngoing);
+  EXPECT_TRUE(GetNotificationCenterButton(container)->GetVisible());
+  EXPECT_TRUE(container->GetVisible());
+  ASSERT_TRUE(service_->SetConversations(kExtensionIdA, {}));
+  EXPECT_FALSE(GetNotificationCenterButton(container)->GetVisible());
+  EXPECT_FALSE(container->GetVisible());
+
+  // Re-pinning B then A restores both buttons in A, B order.
+  prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdB, true);
+  prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdA, true);
+  ASSERT_EQ(2u, GetButtons(container).size());
+  EXPECT_EQ(kExtensionIdA, GetButton(container, 0)->extension_id());
+  EXPECT_EQ(kExtensionIdB, GetButton(container, 1)->extension_id());
+  EXPECT_TRUE(GetButton(container, 0)->GetVisible());
+  EXPECT_TRUE(GetButton(container, 1)->GetVisible());
+  EXPECT_TRUE(container->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       UnpinnedAgentPopsOutWhileSidePanelActive) {
+  prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdA, false);
+  AgentToolbarButtonsContainer* container =
+      CreateContainerInWidget(AgentToolbarButtonsContainer::Style::kTabStrip);
+  std::vector<AgentTabStripButton*> tab_strip_buttons =
+      GetButtons<AgentTabStripButton>(container);
+  ASSERT_EQ(2u, tab_strip_buttons.size());
+  AgentTabStripButton* button_a = tab_strip_buttons[0];
+  AgentTabStripButton* button_b = tab_strip_buttons[1];
+  EXPECT_FALSE(button_a->GetVisible());
+  EXPECT_TRUE(button_b->GetVisible());
+
+  // Opening an unpinned agent's side panel pops out its button with active
+  // highlight, and closing it hides the button again without recreating views.
+  container->SetActiveSidePanelExtensionId(kExtensionIdA);
+  EXPECT_TRUE(button_a->GetVisible());
+  EXPECT_TRUE(button_a->is_side_panel_active());
+  EXPECT_TRUE(button_b->GetVisible());
+
+  container->ClearActiveSidePanelExtensionId(kExtensionIdA);
+  EXPECT_FALSE(button_a->GetVisible());
+  EXPECT_FALSE(button_a->is_side_panel_active());
+
+  // Unpinning an agent while its side panel is open keeps the button visible
+  // until the side panel closes.
+  container->SetActiveSidePanelExtensionId(kExtensionIdB);
+  EXPECT_TRUE(button_b->GetVisible());
+  EXPECT_TRUE(button_b->is_side_panel_active());
+  prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdB, false);
+  EXPECT_TRUE(button_b->GetVisible());
+  EXPECT_TRUE(button_b->is_side_panel_active());
+
+  container->ClearActiveSidePanelExtensionId(kExtensionIdB);
+  EXPECT_FALSE(button_b->GetVisible());
+  EXPECT_FALSE(button_b->is_side_panel_active());
+  EXPECT_FALSE(container->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       ClickingEphemeralButtonKeepsViewAliveAndHidesIt) {
+  for (auto style : {AgentToolbarButtonsContainer::Style::kToolbar,
+                     AgentToolbarButtonsContainer::Style::kTabStrip}) {
+    SCOPED_TRACE(style == AgentToolbarButtonsContainer::Style::kToolbar
+                     ? "kToolbar"
+                     : "kTabStrip");
+    prefs::SetAgentPinned(profile_->GetPrefs(), kExtensionIdA, false);
+    MockSidePanelUI side_panel_ui(browser_.GetUnownedUserDataHost());
+    AgentToolbarButtonsContainer* container = CreateContainerInWidget(style);
+    container->SetActiveSidePanelExtensionId(kExtensionIdA);
+    widget_->LayoutRootViewIfNecessary();
+
+    views::LabelButton* ephemeral_button =
+        style == AgentToolbarButtonsContainer::Style::kToolbar
+            ? static_cast<views::LabelButton*>(GetButton(container, 0))
+            : static_cast<views::LabelButton*>(
+                  GetButtons<AgentTabStripButton>(container)[0]);
+    ASSERT_TRUE(ephemeral_button->GetVisible());
+    views::ViewTracker button_tracker(ephemeral_button);
+
+    // Closing the side panel synchronously clears the active agent and hides
+    // the ephemeral button while the mouse-release event handler is still on
+    // the stack. Keeping the view alive avoids any UAF.
+    EXPECT_CALL(side_panel_ui, Close(_, _)).WillOnce([container]() {
+      container->ClearActiveSidePanelExtensionId(kExtensionIdA);
+    });
+
+    const gfx::Point center = ephemeral_button->GetLocalBounds().CenterPoint();
+    ui::MouseEvent press(ui::EventType::kMousePressed, center, center,
+                         ui::EventTimeForNow(), ui::EF_LEFT_MOUSE_BUTTON,
+                         ui::EF_LEFT_MOUSE_BUTTON);
+    ui::MouseEvent release(ui::EventType::kMouseReleased, center, center,
+                           ui::EventTimeForNow(), ui::EF_LEFT_MOUSE_BUTTON,
+                           ui::EF_LEFT_MOUSE_BUTTON);
+    ephemeral_button->OnMousePressed(press);
+    ephemeral_button->OnMouseReleased(release);
+
+    ASSERT_EQ(ephemeral_button, button_tracker.view());
+    EXPECT_FALSE(ephemeral_button->GetVisible());
+    if (style == AgentToolbarButtonsContainer::Style::kTabStrip) {
+      EXPECT_NE(views::InkDropState::ACTION_TRIGGERED,
+                views::InkDrop::Get(ephemeral_button)
+                    ->GetInkDrop()
+                    ->GetTargetInkDropState());
+    }
+  }
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       ActivatingPinnedAgentDoesNotOverrideLayoutHiddenContainer) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  ASSERT_TRUE(container->GetVisible());
+
+  // Simulate a parent layout manager (e.g. ToolbarView's FlexLayout with
+  // kPreferredSnapToZero) hiding the container under width pressure.
+  container->SetVisible(false);
+  ASSERT_FALSE(container->GetVisible());
+
+  // Activating an already-pinned agent does not change any child button
+  // visibility, so it must not override the layout-driven hidden state.
+  container->SetActiveSidePanelExtensionId(kExtensionIdA);
+  EXPECT_FALSE(container->GetVisible());
+}
+
+TEST_F(AgentToolbarButtonsContainerTest,
+       BadgeTooltipAppliesWhenIdleAndYieldsToActiveActuation) {
+  AgentToolbarButtonsContainer* container = CreateContainerInWidget();
+  AgentToolbarButton* button = GetButton(container, 0);
+
+  Agent::Badge badge;
+  badge.type = Agent::Badge::Type::kDone;
+  badge.tooltip = u"2 tasks ready";
+  ASSERT_TRUE(service_->SetBadge(kExtensionIdA, badge));
+  const std::u16string expected_custom_label = l10n_util::GetStringFUTF16(
+      IDS_AGENTS_TOOLBAR_BUTTON_CUSTOM_TOOLTIP, u"Agent A", u"2 tasks ready");
+  EXPECT_EQ(expected_custom_label, button->GetTooltipText());
+  EXPECT_EQ(expected_custom_label,
+            button->GetViewAccessibility().GetCachedName());
+
+  // While Chrome has an active-actuation task, its working label takes
+  // precedence over any partner badge tooltip.
+  Agent::Conversation conv;
+  conv.id = "c1";
+  conv.title = u"Actuate";
+  conv.status = Agent::Conversation::Status::kFinished;
+  conv.unseen = false;
+  ASSERT_TRUE(service_->SetConversations(kExtensionIdA, {conv}));
+  ASSERT_TRUE(service_->MarkConversationsSeen(kExtensionIdA));
+  Agent::Conversation::Task task;
+  task.title = u"Actuate";
+  task.permissions.allowed_write_tabs = {tabs::TabHandle(1)};
+  ASSERT_TRUE(service_->StartTask(kExtensionIdA, "c1", task));
+
+  badge.tooltip = u"Idle";
+  ASSERT_TRUE(service_->SetBadge(kExtensionIdA, badge));
+  const std::u16string expected_working_label =
+      l10n_util::GetStringFUTF16(IDS_AGENTS_TOOLBAR_BUTTON_WORKING, u"Agent A");
+  EXPECT_EQ(expected_working_label, button->GetTooltipText());
+  EXPECT_EQ(expected_working_label,
+            button->GetViewAccessibility().GetCachedName());
+
+  ASSERT_TRUE(service_->StopTask(kExtensionIdA, "c1"));
+  const std::u16string expected_restored_label = l10n_util::GetStringFUTF16(
+      IDS_AGENTS_TOOLBAR_BUTTON_CUSTOM_TOOLTIP, u"Agent A", u"Idle");
+  EXPECT_EQ(expected_restored_label, button->GetTooltipText());
+  EXPECT_EQ(expected_restored_label,
+            button->GetViewAccessibility().GetCachedName());
 }
 
 }  // namespace

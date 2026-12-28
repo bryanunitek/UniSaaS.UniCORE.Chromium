@@ -180,6 +180,8 @@ import org.chromium.chrome.browser.omnibox.OmniboxStub;
 import org.chromium.chrome.browser.omnibox.UrlFocusChangeListener;
 import org.chromium.chrome.browser.open_in_app.OpenInAppUtils;
 import org.chromium.chrome.browser.open_in_app.TabbedOpenInAppEntryPoint;
+import org.chromium.chrome.browser.page_info.ChromePageInfo;
+import org.chromium.chrome.browser.page_info.ChromePageInfoHighlight;
 import org.chromium.chrome.browser.pdf.PdfPageIphController;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
@@ -271,7 +273,6 @@ import org.chromium.chrome.browser.ui.default_browser_promo.DefaultBrowserPromoU
 import org.chromium.chrome.browser.ui.desktop_windowing.AppHeaderCoordinator;
 import org.chromium.chrome.browser.ui.desktop_windowing.AppHeaderUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
-import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeControllerFactory;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
 import org.chromium.chrome.browser.ui.enterprise_signals_disclaimer.StartupEnterpriseSignalsDisclaimerController;
@@ -320,6 +321,7 @@ import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.FeatureProperties;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.feature_engagement.UiFormat;
+import org.chromium.components.page_info.PageInfoController.OpenedFromSource;
 import org.chromium.components.prefs.PrefChangeRegistrar;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.signin.AccountManagerFacadeProvider;
@@ -1329,7 +1331,6 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
     @Override
     public void onInflationComplete() {
         mCoordinator = mActivity.findViewById(R.id.coordinator);
-        maybeMoveMiniPlayerBehindLowerBottomControls();
 
         super.onInflationComplete();
 
@@ -1352,6 +1353,9 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
 
     @Override
     public void onFinishNativeInitialization() {
+        // After the FeatureList is initialized, so that ControlsInBrowser is known, and before
+        // super creates the ReadAloudController, which inflates the mini player stub.
+        maybeMoveMiniPlayerBehindLowerBottomControls();
         super.onFinishNativeInitialization();
         assert mLayoutManager != null;
 
@@ -1361,9 +1365,6 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
             DeferredStartupHandler.getInstance()
                     .addDeferredTask(InAppUpdateRestartScheduler::onFeatureDisabled);
         }
-
-        mAdvancedProtectionCoordinator =
-                new AdvancedProtectionCoordinator(mWindowAndroid, PrivacySettings.class);
 
         UmaSessionStats.registerSyntheticFieldTrial(
                 "AndroidNavigationMode",
@@ -1685,6 +1686,10 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
         super.initProfileDependentFeatures(currentlySelectedProfile);
         Profile originalProfile = currentlySelectedProfile.getOriginalProfile();
 
+        mAdvancedProtectionCoordinator =
+                new AdvancedProtectionCoordinator(
+                        mWindowAndroid, originalProfile, PrivacySettings.class);
+
         if (ChromeFeatureList.sChromeNativeUrlOverriding.isEnabled()) {
             ExtensionsUrlOverrideRegistryManagerFactory.getForProfile(originalProfile);
         }
@@ -1731,7 +1736,28 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
                     new ContextualTasksBridgeRegistrar(
                             chromeAndroidTask,
                             mWindowAndroid,
-                            mTabModelSelectorSupplier.asNonNull().get());
+                            mTabModelSelectorSupplier.asNonNull().get(),
+                            (webContents) -> {
+                                if (webContents.isDestroyed()) return;
+                                Profile webContentsProfile = Profile.fromWebContents(webContents);
+                                if (webContentsProfile == null) return;
+                                boolean isIncognito = webContentsProfile.isOffTheRecord();
+                                var tabCreatorManager = mTabCreatorManagerSupplier.get();
+                                new ChromePageInfo(
+                                                () -> mModalDialogManagerSupplier.get(),
+                                                /* publisher= */ null,
+                                                OpenedFromSource.CONTEXTUAL_TASKS,
+                                                /* storeInfoActionHandlerSupplier= */ null,
+                                                mEphemeralTabCoordinatorSupplier,
+                                                tabCreatorManager != null
+                                                        ? tabCreatorManager.getTabCreator(
+                                                                isIncognito)
+                                                        : null)
+                                        .show(
+                                                mActivity,
+                                                webContents,
+                                                ChromePageInfoHighlight.noHighlight());
+                            });
             mContextualTasksBridgeRegistrar.init();
         }
 
@@ -2474,42 +2500,15 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
     }
 
     @Override
-    protected Destroyable createEdgeToEdgeBottomChin() {
-        boolean defaultVisibility =
-                !DeviceFormFactor.isNonMultiDisplayContextOnTablet(mActivity)
-                        || EdgeToEdgeUtils.shouldShowBottomChinByDefaultOnTablet(mActivity);
-        assert mWindowAndroid != null;
-        assert mLayoutManager != null;
-        SystemBarColorHelper bottomChinColorHelper =
-                EdgeToEdgeControllerFactory.createBottomChin(
-                        mActivity.findViewById(R.id.edge_to_edge_bottom_chin),
-                        mWindowAndroid.getKeyboardDelegate(),
-                        mInsetObserver,
-                        mLayoutManager,
-                        mLayoutManager::requestUpdate,
-                        mEdgeToEdgeControllerSupplier.get(),
-                        mBottomControlsStacker,
-                        mFullscreenManager,
-                        defaultVisibility);
+    protected Destroyable initializeEdgeToEdgeBottomChin() {
+        SystemBarColorHelper bottomChinColorHelper = createEdgeToEdgeBottomChin();
         mSystemBarColorHelperSupplier.set(bottomChinColorHelper);
         return bottomChinColorHelper;
     }
 
     @Override
-    protected @Nullable Destroyable createEdgeToEdgeTopScalp() {
-        if (!EdgeToEdgeUtils.isTopEdgeToEdgeEnabled()
-                || !EdgeToEdgeUtils.isEdgelessTopInsetSupported(mActivity)) {
-            return null;
-        }
-        assert mLayoutManager != null;
-        EdgeToEdgeController edgeToEdgeController = mEdgeToEdgeControllerSupplier.get();
-        assert edgeToEdgeController != null;
-        @Nullable SystemBarColorHelper topScalpColorHelper =
-                EdgeToEdgeControllerFactory.createTopScalp(
-                        mLayoutManager,
-                        mTopControlsStacker,
-                        edgeToEdgeController,
-                        mFullscreenManager);
+    protected @Nullable Destroyable initializeEdgeToEdgeTopScalp() {
+        @Nullable SystemBarColorHelper topScalpColorHelper = createEdgeToEdgeTopScalp();
         if (topScalpColorHelper != null) {
             mTopScalpColorHelperSupplier.set(topScalpColorHelper);
         }
@@ -2536,7 +2535,6 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
                             mActivity,
                             mProfileSupplier.asNonNull(),
                             mWindowAndroid,
-                            mActivityLifecycleDispatcher,
                             mSnackbarManagerSupplier.asNonNull().get(),
                             contextMenuPopulatorFactory,
                             new ChromeSelectionDropdownMenuDelegate(mActivity),
@@ -3218,8 +3216,8 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
         // Each SideUiContainer implementation that's registered with SideUiCoordinator should be
         // destroyed before SideUiCoordinator.
 
-        // The CompositorViewHolder itself is a SideUiObserver and queries its reference of the
-        // SideUiCoordinator. It's expected to be null by this point.
+        // CompositorViewHolder observes SideUiCoordinator through CompositorAdjusterForSideUi and
+        // removes its observer in shutDown(). It's expected to be null by this point.
         assert mCompositorViewHolderSupplier.get() == null;
 
         // TODO(crbug.com/489548570): Remove SidePanelDevFeature when it's not needed.

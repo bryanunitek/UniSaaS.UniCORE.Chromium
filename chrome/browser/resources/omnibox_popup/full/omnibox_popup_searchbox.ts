@@ -36,7 +36,7 @@ import type {OmniboxInputState, PageCallbackRouter as PopupPageCallbackRouter, P
 import type {OmniboxPopupContextualEntrypointElement} from 'chrome://omnibox-popup.top-chrome/shared/omnibox_popup_contextual_entrypoint.js';
 import type {OmniboxPopupContextualEntrypointButtonElement} from 'chrome://omnibox-popup.top-chrome/shared/omnibox_popup_contextual_entrypoint_button.js';
 
-import {LatencyJourneyRecorder} from './latency_journey_recorder.js';
+import {LatencyJourneyOutcome, LatencyJourneyRecorder} from './latency_journey_recorder.js';
 import {getCss} from './omnibox_popup_searchbox.css.js';
 import {getHtml} from './omnibox_popup_searchbox.html.js';
 import {TextfieldModel} from './textfield_model.js';
@@ -198,10 +198,6 @@ export class OmniboxPopupSearchboxElement extends
     return this.aimButtonVisible_;
   }
 
-  protected isVirtualFocusEnabled_(): boolean {
-    return this.virtualFocusEnabled;
-  }
-
   static get is() {
     return 'omnibox-popup-searchbox';
   }
@@ -216,9 +212,6 @@ export class OmniboxPopupSearchboxElement extends
 
   static override get properties() {
     return {
-      virtualFocusEnabled: {
-        type: Boolean,
-      },
       omniboxPopupDebugEnabled_: {
         type: Boolean,
         reflect: true,
@@ -358,8 +351,6 @@ export class OmniboxPopupSearchboxElement extends
       },
     };
   }
-
-  override accessor virtualFocusEnabled: boolean = true;
 
   accessor canShowSecondarySide: boolean =
       canShowSecondarySideMediaQueryList.matches;
@@ -642,6 +633,14 @@ export class OmniboxPopupSearchboxElement extends
         document, 'selectionchange', this.onSelectionChanged_.bind(this));
     this.eventTracker_.add(
         document, 'visibilitychange', this.onVisibilityChange_.bind(this));
+    // `latencyJourneyRecorder_` follows the document's focus with these events
+    // rather than `document.hasFocus()` (see its `documentFocused_`).
+    this.eventTracker_.add(
+        window, 'focus',
+        () => this.latencyJourneyRecorder_.onDocumentFocusChanged(true));
+    this.eventTracker_.add(
+        window, 'blur',
+        () => this.latencyJourneyRecorder_.onDocumentFocusChanged(false));
     this.eventTracker_.add(
         this.$.input, 'beforeinput', this.onBeforeInput_.bind(this));
     // TODO(b/522957982): Establish closer IME parity with the native Views
@@ -2176,10 +2175,10 @@ export class OmniboxPopupSearchboxElement extends
         state.matchesUpdate === MatchesUpdate.kQueryZps && state.isFocused &&
         !this.dropdownIsVisible && (this.zpsPending_ || !wasLogicallyFocused));
 
-    // Record the latency journey that ends when the frame showing the new
-    // text, selection and focus is presented (or, if focusing is deferred, the
-    // first frame after the document becomes visible). Done last, still in this
-    // task, so that it can't affect the state handling.
+    // Record the latency journey, which ends when the frame showing the new
+    // text, selection and focus is presented once the document is visible and
+    // has focus (see `LatencyJourneyRecorder`). Done last, still in this task,
+    // so that it can't affect the state handling.
     this.latencyJourneyRecorder_.onInputStateApplied(state);
   }
 
@@ -2262,9 +2261,10 @@ export class OmniboxPopupSearchboxElement extends
     } else {
       this.deferredFocusAction_ = null;
       this.handleFocusLost_();
-      // The input no longer shows the focus that a journey waiting for the
-      // document to become visible ends on.
-      this.latencyJourneyRecorder_.onInputStateReplaced();
+      // The input no longer shows the focus that a latency journey ends on,
+      // whether the journey still waits for the document or for its frame.
+      this.latencyJourneyRecorder_.onInputStateReplaced(
+          LatencyJourneyOutcome.FOCUS_WITHDRAWN);
     }
   }
 
@@ -2277,9 +2277,10 @@ export class OmniboxPopupSearchboxElement extends
             KeywordModeEntryMethod.KEYBOARD_SHORTCUT)) {
       return;
     }
-    // The input no longer shows the state that a journey waiting for the
-    // document to become visible ends on.
-    this.latencyJourneyRecorder_.onInputStateReplaced();
+    // The input no longer shows the state that a latency journey ends on,
+    // whether the journey still waits for the document or for its frame.
+    this.latencyJourneyRecorder_.onInputStateReplaced(
+        LatencyJourneyOutcome.KEYWORD_MODE_ENTERED);
 
     if (!this.userInputInProgress_) {
       // Clear permanent URL text and transition to user input mode with empty
@@ -2309,7 +2310,8 @@ export class OmniboxPopupSearchboxElement extends
    * callback to complete the hide handshake.
    */
   private async onClearPopup_(): Promise<void> {
-    this.latencyJourneyRecorder_.onInputStateReplaced();
+    this.latencyJourneyRecorder_.onInputStateReplaced(
+        LatencyJourneyOutcome.POPUP_CLEARED);
     this.hasReceivedInitialInputState_ = false;
     this.hasDirectUserDomInput_ = false;
     this.lastSelectedMatch_ = null;
@@ -2341,7 +2343,15 @@ export class OmniboxPopupSearchboxElement extends
     // Ctrl may be released while the omnibox doesn't have focus, so forget
     // it was pressed.
     this.controlKeyState = ControlKeyState.UP;
+    const lastInput = this.getInputElement().lastInput();
+    if (lastInput.inline) {
+      const fullText = lastInput.text + lastInput.inline;
+      this.getInputElement().setInput({text: fullText, inline: ''});
+      this.lastInputText_ = fullText;
+      this.textfieldModel_.commitCurrentEdit();
+    }
     this.getInputElement().setSelectionRange(0, 0);
+    this.lastInputSelection_ = {start: 0, end: 0};
     this.getInputElement().blur();
     // Show the start of the text, so that the #mirror elides its end. Blink
     // scrolls an <input> back to its start on blur, but only fires blur (from
@@ -2569,11 +2579,12 @@ export class OmniboxPopupSearchboxElement extends
    * Re-applies the unbounded window state and executes deferred focus (`FOCUS`
    * / `FOCUS_AND_SELECT`) once the tab transitions from hidden to visible
    * (`document.visibilityState === 'visible'`), then lets
-   * `latencyJourneyRecorder_` report the latency journey that waited for it
-   * with the first frame of the show.
+   * `latencyJourneyRecorder_` report a latency journey that waited for it.
+   * Also tells `latencyJourneyRecorder_` when the tab is hidden.
    */
   private onVisibilityChange_() {
     if (document.visibilityState !== 'visible') {
+      this.latencyJourneyRecorder_.onDocumentHidden();
       return;
     }
     // Re-apply the dropdown state that was skipped while hidden.
@@ -2961,6 +2972,7 @@ export class OmniboxPopupSearchboxElement extends
    * accepting inline autocompletion or arrowing to a search suggestion.
    * Executing javascript code unintentionally is unsafe, so catch these cases.
    */
+  // LINT.IfChange(StripUntypedJavascriptScheme)
   private shouldStripJavascriptScheme_(prev: string): boolean {
     // If, e.g.:
     // 1. The user typed 'jav',
@@ -2973,21 +2985,29 @@ export class OmniboxPopupSearchboxElement extends
     //   saw in the input before their current edit.
     const typed = this.lastQueriedInput;
 
-    // Return false if there was no auto-populated 'javascript:'.
+    // Return false if there was no auto-populated 'javascript:'. `typed` is
+    // null if the matches were cleared, e.g. on blur or Escape; then the match
+    // below decides.
     const hasJavascriptScheme = (text: string) =>
         stripJavascriptSchemas(text) !== text;
-    if (typed === null || !hasJavascriptScheme(prev) ||
-        hasJavascriptScheme(typed)) {
+    if (!hasJavascriptScheme(prev) ||
+        (typed !== null && hasJavascriptScheme(typed))) {
       return false;
     }
 
+    // After blur or Escape, this is the last selected match that populated
+    // the input.
+    const match = this.computeSelectedMatchForInput_();
+
     // Check if the auto-populated 'javascript:' is allowed; i.e. if it's from
-    // the actual URL, not from a search query or page title.
-    const match = this.selectedMatch;
-    return !(
-        match && prev === match.fillIntoEdit &&
-        match.destinationUrl.startsWith('javascript:'));
+    // the actual URL, not from a search query or page title. This will
+    // incorrectly strip 'javascript:', e.g., in cases where the user typed
+    // 'javascript:query', got a default search suggestion, and then blurred &
+    // refocused the omnibox. That's an acceptably rare edge case.
+    return !match || prev !== match.fillIntoEdit ||
+        !match.destinationUrl.startsWith('javascript:');
   }
+  // LINT.ThenChange(//components/omnibox/browser/searchbox_utils.cc:StripUntypedJavascriptScheme)
 
   override async handleKeyNavigation(e: KeyboardEvent) {
     // Ignore key navigation (including ESC) during active IME text composition

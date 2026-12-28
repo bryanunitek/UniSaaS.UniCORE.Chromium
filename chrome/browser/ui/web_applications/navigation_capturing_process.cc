@@ -30,9 +30,9 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/initial_webui/window_creation.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/navigation_handle_user_data_forwarder.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_navigation_handle_user_data.h"
@@ -137,9 +137,9 @@ content::RenderFrameHost* GetOpener(const NavigateParams& nav_params) {
 
 BrowserWindowInterface* CreateNormalBrowserWindow(Profile* profile,
                                                   bool user_gesture) {
-  return waap::CreateBrowserWindowAndRecordCreationSource(
+  return initial_webui::CreateBrowserWindowAndRecordCreationSource(
       BrowserWindowCreateParams(profile, user_gesture),
-      waap::NewWindowCreationSource::kNavigation);
+      initial_webui::NewWindowCreationSource::kNavigation);
 }
 
 BrowserWindowInterface* CreateWebAppWindowFromNavigationParams(
@@ -1877,9 +1877,6 @@ NavigationCapturingProcess::GetEffectiveClientModeAndBrowser(
       // existing browser. So never return a browser in this case.
       break;
     case blink::mojom::DisplayMode::kTabbed: {
-      // TODO(crbug.com/403587716): Add tests for this case. Test should mimic
-      // opening two app windows and prioritizing the one that gets passed in
-      // NavigateParams.
       if (CanReparentWebContentsIntoBrowser(navigation_params_browser_.get()) &&
           AppBrowserController::IsForWebApp(navigation_params_browser_.get(),
                                             app_id)) {

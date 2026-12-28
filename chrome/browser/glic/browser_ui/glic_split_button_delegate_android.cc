@@ -10,14 +10,14 @@
 
 #include "base/android/jni_string.h"
 #include "base/check.h"
-#include "base/feature_list.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble_controller.h"
 #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_row_view_model.h"
 #include "chrome/browser/glic/browser_ui/glic_nudge_controller.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_controller.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_ui_state.h"
-#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_feature.h"
+#include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/actor/core/task_id.h"
 #include "third_party/jni_zero/default_conversions.h"
@@ -37,21 +37,22 @@ using jni_zero::AttachCurrentThread;
 class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
  public:
   GlicSplitButtonDelegateAndroid(
-      BrowserWindowInterface* browser,
+      BrowserWindowInterface& browser,
       base::WeakPtr<GlicNudgeController> controller,
       const jni_zero::ScopedJavaGlobalRef<JGlicSplitButtonDelegateBridge>&
           j_delegate)
-      : controller_(controller), j_delegate_(j_delegate) {
+      : activity_hub_enabled_(GetGlicProviderSpec(browser.GetProfile())
+                                  .SupportsFeature(GlicFeature::kActivityHub)),
+        controller_(controller),
+        j_delegate_(j_delegate) {
     CHECK(controller_);
     controller_->SetHorizontalTabsDelegate(this);
-    if (browser) {
-      if (auto* split_controller = GlicSplitButtonController::From(browser)) {
-        split_controller_ = split_controller->GetWeakPtr();
-      }
-      if (auto* bubble_controller =
-              GlicActivityListBubbleController::From(browser)) {
-        bubble_controller_ = bubble_controller->GetWeakPtr();
-      }
+    if (auto* split_controller = GlicSplitButtonController::From(&browser)) {
+      split_controller_ = split_controller->GetWeakPtr();
+    }
+    if (auto* bubble_controller =
+            GlicActivityListBubbleController::From(&browser)) {
+      bubble_controller_ = bubble_controller->GetWeakPtr();
     }
   }
 
@@ -67,55 +68,48 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
 
   // GlicSplitButtonDelegate:
   void OnTriggerGlicNudgeUI(NudgeParams params) override {
-    Java_GlicSplitButtonDelegateBridge_onTriggerGlicNudgeUi(
-        AttachCurrentThread(), j_delegate_, params.label,
-        params.anchored_message_text, params.prompt_suggestion.value_or(""));
+    j_delegate_->onTriggerGlicNudgeUi(AttachCurrentThread(), params.label,
+                                      params.anchored_message_text,
+                                      params.prompt_suggestion.value_or(""));
   }
 
   void OnHideGlicNudgeUI() override {
-    Java_GlicSplitButtonDelegateBridge_onHideGlicNudgeUi(AttachCurrentThread(),
-                                                         j_delegate_);
+    j_delegate_->onHideGlicNudgeUi(AttachCurrentThread());
   }
 
   bool GetIsShowingGlicNudge() override {
-    return Java_GlicSplitButtonDelegateBridge_getIsShowingGlicNudge(
-        AttachCurrentThread(), j_delegate_);
+    return j_delegate_->getIsShowingGlicNudge(AttachCurrentThread());
   }
 
   void ShowGlicSecondaryButton() override {
-    Java_GlicSplitButtonDelegateBridge_showGlicActorTaskIcon(
-        AttachCurrentThread(), j_delegate_);
+    j_delegate_->showGlicActorTaskIcon(AttachCurrentThread());
   }
 
   void HideGlicSecondaryButton() override {
-    Java_GlicSplitButtonDelegateBridge_hideGlicActorTaskIcon(
-        AttachCurrentThread(), j_delegate_);
+    j_delegate_->hideGlicActorTaskIcon(AttachCurrentThread());
   }
 
   bool GetIsShowingGlicSecondaryNudge() override {
-    return Java_GlicSplitButtonDelegateBridge_getIsShowingGlicActorTaskIconNudge(
-        AttachCurrentThread(), j_delegate_);
+    return j_delegate_->getIsShowingGlicActorTaskIconNudge(
+        AttachCurrentThread());
   }
 
   void SetGlicSecondaryNudgeLabel(const std::u16string& nudge_label) override {
-    Java_GlicSplitButtonDelegateBridge_setGlicActorNudgeLabel(
-        AttachCurrentThread(), j_delegate_, nudge_label);
+    j_delegate_->setGlicActorNudgeLabel(AttachCurrentThread(), nudge_label);
   }
 
   void TriggerGlicSecondaryNudge(const std::u16string& nudge_label) override {
-    Java_GlicSplitButtonDelegateBridge_triggerGlicActorNudge(
-        AttachCurrentThread(), j_delegate_, nudge_label);
+    j_delegate_->triggerGlicActorNudge(AttachCurrentThread(), nudge_label);
   }
 
   void SetGlicSecondaryButtonPressedState(bool pressed) override {
-    Java_GlicSplitButtonDelegateBridge_setGlicActorNudgePressedState(
-        AttachCurrentThread(), j_delegate_, pressed);
+    j_delegate_->setGlicActorNudgePressedState(AttachCurrentThread(), pressed);
   }
 
   void UpdateGlicSplitButtonUi(const GlicSplitButtonUiState& state) override {
-    Java_GlicSplitButtonDelegateBridge_updateSplitButtonUi(
-        AttachCurrentThread(), j_delegate_, state.secondary_action,
-        state.secondary_icon, state.secondary_label);
+    j_delegate_->updateSplitButtonUi(
+        AttachCurrentThread(), state.secondary_action, state.secondary_icon,
+        state.secondary_label);
   }
 
   void ShowActivityListBubble() override {
@@ -127,7 +121,7 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
 
     constexpr int kNoTaskId = -1;
     JNIEnv* env = AttachCurrentThread();
-    std::vector<jni_zero::ScopedJavaLocalRef<jobject>> j_rows;
+    std::vector<jni_zero::ScopedJavaLocalRef<JGlicActivityRowData>> j_rows;
     j_rows.reserve(rows.size());
     for (const auto& row : rows) {
       const bool has_task_id = row.task_id.has_value();
@@ -136,7 +130,7 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
       if (!has_task_id && !has_conversation_id) {
         continue;
       }
-      j_rows.push_back(Java_GlicActivityRowData_Constructor(
+      j_rows.push_back(GlicActivityRowDataJni::New(
           env, has_task_id ? row.task_id->value() : kNoTaskId,
           has_conversation_id ? row.conversation_id : std::nullopt, row.title,
           row.subtitle, row.icon, row.is_enabled, row.has_tab, row.needs_review,
@@ -145,8 +139,7 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
     if (j_rows.empty()) {
       return;
     }
-    Java_GlicSplitButtonDelegateBridge_showActivityListBubble(env, j_delegate_,
-                                                              j_rows);
+    j_delegate_->showActivityListBubble(env, j_rows);
     // All rows may be skipped, in which case the bubble is not shown.
     if (IsActivityListBubbleShowing()) {
       bubble_controller_->OnBubbleShown();
@@ -154,23 +147,19 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
   }
 
   void CloseActivityListBubble() override {
-    Java_GlicSplitButtonDelegateBridge_closeActorTaskListBubble(
-        AttachCurrentThread(), j_delegate_);
+    j_delegate_->closeActorTaskListBubble(AttachCurrentThread());
   }
 
   bool IsActivityListBubbleShowing() override {
-    return Java_GlicSplitButtonDelegateBridge_isActorTaskListBubbleShowing(
-        AttachCurrentThread(), j_delegate_);
+    return j_delegate_->isActorTaskListBubbleShowing(AttachCurrentThread());
   }
 
   void SetGlicShowState(bool show) override {
-    Java_GlicSplitButtonDelegateBridge_setGlicShowState(AttachCurrentThread(),
-                                                        j_delegate_, show);
+    j_delegate_->setGlicShowState(AttachCurrentThread(), show);
   }
 
   void SetGlicPanelIsOpen(bool open) override {
-    Java_GlicSplitButtonDelegateBridge_setGlicPanelIsOpen(AttachCurrentThread(),
-                                                          j_delegate_, open);
+    j_delegate_->setGlicPanelIsOpen(AttachCurrentThread(), open);
   }
 
   // Methods invoked from Java GlicSplitButtonDelegateBridge via JNI:
@@ -193,8 +182,7 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
   }
 
   void OnGlicActorButtonClicked() {
-    if (base::FeatureList::IsEnabled(features::kGlicActivityHub) &&
-        split_controller_) {
+    if (activity_hub_enabled_ && split_controller_) {
       split_controller_->OnSecondaryButtonClicked();
     } else if (bubble_controller_) {
       bubble_controller_->ShowBubble();
@@ -210,6 +198,9 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
   void Destroy() { delete this; }
 
  private:
+  // Whether the Activity Hub is enabled for the browser's profile. A profile's
+  // provider doesn't change, so this is computed once.
+  const bool activity_hub_enabled_;
   base::WeakPtr<GlicNudgeController> controller_;
   base::WeakPtr<GlicSplitButtonController> split_controller_;
   base::WeakPtr<GlicActivityListBubbleController> bubble_controller_;
@@ -217,7 +208,6 @@ class GlicSplitButtonDelegateAndroid : public GlicSplitButtonDelegate {
 };
 
 static int64_t JNI_GlicSplitButtonDelegateBridge_Create(
-    JNIEnv* env,
     BrowserWindowInterface* browser,
     jni_zero::JavaRef<JGlicSplitButtonDelegateBridge> j_delegate) {
   if (!browser) {
@@ -230,7 +220,7 @@ static int64_t JNI_GlicSplitButtonDelegateBridge_Create(
     return 0l;
   }
   return reinterpret_cast<int64_t>(new GlicSplitButtonDelegateAndroid(
-      browser, glic_nudge_controller->GetWeakPtr(),
+      *browser, glic_nudge_controller->GetWeakPtr(),
       jni_zero::ScopedJavaGlobalRef<JGlicSplitButtonDelegateBridge>(
           j_delegate)));
 }

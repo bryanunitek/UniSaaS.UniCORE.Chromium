@@ -9,7 +9,9 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/check_op.h"
 #include "base/feature_list.h"
+#include "base/functional/callback.h"
 #include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
@@ -92,16 +94,9 @@ PrerenderNoVarySearchHintCommitDeferringCondition::MaybeCreate(
 PrerenderNoVarySearchHintCommitDeferringCondition::
     ~PrerenderNoVarySearchHintCommitDeferringCondition() {
   block_until_head_timer_.reset();
-  if (!observation_.IsObserving()) {
-    CHECK(!waiting_on_headers_);
+  if (!MaybeStopWaitingOnHeaders()) {
     return;
   }
-  // Stop observing the associated PrerenderHost to avoid use-after-free.
-  observation_.Reset();
-  if (!waiting_on_headers_) {
-    return;
-  }
-  waiting_on_headers_ = false;
   FrameTreeNode* prerender_frame_tree_node =
       GetRootPrerenderFrameTreeNode(candidate_prerender_frame_tree_node_id_);
   if (prerender_frame_tree_node) {
@@ -132,17 +127,11 @@ PrerenderNoVarySearchHintCommitDeferringCondition::
   // associated prerender. This condition was also checked in `MaybeCreate`
   // static method.
   CHECK(!prerender_host.were_headers_received());
-  // Add this commit deferring condition as an observer of the associated
-  // PrerenderHost.
-  observation_.Observe(&prerender_host);
 }
 
 CommitDeferringCondition::Result
 PrerenderNoVarySearchHintCommitDeferringCondition::WillCommitNavigation(
     base::OnceClosure resume) {
-  if (!observation_.IsObserving()) {
-    return Result::kProceed;
-  }
   FrameTreeNode* prerender_frame_tree_node =
       GetRootPrerenderFrameTreeNode(candidate_prerender_frame_tree_node_id_);
   // If the prerender FrameTreeNode is gone, the prerender activation is allowed
@@ -162,6 +151,9 @@ PrerenderNoVarySearchHintCommitDeferringCondition::WillCommitNavigation(
   CHECK(resume);
   // We now need to wait for headers.
   resume_ = std::move(resume);
+  // Start observing `prerender_host` only once we defer, so observer callbacks
+  // cannot fire before `resume_` is set.
+  observation_.Observe(&prerender_host);
 
   base::TimeDelta block_until_head_timeout =
       prerender_host.WaitUntilHeadTimeout();
@@ -181,7 +173,6 @@ PrerenderNoVarySearchHintCommitDeferringCondition::WillCommitNavigation(
 
   // Let the `prerender_host` know that this navigation is waiting on the
   // associated prerender's headers.
-  waiting_on_headers_ = true;
   prerender_host.OnWaitingForHeadersStarted(GetNavigationHandle(), reason);
 
   return Result::kDefer;
@@ -208,62 +199,57 @@ void PrerenderNoVarySearchHintCommitDeferringCondition::OnHeadersReceived(
   CHECK(prerender_host.were_headers_received());
 
   // Remove the observer from the prerender host.
-  observation_.Reset();
+  CHECK(MaybeStopWaitingOnHeaders());
 
   // Let the `prerender_host` know that this navigation is done waiting on the
   // associated prerender's headers.
-  if (waiting_on_headers_) {
-    waiting_on_headers_ = false;
+  auto* navigation_request = NavigationRequest::From(&navigation_handle);
 
-    auto* navigation_request = NavigationRequest::From(&navigation_handle);
-
-    // Determine the finished reason.
-    using FinishedReason = PrerenderHost::WaitingForHeadersFinishedReason;
-    FinishedReason reason = FinishedReason::kUnknownFailure;
-    if (prerender_host.no_vary_search_parse_error().has_value()) {
-      using ParseError = network::mojom::NoVarySearchParseError;
-      switch (prerender_host.no_vary_search_parse_error().value()) {
-        case ParseError::kOk:
-          // kOk indicates there is no header. See the definition of this enum.
-          reason = FinishedReason::kNoVarySearchHeaderNotReceived;
-          break;
-        case ParseError::kDefaultValue:
-          // kDefaultValue indicates parsing is correct but led to default
-          // value.
-          reason = FinishedReason::kNoVarySearchHeaderReceivedButDefaultValue;
-          break;
-        case ParseError::kNotDictionary:
-        case ParseError::kUnknownDictionaryKey:
-        case ParseError::kNonBooleanKeyOrder:
-        case ParseError::kParamsNotStringList:
-        case ParseError::kExceptNotStringList:
-        case ParseError::kExceptWithoutTrueParams:
-          reason = FinishedReason::kNoVarySearchHeaderParseFailed;
-          break;
-      }
-    } else if (prerender_host.no_vary_search().has_value()) {
-      std::optional<UrlMatchType> match_type =
-          prerender_host.IsUrlMatch(GetNavigationHandle().GetURL());
-      if (match_type.has_value()) {
-        CHECK_EQ(match_type.value(), UrlMatchType::kNoVarySearch)
-            << "PrerenderNoVarySearchHintCommitDeferringCondition should be "
-            << "created only for UrlMatchType::kNoVarySearch.";
-        reason = FinishedReason::kNoVarySearchHeaderReceivedAndMatched;
-      } else {
-        reason = FinishedReason::kNoVarySearchHeaderReceivedButNotMatched;
-      }
-    } else if (navigation_request->DidEncounterError()) {
-      reason = FinishedReason::kPrerenderNavigationFailed;
+  // Determine the finished reason.
+  using FinishedReason = PrerenderHost::WaitingForHeadersFinishedReason;
+  FinishedReason reason = FinishedReason::kUnknownFailure;
+  if (prerender_host.no_vary_search_parse_error().has_value()) {
+    using ParseError = network::mojom::NoVarySearchParseError;
+    switch (prerender_host.no_vary_search_parse_error().value()) {
+      case ParseError::kOk:
+        // kOk indicates there is no header. See the definition of this enum.
+        reason = FinishedReason::kNoVarySearchHeaderNotReceived;
+        break;
+      case ParseError::kDefaultValue:
+        // kDefaultValue indicates parsing is correct but led to default
+        // value.
+        reason = FinishedReason::kNoVarySearchHeaderReceivedButDefaultValue;
+        break;
+      case ParseError::kNotDictionary:
+      case ParseError::kUnknownDictionaryKey:
+      case ParseError::kNonBooleanKeyOrder:
+      case ParseError::kParamsNotStringList:
+      case ParseError::kExceptNotStringList:
+      case ParseError::kExceptWithoutTrueParams:
+        reason = FinishedReason::kNoVarySearchHeaderParseFailed;
+        break;
     }
-    prerender_host.OnWaitingForHeadersFinished(reason);
+  } else if (prerender_host.no_vary_search().has_value()) {
+    std::optional<UrlMatchType> match_type =
+        prerender_host.IsUrlMatch(GetNavigationHandle().GetURL());
+    if (match_type.has_value()) {
+      CHECK_EQ(match_type.value(), UrlMatchType::kNoVarySearch)
+          << "PrerenderNoVarySearchHintCommitDeferringCondition should be "
+          << "created only for UrlMatchType::kNoVarySearch.";
+      reason = FinishedReason::kNoVarySearchHeaderReceivedAndMatched;
+    } else {
+      reason = FinishedReason::kNoVarySearchHeaderReceivedButNotMatched;
+    }
+  } else if (navigation_request->DidEncounterError()) {
+    reason = FinishedReason::kPrerenderNavigationFailed;
   }
+  prerender_host.OnWaitingForHeadersFinished(reason);
 
   // We don't need the timer anymore.
   block_until_head_timer_.reset();
 
   // Resume the navigation once the prerender main page has received the
   // headers.
-  CHECK(resume_);
   ResumeNavigation();
 
   // Don't add any more code as "this" may be destroyed by running the
@@ -273,30 +259,23 @@ void PrerenderNoVarySearchHintCommitDeferringCondition::OnHeadersReceived(
 void PrerenderNoVarySearchHintCommitDeferringCondition::OnHostDestroyed(
     PrerenderFinalStatus status) {
   // Stop observing the prerender host before running cleanup.
-  observation_.Reset();
+  CHECK(MaybeStopWaitingOnHeaders());
 
   FrameTreeNode* prerender_frame_tree_node =
       GetRootPrerenderFrameTreeNode(candidate_prerender_frame_tree_node_id_);
   if (prerender_frame_tree_node) {
     PrerenderHost& prerender_host =
         PrerenderHost::GetFromFrameTreeNode(*prerender_frame_tree_node);
-
-    // We might need to hold more state to know.
-    if (waiting_on_headers_) {
-      // Let the `prerender_host` know that this navigation is done waiting on
-      // the associated prerender's headers.
-      waiting_on_headers_ = false;
-      prerender_host.OnWaitingForHeadersFinished(
-          PrerenderHost::WaitingForHeadersFinishedReason::kHostDestroyed);
-    }
-  } else {
-    waiting_on_headers_ = false;
+    // Let the `prerender_host` know that this navigation is done waiting on
+    // the associated prerender's headers.
+    prerender_host.OnWaitingForHeadersFinished(
+        PrerenderHost::WaitingForHeadersFinishedReason::kHostDestroyed);
   }
 
   // We don't need the timer anymore.
   block_until_head_timer_.reset();
 
-  // Resume the navigation if it is still deferred.
+  // Resume the navigation.
   ResumeNavigation();
 
   // Don't add any more code as "this" may be destroyed by running the
@@ -306,9 +285,7 @@ void PrerenderNoVarySearchHintCommitDeferringCondition::OnHostDestroyed(
 void PrerenderNoVarySearchHintCommitDeferringCondition::
     OnBlockUntilHeadTimerElapsed() {
   // We should never fire the timer if we are not waiting on headers.
-  CHECK(waiting_on_headers_);
-  waiting_on_headers_ = false;
-  observation_.Reset();
+  CHECK(MaybeStopWaitingOnHeaders());
   FrameTreeNode* prerender_frame_tree_node =
       GetRootPrerenderFrameTreeNode(candidate_prerender_frame_tree_node_id_);
   if (prerender_frame_tree_node) {
@@ -324,18 +301,15 @@ void PrerenderNoVarySearchHintCommitDeferringCondition::
   // posting a task could let a queued prerender response populate
   // No-Vary-Search headers and match activation after recording
   // kTimeoutElapsed.
-  if (resume_) {
-    std::move(resume_).Run();
-  }
+  CHECK(resume_);
+  std::move(resume_).Run();
 
   // Don't add any more code as "this" is destroyed by calling the
   // resume_ callback.
 }
 
 void PrerenderNoVarySearchHintCommitDeferringCondition::ResumeNavigation() {
-  if (!resume_) {
-    return;
-  }
+  CHECK(resume_);
   if (base::FeatureList::IsEnabled(kPrerenderAsyncResumeNoVarySearchHint)) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, std::move(resume_));
@@ -349,6 +323,17 @@ PrerenderNoVarySearchHintCommitDeferringCondition::GetTimerTaskRunner() {
   return GetTimerTaskRunnerForTesting()        // IN-TEST
              ? GetTimerTaskRunnerForTesting()  // IN-TEST
              : base::SingleThreadTaskRunner::GetCurrentDefault();
+}
+
+bool PrerenderNoVarySearchHintCommitDeferringCondition::
+    MaybeStopWaitingOnHeaders() {
+  // `observation_` and `resume_` are always set and cleared together.
+  CHECK_EQ(observation_.IsObserving(), !resume_.is_null());
+  if (!observation_.IsObserving()) {
+    return false;
+  }
+  observation_.Reset();
+  return true;
 }
 
 // static

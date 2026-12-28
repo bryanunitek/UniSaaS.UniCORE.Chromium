@@ -24,6 +24,14 @@ class MockBubbleManager : public BubbleManager {
               (BubbleControllerBase & controller_to_hide,
                bool show_next_bubble),
               (override));
+  MOCK_METHOD(void,
+              RemovePendingBubble,
+              (BubbleControllerBase & controller),
+              (override));
+  MOCK_METHOD(const BubbleControllerBase*,
+              GetActiveBubble,
+              (),
+              (const, override));
   MOCK_METHOD(bool,
               HasPendingBubbleOfSameType,
               (const BubbleType bubble_type),

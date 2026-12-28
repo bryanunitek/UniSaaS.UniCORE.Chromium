@@ -246,7 +246,7 @@ double HostZoomMapImpl::GetZoomLevelForHostAndSchemeAndroid(
   // is enabled.
   JNIEnv* env = jni_zero::AttachCurrentThread();
   double adjusted_zoom_level =
-      Java_HostZoomMapImpl_getAdjustedZoomLevel(env, zoom_level);
+      HostZoomMapImplJni::getAdjustedZoomLevel(env, zoom_level);
   return adjusted_zoom_level;
 }
 #endif
@@ -614,14 +614,14 @@ void HostZoomMapImpl::SetClockForTesting(base::Clock* clock) {
 #if BUILDFLAG(IS_ANDROID)
 void HostZoomMapImpl::SetSystemFontScaleForTesting(float scale) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_HostZoomMapImpl_setSystemFontScaleForTesting(env, scale);  // IN-TEST
+  HostZoomMapImplJni::setSystemFontScaleForTesting(env, scale);  // IN-TEST
 }
 
 void HostZoomMapImpl::SetShouldAdjustForOSLevelForTesting(
     bool shouldAdjustForOSLevel) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_HostZoomMapImpl_setShouldAdjustForOSLevelForTesting(
-      env, shouldAdjustForOSLevel);  // IN-TEST
+  HostZoomMapImplJni::setShouldAdjustForOSLevelForTesting(  // IN-TEST
+      env, shouldAdjustForOSLevel);
 }
 
 void HostZoomMapImpl::SetDefaultZoomLevelPrefCallback(
@@ -635,8 +635,7 @@ HostZoomMapImpl::GetDefaultZoomLevelPrefCallback() {
 }
 
 static void JNI_HostZoomMapImpl_SetZoomLevel(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_web_contents,
+    jni_zero::JavaRef<JWebContents> j_web_contents,
     double new_zoom_level,
     double adjusted_zoom_level) {
   WebContents* web_contents = WebContents::FromJavaWebContents(j_web_contents);
@@ -664,7 +663,7 @@ static void JNI_HostZoomMapImpl_SetZoomLevel(
 
 static void JNI_HostZoomMapImpl_SetZoomLevelForHost(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_context,
+    jni_zero::JavaRef<JBrowserContextHandle> j_context,
     jni_zero::JavaRef<jstring> j_host,
     double level) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
@@ -682,8 +681,7 @@ static void JNI_HostZoomMapImpl_SetZoomLevelForHost(
 }
 
 static double JNI_HostZoomMapImpl_GetZoomLevel(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_web_contents) {
+    jni_zero::JavaRef<JWebContents> j_web_contents) {
   WebContents* web_contents = WebContents::FromJavaWebContents(j_web_contents);
   CHECK(web_contents, base::NotFatalUntil::M160);
 
@@ -691,8 +689,7 @@ static double JNI_HostZoomMapImpl_GetZoomLevel(
 }
 
 static void JNI_HostZoomMapImpl_SetDefaultZoomLevel(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_context,
+    jni_zero::JavaRef<JBrowserContextHandle> j_context,
     double new_default_zoom_level) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   BrowserContext* context = BrowserContextFromJavaHandle(j_context);
@@ -715,8 +712,7 @@ static void JNI_HostZoomMapImpl_SetDefaultZoomLevel(
 }
 
 static double JNI_HostZoomMapImpl_GetDefaultZoomLevel(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_context) {
+    jni_zero::JavaRef<JBrowserContextHandle> j_context) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   BrowserContext* context = BrowserContextFromJavaHandle(j_context);
   if (!context)
@@ -727,11 +723,12 @@ static double JNI_HostZoomMapImpl_GetDefaultZoomLevel(
   return host_zoom_map->GetDefaultZoomLevel();
 }
 
-static std::vector<jni_zero::ScopedJavaLocalRef<jobject>>
-JNI_HostZoomMapImpl_GetAllHostZoomLevels(JNIEnv* env,
-                                         jni_zero::JavaRef<jobject> j_context) {
+static std::vector<jni_zero::ScopedJavaLocalRef<JSiteZoomInfo>>
+JNI_HostZoomMapImpl_GetAllHostZoomLevels(
+    JNIEnv* env,
+    jni_zero::JavaRef<JBrowserContextHandle> j_context) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
-  std::vector<jni_zero::ScopedJavaLocalRef<jobject>> ret;
+  std::vector<jni_zero::ScopedJavaLocalRef<JSiteZoomInfo>> ret;
 
   // Get instance of HostZoomMap.
   BrowserContext* context = BrowserContextFromJavaHandle(j_context);
@@ -746,8 +743,8 @@ JNI_HostZoomMapImpl_GetAllHostZoomLevels(JNIEnv* env,
   for (const auto& entry : host_zoom_map->GetAllZoomLevels()) {
     switch (entry.mode) {
       case HostZoomMap::ZOOM_CHANGED_FOR_HOST: {
-        ret.push_back(Java_HostZoomMapImpl_buildSiteZoomInfo(env, entry.host,
-                                                             entry.zoom_level));
+        ret.push_back(HostZoomMapImplJni::buildSiteZoomInfo(env, entry.host,
+                                                            entry.zoom_level));
         break;
       }
       case HostZoomMap::ZOOM_CHANGED_FOR_SCHEME_AND_HOST:
@@ -767,8 +764,9 @@ void HostZoomMapImpl::NotifyJniObservers(
   }
 
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  auto site_zoom_info = Java_HostZoomMapImpl_buildSiteZoomInfo(
-      env, change.host, change.zoom_level);
+  jni_zero::ScopedJavaLocalRef<JSiteZoomInfo> site_zoom_info =
+      HostZoomMapImplJni::buildSiteZoomInfo(env, change.host,
+                                            change.zoom_level);
 
   for (const auto& it : jni_callbacks_) {
     base::android::RunObjectCallbackAndroid(it.second, site_zoom_info);
@@ -776,9 +774,8 @@ void HostZoomMapImpl::NotifyJniObservers(
 }
 
 static int64_t JNI_HostZoomMapImpl_AddZoomLevelObserver(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_browser_context_handle,
-    jni_zero::JavaRef<jobject> j_callback) {
+    jni_zero::JavaRef<JBrowserContextHandle> j_browser_context_handle,
+    jni_zero::JavaRef<JCallback<JSiteZoomInfo>> j_callback) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   BrowserContext* browser_context =
@@ -791,23 +788,21 @@ static int64_t JNI_HostZoomMapImpl_AddZoomLevelObserver(
   HostZoomMapImpl* host_zoom_map = static_cast<HostZoomMapImpl*>(
       HostZoomMap::GetDefaultForBrowserContext(browser_context));
 
-  return host_zoom_map->AddJniZoomLevelObserver(env, j_callback);
+  return host_zoom_map->AddJniZoomLevelObserver(j_callback);
 }
 
 int64_t HostZoomMapImpl::AddJniZoomLevelObserver(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_callback) {
+    jni_zero::JavaRef<JCallback<JSiteZoomInfo>> j_callback) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   int64_t key = next_jni_subscription_key_++;
-  jni_callbacks_[key] = jni_zero::ScopedJavaGlobalRef<jobject>(j_callback);
+  jni_callbacks_[key].Reset(j_callback);
 
   return key;
 }
 
 static void JNI_HostZoomMapImpl_RemoveZoomLevelObserver(
-    JNIEnv* env,
-    jni_zero::JavaRef<jobject> j_browser_context_handle,
+    jni_zero::JavaRef<JBrowserContextHandle> j_browser_context_handle,
     int64_t subscription_key) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 

@@ -194,12 +194,15 @@ class CORE_EXPORT TextControlElement : public HTMLFormControlElementWithState {
   bool HasBeenHeuristicCustomPasswordJS() const {
     return has_been_heuristic_custom_password_js_;
   }
+  bool ShouldRedactSensitiveContent() const override;
 
   // Set the value trimmed to the max length of the field and dispatch the input
   // and change events. If |value| is empty, the autofill state is always
   // set to WebAutofillState::kNotFilled.
-  void SetAutofillValue(const String& value,
-                        WebAutofillState = WebAutofillState::kAutofilled);
+  void SetAutofillValue(
+      const String& value,
+      WebAutofillState = WebAutofillState::kAutofilled,
+      IsSensitiveAutofillValue is_sensitive = IsSensitiveAutofillValue(false));
 
   void SetAutofillState(
       WebAutofillState = WebAutofillState::kAutofilled) override;
@@ -259,12 +262,12 @@ class CORE_EXPORT TextControlElement : public HTMLFormControlElementWithState {
  protected:
   TextControlElement(const QualifiedName&, Document&);
 
-  // Element:
-  bool IsNativeOrHeuristicPassword() const override;
-  bool ShouldTrackPassword() const override;
-
   void RemovedFrom(ContainerNode&) override;
   void DisconnectAllOpaqueRanges();
+  // Called by subclasses after mutating the control's value so sensitive-value
+  // state stays synchronized (e.g., clearing `sensitive_value_filled_` when
+  // empty).
+  void DidUpdateValue();
   virtual HTMLElement* UpdatePlaceholderText() = 0;
 
   // Creates the editor if necessary. Implementations that support an editor

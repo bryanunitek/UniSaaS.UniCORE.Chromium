@@ -51,7 +51,7 @@ namespace {
 const char kMapDataKey[] = "map_data_key";
 
 // static
-static ScopedJavaLocalRef<jobject>
+static ScopedJavaLocalRef<JNavigationEntry>
 JNI_NavigationControllerImpl_CreateJavaNavigationEntry(
     JNIEnv* env,
     content::NavigationEntry* entry,
@@ -59,15 +59,15 @@ JNI_NavigationControllerImpl_CreateJavaNavigationEntry(
   CHECK(entry, base::NotFatalUntil::M158);
 
   // Get the details of the current entry
-  ScopedJavaLocalRef<jobject> j_url(
+  ScopedJavaLocalRef<JGURL> j_url(
       url::GURLAndroid::FromNativeGURL(env, entry->GetURL()));
-  ScopedJavaLocalRef<jobject> j_virtual_url(
+  ScopedJavaLocalRef<JGURL> j_virtual_url(
       url::GURLAndroid::FromNativeGURL(env, entry->GetVirtualURL()));
-  ScopedJavaLocalRef<jobject> j_original_url(
+  ScopedJavaLocalRef<JGURL> j_original_url(
       url::GURLAndroid::FromNativeGURL(env, entry->GetOriginalRequestURL()));
   ScopedJavaLocalRef<jstring> j_title(
       ConvertUTF16ToJavaString(env, entry->GetTitle()));
-  ScopedJavaLocalRef<jobject> j_bitmap;
+  ScopedJavaLocalRef<JBitmap> j_bitmap;
   const content::FaviconStatus& status = entry->GetFavicon();
   if (status.valid && status.image.ToSkBitmap()->computeByteSize() > 0) {
     j_bitmap = gfx::ConvertToJavaBitmap(*status.image.ToSkBitmap(),
@@ -75,17 +75,17 @@ JNI_NavigationControllerImpl_CreateJavaNavigationEntry(
   }
   int64_t j_timestamp = entry->GetTimestamp().InMillisecondsSinceUnixEpoch();
 
-  return content::Java_NavigationControllerImpl_createNavigationEntry(
+  return NavigationControllerImplJni::createNavigationEntry(
       env, index, j_url, j_virtual_url, j_original_url, j_title, j_bitmap,
       entry->GetTransitionType(), j_timestamp, entry->IsInitialEntry());
 }
 
 static void JNI_NavigationControllerImpl_AddNavigationEntryToHistory(
     JNIEnv* env,
-    JavaRef<jobject> history,
+    JavaRef<JNavigationHistory> history,
     content::NavigationEntry* entry,
     int index) {
-  content::Java_NavigationControllerImpl_addToNavigationHistory(
+  NavigationControllerImplJni::addToNavigationHistory(
       env, history,
       JNI_NavigationControllerImpl_CreateJavaNavigationEntry(env, entry,
                                                              index));
@@ -133,79 +133,77 @@ NavigationControllerAndroid::NavigationControllerAndroid(
 
 NavigationControllerAndroid::~NavigationControllerAndroid() = default;
 
-ScopedJavaLocalRef<jobject> NavigationControllerAndroid::CreateJavaObject(
-    JNIEnv* env) {
-  return Java_NavigationControllerImpl_create(env,
-                                              reinterpret_cast<intptr_t>(this));
+ScopedJavaLocalRef<JNavigationControllerImpl>
+NavigationControllerAndroid::CreateJavaObject(JNIEnv* env) {
+  return NavigationControllerImplJni::create(env,
+                                             reinterpret_cast<intptr_t>(this));
 }
 
-bool NavigationControllerAndroid::CanGoBack(JNIEnv* env) {
+bool NavigationControllerAndroid::CanGoBack() {
   return navigation_controller_->CanGoBack();
 }
 
-bool NavigationControllerAndroid::CanGoForward(JNIEnv* env) {
+bool NavigationControllerAndroid::CanGoForward() {
   return navigation_controller_->CanGoForward();
 }
 
-bool NavigationControllerAndroid::CanGoToOffset(JNIEnv* env, int32_t offset) {
+bool NavigationControllerAndroid::CanGoToOffset(int32_t offset) {
   return navigation_controller_->CanGoToOffsetWithSkipping(offset);
 }
 
-void NavigationControllerAndroid::GoBack(JNIEnv* env) {
+void NavigationControllerAndroid::GoBack() {
   navigation_controller_->GoBack();
 }
 
-void NavigationControllerAndroid::GoForward(JNIEnv* env) {
+void NavigationControllerAndroid::GoForward() {
   navigation_controller_->GoForward();
 }
 
-void NavigationControllerAndroid::GoToOffset(JNIEnv* env, int32_t offset) {
+void NavigationControllerAndroid::GoToOffset(int32_t offset) {
   navigation_controller_->GoToOffsetWithSkipping(offset);
 }
 
-bool NavigationControllerAndroid::IsInitialNavigation(JNIEnv* env) {
+bool NavigationControllerAndroid::IsInitialNavigation() {
   return navigation_controller_->IsInitialNavigation();
 }
 
-void NavigationControllerAndroid::LoadIfNecessary(JNIEnv* env) {
+void NavigationControllerAndroid::LoadIfNecessary() {
   navigation_controller_->LoadIfNecessary();
 }
 
-void NavigationControllerAndroid::ContinuePendingReload(JNIEnv* env) {
+void NavigationControllerAndroid::ContinuePendingReload() {
   navigation_controller_->ContinuePendingReload();
 }
 
-void NavigationControllerAndroid::Reload(JNIEnv* env, bool check_for_repost) {
+void NavigationControllerAndroid::Reload(bool check_for_repost) {
   SCOPED_CRASH_KEY_BOOL("nav_reentrancy_caller2", "Reload_check",
                         (bool)check_for_repost);
   navigation_controller_->Reload(ReloadType::NORMAL, check_for_repost);
 }
 
-void NavigationControllerAndroid::ReloadBypassingCache(JNIEnv* env,
-                                                       bool check_for_repost) {
+void NavigationControllerAndroid::ReloadBypassingCache(bool check_for_repost) {
   SCOPED_CRASH_KEY_BOOL("nav_reentrancy_caller2", "ReloadB_check",
                         (bool)check_for_repost);
   navigation_controller_->Reload(ReloadType::BYPASSING_CACHE, check_for_repost);
 }
 
-bool NavigationControllerAndroid::NeedsReload(JNIEnv* env) {
+bool NavigationControllerAndroid::NeedsReload() {
   return navigation_controller_->NeedsReload();
 }
 
-void NavigationControllerAndroid::SetNeedsReload(JNIEnv* env) {
+void NavigationControllerAndroid::SetNeedsReload() {
   navigation_controller_->SetNeedsReload();
 }
 
-void NavigationControllerAndroid::CancelPendingReload(JNIEnv* env) {
+void NavigationControllerAndroid::CancelPendingReload() {
   navigation_controller_->CancelPendingReload();
 }
 
-void NavigationControllerAndroid::GoToNavigationIndex(JNIEnv* env,
-                                                      int32_t index) {
+void NavigationControllerAndroid::GoToNavigationIndex(int32_t index) {
   navigation_controller_->GoToIndex(index);
 }
 
-ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
+ScopedJavaLocalRef<JNavigationResult> NavigationControllerAndroid::LoadUrl(
     JNIEnv* env,
     JavaRef<jstring> url,
     int32_t load_url_type,
@@ -214,17 +212,17 @@ ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
     int32_t referrer_policy,
     int32_t ua_override_option,
     JavaRef<jstring> extra_headers,
-    JavaRef<jobject> j_post_data,
+    JavaRef<JResourceRequestBody> j_post_data,
     JavaRef<jstring> base_url_for_data_url,
     JavaRef<jstring> virtual_url_for_special_cases,
     JavaRef<jstring> data_url_as_string,
     bool can_load_local_resources,
     bool is_renderer_initiated,
     bool should_replace_current_entry,
-    JavaRef<jobject> j_initiator_origin,
+    JavaRef<JOrigin> j_initiator_origin,
     bool has_user_gesture,
     bool should_clear_history_list,
-    JavaRef<jobject> j_additional_navigation_params,
+    JavaRef<JAdditionalNavigationParams> j_additional_navigation_params,
     int64_t input_start,
     int64_t navigation_ui_data_ptr,
     bool is_pdf,
@@ -339,11 +337,10 @@ ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
       NavigationRequest* ongoing_request = root_node->navigation_request();
       CHECK(ongoing_request);
       CHECK_GT(ongoing_request->GetIgnoredDuplicateNavigationCount(), 0u);
-      return Java_NavigationResult_createDuplicateIgnored(
-          env, ScopedJavaLocalRef<jobject>(
-                   ongoing_request->GetJavaNavigationHandle()));
+      return NavigationResultJni::createDuplicateIgnored(
+          env, ongoing_request->GetJavaNavigationHandle());
     }
-    return Java_NavigationResult_createFailure(
+    return NavigationResultJni::createFailure(
         env, static_cast<int32_t>(result.error()));
   }
 
@@ -351,16 +348,16 @@ ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
   if (!handle) {
     // Navigation was cancelled synchronously during start before a handle could
     // be returned.
-    return Java_NavigationResult_createFailure(
+    return NavigationResultJni::createFailure(
         env, static_cast<int32_t>(
                  NavigationNotStartedReason::kCancelledDuringStart));
   }
 
-  return Java_NavigationResult_createSuccess(
-      env, ScopedJavaLocalRef<jobject>(handle->GetJavaNavigationHandle()));
+  return NavigationResultJni::createSuccess(env,
+                                            handle->GetJavaNavigationHandle());
 }
 
-void NavigationControllerAndroid::ClearHistory(JNIEnv* env) {
+void NavigationControllerAndroid::ClearHistory() {
   // TODO(creis): Do callers of this need to know if it fails?
   if (navigation_controller_->CanPruneAllButLastCommitted())
     navigation_controller_->PruneAllButLastCommitted();
@@ -368,7 +365,7 @@ void NavigationControllerAndroid::ClearHistory(JNIEnv* env) {
 
 int32_t NavigationControllerAndroid::GetNavigationHistory(
     JNIEnv* env,
-    JavaRef<jobject> history) {
+    JavaRef<JNavigationHistory> history) {
   // Iterate through navigation entries to populate the list
   int count = navigation_controller_->GetEntryCount();
   for (int i = 0; i < count; ++i) {
@@ -381,7 +378,7 @@ int32_t NavigationControllerAndroid::GetNavigationHistory(
 
 void NavigationControllerAndroid::GetDirectedNavigationHistory(
     JNIEnv* env,
-    JavaRef<jobject> history,
+    JavaRef<JNavigationHistory> history,
     bool is_forward,
     int32_t max_entries) {
   // Iterate through navigation entries to populate the list
@@ -399,26 +396,25 @@ void NavigationControllerAndroid::GetDirectedNavigationHistory(
   }
 }
 
-void NavigationControllerAndroid::ClearSslPreferences(JNIEnv* env) {
+void NavigationControllerAndroid::ClearSslPreferences() {
   SSLHostStateDelegate* delegate =
       navigation_controller_->GetBrowserContext()->GetSSLHostStateDelegate();
   if (delegate)
     delegate->Clear(base::NullCallback());
 }
 
-bool NavigationControllerAndroid::GetUseDesktopUserAgent(JNIEnv* env) {
+bool NavigationControllerAndroid::GetUseDesktopUserAgent() {
   NavigationEntry* entry = navigation_controller_->GetLastCommittedEntry();
   return entry && entry->GetIsOverridingUserAgent();
 }
 
 void NavigationControllerAndroid::SetUseDesktopUserAgent(
-    JNIEnv* env,
     bool enabled,
     bool reload_on_state_change,
     bool skip_on_initial_navigation) {
   SCOPED_CRASH_KEY_BOOL("nav_reentrancy_caller2", "SetUA_enabled",
                         (bool)enabled);
-  if (GetUseDesktopUserAgent(env) == enabled) {
+  if (GetUseDesktopUserAgent() == enabled) {
     return;
   }
 
@@ -475,52 +471,50 @@ void NavigationControllerAndroid::SetUseDesktopUserAgentInternal(
   }
 }
 
-ScopedJavaLocalRef<jobject> NavigationControllerAndroid::GetEntryAtIndex(
-    JNIEnv* env,
-    int index) {
+ScopedJavaLocalRef<JNavigationEntry>
+NavigationControllerAndroid::GetEntryAtIndex(JNIEnv* env, int index) {
   if (index < 0 || index >= navigation_controller_->GetEntryCount())
-    return ScopedJavaLocalRef<jobject>();
+    return nullptr;
 
   NavigationEntry* entry = navigation_controller_->GetEntryAtIndex(index);
   return JNI_NavigationControllerImpl_CreateJavaNavigationEntry(env, entry,
                                                                 index);
 }
 
-ScopedJavaLocalRef<jobject> NavigationControllerAndroid::GetVisibleEntry(
-    JNIEnv* env) {
+ScopedJavaLocalRef<JNavigationEntry>
+NavigationControllerAndroid::GetVisibleEntry(JNIEnv* env) {
   NavigationEntry* entry = navigation_controller_->GetVisibleEntry();
 
   if (!entry)
-    return ScopedJavaLocalRef<jobject>();
+    return nullptr;
 
   return JNI_NavigationControllerImpl_CreateJavaNavigationEntry(env, entry,
                                                                 /*index=*/-1);
 }
 
-ScopedJavaLocalRef<jobject> NavigationControllerAndroid::GetPendingEntry(
-    JNIEnv* env) {
+ScopedJavaLocalRef<JNavigationEntry>
+NavigationControllerAndroid::GetPendingEntry(JNIEnv* env) {
   NavigationEntry* entry = navigation_controller_->GetPendingEntry();
 
   if (!entry)
-    return ScopedJavaLocalRef<jobject>();
+    return nullptr;
 
   return JNI_NavigationControllerImpl_CreateJavaNavigationEntry(
       env, entry, navigation_controller_->GetPendingEntryIndex());
 }
 
-int32_t NavigationControllerAndroid::GetLastCommittedEntryIndex(JNIEnv* env) {
+int32_t NavigationControllerAndroid::GetLastCommittedEntryIndex() {
   return navigation_controller_->GetLastCommittedEntryIndex();
 }
 
-bool NavigationControllerAndroid::CanViewSource(JNIEnv* env) {
+bool NavigationControllerAndroid::CanViewSource() {
   return navigation_controller_->CanViewSource();
 }
-bool NavigationControllerAndroid::RemoveEntryAtIndex(JNIEnv* env,
-                                                     int32_t index) {
+bool NavigationControllerAndroid::RemoveEntryAtIndex(int32_t index) {
   return navigation_controller_->RemoveEntryAtIndex(index);
 }
 
-void NavigationControllerAndroid::PruneForwardEntries(JNIEnv* env) {
+void NavigationControllerAndroid::PruneForwardEntries() {
   return navigation_controller_->PruneForwardEntries();
 }
 
@@ -554,7 +548,6 @@ void NavigationControllerAndroid::SetEntryExtraData(JNIEnv* env,
 }
 
 void NavigationControllerAndroid::CopyStateFrom(
-    JNIEnv* env,
     int64_t source_navigation_controller_ptr,
     bool needs_reload) {
   navigation_controller_->CopyStateFrom(

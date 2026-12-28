@@ -203,6 +203,7 @@ source_set("impl") {
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/contextual_search",
+    "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/omnibox",
     "//chrome/browser/ui/tabs:page_context_eligibility_helper",
     "//chrome/browser/ui/tabs:tabs_public",
@@ -260,6 +261,7 @@ source_set("impl") {
     deps += [
       "//chrome/app:branded_strings",
       "//chrome/browser/ui:browser_actions",
+      "//chrome/browser/ui/fullscreen",
       "//chrome/browser/ui/interaction",
       "//chrome/browser/ui/lens",
       "//chrome/browser/ui/lens:backend_logic_impl",
@@ -361,6 +363,7 @@ source_set("ui") {
 
   if (is_android) {
     public_deps += [
+      ":jni_headers",
       "//chrome/browser/context_sharing/tab_bottom_sheet/android",
       "//components/messages/android",
     ]
@@ -564,9 +567,10 @@ source_set("ui_impl") {
       "android/contextual_tasks_panel_host_desktop_android.cc",
       "android/contextual_tasks_toast.cc",
     ]
+    public_deps = [ ":jni_headers" ]
     deps += [
-      ":jni_headers",
       "//chrome/browser/android:tabs_public",
+      "//chrome/browser/android:window_color_provider_delegate",
       "//chrome/browser/context_sharing/tab_bottom_sheet/android",
       "//chrome/browser/ui/side_panel/android",
       "//components/messages/android",
@@ -850,8 +854,12 @@ if (!is_android) {
 
     if (is_chromeos) {
       deps += [
+        "//ash",
         "//ash/webui/os_feedback_ui:url_constants",
         "//chrome/browser/ash/system_web_apps",
+        "//chrome/browser/ui:browser_command_controller",
+        "//chrome/browser/ui/chromeos/locked_state",
+        "//chrome/common:chrome_features",
       ]
     }
   }
@@ -893,6 +901,7 @@ source_set("unit_tests") {
       "android/contextual_tasks_bridge_unittest.cc",
       "android/contextual_tasks_omnibox_query_helper_unittest.cc",
       "android/contextual_tasks_panel_host_desktop_android_unittest.cc",
+      "android/contextual_tasks_utils_android_unittest.cc",
     ]
   } else {
     sources += [
@@ -949,6 +958,7 @@ source_set("unit_tests") {
     "//chrome/browser/ui/contextual_search",
     "//chrome/browser/ui/hats",
     "//chrome/browser/ui/hats:test_support",
+    "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/side_panel:test_support",
     "//chrome/browser/ui/tabs:page_context_eligibility_helper",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
@@ -1003,7 +1013,10 @@ source_set("unit_tests") {
   ]
 
   if (is_android) {
-    deps += [ "//ui/android" ]
+    deps += [
+      "//ui/android",
+      "//ui/native_theme:test_support",
+    ]
   } else {
     deps += [
       "//chrome/app:branded_strings",
@@ -1193,6 +1206,7 @@ source_set("interactive_ui_tests") {
       ":user_data",
       "//chrome/browser/contextual_cueing",
       "//chrome/browser/extensions",
+      "//chrome/browser/glic/browser_ui",
       "//chrome/browser/infobars",
       "//chrome/browser/media/webrtc",
       "//chrome/browser/signin",
@@ -1431,6 +1445,7 @@ source_set("test_support") {
     ":contextual_tasks",
     ":ui",
     "//base",
+    "//chrome/browser/ui/navigator",
     "//components/contextual_search:public",
     "//components/contextual_tasks/public",
     "//testing/gmock",

@@ -6,6 +6,7 @@
 #define MEDIA_FILTERS_ANDROID_MEDIA_CODEC_AUDIO_DECODER_H_
 
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -17,9 +18,11 @@
 #include "media/base/audio_buffer.h"
 #include "media/base/audio_decoder.h"
 #include "media/base/audio_decoder_config.h"
+#include "media/base/audio_discard_helper.h"
 #include "media/base/callback_registry.h"
 #include "media/base/cdm_context.h"
 #include "media/base/media_export.h"
+#include "media/formats/mp4/usac.rs.h"
 
 // MediaCodecAudioDecoder is based on Android's MediaCodec API.
 // The MediaCodec API is required to play encrypted (as in EME) content on
@@ -97,6 +100,11 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
   void Reset(base::OnceClosure closure) override;
   bool NeedsBitstreamConversion() const override;
 
+  bool InitializeForTesting(const AudioDecoderConfig& config,
+                            const OutputCB& output_cb,
+                            const WaitingCB& waiting_cb,
+                            std::unique_ptr<MediaCodecBridge> bridge);
+
   // MediaCodecLoop::Client implementation
   bool IsAnyInputPending() const override;
   scoped_refptr<DecoderBuffer> ProvideInputData() override;
@@ -123,6 +131,9 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
     STATE_ERROR,
   };
 
+  // Validates USAC configuration extradata for xHE-AAC streams.
+  bool ValidateUsacConfig();
+
   // Allocate a new MediaCodec and MediaCodecLoop, and replace |codec_loop_|.
   // Returns true on success.
   bool CreateMediaCodecLoop();
@@ -132,9 +143,10 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
   void SetCdm(CdmContext* cdm_context, InitCB init_cb);
 
   // This callback is called after CDM obtained a MediaCrypto object.
-  void OnMediaCryptoReady(InitCB init_cb,
-                          jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
-                          bool requires_secure_video_codec);
+  void OnMediaCryptoReady(
+      InitCB init_cb,
+      jni_zero::ScopedJavaGlobalRef<JMediaCrypto> media_crypto,
+      bool requires_secure_video_codec);
 
   // Callback for the CDM to notify |this|.
   void OnCdmContextEvent(CdmContext::Event event);
@@ -146,9 +158,14 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
   // Helper method to change the state.
   void SetState(State new_state);
 
-  // Helper method to set sample rate, channel count  and |timestamp_helper_|
-  // from |config_|.
+  // Helper method to set sample rate, channel count, and timestamp/discard
+  // state from `config_`.
   void SetInitialConfiguration();
+
+  // Resets `timestamp_helper_` (passthrough) or `discard_helper_` (PCM) for
+  // the current `sample_rate_`. Does not clear `time_info_queue_` because
+  // OnOutputFormatChanged() may run after initial buffers are already queued.
+  void ResetTimestampState(bool preserve_codec_delay);
 
   void PumpMediaCodecLoop();
 
@@ -173,6 +190,9 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
   // Cached decoder config.
   AudioDecoderConfig config_;
 
+  // Active USAC configuration for xHE-AAC streams.
+  std::optional<mp4::UsacConfig> usac_config_;
+
   // Indication to use passthrough decoder or not.
   bool is_passthrough_;
 
@@ -194,7 +214,10 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
 
   std::unique_ptr<MediaCodecLoop> codec_loop_;
 
+  // Used for passthrough bitstreams; PCM output uses `discard_helper_`.
   std::unique_ptr<AudioTimestampHelper> timestamp_helper_;
+  std::unique_ptr<AudioDiscardHelper> discard_helper_;
+  AudioDiscardHelper::TimeInfoQueue time_info_queue_;
 
   // CDM related stuff.
 
@@ -209,7 +232,7 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
 
   // The MediaCrypto object is used in the MediaCodec.configure() in case of
   // an encrypted stream.
-  jni_zero::ScopedJavaGlobalRef<jobject> media_crypto_;
+  jni_zero::ScopedJavaGlobalRef<JMediaCrypto> media_crypto_;
 
   base::WeakPtrFactory<MediaCodecAudioDecoder> weak_factory_{this};
 };

@@ -32,8 +32,9 @@
 #import "components/segmentation_platform/embedder/home_modules/home_modules_card_registry.h"
 #import "components/segmentation_platform/embedder/home_modules/tips_manager/tips_manager.h"
 #import "components/sessions/core/session_id_generator.h"
-#import "components/signin/core/browser/active_primary_accounts_metrics_recorder.h"
 #import "components/signin/public/base/signin_pref_names.h"
+#import "components/signin/public/browser/account_switching_promo_prefs.h"
+#import "components/signin/public/browser/active_primary_accounts_metrics_recorder.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "components/update_client/update_client.h"
 #import "components/variations/service/variations_service.h"
@@ -138,6 +139,10 @@ constexpr auto kDeprecatedPreferences = std::to_array<DeprecatedPreference>({
         .kind = PreferenceKind::kInteger,
         .name = "set_up_list.background_customization_item.state",
     },
+    {
+        .kind = PreferenceKind::kBoolean,
+        .name = "ios.docking_promo.eligibility_met",
+    },
 });
 
 }  // namespace
@@ -166,6 +171,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   set_up_list_prefs::RegisterPrefs(registry);
   signin::ActivePrimaryAccountsMetricsRecorder::RegisterLocalStatePrefs(
       registry);
+  signin::RegisterAccountSwitchingPromoLocalStatePrefs(registry);
   update_client::RegisterPrefs(registry);
   variations::VariationsService::RegisterPrefs(registry);
   component_updater::RegisterComponentUpdateServicePrefs(registry);
@@ -276,10 +282,6 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kIOSChromeNextVersionKey, std::string());
   registry->RegisterStringPref(kIOSChromeUpgradeURLKey, std::string());
   registry->RegisterTimePref(kLastInfobarDisplayTimeKey, base::Time());
-
-  // Preferences related to the Docking Promo feature (used only if
-  // `kIOSDockingPromoForEligibleUsersOnly` is enabled).
-  registry->RegisterBooleanPref(prefs::kIosDockingPromoEligibilityMet, false);
 
   registry->RegisterTimePref(prefs::kLensLastOpened, base::Time());
 

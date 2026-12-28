@@ -845,6 +845,14 @@ const char* BrowserAccessibilityAndroid::GetClassName() const {
     role = ax::mojom::Role::kStaticText;
   }
 
+  // Per HTML-AAM and Core-AAM, a form is only exposed as a landmark when it
+  // has an accessible name; unnamed <form> elements remain android.view.View.
+  if (role == ax::mojom::Role::kForm &&
+      features::IsAccessibilityMapToNewLandmarkClassNamesEnabled() &&
+      !GetStringAttribute(ax::mojom::StringAttribute::kName).empty()) {
+    return ui::kAXFormClassname;
+  }
+
   return ui::AXRoleToAndroidClassName(role, PlatformGetParent() != nullptr);
 }
 
@@ -1814,22 +1822,28 @@ std::u16string BrowserAccessibilityAndroid::GetAndroidRoleDescription() const {
       // Default is no special role description.
       return GetLocalizedString(IDS_AX_MEDIA_VIDEO_ELEMENT);
 
+    case ax::mojom::Role::kComment:
     case ax::mojom::Role::kContentDeletion:
     case ax::mojom::Role::kContentInsertion:
     case ax::mojom::Role::kMark:
+    case ax::mojom::Role::kSuggestion:
       return features::
                      IsAccessibilityDeprecateEditorialAnnotationsRoleDescriptionsEnabled()
                  ? std::u16string()
                  : GetLocalizedStringForRoleDescription();
 
-    // Landmark roles with new Android className mappings keep roleDescription
-    // populated until the paired deprecation flag is enabled alongside the
-    // className flag.
+    // Landmark roles with Android className mappings (including navigation and
+    // search, whose classNames are already enabled unconditionally) keep
+    // roleDescription populated until the paired deprecation flag is enabled
+    // alongside the className flag.
     case ax::mojom::Role::kBanner:
     case ax::mojom::Role::kComplementary:
     case ax::mojom::Role::kContentInfo:
     case ax::mojom::Role::kFooter:
     case ax::mojom::Role::kMain:
+    case ax::mojom::Role::kNavigation:
+    case ax::mojom::Role::kRegion:
+    case ax::mojom::Role::kSearch:
       return features::ShouldDeprecateLandmarkRoleDescriptions()
                  ? std::u16string()
                  : GetLocalizedStringForRoleDescription();
@@ -1840,6 +1854,14 @@ std::u16string BrowserAccessibilityAndroid::GetAndroidRoleDescription() const {
     case ax::mojom::Role::kNote:
     case ax::mojom::Role::kTerm:
       return features::ShouldDeprecateDocumentStructureRoleDescriptions()
+                 ? std::u16string()
+                 : GetLocalizedStringForRoleDescription();
+
+    // Text formatting roles with new Android className mappings keep
+    // roleDescription populated until the paired deprecation flag is enabled
+    // alongside the className flag.
+    case ax::mojom::Role::kBlockquote:
+      return features::ShouldDeprecateTextFormattingRoleDescriptions()
                  ? std::u16string()
                  : GetLocalizedStringForRoleDescription();
     default:

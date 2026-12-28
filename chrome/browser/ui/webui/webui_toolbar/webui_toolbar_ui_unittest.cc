@@ -21,7 +21,7 @@
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
-#include "chrome/browser/ui/waap/waap_utils.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_utils.h"
 #include "chrome/browser/ui/webui/theme_colors_source_manager.h"
 #include "chrome/browser/ui/webui/theme_colors_source_manager_factory.h"
 #include "chrome/browser/ui/webui/theme_source.h"
@@ -164,11 +164,12 @@ class WebUIToolbarUIUnboundTest : public ChromeRenderViewHostTestHarness {
     {
       content::ScopedWebUIConfigRegistration stub_config(
           std::make_unique<StubWebUIToolbarConfig>());
-      harness->contents = waap::PrewarmHelper::PrewarmUnboundWebUIContents(
-          template_profile, [&](content::WebContents& contents) {
-            WebUIToolbarUnboundSeedUserData::CreateForWebContents(
-                &contents, template_profile);
-          });
+      harness->contents =
+          initial_webui::PrewarmHelper::PrewarmUnboundWebUIContents(
+              template_profile, [&](content::WebContents& contents) {
+                WebUIToolbarUnboundSeedUserData::CreateForWebContents(
+                    &contents, template_profile);
+              });
     }
     CHECK(harness->contents);
     harness->rfh = harness->contents->GetPrimaryMainFrame();
@@ -197,8 +198,8 @@ class WebUIToolbarUIUnboundTest : public ChromeRenderViewHostTestHarness {
   }
 
   bool BindAndApply(UnboundToolbarHarness& harness, Profile& target_profile) {
-    const bool colors_changed =
-        waap::PrewarmHelper::BindUserProfile(*harness.contents, target_profile);
+    const bool colors_changed = initial_webui::PrewarmHelper::BindUserProfile(
+        *harness.contents, target_profile);
     harness.toolbar_ui->OnUserProfileBoundForTesting(target_profile,
                                                      colors_changed);
     return colors_changed;
@@ -226,7 +227,7 @@ TEST_F(WebUIToolbarUIUnboundTest,
           ? ThemeService::BrowserColorScheme::kLight
           : ThemeService::BrowserColorScheme::kDark);
   const ui::ColorProviderKey seeded_key =
-      waap::PrewarmHelper::GetColorProviderKey(profile());
+      initial_webui::PrewarmHelper::GetColorProviderKey(profile());
   const auto expected_eligibility =
       WebUIToolbarUI::GetProfileButtonEligibility(profile());
 
@@ -311,7 +312,7 @@ TEST_F(WebUIToolbarUIUnboundTest,
         CreateUnboundToolbar(*profile());
 
     const ui::ColorProviderKey seeded_key =
-        waap::PrewarmHelper::GetColorProviderKey(profile());
+        initial_webui::PrewarmHelper::GetColorProviderKey(profile());
     ThemeServiceFactory::GetForProfile(profile())->SetBrowserColorScheme(
         seeded_key.color_mode == ui::ColorProviderKey::ColorMode::kDark
             ? ThemeService::BrowserColorScheme::kLight
@@ -346,7 +347,7 @@ TEST_F(WebUIToolbarUIUnboundTest,
 
     profile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
     const ui::ColorProviderKey seeded_key =
-        waap::PrewarmHelper::GetColorProviderKey(profile());
+        initial_webui::PrewarmHelper::GetColorProviderKey(profile());
     ThemeServiceFactory::GetForProfile(profile())->SetBrowserColorScheme(
         seeded_key.color_mode == ui::ColorProviderKey::ColorMode::kDark
             ? ThemeService::BrowserColorScheme::kLight

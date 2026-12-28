@@ -4,7 +4,9 @@
 
 #include "components/contextual_search/contextual_search_session_handle.h"
 
+#include <concepts>
 #include <memory>
+#include <optional>
 
 #include "base/functional/callback_helpers.h"
 #include "base/strings/string_number_conversions.h"
@@ -23,6 +25,7 @@
 #include "components/lens/lens_features.h"
 #include "components/omnibox/common/composebox_features.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/sessions/core/session_id.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -1943,9 +1946,9 @@ TEST_F(ContextualSearchSessionHandleTest,
   // When deleting tab, Token 2 (unsubmitted) is deleted from
   // controller since that token was never submitted. Token 1
   // (which was submitted) is removed from `submitted_context_tokens_`
-  // and `tab_context_.attached`, and moved to `displaced_submitted_tabs_`
-  // (retained in controller for metadata) until CreateClientToAimRequest
-  // extracts request_id for removed_contexts.
+  // and `tab_context_.attached`, and marked pending removal in
+  // `submitted_tabs_` (retained in controller for metadata) until
+  // CreateClientToAimRequest extracts request_id for removed_contexts.
   EXPECT_CALL(*mock_controller_ptr, DeleteFile(tab_token2))
       .WillOnce(testing::Return(true));
 
@@ -2376,7 +2379,7 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   const std::vector<TabInfo>& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(attached.size(), 1u);
-  EXPECT_EQ(attached[0].tab_id, 1);
+  EXPECT_EQ(attached[0].tab_id, SessionID::FromSerializedValue(1));
   EXPECT_EQ(attached[0].url, GURL("https://example.com/tab"));
   EXPECT_EQ(attached[0].title, "Tab Title");
   EXPECT_TRUE(attached[0].submitted);
@@ -2399,7 +2402,7 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   const std::vector<TabInfo>& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(attached.size(), 1u);
-  EXPECT_EQ(attached[0].tab_id, session_id.id());
+  EXPECT_EQ(attached[0].tab_id, session_id);
   EXPECT_EQ(attached[0].url, GURL("https://example.com/tab"));
   EXPECT_EQ(attached[0].title, "Tab Title");
 }
@@ -2635,7 +2638,7 @@ namespace {
 
 TabInfo MakeRestoredTab(const std::string& url,
                         const std::string& title,
-                        std::optional<int32_t> tab_id = std::nullopt) {
+                        std::optional<SessionID> tab_id = std::nullopt) {
   TabInfo info;
   info.tab_id = tab_id;
   info.url = GURL(url);
@@ -2645,13 +2648,19 @@ TabInfo MakeRestoredTab(const std::string& url,
   return info;
 }
 
+// `TabInfo::tab_id` is a `SessionID`, which does not convert from or compare
+// with a raw integer such as the raw value of a `tabs::TabHandle`, which
+// identifies tabs in a different ID space.
+static_assert(
+    std::same_as<decltype(TabInfo::tab_id), std::optional<SessionID>>);
+
 }  // namespace
 
 TEST_F(ContextualSearchSessionHandleTest,
        TabInfoAndTabContextStateCopyAndEquality) {
   TabInfo tab1;
   tab1.context_token = base::UnguessableToken::Create();
-  tab1.tab_id = 10;
+  tab1.tab_id = SessionID::FromSerializedValue(10);
   lens::LensOverlayRequestId req_id;
   req_id.set_uuid(777);
   tab1.request_id = req_id;
@@ -2694,19 +2703,21 @@ TEST_F(ContextualSearchSessionHandleTest,
       .WillOnce(
           [&observed](const TabContextState& state) { observed = state; });
 
-  TabInfo tab20 = MakeRestoredTab("https://example.com/20", "Tab 20", 20);
+  TabInfo tab20 = MakeRestoredTab("https://example.com/20", "Tab 20",
+                                  SessionID::FromSerializedValue(20));
   tab20.uploaded = true;  // Should be forced to false by SetRestoredTabs.
-  TabInfo tab10 = MakeRestoredTab("https://example.com/10", "Tab 10", 10);
+  TabInfo tab10 = MakeRestoredTab("https://example.com/10", "Tab 10",
+                                  SessionID::FromSerializedValue(10));
 
   // The duplicate of tab 20 is dropped.
   local_handle->SetRestoredTabs({tab20, tab10, tab20});
 
   ASSERT_EQ(2u, observed.restored.size());
-  EXPECT_EQ(20, observed.restored[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(20), observed.restored[0].tab_id);
   EXPECT_EQ("Tab 20", observed.restored[0].title);
   EXPECT_TRUE(observed.restored[0].restored_from_aim);
   EXPECT_FALSE(observed.restored[0].uploaded);
-  EXPECT_EQ(10, observed.restored[1].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), observed.restored[1].tab_id);
   EXPECT_EQ("Tab 10", observed.restored[1].title);
   EXPECT_TRUE(observed.restored[1].restored_from_aim);
   EXPECT_FALSE(observed.restored[1].uploaded);
@@ -2726,10 +2737,11 @@ TEST_F(ContextualSearchSessionHandleTest,
   const GURL other_url("https://example.com/other");
   const SessionID other_tab_id = SessionID::FromSerializedValue(99);
 
-  local_handle->SetRestoredTabs(
-      {MakeRestoredTab(restored_url.spec(), "Restored", 10)});
+  local_handle->SetRestoredTabs({MakeRestoredTab(
+      restored_url.spec(), "Restored", SessionID::FromSerializedValue(10))});
   const base::UnguessableToken attached_token =
-      local_handle->AddPendingDelayedTab(20, attached_url, "Attached");
+      local_handle->AddPendingDelayedTab(SessionID::FromSerializedValue(20),
+                                         attached_url, "Attached");
 
   // A restored tab matches by equivalent URL (ignoring the fragment).
   EXPECT_TRUE(local_handle->HasTabInContext(
@@ -2770,11 +2782,11 @@ TEST_F(ContextualSearchSessionHandleTest,
 
 namespace {
 
-TabInfo MakeAttachedTab(int32_t tab_id, const std::string& title) {
+TabInfo MakeAttachedTab(SessionID tab_id, const std::string& title) {
   TabInfo info;
   info.context_token = base::UnguessableToken::Create();
   info.tab_id = tab_id;
-  info.url = GURL("https://example.com/" + base::NumberToString(tab_id));
+  info.url = GURL("https://example.com/" + base::NumberToString(tab_id.id()));
   info.title = title;
   info.uploaded = true;
   return info;
@@ -2794,17 +2806,18 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   // Each new tab notifies once, and tabs stay in attachment order.
   EXPECT_CALL(callback, Run(testing::_)).Times(2);
-  TabInfo tab20 = MakeAttachedTab(20, "Tab 20");
+  TabInfo tab20 = MakeAttachedTab(SessionID::FromSerializedValue(20), "Tab 20");
   tab20.restored_from_aim = true;  // Should be forced to false.
   local_handle->AddAttachedTab(tab20);
-  local_handle->AddAttachedTab(MakeAttachedTab(10, "Tab 10"));
+  local_handle->AddAttachedTab(
+      MakeAttachedTab(SessionID::FromSerializedValue(10), "Tab 10"));
   testing::Mock::VerifyAndClearExpectations(&callback);
 
   const auto& attached = local_handle->GetTabContextState().attached;
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(20, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(20), attached[0].tab_id);
   EXPECT_FALSE(attached[0].restored_from_aim);
-  EXPECT_EQ(10, attached[1].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[1].tab_id);
 
   // Re-adding an identical tab is a no-op and does not notify.
   EXPECT_CALL(callback, Run(testing::_)).Times(0);
@@ -2813,13 +2826,14 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   // Re-adding a changed tab updates it in place without reordering.
   EXPECT_CALL(callback, Run(testing::_)).Times(1);
-  local_handle->AddAttachedTab(MakeAttachedTab(20, "Tab 20 renamed"));
+  local_handle->AddAttachedTab(
+      MakeAttachedTab(SessionID::FromSerializedValue(20), "Tab 20 renamed"));
   testing::Mock::VerifyAndClearExpectations(&callback);
 
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(20, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(20), attached[0].tab_id);
   EXPECT_EQ("Tab 20 renamed", attached[0].title);
-  EXPECT_EQ(10, attached[1].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[1].tab_id);
 }
 
 namespace {
@@ -2834,6 +2848,25 @@ std::unique_ptr<lens::ContextualInputData> MakeTabInputData(
   data->page_title = "Tab " + base::NumberToString(tab_id);
   data->is_implicit_upload = is_implicit_upload;
   return data;
+}
+
+FileInfo MakeTabFileInfo(const base::UnguessableToken& token,
+                         int32_t tab_id,
+                         uint64_t request_uuid,
+                         std::optional<GURL> url = std::nullopt,
+                         std::optional<std::string> title = std::nullopt,
+                         bool is_implicit_upload = false) {
+  FileInfo info;
+  info.file_token = token;
+  info.tab_session_id = SessionID::FromSerializedValue(tab_id);
+  info.tab_url =
+      url.value_or(GURL("https://example.com/" + base::NumberToString(tab_id)));
+  info.tab_title = title.value_or("Tab " + base::NumberToString(tab_id));
+  info.is_implicit_upload = is_implicit_upload;
+  lens::LensOverlayRequestId req_id;
+  req_id.set_uuid(request_uuid);
+  info.request_id = req_id;
+  return info;
 }
 
 }  // namespace
@@ -2864,12 +2897,12 @@ TEST_F(ContextualSearchSessionHandleTest,
   const auto& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(2u, attached.size());
   EXPECT_EQ(explicit_token, attached[0].context_token);
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(GURL("https://example.com/10"), attached[0].url);
   EXPECT_EQ("Tab 10", attached[0].title);
   EXPECT_TRUE(attached[0].uploaded);
   EXPECT_EQ(implicit_token, attached[1].context_token);
-  EXPECT_EQ(20, attached[1].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(20), attached[1].tab_id);
   EXPECT_FALSE(attached[1].uploaded);
 }
 
@@ -2937,7 +2970,7 @@ TEST_F(ContextualSearchSessionHandleTest,
                                      std::nullopt);
   const auto& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(new_token, attached[0].context_token);
 
   FileInfo old_info;
@@ -2961,7 +2994,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   // removes it from `attached`, keeping the other tabs in order.
   EXPECT_TRUE(handle_->DeleteFile(old_token));
   ASSERT_EQ(1u, attached.size());
-  EXPECT_EQ(30, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(30), attached[0].tab_id);
 }
 
 // Tests that `DeleteFile` only removes the attached tab when its current token
@@ -2987,7 +3020,7 @@ TEST_F(ContextualSearchSessionHandleTest,
                                      std::nullopt);
   const auto& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(new_token, attached[0].context_token);
 
   FileInfo old_info;
@@ -3006,12 +3039,12 @@ TEST_F(ContextualSearchSessionHandleTest,
   // Deleting the superseded token keeps the tab attached.
   EXPECT_TRUE(handle_->DeleteFile(old_token));
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
 
   // Deleting the current token removes it, keeping the others in order.
   EXPECT_TRUE(handle_->DeleteFile(new_token));
   ASSERT_EQ(1u, attached.size());
-  EXPECT_EQ(30, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(30), attached[0].tab_id);
 }
 
 TEST_F(ContextualSearchSessionHandleTest,
@@ -3034,7 +3067,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   handle_->ClearFiles(/*query_submitted=*/false);
   const auto& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(1u, attached.size());
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
 }
 
 TEST_F(ContextualSearchSessionHandleTest,
@@ -3043,7 +3076,8 @@ TEST_F(ContextualSearchSessionHandleTest,
       .Times(testing::AnyNumber());
 
   base::UnguessableToken delayed_token = handle_->CreateContextToken();
-  handle_->AttachTabPendingUpload(delayed_token, 10,
+  handle_->AttachTabPendingUpload(delayed_token,
+                                  SessionID::FromSerializedValue(10),
                                   GURL("https://example.com/10"), "Tab 10");
   handle_->StartTabContextUploadFlow(handle_->CreateContextToken(),
                                      MakeTabInputData(20), std::nullopt);
@@ -3051,7 +3085,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   const auto& attached = handle_->GetTabContextState().attached;
   ASSERT_EQ(2u, attached.size());
   EXPECT_EQ(delayed_token, attached[0].context_token);
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(GURL("https://example.com/10"), attached[0].url);
   EXPECT_EQ("Tab 10", attached[0].title);
   EXPECT_FALSE(attached[0].uploaded);
@@ -3060,15 +3094,16 @@ TEST_F(ContextualSearchSessionHandleTest,
   handle_->StartTabContextUploadFlow(delayed_token, MakeTabInputData(10),
                                      std::nullopt);
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(delayed_token, attached[0].context_token);
   EXPECT_TRUE(attached[0].uploaded);
-  EXPECT_EQ(20, attached[1].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(20), attached[1].tab_id);
 }
 
 TEST_F(ContextualSearchSessionHandleTest,
        AttachTabPendingUpload_IgnoresUnknownToken) {
-  handle_->AttachTabPendingUpload(base::UnguessableToken::Create(), 10,
+  handle_->AttachTabPendingUpload(base::UnguessableToken::Create(),
+                                  SessionID::FromSerializedValue(10),
                                   GURL("https://example.com/10"), "Tab 10");
   EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
 }
@@ -3080,7 +3115,8 @@ TEST_F(ContextualSearchSessionHandleTest,
       .WillRepeatedly(testing::Return(nullptr));
 
   base::UnguessableToken delayed_token = handle_->CreateContextToken();
-  handle_->AttachTabPendingUpload(delayed_token, 10,
+  handle_->AttachTabPendingUpload(delayed_token,
+                                  SessionID::FromSerializedValue(10),
                                   GURL("https://example.com/10"), "Tab 10");
   ASSERT_EQ(1u, handle_->GetTabContextState().attached.size());
 
@@ -3095,7 +3131,8 @@ TEST_F(ContextualSearchSessionHandleTest,
 TEST_F(ContextualSearchSessionHandleTest,
        RemoveUploadedContextToken_AddsThenRemovesDelayedTab) {
   base::UnguessableToken delayed_token = handle_->CreateContextToken();
-  handle_->AttachTabPendingUpload(delayed_token, 10,
+  handle_->AttachTabPendingUpload(delayed_token,
+                                  SessionID::FromSerializedValue(10),
                                   GURL("https://example.com/10"), "Tab 10");
   ASSERT_EQ(1u, handle_->GetTabContextState().attached.size());
 
@@ -3142,7 +3179,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   ASSERT_EQ(1u, state.attached.size());
   const TabInfo& tab = state.attached[0];
   EXPECT_EQ(tab_token, tab.context_token);
-  EXPECT_EQ(5, tab.tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(5), tab.tab_id);
   ASSERT_TRUE(tab.request_id.has_value());
   EXPECT_EQ(42u, tab.request_id->uuid());
   EXPECT_TRUE(tab.uploaded);
@@ -3165,14 +3202,15 @@ TEST_F(ContextualSearchSessionHandleTest,
       {{session_id, {token, lens::LensOverlayRequestId()}}});
 
   local_handle->SetRestoredTabs(
-      {MakeRestoredTab("https://example.com/10", "Tab 10", 10),
-       MakeRestoredTab("https://example.com/5", "AIM Tab 5", 5)});
+      {MakeRestoredTab("https://example.com/10", "Tab 10",
+                       SessionID::FromSerializedValue(10)),
+       MakeRestoredTab("https://example.com/5", "AIM Tab 5", session_id)});
 
   const TabContextState& state = local_handle->GetTabContextState();
   ASSERT_EQ(2u, state.restored.size());
-  EXPECT_EQ(10, state.restored[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), state.restored[0].tab_id);
   EXPECT_TRUE(state.restored[0].restored_from_aim);
-  EXPECT_EQ(5, state.restored[1].tab_id);
+  EXPECT_EQ(session_id, state.restored[1].tab_id);
   EXPECT_TRUE(state.restored[1].restored_from_aim);
   ASSERT_EQ(1u, state.attached.size());
   EXPECT_EQ(token, state.attached[0].context_token);
@@ -3190,8 +3228,8 @@ TEST_F(ContextualSearchSessionHandleTest,
   auto local_handle = service_->CreateSessionForTesting(
       std::make_unique<MockContextualSearchContextController>(), nullptr);
 
-  local_handle->SetRestoredTabs(
-      {MakeRestoredTab("https://example.com/3", "Tab 3", 3)});
+  local_handle->SetRestoredTabs({MakeRestoredTab(
+      "https://example.com/3", "Tab 3", SessionID::FromSerializedValue(3))});
 
   EXPECT_TRUE(local_handle->GetPersistedTabs().empty());
   EXPECT_TRUE(local_handle->GetTokenForTab(SessionID::FromSerializedValue(3))
@@ -3248,15 +3286,18 @@ TEST_F(
   // keeping persisted tabs in `tab_context_.attached`.
   local_handle->ClearSubmittedContextTokens();
 
-  // Deleting a persisted tab after `ClearSubmittedContextTokens()` must move
-  // its entry from `tab_context_.attached` to `displaced_submitted_tabs_`
-  // without deleting its `FileInfo` from the controller before
-  // `TakeRemovedContexts()` runs.
+  // Deleting a persisted tab after `ClearSubmittedContextTokens()` must mark
+  // its entry pending removal in `submitted_tabs_` (removing it from
+  // `tab_context_.attached`) without deleting its `FileInfo` from the
+  // controller before `TakeRemovedContexts()` runs.
   EXPECT_CALL(*mock_controller_ptr, DeleteFile(tab_token)).Times(0);
   EXPECT_TRUE(local_handle->DeleteFile(tab_token));
   EXPECT_TRUE(local_handle->GetTabContextState().attached.empty());
   EXPECT_TRUE(local_handle->GetTabContextState().deselected.contains(
       SessionID::FromSerializedValue(1)));
+  // Deleting an already-pending-removal submitted token a second time must not
+  // delete its `FileInfo` from the controller.
+  EXPECT_TRUE(local_handle->DeleteFile(tab_token));
 
   std::vector<lens::LensOverlayRequestId> removed =
       local_handle->TakeRemovedContexts();
@@ -3879,8 +3920,9 @@ TEST_F(ContextualSearchSessionHandleTest,
   EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
       .Times(testing::AnyNumber());
 
-  const base::UnguessableToken pending_token = handle_->AddPendingDelayedTab(
-      10, GURL("https://example.com/10"), "Tab 10");
+  const base::UnguessableToken pending_token =
+      handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(10),
+                                    GURL("https://example.com/10"), "Tab 10");
   handle_->StartTabContextUploadFlow(handle_->CreateContextToken(),
                                      MakeTabInputData(20), std::nullopt);
 
@@ -3888,7 +3930,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   ASSERT_EQ(2u, attached.size());
   EXPECT_FALSE(pending_token.is_empty());
   EXPECT_EQ(pending_token, attached[0].context_token);
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(GURL("https://example.com/10"), attached[0].url);
   EXPECT_EQ("Tab 10", attached[0].title);
   EXPECT_FALSE(attached[0].uploaded);
@@ -3906,11 +3948,11 @@ TEST_F(ContextualSearchSessionHandleTest,
   handle_->StartTabContextUploadFlow(upload_token, MakeTabInputData(10),
                                      std::nullopt);
   ASSERT_EQ(2u, attached.size());
-  EXPECT_EQ(10, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(10), attached[0].tab_id);
   EXPECT_EQ(upload_token, attached[0].context_token);
   EXPECT_TRUE(attached[0].uploaded);
   EXPECT_FALSE(attached[0].pending_delayed_upload);
-  EXPECT_EQ(20, attached[1].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(20), attached[1].tab_id);
   EXPECT_TRUE(handle_->GetPendingDelayedTabIds().empty());
 }
 
@@ -3919,8 +3961,9 @@ TEST_F(ContextualSearchSessionHandleTest,
   EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
       .WillRepeatedly(testing::Return(nullptr));
 
-  const base::UnguessableToken pending_token = handle_->AddPendingDelayedTab(
-      10, GURL("https://example.com/10"), "Tab 10");
+  const base::UnguessableToken pending_token =
+      handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(10),
+                                    GURL("https://example.com/10"), "Tab 10");
   handle_->DeleteFile(base::UnguessableToken::Create());
   EXPECT_EQ(1u, handle_->GetTabContextState().attached.size());
 
@@ -3935,7 +3978,8 @@ TEST_F(ContextualSearchSessionHandleTest,
   handle_->set_deselected_tabs_urls(
       {{session_id, {GURL("https://example.com/10"), "Tab 10"}}});
 
-  handle_->AddPendingDelayedTab(10, GURL("https://example.com/10"), "Tab 10");
+  handle_->AddPendingDelayedTab(session_id, GURL("https://example.com/10"),
+                                "Tab 10");
 
   EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(session_id));
 }
@@ -3947,8 +3991,9 @@ TEST_F(ContextualSearchSessionHandleTest,
   EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
       .WillRepeatedly(testing::Return(nullptr));
 
-  const base::UnguessableToken pending_token = handle_->AddPendingDelayedTab(
-      10, GURL("https://example.com/10"), "Tab 10");
+  const base::UnguessableToken pending_token =
+      handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(10),
+                                    GURL("https://example.com/10"), "Tab 10");
   // The upload replaces the token in the attached tab.
   const base::UnguessableToken upload_token = handle_->CreateContextToken();
   handle_->StartTabContextUploadFlow(upload_token, MakeTabInputData(10),
@@ -3961,7 +4006,8 @@ TEST_F(ContextualSearchSessionHandleTest,
             handle_->DeleteTabContext(base::UnguessableToken::Create()));
   EXPECT_EQ(1u, attached.size());
 
-  EXPECT_EQ(10, handle_->DeleteTabContext(pending_token));
+  EXPECT_EQ(SessionID::FromSerializedValue(10),
+            handle_->DeleteTabContext(pending_token));
   EXPECT_TRUE(attached.empty());
   EXPECT_FALSE(
       std::ranges::contains(handle_->GetUploadedContextTokens(), upload_token));
@@ -4003,9 +4049,10 @@ TEST_F(ContextualSearchSessionHandleTest,
       .WillRepeatedly(testing::Return(true));
 
   // Deleting the superseded token also deletes the tab's current token.
-  EXPECT_EQ(10, handle_->DeleteTabContext(old_token));
+  EXPECT_EQ(SessionID::FromSerializedValue(10),
+            handle_->DeleteTabContext(old_token));
   ASSERT_EQ(1u, attached.size());
-  EXPECT_EQ(30, attached[0].tab_id);
+  EXPECT_EQ(SessionID::FromSerializedValue(30), attached[0].tab_id);
 }
 
 TEST_F(ContextualSearchSessionHandleTest,
@@ -4049,7 +4096,7 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   // Submitted tokens stay in the controller for previous turns.
   EXPECT_CALL(*mock_controller_ptr_, DeleteFile(_)).Times(0);
-  EXPECT_EQ(10, handle_->DeleteTabContext(old_token));
+  EXPECT_EQ(session_id, handle_->DeleteTabContext(old_token));
 
   EXPECT_TRUE(handle_->GetSubmittedContextTokens().empty());
   // The tab is deselected at its current URL, so it is not recontextualized.
@@ -4077,7 +4124,7 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   // Attach a delayed tab, upload it at submit, and submit.
   const base::UnguessableToken pending_token = handle_->AddPendingDelayedTab(
-      10, GURL("https://example.com/10"), "Tab 10");
+      session_id, GURL("https://example.com/10"), "Tab 10");
   EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(pending_token))
       .WillRepeatedly(testing::Return(nullptr));
   const base::UnguessableToken upload_token = handle_->CreateContextToken();
@@ -4099,7 +4146,7 @@ TEST_F(ContextualSearchSessionHandleTest,
 
   // Deleting the chip by its delayed tab token deselects the submitted tab.
   EXPECT_CALL(*mock_controller_ptr_, DeleteFile(_)).Times(0);
-  EXPECT_EQ(10, handle_->DeleteTabContext(pending_token));
+  EXPECT_EQ(session_id, handle_->DeleteTabContext(pending_token));
   EXPECT_TRUE(handle_->GetSubmittedContextTokens().empty());
   ASSERT_TRUE(state.deselected.contains(session_id));
   const std::vector<lens::LensOverlayRequestId> removed =
@@ -4110,7 +4157,8 @@ TEST_F(ContextualSearchSessionHandleTest,
 
 TEST_F(ContextualSearchSessionHandleTest,
        ClearFiles_DropsPendingDelayedTabsOnCancelOnly) {
-  handle_->AddPendingDelayedTab(10, GURL("https://example.com/10"), "Tab 10");
+  handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(10),
+                                GURL("https://example.com/10"), "Tab 10");
   handle_->ClearFiles(/*query_submitted=*/true);
   EXPECT_EQ(1u, handle_->GetTabContextState().attached.size());
 
@@ -4138,13 +4186,13 @@ TEST_F(ContextualSearchSessionHandleTest,
   handle_->MarkQuerySubmitted({}, std::nullopt);
 
   TabInfo restored_tab;
-  restored_tab.tab_id = 10;
+  restored_tab.tab_id = session_id;
   restored_tab.url = GURL("https://example.com/10");
   restored_tab.title = "Tab 10";
   handle_->SetRestoredTabs({restored_tab});
 
   EXPECT_EQ(token, handle_->GetTokenForTab(session_id));
-  EXPECT_EQ(10, handle_->DeleteTabContext(token));
+  EXPECT_EQ(session_id, handle_->DeleteTabContext(token));
 
   EXPECT_TRUE(handle_->GetSubmittedContextTokens().empty());
   EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
@@ -4158,10 +4206,10 @@ TEST_F(ContextualSearchSessionHandleTest,
   const SessionID restored_id = SessionID::FromSerializedValue(22);
 
   base::UnguessableToken token = handle_->CreateContextToken();
-  handle_->AttachTabPendingUpload(token, attached_id.id(),
+  handle_->AttachTabPendingUpload(token, attached_id,
                                   GURL("https://example.com/11"), "Tab 11");
   handle_->SetRestoredTabs(
-      {MakeRestoredTab("https://example.com/22", "Tab 22", restored_id.id())});
+      {MakeRestoredTab("https://example.com/22", "Tab 22", restored_id)});
 
   EXPECT_THAT(handle_->GetNonDeselectedTabSessionIds(),
               testing::UnorderedElementsAre(attached_id, restored_id));
@@ -4230,7 +4278,7 @@ TEST_F(
              contextual_tasks::kContextualTasksRearchitecture,
              contextual_tasks::kContextualTasksSidePanelRearchitecture});
     local_handle->SetRestoredTabs(
-        {MakeRestoredTab("https://example.com/33", "Tab 33", session_id.id())});
+        {MakeRestoredTab("https://example.com/33", "Tab 33", session_id)});
     std::optional<std::vector<base::UnguessableToken>> removed_tokens =
         local_handle->DeleteTabContext(
             session_id, GURL("https://example.com/33"), "Tab 33");
@@ -4254,7 +4302,7 @@ TEST_F(
     local_handle->SetSubmittedContextTokens(
         {submitted_token, second_submitted_token});
     local_handle->SetRestoredTabs(
-        {MakeRestoredTab("https://example.com/33", "Tab 33", session_id.id())});
+        {MakeRestoredTab("https://example.com/33", "Tab 33", session_id)});
     std::optional<std::vector<base::UnguessableToken>> removed_tokens =
         local_handle->DeleteTabContext(
             session_id, GURL("https://example.com/33"), "Tab 33");
@@ -4303,7 +4351,7 @@ TEST_F(
   handle_->ClearSubmittedContextTokens();
 
   TabInfo restored_tab;
-  restored_tab.tab_id = 10;
+  restored_tab.tab_id = session_id;
   restored_tab.url = GURL("https://example.com/10");
   restored_tab.title = "Tab 10";
   restored_tab.submitted = true;
@@ -4375,7 +4423,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   // new URL as a pending delayed tab, which has no `FileInfo` until it uploads.
   handle_->OnTabClosedOrNavigated(session_id, new_url, "New");
   const base::UnguessableToken pending_token =
-      handle_->AddPendingDelayedTab(14, new_url, "New");
+      handle_->AddPendingDelayedTab(session_id, new_url, "New");
   EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(pending_token))
       .WillRepeatedly(testing::Return(nullptr));
 
@@ -4454,7 +4502,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   // Navigating back and re-attaching the same page means the tab owns the
   // context again.
   const base::UnguessableToken pending_token =
-      handle_->AddPendingDelayedTab(18, submitted_url, "");
+      handle_->AddPendingDelayedTab(session_id, submitted_url, "");
   EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(pending_token))
       .WillRepeatedly(testing::Return(nullptr));
   EXPECT_FALSE(handle_->IsContextDisplaced(77));
@@ -4557,7 +4605,7 @@ TEST_F(
   handle_->ClearSubmittedContextTokens();
 
   TabInfo restored_tab;
-  restored_tab.tab_id = 15;
+  restored_tab.tab_id = session_id;
   restored_tab.url = GURL("https://example.com/15");
   restored_tab.title = "Tab 15";
   restored_tab.submitted = true;
@@ -4646,9 +4694,9 @@ TEST_F(
   handle_->MarkQuerySubmitted({}, std::nullopt);
   handle_->ClearSubmittedContextTokens();
 
-  // Navigate to a different URL (`tab_token1` moves to
-  // `displaced_submitted_tabs_`), then navigate back to the original URL and
-  // re-attach with `tab_token2`.
+  // Navigate to a different URL (`tab_token1` becomes pending removal in
+  // `submitted_tabs_`), then navigate back to the original URL and re-attach
+  // with `tab_token2`.
   EXPECT_THAT(handle_->OnTabClosedOrNavigated(
                   session_id, GURL("https://other.com/away"), "Away"),
               testing::ElementsAre(tab_token1));
@@ -4685,7 +4733,7 @@ TEST_F(
 
   const SessionID session_id = SessionID::FromSerializedValue(22);
   const base::UnguessableToken delayed_token = handle_->AddPendingDelayedTab(
-      session_id.id(), GURL("https://example.com/22"), "Tab 22");
+      session_id, GURL("https://example.com/22"), "Tab 22");
   const base::UnguessableToken upload_token = handle_->CreateContextToken();
   auto input_data = MakeTabInputData(22);
   input_data->page_url = GURL("https://example.com/22");
@@ -4881,7 +4929,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   const SessionID wiki_id = SessionID::FromSerializedValue(31);
   const GURL wiki_url("https://en.wikipedia.org/wiki/Red_panda");
   local_handle->SetRestoredTabs(
-      {MakeRestoredTab(wiki_url.spec(), "Red panda", wiki_id.id())});
+      {MakeRestoredTab(wiki_url.spec(), "Red panda", wiki_id)});
 
   EXPECT_TRUE(
       local_handle
@@ -4930,7 +4978,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   // Pre-commit open tab (`current_url = GURL()`) with empty stored URL is kept
   // until it commits a real URL or closes (`std::nullopt`).
   const SessionID loading_id = SessionID::FromSerializedValue(33);
-  handle_->AddPendingDelayedTab(loading_id.id(), GURL(), "");
+  handle_->AddPendingDelayedTab(loading_id, GURL(), "");
   EXPECT_TRUE(handle_->OnTabClosedOrNavigated(loading_id, GURL(), "").empty());
   EXPECT_EQ(1u, handle_->GetTabContextState().attached.size());
   EXPECT_EQ(1u, handle_
@@ -4940,7 +4988,7 @@ TEST_F(ContextualSearchSessionHandleTest,
   EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
 
   const SessionID closing_id = SessionID::FromSerializedValue(34);
-  handle_->AddPendingDelayedTab(closing_id.id(), GURL(), "");
+  handle_->AddPendingDelayedTab(closing_id, GURL(), "");
   EXPECT_EQ(
       1u,
       handle_->OnTabClosedOrNavigated(closing_id, std::nullopt, std::nullopt)
@@ -4952,24 +5000,27 @@ TEST_F(ContextualSearchSessionHandleTest,
        RemovePendingDelayedTab_PreservesRestoredAndPromotedTabs) {
   EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
       .Times(testing::AnyNumber());
-  handle_->SetRestoredTabs({MakeRestoredTab("https://example.com/1", "T", 1)});
-  const base::UnguessableToken delayed1 =
-      handle_->AddPendingDelayedTab(1, GURL("https://example.com/1"), "T");
-  EXPECT_EQ(1, handle_->RemovePendingDelayedTab(delayed1));
+  handle_->SetRestoredTabs({MakeRestoredTab(
+      "https://example.com/1", "T", SessionID::FromSerializedValue(1))});
+  const base::UnguessableToken delayed1 = handle_->AddPendingDelayedTab(
+      SessionID::FromSerializedValue(1), GURL("https://example.com/1"), "T");
+  EXPECT_EQ(SessionID::FromSerializedValue(1),
+            handle_->RemovePendingDelayedTab(delayed1));
   EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
   EXPECT_EQ(1u, handle_->GetTabContextState().restored.size());
 
   // Once promoted in place by `StartTabContextUploadFlow()`, the stale delayed
   // token returns `std::nullopt`, leaves the promoted tab attached, and retains
   // its mapping so `DeleteTabContext()` can still remove the promoted tab.
-  const base::UnguessableToken delayed2 =
-      handle_->AddPendingDelayedTab(2, GURL("https://example.com/2"), "T2");
+  const base::UnguessableToken delayed2 = handle_->AddPendingDelayedTab(
+      SessionID::FromSerializedValue(2), GURL("https://example.com/2"), "T2");
   const base::UnguessableToken upload2 = handle_->CreateContextToken();
   handle_->StartTabContextUploadFlow(upload2, MakeTabInputData(2),
                                      std::nullopt);
   EXPECT_EQ(std::nullopt, handle_->RemovePendingDelayedTab(delayed2));
   EXPECT_EQ(1u, handle_->GetTabContextState().attached.size());
-  EXPECT_EQ(2, handle_->DeleteTabContext(delayed2));
+  EXPECT_EQ(SessionID::FromSerializedValue(2),
+            handle_->DeleteTabContext(delayed2));
   EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
 }
 
@@ -4984,7 +5035,7 @@ class ContextualSearchSessionHandleMockTimeTest
 TEST_F(ContextualSearchSessionHandleMockTimeTest,
        PendingTabContextCapture_TimeoutCancelsAndRemovesToken) {
   const base::UnguessableToken token = handle_->CreateContextToken();
-  handle_->AttachTabPendingUpload(token, /*tab_id=*/42,
+  handle_->AttachTabPendingUpload(token, SessionID::FromSerializedValue(42),
                                   GURL("https://example.com/hung"), "Hung");
 
   bool cancelled = false;
@@ -5046,6 +5097,1258 @@ TEST_F(ContextualSearchSessionHandleMockTimeTest,
       base::DoNothing());
   handle_.reset();
   EXPECT_TRUE(teardown_cancelled);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeferTabContextNotifications_CoalescesAndSkipsUnchanged) {
+  const base::UnguessableToken first_token =
+      handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(1),
+                                    GURL("https://example.com/1"), "Tab 1");
+
+  std::vector<size_t> notified_counts;
+  std::vector<GURL> notified_first_urls;
+  base::CallbackListSubscription sub = handle_->SubscribeTabContext(
+      base::BindLambdaForTesting([&](const TabContextState& state) {
+        notified_counts.push_back(state.attached.size());
+        notified_first_urls.push_back(
+            state.attached.empty() ? GURL() : state.attached[0].url);
+      }));
+
+  // Unchanged deferred scope emits no notification.
+  {
+    auto defer = handle_->DeferTabContextNotifications();
+  }
+  EXPECT_TRUE(notified_counts.empty());
+
+  // Nested deferral scopes coalesce removal and replacement into one final
+  // notification with the replacement tab.
+  {
+    auto outer_defer = handle_->DeferTabContextNotifications();
+    {
+      auto inner_defer = handle_->DeferTabContextNotifications();
+      EXPECT_EQ(handle_->RemovePendingDelayedTab(first_token),
+                SessionID::FromSerializedValue(1));
+    }
+    EXPECT_TRUE(notified_counts.empty());
+    handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(2),
+                                  GURL("https://example.com/2"), "Tab 2");
+    EXPECT_TRUE(notified_counts.empty());
+  }
+  EXPECT_THAT(notified_counts, testing::ElementsAre(1u));
+  EXPECT_THAT(notified_first_urls,
+              testing::ElementsAre(GURL("https://example.com/2")));
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       ReattachSubmittedTabAndCancel_RestoresPriorSubmittedTabInOrder) {
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab1_id = SessionID::FromSerializedValue(1);
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(1), std::nullopt);
+  const base::UnguessableToken token2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token2, MakeTabInputData(2), std::nullopt);
+
+  FileInfo info1 = MakeTabFileInfo(token1, 1, 101);
+  FileInfo info2 = MakeTabFileInfo(token2, 2, 202);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  // Same-URL implicit re-attachment preserves `uploaded == true`.
+  const base::UnguessableToken same_url_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(
+      same_url_token, MakeTabInputData(1, /*is_implicit_upload=*/true),
+      std::nullopt);
+  const auto& attached = handle_->GetTabContextState().attached;
+  ASSERT_EQ(2u, attached.size());
+  EXPECT_TRUE(attached[0].uploaded);
+  EXPECT_FALSE(handle_->IsTabDisplaced(tab1_id, GURL("https://example.com/1")));
+
+  // Cross-URL implicit re-attachment resets `uploaded == false` and marks the
+  // old URL displaced while keeping slot 0.
+  const base::UnguessableToken reattach_token = handle_->CreateContextToken();
+  auto reattach_input = MakeTabInputData(1, /*is_implicit_upload=*/true);
+  reattach_input->page_url = GURL("https://example.com/1-new");
+  reattach_input->page_title = "Tab 1 Updated";
+  handle_->StartTabContextUploadFlow(reattach_token, std::move(reattach_input),
+                                     std::nullopt);
+
+  const base::UnguessableToken token3 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token3, MakeTabInputData(3), std::nullopt);
+
+  ASSERT_EQ(3u, attached.size());
+  EXPECT_EQ(tab1_id, attached[0].tab_id);
+  EXPECT_EQ(reattach_token, attached[0].context_token);
+  EXPECT_FALSE(attached[0].submitted);
+  EXPECT_FALSE(attached[0].uploaded);
+  EXPECT_EQ(SessionID::FromSerializedValue(2), attached[1].tab_id);
+  EXPECT_TRUE(attached[1].submitted);
+  EXPECT_EQ(SessionID::FromSerializedValue(3), attached[2].tab_id);
+  EXPECT_FALSE(attached[2].submitted);
+  EXPECT_TRUE(handle_->IsTabDisplaced(tab1_id, GURL("https://example.com/1")));
+  EXPECT_FALSE(
+      handle_->IsTabDisplaced(tab1_id, GURL("https://example.com/1-new")));
+  EXPECT_EQ(2u, handle_->GetPersistedTabs().size());
+  EXPECT_THAT(handle_->GetActiveSubmittedContextTokens(),
+              testing::UnorderedElementsAre(token2));
+
+  // Cancelling current-turn inputs drops tab 3 and restores tab 1's prior
+  // submitted entry in its original slot.
+  base::MockCallback<ContextualSearchSessionHandle::TabContextSubscriber>
+      callback;
+  auto subscription = handle_->SubscribeTabContext(callback.Get());
+  EXPECT_CALL(callback, Run(_)).Times(1);
+  handle_->ClearFiles(/*query_submitted=*/false);
+
+  ASSERT_EQ(2u, attached.size());
+  EXPECT_EQ(tab1_id, attached[0].tab_id);
+  EXPECT_EQ(token1, attached[0].context_token);
+  EXPECT_TRUE(attached[0].submitted);
+  EXPECT_TRUE(attached[0].uploaded);
+  EXPECT_EQ(GURL("https://example.com/1"), attached[0].url);
+  EXPECT_EQ("Tab 1", attached[0].title);
+  ASSERT_TRUE(attached[0].request_id.has_value());
+  EXPECT_EQ(101u, attached[0].request_id->uuid());
+  EXPECT_EQ(SessionID::FromSerializedValue(2), attached[1].tab_id);
+  EXPECT_EQ(token2, attached[1].context_token);
+  EXPECT_FALSE(handle_->IsTabDisplaced(tab1_id, GURL("https://example.com/1")));
+  EXPECT_EQ(token1, handle_->GetTokenForTab(tab1_id));
+  EXPECT_THAT(handle_->GetActiveSubmittedContextTokens(),
+              testing::UnorderedElementsAre(token1, token2));
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       RemovePendingDelayedTab_RestoresShadowedSubmittedTab) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      omnibox::kContextManagementInComposebox);
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(5);
+  const base::UnguessableToken submitted_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted_token, MakeTabInputData(5),
+                                     std::nullopt);
+  FileInfo info = MakeTabFileInfo(submitted_token, 5, 505);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted_token))
+      .WillRepeatedly(testing::Return(&info));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  const base::UnguessableToken delayed_token = handle_->AddPendingDelayedTab(
+      tab_id, GURL("https://example.com/5"), "Tab 5 Delayed");
+  ASSERT_EQ(1u, handle_->GetTabContextState().attached.size());
+  EXPECT_EQ(delayed_token,
+            handle_->GetTabContextState().attached[0].context_token);
+  EXPECT_TRUE(handle_->GetTabContextState().attached[0].pending_delayed_upload);
+  EXPECT_TRUE(handle_->GetTokenForTab(tab_id).is_empty());
+  EXPECT_TRUE(handle_->GetActiveTokenForTabForTesting(tab_id).is_empty());
+
+  EXPECT_EQ(tab_id, handle_->RemovePendingDelayedTab(delayed_token));
+  ASSERT_EQ(1u, handle_->GetTabContextState().attached.size());
+  EXPECT_EQ(submitted_token,
+            handle_->GetTabContextState().attached[0].context_token);
+  EXPECT_TRUE(handle_->GetTabContextState().attached[0].submitted);
+  EXPECT_EQ(submitted_token, handle_->GetTokenForTab(tab_id));
+  EXPECT_EQ(submitted_token, handle_->GetActiveTokenForTabForTesting(tab_id));
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       RemoveUploadedContextToken_RestoresShadowedSubmittedAndRestoredTab) {
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const base::UnguessableToken submitted_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted_token, MakeTabInputData(7),
+                                     std::nullopt);
+  FileInfo info = MakeTabFileInfo(submitted_token, 7, 707);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted_token))
+      .WillRepeatedly(testing::Return(&info));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  handle_->SetRestoredTabs({MakeRestoredTab(
+      "https://example.com/7", "Tab 7", SessionID::FromSerializedValue(7))});
+
+  const base::UnguessableToken pending_token = handle_->CreateContextToken();
+  handle_->AttachTabPendingUpload(pending_token,
+                                  SessionID::FromSerializedValue(7),
+                                  GURL("https://example.com/7"), "Tab 7");
+  ASSERT_EQ(pending_token,
+            handle_->GetTabContextState().attached[0].context_token);
+
+  EXPECT_TRUE(handle_->RemoveUploadedContextToken(pending_token));
+  ASSERT_EQ(1u, handle_->GetTabContextState().attached.size());
+  EXPECT_EQ(submitted_token,
+            handle_->GetTabContextState().attached[0].context_token);
+  EXPECT_TRUE(handle_->GetTabContextState().attached[0].submitted);
+  EXPECT_EQ(1u, handle_->GetTabContextState().restored.size());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       OnTabClosedOrNavigated_ShadowedSubmittedTab) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      lens::features::kLensDeleteContextOnPageNavigation);
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(34);
+  const GURL url1("https://example.com/34");
+  const GURL url2("https://example.com/34-other");
+
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(34),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 34, 3401);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  // Pending upload at `url2` shadows `token1` at `url1`; navigating back to
+  // `url1` deletes only `token2` and restores `token1`.
+  const base::UnguessableToken token2 = handle_->CreateContextToken();
+  auto input2 = MakeTabInputData(34);
+  input2->page_url = url2;
+  handle_->StartTabContextUploadFlow(token2, std::move(input2), std::nullopt);
+  FileInfo info2 = MakeTabFileInfo(token2, 34, 3402, url2, "Other");
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(token2))
+      .WillOnce(testing::Return(true));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(token1)).Times(0);
+
+  EXPECT_THAT(handle_->OnTabClosedOrNavigated(tab_id, url1, "Tab 34"),
+              testing::ElementsAre(token2));
+  ASSERT_EQ(1u, handle_->GetTabContextState().attached.size());
+  EXPECT_EQ(token1, handle_->GetTabContextState().attached[0].context_token);
+
+  // Closing while shadowed returns both tokens, deletes only pending `token3`,
+  // and retains `token1` for server removal.
+  const base::UnguessableToken token3 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token3, MakeTabInputData(34),
+                                     std::nullopt);
+  FileInfo info3 = MakeTabFileInfo(token3, 34, 3403);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token3))
+      .WillRepeatedly(testing::Return(&info3));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(token3))
+      .WillOnce(testing::Return(true));
+
+  EXPECT_THAT(
+      handle_->OnTabClosedOrNavigated(tab_id, std::nullopt, std::nullopt),
+      testing::UnorderedElementsAre(token3, token1));
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(3401u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       TakeRemovedContexts_DoesNotSupersedeForPendingDelayedTab) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      lens::features::kLensDeleteContextOnPageNavigation);
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(37);
+  const GURL tab_url("https://example.com/37");
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(37),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 37, 3701);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  const base::UnguessableToken delayed =
+      handle_->AddPendingDelayedTab(tab_id, tab_url, "Tab 37");
+  EXPECT_TRUE(handle_->TakeRemovedContexts().empty());
+  EXPECT_FALSE(info1.is_superceded);
+
+  EXPECT_EQ(tab_id, handle_->RemovePendingDelayedTab(delayed));
+  handle_->OnTabClosedOrNavigated(tab_id, std::nullopt, std::nullopt);
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(3701u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       CreateSearchUrl_ErasesPendingRemovalTabsAndKeepsActiveTabs) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      lens::features::kLensDeleteContextOnPageNavigation);
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab1 = SessionID::FromSerializedValue(38);
+  const SessionID tab2 = SessionID::FromSerializedValue(39);
+  const SessionID tab3 = SessionID::FromSerializedValue(40);
+  const base::UnguessableToken t1 = handle_->CreateContextToken();
+  const base::UnguessableToken t2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(t1, MakeTabInputData(38), std::nullopt);
+  handle_->StartTabContextUploadFlow(t2, MakeTabInputData(39), std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(t1, 38, 3801);
+  FileInfo info2 = MakeTabFileInfo(t2, 39, 3901);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(t1))
+      .WillRepeatedly(testing::Return(&info1));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(t2))
+      .WillRepeatedly(testing::Return(&info2));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  handle_->OnTabClosedOrNavigated(tab1, std::nullopt, std::nullopt);
+  EXPECT_TRUE(handle_->IsTabDisplaced(tab1, GURL("https://example.com/38")));
+
+  const base::UnguessableToken t3 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(t3, MakeTabInputData(40), std::nullopt);
+  FileInfo info3 = MakeTabFileInfo(t3, 40, 4001);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(t3))
+      .WillRepeatedly(testing::Return(&info3));
+  EXPECT_CALL(*mock_controller_ptr_, CreateSearchUrl(_, _)).Times(1);
+
+  auto req = std::make_unique<
+      ContextualSearchContextController::CreateSearchUrlRequestInfo>();
+  handle_->CreateSearchUrl(std::move(req), base::DoNothing());
+
+  EXPECT_FALSE(handle_->IsTabDisplaced(tab1, GURL("https://example.com/38")));
+  EXPECT_TRUE(handle_->TakeRemovedContexts().empty());
+  const auto persisted = handle_->GetPersistedTabs();
+  EXPECT_EQ(2u, persisted.size());
+  EXPECT_TRUE(persisted.contains(tab2));
+  EXPECT_TRUE(persisted.contains(tab3));
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       SetPersistedTabs_PreservesPendingShadowAndMetadata) {
+  const SessionID tab_id = SessionID::FromSerializedValue(41);
+  const GURL pending_url("https://example.com/pending");
+  const base::UnguessableToken pending_token =
+      handle_->AddPendingDelayedTab(tab_id, pending_url, "Pending Title");
+
+  const base::UnguessableToken persisted_token =
+      base::UnguessableToken::Create();
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(persisted_token))
+      .WillRepeatedly(testing::Return(nullptr));
+  lens::LensOverlayRequestId req;
+  req.set_uuid(4101);
+  handle_->SetPersistedTabs({{tab_id, {persisted_token, req}}});
+
+  const auto& attached = handle_->GetTabContextState().attached;
+  ASSERT_EQ(1u, attached.size());
+  EXPECT_EQ(pending_token, attached[0].context_token);
+
+  handle_->ClearFiles(/*query_submitted=*/false);
+  ASSERT_EQ(1u, attached.size());
+  EXPECT_EQ(persisted_token, attached[0].context_token);
+  EXPECT_TRUE(attached[0].submitted);
+  EXPECT_EQ(pending_url, attached[0].url);
+  EXPECT_EQ("Pending Title", attached[0].title);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       OnSmartTabSharingToggled_CollectsActiveAndPendingRemovalSubmittedTabs) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      lens::features::kLensDeleteContextOnPageNavigation);
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  handle_->set_smart_tab_sharing_active(true);
+
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(35),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 35, 3501);
+
+  const base::UnguessableToken token2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token2, MakeTabInputData(36),
+                                     std::nullopt);
+  FileInfo info2 = MakeTabFileInfo(token2, 36, 3601);
+
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  handle_->OnTabClosedOrNavigated(SessionID::FromSerializedValue(35),
+                                  std::nullopt, std::nullopt);
+
+  handle_->OnSmartTabSharingToggled(false);
+  EXPECT_FALSE(info1.is_superceded);
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(
+      SessionID::FromSerializedValue(35)));
+  EXPECT_TRUE(info2.is_superceded);
+  EXPECT_TRUE(handle_->GetTabContextState().deselected.contains(
+      SessionID::FromSerializedValue(36)));
+  EXPECT_TRUE(handle_->GetPersistedTabs().empty());
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(2u, removed.size());
+  EXPECT_THAT(std::vector<uint64_t>({removed[0].uuid(), removed[1].uuid()}),
+              testing::UnorderedElementsAre(3501u, 3601u));
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       OnSmartTabSharingToggled_True_PreservesPendingRemovalSubmittedTabs) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      lens::features::kLensDeleteContextOnPageNavigation);
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  handle_->set_smart_tab_sharing_active(false);
+  const SessionID tab_id = SessionID::FromSerializedValue(43);
+  const base::UnguessableToken token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token, MakeTabInputData(43), std::nullopt);
+  FileInfo info = MakeTabFileInfo(token, 43, 4301);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token))
+      .WillRepeatedly(testing::Return(&info));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  handle_->OnTabClosedOrNavigated(tab_id, std::nullopt, std::nullopt);
+
+  handle_->OnSmartTabSharingToggled(true);
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(tab_id));
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(4301u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteFile_CascadeFromPendingToSubmittedNotifiesOnceWithEmptyState) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kContextManagementInComposebox,
+      {{"enable_tab_deselection", "true"}});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(25);
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(25),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 25, 2501);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  handle_->SetRestoredTabs(
+      {MakeRestoredTab("https://example.com/25", "Tab 25", tab_id)});
+
+  // Add two uncommitted sibling tokens for tab 25 (3 total tokens).
+  const base::UnguessableToken token2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token2, MakeTabInputData(25),
+                                     std::nullopt);
+  FileInfo info2 = MakeTabFileInfo(token2, 25, 2502);
+  const base::UnguessableToken token3 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token3, MakeTabInputData(25),
+                                     std::nullopt);
+  FileInfo info3 = MakeTabFileInfo(token3, 25, 2503);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token3))
+      .WillRepeatedly(testing::Return(&info3));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(token2))
+      .WillOnce(testing::Return(true));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(token3))
+      .WillOnce(testing::Return(true));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(token1)).Times(0);
+
+  std::vector<std::pair<size_t, size_t>> observed_counts;
+  auto subscription = handle_->SubscribeTabContext(
+      base::BindLambdaForTesting([&](const TabContextState& state) {
+        observed_counts.emplace_back(state.attached.size(),
+                                     state.restored.size());
+      }));
+
+  EXPECT_TRUE(handle_->DeleteFile(token3));
+  EXPECT_THAT(observed_counts, testing::ElementsAre(std::make_pair(0u, 0u)));
+  EXPECT_TRUE(handle_->GetTabContextState().deselected.contains(tab_id));
+  EXPECT_TRUE(handle_->GetPersistedTabs().empty());
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(2501u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteFile_CascadeHandlesNullFileInfoPersistedTab) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kContextManagementInComposebox,
+      {{"enable_tab_deselection", "true"}});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(27);
+  const base::UnguessableToken persisted_token =
+      base::UnguessableToken::Create();
+  lens::LensOverlayRequestId req1;
+  req1.set_uuid(2701);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(persisted_token))
+      .WillRepeatedly(testing::Return(nullptr));
+  handle_->SetPersistedTabs({{tab_id, {persisted_token, req1}}});
+
+  const base::UnguessableToken pending_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(pending_token, MakeTabInputData(27),
+                                     std::nullopt);
+  FileInfo pending_info = MakeTabFileInfo(pending_token, 27, 2702);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(pending_token))
+      .WillRepeatedly(testing::Return(&pending_info));
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(pending_token))
+      .WillOnce(testing::Return(true));
+
+  EXPECT_TRUE(handle_->DeleteFile(pending_token));
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  EXPECT_TRUE(handle_->GetPersistedTabs().empty());
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(2701u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteTabContext_DelayedTokenAfterClearSubmittedContextTokens) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kContextManagementInComposebox,
+      {{"enable_tab_deselection", "true"}});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const base::UnguessableToken delayed_token =
+      handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(26),
+                                    GURL("https://example.com/26"), "Tab 26");
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(delayed_token))
+      .WillRepeatedly(testing::Return(nullptr));
+
+  const base::UnguessableToken upload_token = handle_->CreateContextToken();
+  FileInfo upload_info = MakeTabFileInfo(upload_token, 26, 2601);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(upload_token))
+      .WillRepeatedly(testing::Return(&upload_info));
+  handle_->StartTabContextUploadFlow(upload_token, MakeTabInputData(26),
+                                     std::nullopt);
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(_)).Times(0);
+  EXPECT_EQ(SessionID::FromSerializedValue(26),
+            handle_->DeleteTabContext(delayed_token));
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(2601u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteTabContext_UnuploadedDelayedTokenDeletesShadowedSubmittedTab) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kContextManagementInComposebox,
+      {{"enable_tab_deselection", "true"}});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(28);
+  const base::UnguessableToken submitted_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted_token, MakeTabInputData(28),
+                                     std::nullopt);
+  FileInfo info = MakeTabFileInfo(submitted_token, 28, 2801);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted_token))
+      .WillRepeatedly(testing::Return(&info));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  handle_->SetRestoredTabs(
+      {MakeRestoredTab("https://example.com/28", "Tab 28", tab_id)});
+
+  const base::UnguessableToken delayed_token = handle_->AddPendingDelayedTab(
+      tab_id, GURL("https://example.com/28"), "Tab 28");
+
+  std::vector<size_t> observed_sizes;
+  auto subscription = handle_->SubscribeTabContext(
+      base::BindLambdaForTesting([&](const TabContextState& state) {
+        observed_sizes.push_back(state.attached.size());
+      }));
+
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(_)).Times(0);
+  EXPECT_EQ(tab_id, handle_->DeleteTabContext(delayed_token));
+  EXPECT_THAT(observed_sizes, testing::ElementsAre(0u));
+  EXPECT_TRUE(handle_->GetTabContextState().restored.empty());
+  EXPECT_TRUE(handle_->GetTabContextState().deselected.contains(tab_id));
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(2801u, removed[0].uuid());
+
+  // Also verify the null-`FileInfo` fallback (e.g. from `SetPersistedTabs()`)
+  // still records deselection when deleted via a shadowing delayed token.
+  const SessionID tab_id2 = SessionID::FromSerializedValue(280);
+  const GURL url2("https://example.com/280");
+  const base::UnguessableToken persisted_token =
+      base::UnguessableToken::Create();
+  lens::LensOverlayRequestId req2;
+  req2.set_uuid(2802);
+  handle_->AddPendingDelayedTab(tab_id2, url2, "Tab 280");
+  handle_->SetPersistedTabs({{tab_id2, {persisted_token, req2}}});
+  const base::UnguessableToken delayed2 =
+      handle_->AddPendingDelayedTab(tab_id2, url2, "Tab 280");
+  EXPECT_EQ(tab_id2, handle_->DeleteTabContext(delayed2));
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id2, url2, "Tab 280"));
+  const std::vector<lens::LensOverlayRequestId> removed2 =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed2.size());
+  EXPECT_EQ(2802u, removed2[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteTabContext_BySessionId_WithoutDeselectionKeepsShadowedSubmitted) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeatures(
+      {}, {omnibox::kContextManagementInComposebox,
+           contextual_tasks::kContextualTasksRearchitecture,
+           contextual_tasks::kContextualTasksSidePanelRearchitecture});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(48);
+  const GURL url("https://example.com/48");
+  const base::UnguessableToken submitted_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted_token, MakeTabInputData(48),
+                                     std::nullopt);
+  FileInfo info = MakeTabFileInfo(submitted_token, 48, 4801);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted_token))
+      .WillRepeatedly(testing::Return(&info));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  const base::UnguessableToken delayed_token =
+      handle_->AddPendingDelayedTab(tab_id, url, "Tab 48");
+  std::optional<std::vector<base::UnguessableToken>> removed =
+      handle_->DeleteTabContext(tab_id, url, "Tab 48");
+  ASSERT_TRUE(removed.has_value());
+  EXPECT_THAT(*removed, testing::ElementsAre(delayed_token));
+
+  // Deleting via `SessionID` when deselection is disabled drops only the
+  // pending attachment and restores the shadowed submitted tab.
+  const auto& attached = handle_->GetTabContextState().attached;
+  ASSERT_EQ(1u, attached.size());
+  EXPECT_EQ(submitted_token, attached[0].context_token);
+  EXPECT_TRUE(attached[0].submitted);
+  EXPECT_FALSE(handle_->IsTabDeselected(tab_id, url, "Tab 48"));
+}
+
+// Deleting via a stale delayed token when the current entry is a persisted
+// submitted tab with no `FileInfo` still records deselection and removes it.
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteTabContext_StaleDelayedTokenDeselectsNullFileInfoSubmittedTab) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kContextManagementInComposebox,
+      {{"enable_tab_deselection", "true"}});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+
+  const SessionID tab_id = SessionID::FromSerializedValue(49);
+  const GURL url("https://example.com/49");
+  const base::UnguessableToken delayed_token =
+      handle_->AddPendingDelayedTab(tab_id, url, "Tab 49");
+  const base::UnguessableToken upload_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(upload_token, MakeTabInputData(49),
+                                     std::nullopt);
+  FileInfo upload_info = MakeTabFileInfo(upload_token, 49, 4900, url, "Tab 49");
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(upload_token))
+      .WillRepeatedly(testing::Return(&upload_info));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  // Replace the submitted entry with a persisted token that lacks a `FileInfo`,
+  // while `delayed_token` still maps to `tab_id` in `delayed_tab_token_ids_`.
+  const base::UnguessableToken persisted_token =
+      base::UnguessableToken::Create();
+  lens::LensOverlayRequestId req;
+  req.set_uuid(4901);
+  handle_->SetPersistedTabs({{tab_id, {persisted_token, req}}});
+
+  EXPECT_EQ(tab_id, handle_->DeleteTabContext(delayed_token));
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, url, "Tab 49"));
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(4901u, removed[0].uuid());
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeselectedSubmittedTab_ReattachAndCancelRestoresDeselectionAndReports) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}}},
+      {lens::features::kLensDeleteContextOnPageNavigation});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(9);
+  const GURL tab_url("https://example.com/9");
+  const base::UnguessableToken submitted_token = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted_token, MakeTabInputData(9),
+                                     std::nullopt);
+  FileInfo info = MakeTabFileInfo(submitted_token, 9, 909);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted_token))
+      .WillRepeatedly(testing::Return(&info));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  EXPECT_CALL(*mock_controller_ptr_, DeleteFile(submitted_token)).Times(0);
+  EXPECT_TRUE(handle_->DeleteFile(submitted_token));
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  EXPECT_TRUE(handle_->GetActiveSubmittedContextTokens().empty());
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, tab_url, "Tab 9"));
+
+  // Manual re-selection path calling `RemoveDeselectedTab()` before staging an
+  // uncommitted pending tab must still restore deselection on cancel.
+  handle_->RemoveDeselectedTab(tab_id);
+  const base::UnguessableToken delayed1 =
+      handle_->AddPendingDelayedTab(tab_id, tab_url, "Tab 9");
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(tab_id));
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_TRUE(handle_->GetTabContextState().attached.empty());
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, tab_url, "Tab 9"));
+  EXPECT_EQ(std::nullopt, handle_->RemovePendingDelayedTab(delayed1));
+
+  // Cancel via `RemovePendingDelayedTab()`.
+  const base::UnguessableToken delayed2 =
+      handle_->AddPendingDelayedTab(tab_id, tab_url, "Tab 9");
+  EXPECT_EQ(tab_id, handle_->RemovePendingDelayedTab(delayed2));
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, tab_url, "Tab 9"));
+
+  // Delete the delayed chip via `DeleteFile()` (no `FileInfo`).
+  const base::UnguessableToken delayed3 =
+      handle_->AddPendingDelayedTab(tab_id, tab_url, "Tab 9");
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(delayed3))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_FALSE(handle_->DeleteFile(delayed3));
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, tab_url, "Tab 9"));
+
+  // Cancel via `RemoveUploadedContextToken()` (e.g. capture timeout).
+  handle_->RemoveDeselectedTab(tab_id);
+  const base::UnguessableToken timed_out = handle_->CreateContextToken();
+  handle_->AttachTabPendingUpload(timed_out, tab_id, tab_url, "Tab 9");
+  EXPECT_TRUE(handle_->RemoveUploadedContextToken(timed_out));
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, tab_url, "Tab 9"));
+
+  base::HistogramTester histogram_tester;
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(909u, removed[0].uuid());
+  histogram_tester.ExpectUniqueSample(
+      "ContextualTasks.RemovedContext.Reason",
+      ContextualTasksRemovedContextReason::kUserDeselected, 1);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeselectedSubmittedTab_ReattachAtDifferentUrlAndCancelStillReports) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}}},
+      {lens::features::kLensDeleteContextOnPageNavigation});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab_id = SessionID::FromSerializedValue(12);
+  const GURL old_url("https://example.com/old");
+  const GURL new_url("https://example.com/new");
+  const base::UnguessableToken submitted_token = handle_->CreateContextToken();
+  auto input = MakeTabInputData(12);
+  input->page_url = old_url;
+  input->page_title = "Old";
+  handle_->StartTabContextUploadFlow(submitted_token, std::move(input),
+                                     std::nullopt);
+  FileInfo info = MakeTabFileInfo(submitted_token, 12, 1212, old_url, "Old");
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted_token))
+      .WillRepeatedly(testing::Return(&info));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  EXPECT_TRUE(handle_->DeleteFile(submitted_token));
+
+  // Re-attach at a different URL and cancel: stale deselection for `old_url`
+  // is not restored, but `old_url`'s `request_id` is still reported as removed.
+  handle_->AddPendingDelayedTab(tab_id, new_url, "New");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(tab_id));
+
+  base::HistogramTester histogram_tester;
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(1212u, removed[0].uuid());
+  histogram_tester.ExpectUniqueSample(
+      "ContextualTasks.RemovedContext.Reason",
+      ContextualTasksRemovedContextReason::kUserDeselected, 1);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeselectedSubmittedTab_ReattachAtDifferentUrlAndSubmitRemovesOld) {
+  for (const bool nav_deletion_enabled : {true, false}) {
+    base::test::ScopedFeatureList local_feature_list;
+    if (nav_deletion_enabled) {
+      local_feature_list.InitWithFeaturesAndParameters(
+          {{omnibox::kContextManagementInComposebox,
+            {{"enable_tab_deselection", "true"}}},
+           {lens::features::kLensDeleteContextOnPageNavigation, {}}},
+          {});
+    } else {
+      local_feature_list.InitWithFeaturesAndParameters(
+          {{omnibox::kContextManagementInComposebox,
+            {{"enable_tab_deselection", "true"}}}},
+          {lens::features::kLensDeleteContextOnPageNavigation});
+    }
+
+    auto mock_controller =
+        std::make_unique<MockContextualSearchContextController>();
+    auto* controller_ptr = mock_controller.get();
+    auto local_handle =
+        service_->CreateSessionForTesting(std::move(mock_controller), nullptr);
+    local_handle->CheckSearchContentSharingSettings(&prefs_);
+    EXPECT_CALL(*controller_ptr, StartFileUploadFlow(_, _, _))
+        .Times(testing::AnyNumber());
+
+    const GURL old_url("https://example.com/old");
+    const GURL new_url("https://example.com/new");
+    const base::UnguessableToken token1 = local_handle->CreateContextToken();
+    auto input1 = MakeTabInputData(13);
+    input1->page_url = old_url;
+    local_handle->StartTabContextUploadFlow(token1, std::move(input1),
+                                            std::nullopt);
+    FileInfo info1 = MakeTabFileInfo(token1, 13, 1301, old_url, "Old");
+    EXPECT_CALL(*controller_ptr, GetFileInfo(token1))
+        .WillRepeatedly(testing::Return(&info1));
+
+    local_handle->MarkQuerySubmitted({}, std::nullopt);
+    local_handle->ClearSubmittedContextTokens();
+    EXPECT_TRUE(local_handle->DeleteFile(token1));
+
+    const base::UnguessableToken token2 = local_handle->CreateContextToken();
+    auto input2 = MakeTabInputData(13);
+    input2->page_url = new_url;
+    local_handle->StartTabContextUploadFlow(token2, std::move(input2),
+                                            std::nullopt);
+    FileInfo info2 = MakeTabFileInfo(token2, 13, 1302, new_url, "New");
+    EXPECT_CALL(*controller_ptr, GetFileInfo(token2))
+        .WillRepeatedly(testing::Return(&info2));
+
+    const std::vector<lens::LensOverlayRequestId> removed =
+        local_handle->TakeRemovedContexts();
+    ASSERT_EQ(1u, removed.size());
+    EXPECT_EQ(1301u, removed[0].uuid());
+    EXPECT_TRUE(info1.is_superceded);
+    EXPECT_THAT(local_handle->GetUploadedContextTokens(),
+                testing::ElementsAre(token2));
+  }
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeselectedSubmittedTab_ReattachAtSameUrlAndSubmitDoesNotRemove) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}},
+       {lens::features::kLensDeleteContextOnPageNavigation, {}}},
+      {});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(15),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 15, 1501);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  EXPECT_TRUE(handle_->DeleteFile(token1));
+  const base::UnguessableToken token2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token2, MakeTabInputData(15),
+                                     std::nullopt);
+  FileInfo info2 = MakeTabFileInfo(token2, 15, 1502);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+
+  EXPECT_TRUE(handle_->TakeRemovedContexts().empty());
+  EXPECT_TRUE(info1.is_superceded);
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+
+  const auto& attached = handle_->GetTabContextState().attached;
+  ASSERT_EQ(1u, attached.size());
+  EXPECT_EQ(token2, attached[0].context_token);
+  EXPECT_TRUE(attached[0].submitted);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       SetDeselectedTabsUrls_DowngradesOnlyOmittedPendingDeselections) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}}},
+      {lens::features::kLensDeleteContextOnPageNavigation});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab1 = SessionID::FromSerializedValue(18);
+  const SessionID tab2 = SessionID::FromSerializedValue(19);
+  const GURL url1("https://example.com/18");
+  const GURL url2("https://example.com/19");
+
+  const base::UnguessableToken token1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token1, MakeTabInputData(18),
+                                     std::nullopt);
+  const base::UnguessableToken token2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(token2, MakeTabInputData(19),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 18, 1801);
+  FileInfo info2 = MakeTabFileInfo(token2, 19, 1901);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token1))
+      .WillRepeatedly(testing::Return(&info1));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  EXPECT_TRUE(handle_->DeleteFile(token1));
+  EXPECT_TRUE(handle_->DeleteFile(token2));
+
+  // Keep only `tab1` in the deselected map; `tab2` downgrades to non-deselected
+  // pending removal.
+  handle_->set_deselected_tabs_urls({{tab1, {url1, "Tab 18"}}});
+  handle_->AddPendingDelayedTab(tab1, url1, "Tab 18");
+  handle_->AddPendingDelayedTab(tab2, url2, "Tab 19");
+  handle_->ClearFiles(/*query_submitted=*/false);
+
+  EXPECT_TRUE(handle_->IsTabDeselected(tab1, url1, "Tab 18"));
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(tab2));
+  EXPECT_TRUE(handle_->IsTabDisplaced(tab2, url2));
+
+  base::HistogramTester histogram_tester;
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed.size());
+  EXPECT_EQ(1801u, removed[0].uuid());
+  EXPECT_FALSE(handle_->IsTabDisplaced(tab2, url2));
+  histogram_tester.ExpectUniqueSample(
+      "ContextualTasks.RemovedContext.Reason",
+      ContextualTasksRemovedContextReason::kUserDeselected, 1);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteTabContext_BySessionId_RestoresDeselectionAndDefersNotify) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeatures(
+      {contextual_tasks::kContextualTasksRearchitecture},
+      {lens::features::kLensDeleteContextOnPageNavigation});
+
+  // Submitted tab populated without URL/title backfills from
+  // `DeleteTabContext(session_id, url, title)`.
+  const SessionID tab1 = SessionID::FromSerializedValue(29);
+  const GURL url1("https://example.com/29");
+  const base::UnguessableToken token1 = base::UnguessableToken::Create();
+  lens::LensOverlayRequestId req1;
+  req1.set_uuid(2901);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  handle_->SetPersistedTabs({{tab1, {token1, req1}}});
+  handle_->AddPendingDelayedTab(tab1, url1, "Title 29");
+  handle_->SetRestoredTabs({MakeRestoredTab(url1.spec(), "Title 29", tab1)});
+
+  std::vector<std::pair<size_t, size_t>> observed_counts;
+  auto subscription = handle_->SubscribeTabContext(
+      base::BindLambdaForTesting([&](const TabContextState& state) {
+        observed_counts.emplace_back(state.attached.size(),
+                                     state.restored.size());
+      }));
+
+  ASSERT_TRUE(handle_->DeleteTabContext(tab1, url1, "Title 29").has_value());
+  EXPECT_THAT(observed_counts, testing::ElementsAre(std::make_pair(0u, 0u)));
+
+  handle_->AddPendingDelayedTab(tab1, url1, "Title 29");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_TRUE(handle_->IsTabDeselected(tab1, url1, "Title 29"));
+  EXPECT_FALSE(
+      handle_->IsTabDeselected(tab1, GURL("https://other.com/"), "Other"));
+
+  // Restored-only tab backed by `submitted_context_tokens_` with null `tab_url`
+  // restores deselection and reports `kUserDeselected` after cancel.
+  const SessionID tab2 = SessionID::FromSerializedValue(30);
+  const GURL url2("https://example.com/30");
+  const base::UnguessableToken token2 = base::UnguessableToken::Create();
+  FileInfo info2;
+  info2.file_token = token2;
+  info2.tab_session_id = tab2;
+  lens::LensOverlayRequestId req2;
+  req2.set_uuid(3001);
+  info2.request_id = req2;
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(token2))
+      .WillRepeatedly(testing::Return(&info2));
+  handle_->SetSubmittedContextTokens({token2});
+  handle_->SetRestoredTabs({MakeRestoredTab(url2.spec(), "Title 30", tab2)});
+  ASSERT_TRUE(handle_->DeleteTabContext(tab2, url2, "Title 30").has_value());
+
+  handle_->AddPendingDelayedTab(tab2, url2, "Title 30");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_TRUE(handle_->IsTabDeselected(tab2, url2, "Title 30"));
+
+  base::HistogramTester histogram_tester;
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(2u, removed.size());
+  EXPECT_THAT(std::vector<uint64_t>({removed[0].uuid(), removed[1].uuid()}),
+              testing::UnorderedElementsAre(2901u, 3001u));
+  histogram_tester.ExpectUniqueSample(
+      "ContextualTasks.RemovedContext.Reason",
+      ContextualTasksRemovedContextReason::kUserDeselected, 2);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       OnTabClosedOrNavigated_DowngradesPendingDeselectionOnCloseOrNavigation) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}},
+       {lens::features::kLensDeleteContextOnPageNavigation, {}}},
+      {});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const SessionID tab1 = SessionID::FromSerializedValue(31);
+  const SessionID tab2 = SessionID::FromSerializedValue(32);
+  const SessionID tab3 = SessionID::FromSerializedValue(33);
+  const GURL url1("https://example.com/31");
+  const GURL url2("https://example.com/32");
+  const GURL url3("https://example.com/33");
+  const GURL other("https://other.com/away");
+
+  const base::UnguessableToken t1 = handle_->CreateContextToken();
+  const base::UnguessableToken t2 = handle_->CreateContextToken();
+  const base::UnguessableToken t3 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(t1, MakeTabInputData(31), std::nullopt);
+  handle_->StartTabContextUploadFlow(t2, MakeTabInputData(32), std::nullopt);
+  handle_->StartTabContextUploadFlow(t3, MakeTabInputData(33), std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(t1, 31, 3101);
+  FileInfo info2 = MakeTabFileInfo(t2, 32, 3201);
+  FileInfo info3 = MakeTabFileInfo(t3, 33, 3301);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(t1))
+      .WillRepeatedly(testing::Return(&info1));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(t2))
+      .WillRepeatedly(testing::Return(&info2));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(t3))
+      .WillRepeatedly(testing::Return(&info3));
+
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+  EXPECT_TRUE(handle_->DeleteFile(t1));
+  EXPECT_TRUE(handle_->DeleteFile(t2));
+  EXPECT_TRUE(handle_->DeleteFile(t3));
+
+  // Deselected tab in `deselected` map navigated away -> downgraded.
+  handle_->OnTabClosedOrNavigated(tab1, other, "Away");
+  handle_->AddPendingDelayedTab(tab1, url1, "Tab 31");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(tab1));
+
+  // Re-attached tab navigated to equivalent #ref keeps deselection on cancel,
+  // then closing while re-attached downgrades it.
+  handle_->AddPendingDelayedTab(tab2, url2, "Tab 32");
+  handle_->OnTabClosedOrNavigated(tab2, GURL("https://example.com/32#ref"), "");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_TRUE(handle_->IsTabDeselected(tab2, url2, "Tab 32"));
+  handle_->AddPendingDelayedTab(tab2, url2, "Tab 32");
+  handle_->OnTabClosedOrNavigated(tab2, std::nullopt, std::nullopt);
+
+  // Re-attached tab navigated to non-equivalent URL -> downgraded.
+  handle_->AddPendingDelayedTab(tab3, url3, "Tab 33");
+  handle_->OnTabClosedOrNavigated(tab3, other, "Away");
+  handle_->AddPendingDelayedTab(tab3, url3, "Tab 33");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_FALSE(handle_->GetTabContextState().deselected.contains(tab3));
+
+  base::HistogramTester histogram_tester;
+  const std::vector<lens::LensOverlayRequestId> removed =
+      handle_->TakeRemovedContexts();
+  EXPECT_EQ(3u, removed.size());
+  histogram_tester.ExpectBucketCount(
+      "ContextualTasks.RemovedContext.Reason",
+      ContextualTasksRemovedContextReason::kUserDeselected, 0);
+}
+
+TEST_F(ContextualSearchSessionHandleTest,
+       TakeRemovedContexts_DoesNotSuppressDeselectionForPendingCaptureOrDelay) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}}},
+      {});
+  EXPECT_CALL(*mock_controller_ptr_, StartFileUploadFlow(_, _, _))
+      .Times(testing::AnyNumber());
+
+  const GURL url1("https://example.com/46");
+  const base::UnguessableToken submitted1 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted1, MakeTabInputData(46),
+                                     std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(submitted1, 46, 4601);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted1))
+      .WillRepeatedly(testing::Return(&info1));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  // Deselect submitted tab, re-attach with an in-flight capture, then call
+  // `TakeRemovedContexts()` before capture completes: must still report old
+  // `request_id` as removed because the capture is not uploaded.
+  EXPECT_TRUE(handle_->DeleteFile(submitted1));
+  const base::UnguessableToken capture_token = handle_->CreateContextToken();
+  handle_->AttachTabPendingUpload(
+      capture_token, SessionID::FromSerializedValue(46), url1, "Tab 46");
+  handle_->RegisterPendingTabContextCapture(capture_token, base::DoNothing(),
+                                            base::DoNothing());
+  const std::vector<lens::LensOverlayRequestId> removed_during_capture =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed_during_capture.size());
+  EXPECT_EQ(4601u, removed_during_capture[0].uuid());
+
+  // Un-uploaded delayed tab on the same page also must not suppress removal
+  // reporting for a prior deselected submitted tab.
+  const base::UnguessableToken submitted2 = handle_->CreateContextToken();
+  handle_->StartTabContextUploadFlow(submitted2, MakeTabInputData(47),
+                                     std::nullopt);
+  FileInfo info2 = MakeTabFileInfo(submitted2, 47, 4701);
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(submitted2))
+      .WillRepeatedly(testing::Return(&info2));
+  handle_->MarkQuerySubmitted({}, std::nullopt);
+  handle_->ClearSubmittedContextTokens();
+
+  EXPECT_TRUE(handle_->DeleteFile(submitted2));
+  handle_->AddPendingDelayedTab(SessionID::FromSerializedValue(47),
+                                GURL("https://example.com/47"), "Tab 47");
+  const std::vector<lens::LensOverlayRequestId> removed_with_delayed =
+      handle_->TakeRemovedContexts();
+  ASSERT_EQ(1u, removed_with_delayed.size());
+  EXPECT_EQ(4701u, removed_with_delayed[0].uuid());
+}
+
+// Deleting a re-attached pending tab after the tab closed or navigated away
+// must not restore a stale prior deselection for the old URL.
+TEST_F(ContextualSearchSessionHandleTest,
+       DeleteFile_InvalidTabDoesNotRestoreStalePendingDeselection) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::kContextManagementInComposebox,
+        {{"enable_tab_deselection", "true"}}}},
+      {lens::features::kLensDeleteContextOnPageNavigation});
+
+  auto mock_validator = std::make_unique<testing::NiceMock<MockTabValidator>>();
+  MockTabValidator* validator_ptr = mock_validator.get();
+  auto mock_controller = std::make_unique<
+      testing::NiceMock<MockContextualSearchContextController>>();
+  MockContextualSearchContextController* controller_ptr = mock_controller.get();
+  auto local_service = std::make_unique<ContextualSearchService>(
+      nullptr, nullptr, nullptr, nullptr, version_info::Channel::UNKNOWN, "",
+      std::move(mock_validator), base::DoNothing());
+  auto local_handle = local_service->CreateSessionForTesting(
+      std::move(mock_controller), nullptr);
+  local_handle->CheckSearchContentSharingSettings(&prefs_);
+
+  const SessionID tab_id = SessionID::FromSerializedValue(50);
+  const GURL url("https://example.com/50");
+  const base::UnguessableToken token1 = local_handle->CreateContextToken();
+  local_handle->StartTabContextUploadFlow(token1, MakeTabInputData(50),
+                                          std::nullopt);
+  FileInfo info1 = MakeTabFileInfo(token1, 50, 5001, url, "Tab 50");
+  ON_CALL(*controller_ptr, GetFileInfo(token1))
+      .WillByDefault(testing::Return(&info1));
+  local_handle->MarkQuerySubmitted({}, std::nullopt);
+  local_handle->ClearSubmittedContextTokens();
+  EXPECT_TRUE(local_handle->DeleteFile(token1));
+  EXPECT_TRUE(local_handle->GetTabContextState().deselected.contains(tab_id));
+
+  const base::UnguessableToken token2 = local_handle->CreateContextToken();
+  local_handle->StartTabContextUploadFlow(token2, MakeTabInputData(50),
+                                          std::nullopt);
+  FileInfo info2 = MakeTabFileInfo(token2, 50, 5002, url, "Tab 50");
+  ON_CALL(*controller_ptr, GetFileInfo(token2))
+      .WillByDefault(testing::Return(&info2));
+  ON_CALL(*controller_ptr, DeleteFile(token2))
+      .WillByDefault(testing::Return(true));
+  EXPECT_CALL(*validator_ptr, IsTabValidAndPointingToUrl(testing::Ref(info2)))
+      .WillRepeatedly(testing::Return(false));
+
+  EXPECT_TRUE(local_handle->DeleteFile(token2));
+  EXPECT_FALSE(local_handle->GetTabContextState().deselected.contains(tab_id));
+}
+
+// Restoring a pending-removal deselection whose submitted entry lacked a valid
+// URL falls back to the cancelled pending tab's URL and title.
+TEST_F(ContextualSearchSessionHandleTest,
+       RestoreDeselection_FallsBackToCancelledUrlWhenSubmittedUrlInvalid) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kContextManagementInComposebox,
+      {{"enable_tab_deselection", "true"}});
+  EXPECT_CALL(*mock_controller_ptr_, GetFileInfo(_))
+      .WillRepeatedly(testing::Return(nullptr));
+
+  const SessionID tab_id = SessionID::FromSerializedValue(51);
+  const GURL url("https://example.com/51");
+  const base::UnguessableToken persisted_token =
+      base::UnguessableToken::Create();
+  lens::LensOverlayRequestId req;
+  req.set_uuid(5101);
+  handle_->SetPersistedTabs({{tab_id, {persisted_token, req}}});
+  ASSERT_TRUE(handle_->DeleteTabContext(tab_id, GURL(), "").has_value());
+
+  handle_->AddPendingDelayedTab(tab_id, url, "Tab 51");
+  handle_->ClearFiles(/*query_submitted=*/false);
+  EXPECT_TRUE(handle_->IsTabDeselected(tab_id, url, "Tab 51"));
 }
 
 }  // namespace contextual_search

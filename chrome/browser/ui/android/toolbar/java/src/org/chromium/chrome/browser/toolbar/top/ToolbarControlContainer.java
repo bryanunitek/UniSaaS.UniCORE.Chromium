@@ -55,6 +55,7 @@ import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.browser.browser_controls.BrowserStateBrowserControlsVisibilityDelegate;
 import org.chromium.chrome.browser.browser_controls.TopControlsStacker;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
 import org.chromium.chrome.browser.layouts.LayoutType;
@@ -416,18 +417,30 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
         } else {
             assert mLocationBarView != null
                     : "Trying to restore location bar view to toolbar without removing it first";
-            mToolbar.getProgressBar().setVisibility(View.VISIBLE);
-            mToolbarView.setVisibility(View.VISIBLE);
-            mToolbarContainer.removeView(mLocationBarView);
-            // CoordinatorLayout only updates its processed list of children at measure time, even
-            // if a child is removed. This can cause problems if a reparented former child has a new
-            // type of LayoutParams, triggering a ClassCastException. We work around this by forcing
-            // a re-measure.
-            mToolbarContainer.forceLayout();
-            mToolbarContainer.measure(
-                    mToolbarContainer.getMeasuredWidthAndState(),
-                    mToolbarContainer.getMeasuredHeightAndState());
-            mToolbar.restoreLocationBarView();
+            // If the location bar is focused while exiting mini-origin mode (e.g. Omnibox focus
+            // triggered during a mini-origin IME animation), preserve its focus and IME session
+            // across the ViewGroup move. Otherwise removeView() synchronously clears focus on
+            // UrlBar, which cancels Omnibox focus and can re-entrantly invoke
+            // InsetsController.hide() inside an in-flight InsetsController.show() animation
+            // cancellation (crbug.com/599449103).
+            mToolbar.runWhileReparentingLocationBar(
+                    () -> {
+                        mToolbar.getProgressBar().setVisibility(View.VISIBLE);
+                        mToolbarView.setVisibility(View.VISIBLE);
+                        if (mToolbarContainer.getFocusedChild() == mLocationBarView) {
+                            mToolbarContainer.clearChildFocus(mLocationBarView);
+                        }
+                        mToolbarContainer.removeView(mLocationBarView);
+                        // CoordinatorLayout only updates its processed list of children at measure
+                        // time, even if a child is removed. This can cause problems if a reparented
+                        // former child has a new type of LayoutParams, triggering a
+                        // ClassCastException. We work around this by forcing a re-measure.
+                        mToolbarContainer.forceLayout();
+                        mToolbarContainer.measure(
+                                mToolbarContainer.getMeasuredWidthAndState(),
+                                mToolbarContainer.getMeasuredHeightAndState());
+                        mToolbar.restoreLocationBarView();
+                    });
             setBackgroundColor(Color.TRANSPARENT);
         }
     }
@@ -497,7 +510,7 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
         // mToolbarContainer (which is also offset by getVerticalTabsTopMargin()), neither should
         // include getVerticalTabsTopMargin() in its own topMargin.
         int toolbarViewTopMargin =
-                ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled() ? 0 : tabStripHeight;
+                ChromeFeatures.ToolbarSnapshotRefactor.isEnabled() ? 0 : tabStripHeight;
         mutateToolbarLayoutParams().topMargin = toolbarViewTopMargin;
 
         int toolbarAndTabStripHeight = tabStripHeight + getToolbarHeight();
@@ -533,7 +546,7 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled() && mToolbarHairline != null) {
+        if (ChromeFeatures.ToolbarSnapshotRefactor.isEnabled() && mToolbarHairline != null) {
             // Set the hairline's top margin to toolbar view when anchored to the bottom of the
             // top toolbar to avoid the hairline's top margin from becoming too big (e.g. toolbar
             // height + tab strip height). When the toolbar is bottom-anchored, the hairline is
@@ -1203,6 +1216,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
         }
 
         public void onPageLoadStopped() {
+            if (isCapturingDisabled()) {
+                return;
+            }
             // With capture suppression, we don't capture after navigating. Instead, we schedule
             // a capture to happen when the controls become unlocked. With BCIV, there is no
             // surface sync, so it's more likely to scroll before the capture is complete. To
@@ -1219,6 +1235,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
         }
 
         public void onContentViewScrollingStateChanged(boolean scrolling) {
+            if (isCapturingDisabled()) {
+                return;
+            }
             if (scrolling
                     && mControlsToken == TokenHolder.INVALID_TOKEN
                     && !mConstraintsObserver.areControlsLocked()
@@ -1246,6 +1265,14 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
             if (mToolbar == null
                     || mBrowserStateBrowserControlsVisibilityDelegate == null
                     || mControlContainerIsVisibleSupplier == null) {
+                return;
+            }
+            if (isCapturingDisabled()) {
+                if (mControlsToken != TokenHolder.INVALID_TOKEN) {
+                    mBrowserStateBrowserControlsVisibilityDelegate.releasePersistentShowingToken(
+                            mControlsToken);
+                    mControlsToken = TokenHolder.INVALID_TOKEN;
+                }
                 return;
             }
 
@@ -1541,7 +1568,7 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
      */
     private void updateToolbarContainerTopMargin() {
         int tabStripHeight =
-                ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled() && mToolbar != null
+                ChromeFeatures.ToolbarSnapshotRefactor.isEnabled() && mToolbar != null
                         ? mToolbar.getTabStripHeight()
                         : 0;
         var containerParams = (MarginLayoutParams) mToolbarContainer.getLayoutParams();

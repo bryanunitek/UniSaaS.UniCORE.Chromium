@@ -4,12 +4,12 @@
 
 #include "chrome/browser/dictation/hotkey_manager.h"
 
-#include <optional>
 #include <utility>
 
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/notreached.h"
 #include "chrome/browser/dictation/dictation_keyed_service.h"
 #include "chrome/browser/dictation/features.h"
 #include "chrome/browser/dictation/logging.h"
@@ -21,7 +21,10 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/voice/features.h"
+#include "chrome/browser/voice/hotkeys/hotkey.h"
 #include "chrome/browser/voice/hotkeys/hotkey_pref_util.h"
+#include "chrome/browser/voice/hotkeys/modifier_key_press_observer.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
@@ -39,17 +42,18 @@ ui::GlobalAcceleratorListener* GetGlobalListener() {
              : ui::GlobalAcceleratorListener::GetInstance();
 }
 
-// Returns the trigger to end the stream with when a hold ends with `result`,
-// or nullopt if Dictation stays active in toggle mode.
-std::optional<DictationStreamEndTrigger> GetHoldEndTrigger(
+// Returns the trigger to end the stream with when a hold ends with `result`.
+// Only called once the hold threshold was reached.
+DictationStreamEndTrigger GetHoldEndTrigger(
     voice::HotkeyHoldWatcher::Result result) {
   switch (result) {
-    case voice::HotkeyHoldWatcher::Result::kTapped:
-      return std::nullopt;
     case voice::HotkeyHoldWatcher::Result::kReleased:
       return DictationStreamEndTrigger::kHotkeyHoldReleased;
     case voice::HotkeyHoldWatcher::Result::kAborted:
       return DictationStreamEndTrigger::kHotkeyHoldAbort;
+    case voice::HotkeyHoldWatcher::Result::kShortPress:
+      // Handled by OnHotkeyHoldEnded() before the stream is ended.
+      NOTREACHED();
   }
 }
 
@@ -57,16 +61,20 @@ std::optional<DictationStreamEndTrigger> GetHoldEndTrigger(
 
 ui::Accelerator GetDictationHotkeyFromPrefs(Profile* profile) {
   CHECK(profile);
-  return voice::ParseHotkeyPref(
+  return voice::ParseAcceleratorHotkey(
       profile->GetPrefs()->GetString(prefs::kVoiceTypingHotkey));
 }
 
 ui::Accelerator GetDictationPressAndHoldHotkeyFromPrefs(Profile* profile) {
+  return GetDictationPressAndHoldHotkey(profile).accelerator();
+}
+
+voice::Hotkey GetDictationPressAndHoldHotkey(Profile* profile) {
   CHECK(profile);
   if (!base::FeatureList::IsEnabled(kDictationPressAndHold)) {
-    return ui::Accelerator();
+    return voice::Hotkey();
   }
-  return voice::ParseHotkeyPref(
+  return voice::ParseHotkey(
       profile->GetPrefs()->GetString(prefs::kVoiceTypingPressAndHoldHotkey));
 }
 
@@ -119,9 +127,8 @@ void HotkeyManager::OnSessionStateChanged(SessionState state) {
 }
 
 void HotkeyManager::StartHoldWatcher() {
-  const ui::Accelerator hold_accelerator =
-      GetDictationPressAndHoldHotkeyFromPrefs(profile_);
-  CHECK(!hold_accelerator.IsEmpty());
+  const voice::Hotkey hold_hotkey = GetDictationPressAndHoldHotkey(profile_);
+  CHECK(!hold_hotkey.IsEmpty());
 
   BrowserWindowInterface* const browser =
       GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
@@ -137,11 +144,12 @@ void HotkeyManager::StartHoldWatcher() {
     return;
   }
 
-  const bool is_shared_hotkey =
-      hold_accelerator == GetDictationHotkeyFromPrefs(profile_);
-  const base::TimeDelta hold_threshold =
-      is_shared_hotkey ? kDictationSharedHotkeyPressAndHoldThreshold.Get()
-                       : kDictationPressAndHoldThreshold.Get();
+  base::TimeDelta hold_threshold = kDictationPressAndHoldThreshold.Get();
+  if (hold_hotkey.IsModifierOnly()) {
+    hold_threshold = voice::kModifierKeyHoldThreshold.Get();
+  } else if (IsPressAndHoldHotkeyAlsoToggleHotkey()) {
+    hold_threshold = kDictationSharedHotkeyPressAndHoldThreshold.Get();
+  }
 
   // `base::Unretained(this)` is safe because `this` owns `hold_watcher_` and
   // the tab subscriptions.
@@ -152,7 +160,7 @@ void HotkeyManager::StartHoldWatcher() {
       tab->RegisterWillDetach(base::BindRepeating(
           &HotkeyManager::OnWatchedTabWillDetach, base::Unretained(this)));
   hold_watcher_ = std::make_unique<voice::HotkeyHoldWatcher>(
-      *browser, *widget, hold_accelerator, hold_threshold,
+      *browser, *widget, hold_hotkey, hold_threshold,
       base::BindOnce(&HotkeyManager::OnHoldThresholdReached,
                      base::Unretained(this)),
       base::BindOnce(&HotkeyManager::OnHotkeyHoldEnded,
@@ -165,24 +173,46 @@ void HotkeyManager::OnHoldThresholdReached() {
   }
 }
 
+void HotkeyManager::OnModifierOnlyHoldHotkeyPressed() {
+  if (is_hold_watcher_active()) {
+    return;
+  }
+  // A modifier-only hotkey is push-to-talk only. While Dictation is already
+  // listening (e.g. started with the toggle hotkey), its press does nothing.
+  if (listening_) {
+    return;
+  }
+  // `modifier_key_observer_` observes all windows in the browser process, so
+  // ignore presses while a non-browser window (e.g. Task Manager or undocked
+  // DevTools) or another profile's window is active.
+  BrowserWindowInterface* const browser =
+      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
+  if (!browser || !browser->IsActive() || browser->GetProfile() != profile_) {
+    return;
+  }
+  // The press may be the start of another shortcut, e.g. Ctrl+C, so it isn't
+  // acted on: Dictation starts once `OnHoldThresholdReached()` runs, and a
+  // press of another key first cancels the hold.
+  StartHoldWatcher();
+}
+
 void HotkeyManager::OnHotkeyHoldEnded(voice::HotkeyHoldWatcher::Result result) {
   ResetHoldWatcher();
 
-  if (result == voice::HotkeyHoldWatcher::Result::kTapped) {
-    // TODO(b/540484578): Revisit taps behaviour when press-and-hold and toggle
-    // hotkeys are the same.
-    service().PressAndHoldHotkeyHandler();
+  if (result == voice::HotkeyHoldWatcher::Result::kShortPress) {
+    // A press that ended before the hold threshold (released, or interrupted
+    // e.g. by another key) only toggles Dictation if the press-and-hold hotkey
+    // is also the toggle hotkey. Otherwise it does nothing. A single key is
+    // never the toggle hotkey, so its taps always do nothing.
+    if (IsPressAndHoldHotkeyAlsoToggleHotkey()) {
+      service().PressAndHoldHotkeyHandler();
+    }
     return;
   }
 
-  const std::optional<DictationStreamEndTrigger> trigger =
-      GetHoldEndTrigger(result);
-  if (!trigger.has_value()) {
-    return;
-  }
   if (SessionController* const controller = service().session_controller();
       controller && controller->attached_stream_provider()) {
-    controller->EndDictationStream(*trigger);
+    controller->EndDictationStream(GetHoldEndTrigger(result));
   }
 }
 
@@ -222,6 +252,13 @@ DictationKeyedService& HotkeyManager::service() {
   return *service;
 }
 
+bool HotkeyManager::IsPressAndHoldHotkeyAlsoToggleHotkey() const {
+  const ui::Accelerator hold_accelerator =
+      GetDictationPressAndHoldHotkeyFromPrefs(profile_);
+  return !hold_accelerator.IsEmpty() &&
+         hold_accelerator == GetDictationHotkeyFromPrefs(profile_);
+}
+
 bool HotkeyManager::AcceleratorPressed(const ui::Accelerator& accelerator) {
   if (accelerator.IsRepeat() || is_hold_watcher_active()) {
     return true;
@@ -238,9 +275,10 @@ bool HotkeyManager::AcceleratorPressed(const ui::Accelerator& accelerator) {
       }
       return true;
     }
-    // Wait for `OnHoldThresholdReached()` (or `kTapped` on release) before
-    // starting Dictation. Construct `hold_watcher_` first so
-    // `UpdateGlobalRegistration()` defers the OS-wide hotkey while watching.
+    // Wait for `OnHoldThresholdReached()` (or, for a hotkey that is also the
+    // toggle hotkey, `kShortPress` on release) before starting Dictation.
+    // Construct `hold_watcher_` first so `UpdateGlobalRegistration()` defers
+    // the OS-wide hotkey while watching.
     StartHoldWatcher();
     if (!hold_watcher_) {
       service().PressAndHoldHotkeyHandler();
@@ -270,6 +308,7 @@ void HotkeyManager::OnPressAndHoldHotkeyPrefChanged() {
 void HotkeyManager::UpdateHotkeyRegistrations() {
   toggle_hotkey_registration_.reset();
   press_and_hold_hotkey_registration_.reset();
+  modifier_key_observer_.reset();
 
   const ui::Accelerator toggle_accelerator =
       GetDictationHotkeyFromPrefs(profile_);
@@ -278,8 +317,19 @@ void HotkeyManager::UpdateHotkeyRegistrations() {
         registration_delegate_->Register(toggle_accelerator, *this);
   }
 
-  const ui::Accelerator hold_accelerator =
-      GetDictationPressAndHoldHotkeyFromPrefs(profile_);
+  const voice::Hotkey hold_hotkey = GetDictationPressAndHoldHotkey(profile_);
+  if (hold_hotkey.IsModifierOnly()) {
+    // A modifier by itself can't be an accelerator: observe it instead.
+    // `base::Unretained(this)` is safe because `this` owns
+    // `modifier_key_observer_`.
+    modifier_key_observer_ = std::make_unique<voice::ModifierKeyPressObserver>(
+        hold_hotkey,
+        base::BindRepeating(&HotkeyManager::OnModifierOnlyHoldHotkeyPressed,
+                            base::Unretained(this)));
+    return;
+  }
+
+  const ui::Accelerator& hold_accelerator = hold_hotkey.accelerator();
   // When both modes use the same hotkey, `toggle_hotkey_registration_` already
   // registers the accelerator on the FocusManager for `*this`.
   if (!hold_accelerator.IsEmpty() && hold_accelerator != toggle_accelerator) {

@@ -125,6 +125,7 @@ chromium-metrics-reviews@google.com.
   <variant name="DataSharing"/>
   <variant name="DownloadFiles"/>
   <variant name="DownloadPages"/>
+  <variant name="Hid"/>
   <variant name="Media"/>
   <variant name="MediaCapture"/>
   <variant name="OfflineContentSuggestion"/>
@@ -221,7 +222,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mobile.ContextMenu.EntryPoints" enum="IOSMenuScenario"
-    expires_after="2027-04-18">
+    expires_after="2027-06-20">
   <owner>gambard@chromium.org</owner>
   <owner>bling-team@chromium.org</owner>
   <summary>

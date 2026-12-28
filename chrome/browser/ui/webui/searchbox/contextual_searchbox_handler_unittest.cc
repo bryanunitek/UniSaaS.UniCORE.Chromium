@@ -911,10 +911,25 @@ TEST_F(ContextualSearchboxHandlerTest, SetActiveModelModeSetByServerHistogram) {
 
 using ContextualSearchboxHandlerDeathTest = ContextualSearchboxHandlerTest;
 
-TEST_F(ContextualSearchboxHandlerDeathTest, NegativeKeyCheckFails) {
+// Each death check runs in its own test case so TSan runs stay well below the
+// test launcher timeout.
+TEST_F(ContextualSearchboxHandlerDeathTest,
+       SetActiveToolModeNegativeKeyCheckFails) {
   EXPECT_CHECK_DEATH(handler().SetActiveToolMode(-1, false));
+}
+
+TEST_F(ContextualSearchboxHandlerDeathTest,
+       RecordToolSelectionActionNegativeKeyCheckFails) {
   EXPECT_CHECK_DEATH(handler().RecordToolSelectionAction(-1));
+}
+
+TEST_F(ContextualSearchboxHandlerDeathTest,
+       SetActiveModelModeNegativeKeyCheckFails) {
   EXPECT_CHECK_DEATH(handler().SetActiveModelMode(-1, false));
+}
+
+TEST_F(ContextualSearchboxHandlerDeathTest,
+       RecordModelSelectionActionNegativeKeyCheckFails) {
   EXPECT_CHECK_DEATH(handler().RecordModelSelectionAction(-1));
 }
 
@@ -6015,6 +6030,48 @@ TEST_F(ContextualSearchboxHandlerTest,
   ASSERT_TRUE(handler().input_state_model());
   EXPECT_FALSE(handler().input_state_model()->IsSmartTabSharingActive());
   EXPECT_FALSE(handler().IsSmartTabSharingActive());
+}
+
+TEST_F(ContextualSearchboxHandlerTest,
+       GetInputStateReturnsDefaultWithoutModel) {
+  contextual_session_handle_.reset();
+  handler().ResetInputStateModel();
+
+  base::test::TestFuture<const omnibox::InputState&> future;
+  static_cast<searchbox::mojom::PageHandler&>(handler()).GetInputState(
+      future.GetCallback());
+  const omnibox::InputState& state = future.Get();
+  EXPECT_EQ(state.active_tool, omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+  EXPECT_EQ(state.active_model, omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+  EXPECT_TRUE(state.allowed_input_types.empty());
+  EXPECT_TRUE(state.will_fulfill_in_aim);
+}
+
+TEST_F(ContextualSearchboxHandlerTest,
+       GetInputStateReturnsDefaultRespectsDynamicAimFulfillment) {
+  handler().EnableDynamicAimFulfillment();
+  contextual_session_handle_.reset();
+  handler().ResetInputStateModel();
+
+  base::test::TestFuture<const omnibox::InputState&> future;
+  static_cast<searchbox::mojom::PageHandler&>(handler()).GetInputState(
+      future.GetCallback());
+  const omnibox::InputState& state = future.Get();
+  EXPECT_EQ(state.active_tool, omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+  EXPECT_EQ(state.active_model, omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+  EXPECT_TRUE(state.allowed_input_types.empty());
+  EXPECT_FALSE(state.will_fulfill_in_aim);
+}
+
+TEST_F(ContextualSearchboxHandlerTest, GetInputStateReturnsModelState) {
+  ASSERT_TRUE(handler().input_state_model());
+  handler().input_state_model()->SetActiveTool(
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+
+  base::test::TestFuture<const omnibox::InputState&> future;
+  static_cast<searchbox::mojom::PageHandler&>(handler()).GetInputState(
+      future.GetCallback());
+  EXPECT_EQ(future.Get().active_tool, omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
 }
 
 class ContextualSearchboxHandlerContextUploadStatusTest

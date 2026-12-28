@@ -70,6 +70,32 @@ extension ILType {
     fileprivate static let jsGoldenLeafPendingReceiver: ILType = .object(
         ofGroup: "golden.LeafPendingReceiver")
 
+    // Observer
+    fileprivate static let jsGoldenObserverRemoteWrapper: ILType = .object(
+        ofGroup: "golden.ObserverRemoteWrapper",
+        withMethods: [
+          "close",
+          "isBound",
+        ])
+    fileprivate static let jsGoldenObserverPendingRemote: ILType = .object(
+        ofGroup: "golden.ObserverPendingRemote",
+        withProperties: ["$"])
+    fileprivate static let jsGoldenObserverCallbackRouter: ILType = .object(
+        ofGroup: "golden.ObserverCallbackRouter",
+        withProperties: [
+            "$",
+            "passNonPrimaryRoot",
+        ])
+    fileprivate static let jsGoldenObserverCallbackRouterReceiverHelper: ILType = .object(
+        ofGroup: "golden.ObserverCallbackRouterReceiverHelper",
+        withMethods: [
+          "close",
+          "bindNewPipeAndPassRemote",
+        ])
+    fileprivate static let jsGoldenObserverPassNonPrimaryRootCallbackReceiver: ILType = .object(
+        ofGroup: "GoldenObserverPassNonPrimaryRootCallbackReceiver",
+        withMethods: ["addListener"])
+
     // NonPrimaryRoot
     fileprivate static let jsGoldenNonPrimaryRootRemote: ILType = .object(
         ofGroup: "golden.NonPrimaryRootRemote",
@@ -83,35 +109,6 @@ extension ILType {
           "close",
           "isBound",
         ])
-
-    // Observer
-    fileprivate static let jsGoldenObserverCallbackRouter: ILType = .object(
-        ofGroup: "golden.ObserverCallbackRouter",
-        withProperties: [
-            "$",
-            "passNonPrimaryRoot",
-        ])
-    fileprivate static let jsGoldenObserverCallbackRouterReceiverHelper: ILType = .object(
-        ofGroup: "golden.ObserverCallbackRouterReceiverHelper",
-        withMethods: [
-          "close",
-          "bindNewPipeAndPassRemote",
-        ])
-    fileprivate static let jsGoldenObserverPendingReceiver: ILType = .object(
-        ofGroup: "golden.ObserverPendingReceiver")
-    fileprivate static let jsGoldenObserverPendingRemote: ILType = .object(
-        ofGroup: "golden.ObserverPendingRemote",
-        withProperties: ["$"])
-    fileprivate static let jsGoldenObserverRemoteWrapper: ILType = .object(
-        ofGroup: "golden.ObserverRemoteWrapper",
-        withMethods: [
-          "close",
-          "isBound",
-          "bindNewPipeAndPassReceiver",
-        ])
-    fileprivate static let jsGoldenObserverPassNonPrimaryRootCallbackReceiver: ILType = .object(
-        ofGroup: "GoldenObserverPassNonPrimaryRootCallbackReceiver",
-        withMethods: ["addListener"])
 }
 
 extension ObjectGroup {
@@ -210,28 +207,21 @@ extension ObjectGroup {
         methods: [:]
     )
 
-    // NonPrimaryRoot
-    fileprivate static let goldenNonPrimaryRootRemote = ObjectGroup(
-        name: "golden.NonPrimaryRootRemote",
-        instanceType: .jsGoldenNonPrimaryRootRemote,
-        properties: ["$": .jsGoldenNonPrimaryRootRemoteWrapper],
-        methods: [
-            "bindLeaf": [
-                .plain(.jsGoldenLeafPendingReceiver),
-            ] => .undefined,
-        ]
-    )
-
-    fileprivate static let goldenNonPrimaryRootRemoteWrapper = ObjectGroup(
-        name: "golden.NonPrimaryRootRemoteWrapper",
-        instanceType: .jsGoldenNonPrimaryRootRemoteWrapper,
+    // Observer
+    fileprivate static let goldenObserverRemoteWrapper = ObjectGroup(
+        name: "golden.ObserverRemoteWrapper",
+        instanceType: .jsGoldenObserverRemoteWrapper,
         properties: [:],
         methods: [
             "close": [] => .undefined,
             "isBound": [] => .boolean,
         ])
-
-    // Observer
+    fileprivate static let goldenObserverPendingRemote = ObjectGroup(
+        name: "golden.ObserverPendingRemote",
+        instanceType: .jsGoldenObserverPendingRemote,
+        properties: ["$": .jsGoldenObserverRemoteWrapper],
+        methods: [:]
+    )
     fileprivate static let goldenObserverCallbackRouter = ObjectGroup(
         name: "golden.ObserverCallbackRouter",
         instanceType: .jsGoldenObserverCallbackRouter,
@@ -263,26 +253,26 @@ extension ObjectGroup {
                         ] => .undefined))
             ] => .integer,
         ])
-    fileprivate static let goldenObserverPendingReceiver = ObjectGroup(
-        name: "golden.ObserverPendingReceiver",
-        instanceType: .jsGoldenObserverPendingReceiver,
-        properties: [:],
-        methods: [:]
+
+    // NonPrimaryRoot
+    fileprivate static let goldenNonPrimaryRootRemote = ObjectGroup(
+        name: "golden.NonPrimaryRootRemote",
+        instanceType: .jsGoldenNonPrimaryRootRemote,
+        properties: ["$": .jsGoldenNonPrimaryRootRemoteWrapper],
+        methods: [
+            "bindLeaf": [
+                .plain(.jsGoldenLeafPendingReceiver),
+            ] => .undefined,
+        ]
     )
-    fileprivate static let goldenObserverPendingRemote = ObjectGroup(
-        name: "golden.ObserverPendingRemote",
-        instanceType: .jsGoldenObserverPendingRemote,
-        properties: ["$": .jsGoldenObserverRemoteWrapper],
-        methods: [:]
-    )
-    fileprivate static let goldenObserverRemoteWrapper = ObjectGroup(
-        name: "golden.ObserverRemoteWrapper",
-        instanceType: .jsGoldenObserverRemoteWrapper,
+
+    fileprivate static let goldenNonPrimaryRootRemoteWrapper = ObjectGroup(
+        name: "golden.NonPrimaryRootRemoteWrapper",
+        instanceType: .jsGoldenNonPrimaryRootRemoteWrapper,
         properties: [:],
         methods: [
             "close": [] => .undefined,
             "isBound": [] => .boolean,
-            "bindNewPipeAndPassReceiver": [] => .jsGoldenObserverPendingReceiver,
         ])
 }
 
@@ -636,14 +626,13 @@ private let mojoObjectGroups: [ObjectGroup] = [
     .goldenLeafRemote,
     .goldenLeafRemoteWrapper,
     .goldenLeafPendingReceiver,
-    .goldenNonPrimaryRootRemote,
-    .goldenNonPrimaryRootRemoteWrapper,
+    .goldenObserverRemoteWrapper,
+    .goldenObserverPendingRemote,
     .goldenObserverCallbackRouter,
     .goldenObserverCallbackRouterReceiverHelper,
-    .goldenObserverPendingReceiver,
-    .goldenObserverPendingRemote,
-    .goldenObserverRemoteWrapper,
     .goldenObserverPassNonPrimaryRootCallbackReceiver,
+    .goldenNonPrimaryRootRemote,
+    .goldenNonPrimaryRootRemoteWrapper,
     .goldenReplyStruct,
     .goldenPrimaryGetMiddleResponseParams,
     .goldenMiddleGetLeafResponseParams,

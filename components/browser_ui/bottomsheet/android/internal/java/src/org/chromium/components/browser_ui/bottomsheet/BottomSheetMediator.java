@@ -74,11 +74,12 @@ class BottomSheetMediator implements TouchHandler {
     /** Applies layout and clipping updates to the bottom sheet's host container and ancestors. */
     interface SheetContainerDelegate {
         /**
-         * Sets the bottom margin on the sheet container.
+         * Sets the top and bottom margins on the sheet container.
          *
+         * @param topMargin The top margin in pixels.
          * @param bottomMargin The bottom margin in pixels.
          */
-        void setContainerBottomMargin(@Px int bottomMargin);
+        void setContainerMargins(@Px int topMargin, @Px int bottomMargin);
 
         /**
          * Sets whether the sheet container clips its children to padding. Implementations also
@@ -153,6 +154,10 @@ class BottomSheetMediator implements TouchHandler {
     private boolean mIsTouchEnabled = true;
     private @Nullable Supplier<Boolean> mIsHidingSupplier;
     private boolean mIsLargeFormFactor;
+
+    private @Px int mAppHeaderHeight;
+    private @Px int mTopInset;
+    private @Px int mTopMargin;
     private @Px int mRequestedBottomMargin;
     private @Px int mBottomMargin;
     private @Nullable SheetContainerDelegate mSheetContainerDelegate;
@@ -382,12 +387,18 @@ class BottomSheetMediator implements TouchHandler {
 
     @Px
     int getEdgeToEdgeBottomInset() {
-        if (mBottomMargin != 0) return 0;
+        return getEdgeToEdgeBottomInset(mKeyboardInsetSupplier.get());
+    }
+
+    private @Px int getRawEdgeToEdgeBottomInset() {
         Integer bottomInsetDp = mEdgeToEdgeBottomInsetSupplier.get();
         assert bottomInsetDp != null;
-        @Px int bottomInset = ViewUtils.dpToPx(mResources.getDisplayMetrics(), bottomInsetDp);
-        @Px int keyboardInset = mKeyboardInsetSupplier.get();
-        return Math.max(0, bottomInset - keyboardInset);
+        return ViewUtils.dpToPx(mResources.getDisplayMetrics(), bottomInsetDp);
+    }
+
+    private @Px int getEdgeToEdgeBottomInset(@Px int imeInsetPx) {
+        if (mBottomMargin != 0) return 0;
+        return Math.max(0, getRawEdgeToEdgeBottomInset() - imeInsetPx);
     }
 
     /**
@@ -398,9 +409,14 @@ class BottomSheetMediator implements TouchHandler {
      */
     @Px
     int getEffectiveEdgeToEdgeBottomInset() {
-        return contentCoversBottomControls() && getTargetOrCurrentState() != SheetState.PEEK
+        return getEffectiveEdgeToEdgeBottomInset(
+                mKeyboardInsetSupplier.get(), getTargetOrCurrentState());
+    }
+
+    private @Px int getEffectiveEdgeToEdgeBottomInset(@Px int imeInsetPx, @SheetState int state) {
+        return contentCoversBottomControls() && state != SheetState.PEEK
                 ? 0
-                : getEdgeToEdgeBottomInset();
+                : getEdgeToEdgeBottomInset(imeInsetPx);
     }
 
     /**
@@ -588,6 +604,26 @@ class BottomSheetMediator implements TouchHandler {
     }
 
     /**
+     * Sets the app header height in pixels and updates the sheet container margins.
+     *
+     * @param appHeaderHeight The app header height in pixels.
+     */
+    void setAppHeaderHeight(@Px int appHeaderHeight) {
+        mAppHeaderHeight = appHeaderHeight;
+        updateContainerMargins();
+    }
+
+    /**
+     * Sets the top inset in pixels and updates the sheet container margins.
+     *
+     * @param topInset The top inset in pixels.
+     */
+    void setTopInset(@Px int topInset) {
+        mTopInset = topInset;
+        updateContainerMargins();
+    }
+
+    /**
      * Sets the requested bottom margin of the sheet container in pixels and updates the effective
      * bottom margin.
      *
@@ -595,7 +631,7 @@ class BottomSheetMediator implements TouchHandler {
      */
     void setBottomMargin(@Px int bottomMargin) {
         mRequestedBottomMargin = bottomMargin;
-        updateContainerBottomMargin();
+        updateContainerMargins();
     }
 
     /**
@@ -607,28 +643,34 @@ class BottomSheetMediator implements TouchHandler {
     }
 
     /**
-     * Recomputes the effective bottom margin of the sheet container, applies it via the registered
-     * container delegate, and notifies observers if the effective margin changed.
+     * Recomputes the effective top and bottom margins of the sheet container, applies them via the
+     * registered container delegate, and notifies observers if the effective bottom margin changed.
      *
-     * <p>Callers must invoke this after the requested margin, large-form-factor flag, or sheet
-     * content changes (e.g. via {@link #setBottomMargin} or layout mode updates).
+     * <p>Callers must invoke this after the app header height, top inset, requested bottom margin,
+     * large-form-factor flag, or sheet content changes (e.g. via {@link #setBottomMargin} or layout
+     * mode updates).
      */
-    void updateContainerBottomMargin() {
+    void updateContainerMargins() {
+        @Px int targetTopMargin = Math.max(mAppHeaderHeight, mTopInset);
+        boolean topMarginChanged = mTopMargin != targetTopMargin;
+        mTopMargin = targetTopMargin;
+
         // Enforce the baseline visual requirements for large form factor devices: ensure the sheet
         // physically floats above the logical bottom by attaching a rigid bottom margin offset.
         @Px
         int effectiveBottomMargin =
                 mRequestedBottomMargin + (isLargeFormFactorUiEnabled() ? mDesktopBottomMargin : 0);
 
-        // TODO(crbug.com/521433079): Should early return if this doesn't change. Leaving for now to
-        // ensure we don't introduce subtle client regressions.
         @Px int previousBottomMargin = mBottomMargin;
         boolean bottomMarginChanged = previousBottomMargin != effectiveBottomMargin;
         mBottomMargin = effectiveBottomMargin;
         if (mSheetContainerDelegate != null) {
-            mSheetContainerDelegate.setContainerBottomMargin(mBottomMargin);
+            mSheetContainerDelegate.setContainerMargins(mTopMargin, mBottomMargin);
         }
 
+        if (topMarginChanged) {
+            resetImeTransition();
+        }
         if (!bottomMarginChanged) return;
         if (mImeTransition != null && mImeTransition.mAnimation != null) {
             // During a closing IME animation on a web page with BottomSheetAsBrowserControls,
@@ -980,22 +1022,35 @@ class BottomSheetMediator implements TouchHandler {
      */
     void updateViewportFromWindowInsets(
             WindowInsetsCompat insets, @Px int decorWidth, @Px int decorHeight) {
-        int insetTypeMask = WindowInsetsCompat.Type.ime() | WindowInsetsCompat.Type.statusBars();
-        if (!contentCoversBottomControls()) {
-            insetTypeMask |= WindowInsetsCompat.Type.systemBars();
-        }
-        Insets combinedInsets = insets.getInsets(insetTypeMask);
-        @Px int bottomInset = combinedInsets.bottom;
-        if (!contentCoversBottomControls()) {
-            bottomInset = Math.max(bottomInset, getEdgeToEdgeBottomInset());
-        }
-        bottomInset = Math.min(bottomInset, decorHeight);
+        Insets combinedInsets = getViewportInsets(insets);
+        @Px
+        int bottomInset =
+                resolveViewportBottomInset(
+                        combinedInsets.bottom, decorHeight, mKeyboardInsetSupplier.get());
 
         mVisibleViewportRect.set(
                 combinedInsets.left,
                 combinedInsets.top,
                 decorWidth - combinedInsets.right,
                 decorHeight - bottomInset);
+    }
+
+    private Insets getViewportInsets(WindowInsetsCompat insets) {
+        int insetTypeMask = WindowInsetsCompat.Type.ime() | WindowInsetsCompat.Type.statusBars();
+        if (!contentCoversBottomControls()) {
+            insetTypeMask |= WindowInsetsCompat.Type.systemBars();
+        }
+        return insets.getInsets(insetTypeMask);
+    }
+
+    private @Px int resolveViewportBottomInset(
+            @Px int windowBottomInset, @Px int decorHeight, @Px int imeInsetPx) {
+        @Px
+        int bottomInset =
+                contentCoversBottomControls()
+                        ? windowBottomInset
+                        : Math.max(windowBottomInset, getEdgeToEdgeBottomInset(imeInsetPx));
+        return Math.min(bottomInset, decorHeight);
     }
 
     Rect getVisibleViewportRect() {
@@ -1018,7 +1073,7 @@ class BottomSheetMediator implements TouchHandler {
     int calculateContentContainerHeight(
             float fullHeightPx, float currentOffsetPx, @Px int handlebarHeight) {
         float halfHeightPx = getHalfRatio() * getMaxSheetHeight();
-        int newHeight = (int) MathUtils.clamp(currentOffsetPx, halfHeightPx, fullHeightPx);
+        int newHeight = Math.round(MathUtils.clamp(currentOffsetPx, halfHeightPx, fullHeightPx));
         return Math.max(0, Math.min(mVisibleViewportRect.height(), newHeight) - handlebarHeight);
     }
 
@@ -1086,7 +1141,7 @@ class BottomSheetMediator implements TouchHandler {
         if (isFullHeightWrapContent()) {
             return ViewGroup.LayoutParams.WRAP_CONTENT;
         }
-        return stateHeightPx - handlebarHeight;
+        return Math.max(0, stateHeightPx - handlebarHeight);
     }
 
     @Px
@@ -1261,6 +1316,10 @@ class BottomSheetMediator implements TouchHandler {
 
     /** Returns whether the screen is considered small, disabling the half state. */
     boolean isSmallScreen() {
+        return isSmallScreen(mContainerHeight);
+    }
+
+    private boolean isSmallScreen(@Px int containerHeight) {
         if (sIsSmallScreenForTesting != null) return sIsSmallScreenForTesting;
 
         float halfRatio = HALF_HEIGHT_RATIO;
@@ -1272,20 +1331,24 @@ class BottomSheetMediator implements TouchHandler {
         }
 
         // A small screen is defined by there being less than 140dp between half and full states.
-        float fullToHalfDiff = (1 - halfRatio) * mContainerHeight;
+        float fullToHalfDiff = (1 - halfRatio) * containerHeight;
         return fullToHalfDiff < mMinHalfFullDistance;
     }
 
     /** Returns the maximum possible height that the sheet can be in pixels. */
     @Px
     int getMaxSheetHeight() {
+        return getMaxSheetHeight(mContainerHeight);
+    }
+
+    private @Px int getMaxSheetHeight(@Px int containerHeight) {
         if (isLargeFormFactorUiEnabled()) {
             // Clamp the height to leave an empty gap at the top of the window equal to the
             // desktop bottom margin (24dp). The bottom margin is already accounted for in
-            // mSheetContainer's layout bounds (mContainerHeight).
-            return Math.max(0, mContainerHeight - mDesktopBottomMargin);
+            // containerHeight (either mSheetContainer's layout bounds or the projected height).
+            return Math.max(0, containerHeight - mDesktopBottomMargin);
         }
-        return mContainerHeight;
+        return containerHeight;
     }
 
     /** Returns the maximum width of the bottom sheet based on its current state and container. */
@@ -1491,13 +1554,59 @@ class BottomSheetMediator implements TouchHandler {
      * @return The ratio of the height of the screen that the half expanded state is.
      */
     float getHalfRatio() {
-        if (mContainerHeight <= 0 || !isHalfStateEnabled()) return 0;
+        if (mContainerHeight <= 0) return 0;
+        return getHalfRatio(isHalfStateEnabled());
+    }
+
+    private float getHalfRatio(boolean isHalfEnabled) {
+        if (!isHalfEnabled) return 0;
 
         float customHalfRatio = assumeNonNull(mSheetContent).getHalfHeightRatio();
         assert customHalfRatio != HeightMode.WRAP_CONTENT
                 : "Half-height cannot be WRAP_CONTENT. This is only supported for full-height.";
 
         return customHalfRatio == HeightMode.DEFAULT ? HALF_HEIGHT_RATIO : customHalfRatio;
+    }
+
+    /**
+     * Returns the ratio of the maximum sheet height used for the fully expanded state.
+     *
+     * @param desiredContentHeight The measured desired height in pixels when {@code WRAP_CONTENT};
+     *     ignored otherwise.
+     * @return The ratio of the maximum sheet height that the fully expanded state is.
+     */
+    float getFullRatio(float desiredContentHeight) {
+        BottomSheetContent content = mSheetContent;
+        if (mContainerHeight <= 0 || content == null) return 0;
+
+        float customFullRatio = content.getFullHeightRatio();
+        assert customFullRatio != HeightMode.DISABLED : "The full height cannot be DISABLED.";
+
+        if (customFullRatio == HeightMode.WRAP_CONTENT) {
+            int maxSheetHeight = getMaxSheetHeight();
+            if (maxSheetHeight <= 0) return 0;
+            return Math.min(maxSheetHeight, desiredContentHeight) / maxSheetHeight;
+        }
+        boolean isResizeContent =
+                customFullRatio == HeightMode.RESIZE_CONTENT && isHalfStateEnabled();
+        return getNonWrapFullRatio(content, customFullRatio, isResizeContent);
+    }
+
+    private float getNonWrapFullRatio(
+            BottomSheetContent content, float customFullRatio, boolean isResizeContent) {
+        if (isResizeContent) {
+            float maxRatioCap = content.getMaxResizeContentHeightRatio();
+            if (maxRatioCap <= 0.0f || maxRatioCap > BottomSheetContent.MAX_HEIGHT_RATIO) {
+                return BottomSheetContent.MAX_HEIGHT_RATIO;
+            }
+            return maxRatioCap;
+        }
+
+        // If the customFullRatio is RESIZE_CONTENT, but half height is not enabled, set the full
+        // ratio to 1.0f.
+        return customFullRatio == HeightMode.DEFAULT || customFullRatio == HeightMode.RESIZE_CONTENT
+                ? BottomSheetContent.MAX_HEIGHT_RATIO
+                : customFullRatio;
     }
 
     /** Returns the resolved PEEK height in pixels for the current content. */
@@ -1548,11 +1657,15 @@ class BottomSheetMediator implements TouchHandler {
 
     /** Return whether the half-height of the sheet is enabled. */
     boolean isHalfStateEnabled() {
+        return isHalfStateEnabled(isSmallScreen());
+    }
+
+    private boolean isHalfStateEnabled(boolean isSmallScreen) {
         if (mSheetContent == null) return false;
 
         // Half state is invalid on small screens, when wrapping content at full height, and when
         // explicitly disabled.
-        return !isSmallScreen()
+        return !isSmallScreen
                 && mSheetContent.getHalfHeightRatio() != HeightMode.DISABLED
                 && mSheetContent.getFullHeightRatio() != HeightMode.WRAP_CONTENT;
     }
@@ -1931,29 +2044,18 @@ class BottomSheetMediator implements TouchHandler {
      * @param insets The {@link WindowInsetsCompat} containing target insets.
      * @param decorHeight The total height of the decor view in pixels.
      * @param topInset The top inset in pixels.
-     * @param appHeaderHeight The app header height in pixels.
+     * @param targetImeInsetPx The target IME bottom inset in pixels.
      * @return The projected container height in pixels.
      */
-    @Px
-    int getProjectedContainerHeight(
+    private @Px int getProjectedContainerHeight(
             @Nullable WindowInsetsCompat insets,
             @Px int decorHeight,
             @Px int topInset,
-            @Px int appHeaderHeight) {
-        @Px
-        int targetImeInsetPx =
-                insets != null ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+            @Px int targetImeInsetPx) {
         @Px
         int systemBarBottomInset =
                 insets != null ? insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom : 0;
-
-        Integer e2eBottomInsetDp = mEdgeToEdgeBottomInsetSupplier.get();
-        @Px
-        int rawE2eBottomInset =
-                e2eBottomInsetDp != null
-                        ? ViewUtils.dpToPx(mResources.getDisplayMetrics(), e2eBottomInsetDp)
-                        : 0;
-        boolean isDrawingToBottomEdge = rawE2eBottomInset > 0;
+        boolean isDrawingToBottomEdge = getRawEdgeToEdgeBottomInset() > 0;
 
         // When drawing to the bottom edge and the IME inset does not exceed the bottom system
         // bar inset, EdgeToEdgeControllerImpl#consumeWindowInsets consumes Type.ime()
@@ -1965,13 +2067,9 @@ class BottomSheetMediator implements TouchHandler {
                         ? 0
                         : Math.max(
                                 targetImeInsetPx, isDrawingToBottomEdge ? 0 : systemBarBottomInset);
-        @Px int containerBottomMargin = getContainerBottomMargin();
         return Math.max(
                 0,
-                decorHeight
-                        - Math.max(topInset, appHeaderHeight)
-                        - rootBottomPadding
-                        - containerBottomMargin);
+                decorHeight - Math.max(topInset, mTopMargin) - rootBottomPadding - mBottomMargin);
     }
 
     /**
@@ -1979,41 +2077,16 @@ class BottomSheetMediator implements TouchHandler {
      *
      * @param insets The {@link WindowInsetsCompat} containing target insets.
      * @param decorHeight The total height of the decor view in pixels.
-     * @param coversBottomControls Whether the sheet content covers bottom controls.
+     * @param targetImeInsetPx The target IME bottom inset in pixels.
      * @return The projected viewport height in pixels.
      */
-    @Px
-    int getProjectedViewportHeight(
-            @Nullable WindowInsetsCompat insets,
-            @Px int decorHeight,
-            boolean coversBottomControls) {
+    private @Px int getProjectedViewportHeight(
+            @Nullable WindowInsetsCompat insets, @Px int decorHeight, @Px int targetImeInsetPx) {
+        Insets combinedInsets = insets != null ? getViewportInsets(insets) : Insets.NONE;
         @Px
-        int targetImeInsetPx =
-                insets != null ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
-        @Px
-        int statusBarTop =
-                insets != null ? insets.getInsets(WindowInsetsCompat.Type.statusBars()).top : 0;
-        @Px
-        int systemBarBottomInset =
-                insets != null ? insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom : 0;
-
-        Integer e2eBottomInsetDp = mEdgeToEdgeBottomInsetSupplier.get();
-        @Px
-        int rawE2eBottomInset =
-                e2eBottomInsetDp != null
-                        ? ViewUtils.dpToPx(mResources.getDisplayMetrics(), e2eBottomInsetDp)
-                        : 0;
-        @Px
-        int effectiveE2eInset =
-                mBottomMargin != 0 ? 0 : Math.max(0, rawE2eBottomInset - targetImeInsetPx);
-        @Px
-        int viewportBottomInset =
-                coversBottomControls
-                        ? targetImeInsetPx
-                        : Math.max(
-                                targetImeInsetPx,
-                                Math.max(systemBarBottomInset, effectiveE2eInset));
-        return Math.max(0, decorHeight - statusBarTop - Math.min(viewportBottomInset, decorHeight));
+        int bottomInset =
+                resolveViewportBottomInset(combinedInsets.bottom, decorHeight, targetImeInsetPx);
+        return Math.max(0, decorHeight - combinedInsets.top - bottomInset);
     }
 
     /**
@@ -2023,7 +2096,6 @@ class BottomSheetMediator implements TouchHandler {
      * @param insets The {@link WindowInsetsCompat} containing target insets.
      * @param decorHeight The total height of the decor view in pixels.
      * @param topInset The top inset in pixels.
-     * @param appHeaderHeight The app header height in pixels.
      * @param handlebarHeight The handlebar height in pixels.
      * @return The projected content container height in pixels, or 0 if inactive/hidden.
      */
@@ -2032,45 +2104,37 @@ class BottomSheetMediator implements TouchHandler {
             @Nullable WindowInsetsCompat insets,
             @Px int decorHeight,
             @Px int topInset,
-            @Px int appHeaderHeight,
             @Px int handlebarHeight) {
-        if (mSheetContent == null) {
+        BottomSheetContent content = mSheetContent;
+        if (content == null) {
+            return 0;
+        }
+        float customFullRatio = content.getFullHeightRatio();
+        if (customFullRatio == HeightMode.WRAP_CONTENT) {
             return 0;
         }
 
         @Px
+        int targetImeInsetPx =
+                insets != null ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+        @Px
         int projectedContainerHeight =
-                getProjectedContainerHeight(insets, decorHeight, topInset, appHeaderHeight);
+                getProjectedContainerHeight(insets, decorHeight, topInset, targetImeInsetPx);
         if (projectedContainerHeight <= 0) {
             return 0;
         }
 
-        BottomSheetContent content = mSheetContent;
-        float halfRatio = isHalfStateEnabled() ? getHalfRatio() : HALF_HEIGHT_RATIO;
-        if (halfRatio <= 0) {
-            float customHalf = content.getHalfHeightRatio();
-            halfRatio = (customHalf > 0 && customHalf <= 1.0f) ? customHalf : HALF_HEIGHT_RATIO;
-        }
-        float fullToHalfDiff = (1.0f - halfRatio) * projectedContainerHeight;
-        boolean isProjectedSmallScreen =
-                sIsSmallScreenForTesting != null
-                        ? sIsSmallScreenForTesting
-                        : fullToHalfDiff < mMinHalfFullDistance;
         boolean isProjectedHalfEnabled =
-                !isProjectedSmallScreen
-                        && content.getHalfHeightRatio() != HeightMode.DISABLED
-                        && content.getFullHeightRatio() != HeightMode.WRAP_CONTENT;
+                isHalfStateEnabled(isSmallScreen(projectedContainerHeight));
         boolean isProjectedFullResizeContent =
-                isProjectedHalfEnabled && content.getFullHeightRatio() == HeightMode.RESIZE_CONTENT;
+                customFullRatio == HeightMode.RESIZE_CONTENT && isProjectedHalfEnabled;
 
-        @Px
-        int imeInset = insets != null ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
         @SheetState
         int state =
                 (mTargetState != SheetState.NONE && mTargetState != SheetState.SCROLLING)
                         ? mTargetState
                         : mCurrentState;
-        if (imeInset == 0
+        if (targetImeInsetPx == 0
                 && mKeyboardToken != TokenHolder.INVALID_TOKEN
                 && mStateBeforeKeyboardShown != SheetState.NONE
                 && isProjectedFullResizeContent) {
@@ -2085,70 +2149,34 @@ class BottomSheetMediator implements TouchHandler {
             targetState = SheetState.FULL;
         }
 
-        @Px
-        int projectedMaxSheetHeight =
-                isLargeFormFactorUiEnabled()
-                        ? Math.max(0, projectedContainerHeight - mDesktopBottomMargin)
-                        : projectedContainerHeight;
+        @Px int projectedMaxSheetHeight = getMaxSheetHeight(projectedContainerHeight);
         if (projectedMaxSheetHeight <= 0) {
             return 0;
         }
 
-        boolean coversBottomControls = contentCoversBottomControls();
+        float halfHeightPx =
+                (isProjectedFullResizeContent || targetState == SheetState.HALF)
+                        ? projectedMaxSheetHeight * getHalfRatio(isProjectedHalfEnabled)
+                        : 0f;
+        float fullRatio =
+                getNonWrapFullRatio(content, customFullRatio, isProjectedFullResizeContent);
+        float fullHeightPx = Math.min(projectedMaxSheetHeight, projectedMaxSheetHeight * fullRatio);
+        float targetOffsetPx = targetState == SheetState.HALF ? halfHeightPx : fullHeightPx;
+
         if (isProjectedFullResizeContent) {
-            float maxRatioCap = content.getMaxResizeContentHeightRatio();
-            float fullRatio =
-                    (maxRatioCap <= 0.0f || maxRatioCap > BottomSheetContent.MAX_HEIGHT_RATIO)
-                            ? BottomSheetContent.MAX_HEIGHT_RATIO
-                            : maxRatioCap;
-            float targetOffsetPx =
-                    targetState == SheetState.HALF
-                            ? projectedMaxSheetHeight * halfRatio
-                            : Math.min(
-                                    projectedMaxSheetHeight, projectedMaxSheetHeight * fullRatio);
             @Px
             int projectedViewportHeight =
-                    getProjectedViewportHeight(insets, decorHeight, coversBottomControls);
-            return Math.max(
-                    0,
-                    Math.min(projectedViewportHeight, Math.round(targetOffsetPx))
-                            - handlebarHeight);
+                    getProjectedViewportHeight(insets, decorHeight, targetImeInsetPx);
+            int newHeight = Math.round(targetOffsetPx);
+            return Math.max(0, Math.min(projectedViewportHeight, newHeight) - handlebarHeight);
         }
 
-        // Non-RESIZE_CONTENT sheet fallback.
-        float customFullRatio = content.getFullHeightRatio();
-        float fullRatio =
-                (customFullRatio == HeightMode.DEFAULT
-                                || customFullRatio == HeightMode.RESIZE_CONTENT)
-                        ? BottomSheetContent.MAX_HEIGHT_RATIO
-                        : customFullRatio;
-        float targetOffsetPx =
-                targetState == SheetState.HALF
-                        ? projectedMaxSheetHeight * halfRatio
-                        : Math.min(projectedMaxSheetHeight, projectedMaxSheetHeight * fullRatio);
-
-        if (isLargeFormFactorUiEnabled()) {
-            return Math.max(0, Math.round(targetOffsetPx) - handlebarHeight);
-        }
-
-        Integer e2eBottomInsetDp = mEdgeToEdgeBottomInsetSupplier.get();
         @Px
-        int rawE2eBottomInset =
-                e2eBottomInsetDp != null
-                        ? ViewUtils.dpToPx(mResources.getDisplayMetrics(), e2eBottomInsetDp)
-                        : 0;
-        @Px
-        int targetImeInsetPx =
-                insets != null ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
-        @Px int contentBottomPadding = 0;
-        if (mBottomMargin == 0 && !(coversBottomControls && targetState != SheetState.PEEK)) {
-            contentBottomPadding = Math.max(0, rawE2eBottomInset - targetImeInsetPx);
-        }
-
-        return Math.max(
-                0,
-                Math.min(projectedMaxSheetHeight, Math.round(targetOffsetPx))
-                        - handlebarHeight
-                        - contentBottomPadding);
+        int contentBottomPadding =
+                isLargeFormFactorUiEnabled()
+                        ? 0
+                        : getEffectiveEdgeToEdgeBottomInset(targetImeInsetPx, targetState);
+        @Px int targetHeightPx = Math.min(projectedMaxSheetHeight, Math.round(targetOffsetPx));
+        return Math.max(0, targetHeightPx - handlebarHeight - contentBottomPadding);
     }
 }

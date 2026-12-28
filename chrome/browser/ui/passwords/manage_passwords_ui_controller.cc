@@ -101,6 +101,7 @@
 #include "components/password_manager/core/common/password_manager_features.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/password_manager/core/common/password_manager_ui.h"
+#include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_info.h"
@@ -115,6 +116,14 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/actions/actions.h"
 #include "ui/base/l10n/l10n_util.h"
+
+// Post-save sign-in promos do not apply on ChromeOS, and the cross-device QR
+// promo is currently DICE-only.
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "chrome/browser/signin/cross_device_signin_promo_manager.h"
+#include "chrome/browser/ui/signin/promos/cross_device_signin_qr_promo_bubble_controller.h"
+#include "components/password_manager/core/browser/features/password_manager_features_util.h"
+#endif
 
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/password_manager/password_manager_util_win.h"
@@ -278,6 +287,16 @@ bool ShouldBeSuppressedDueToFullscreen(content::WebContents* web_contents) {
              .target_mode == content::FullscreenMode::kContent;
 }
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+// Returns whether `web_contents` is the active tab of `browser`. The
+// cross-device sign-in QR promo is anchored to that tab's omnibox.
+bool IsActiveTab(BrowserWindowInterface* browser,
+                 content::WebContents* web_contents) {
+  tabs::TabInterface* const active_tab = browser->GetActiveTabInterface();
+  return active_tab && active_tab->GetContents() == web_contents;
+}
+#endif
+
 }  // namespace
 
 ManagePasswordsUIController::ManagePasswordsUIController(
@@ -355,7 +374,14 @@ void ManagePasswordsUIController::OnPasswordSubmitted(
   if (saving_prompt_status == SavingPromptStatus::kCanShow) {
     bubble_status_ = BubbleStatus::SHOULD_POP_UP;
   }
+  // Updating the bubble or icon may synchronously close or show a bubble that
+  // destroys `this` (or runs `Cleanup()`).
+  base::WeakPtr<ManagePasswordsUIController> weak_this =
+      lifecycle_weak_ptr_factory_.GetWeakPtr();
   UpdateBubbleAndIconVisibility();
+  if (!weak_this || !web_contents()) {
+    return;
+  }
   const GURL url = web_contents()->GetLastCommittedURL();
   if (saving_prompt_status == SavingPromptStatus::kExplicitlyBlocklisted &&
       ChromePasswordManagerClient::CanShowBubbleOnURL(url)) {
@@ -448,7 +474,7 @@ void ManagePasswordsUIController::OnOpenPasswordDetailsBubble(
   AuthenticateUserWithMessage(
       message, base::BindOnce(&ManagePasswordsUIController::
                                   OnOpenPasswordDetailsBubbleAuthCompleted,
-                              auth_weak_ptr_factory_.GetWeakPtr(), form));
+                              lifecycle_weak_ptr_factory_.GetWeakPtr(), form));
 }
 
 void ManagePasswordsUIController::OnOpenPasswordDetailsBubbleAuthCompleted(
@@ -487,8 +513,17 @@ bool ManagePasswordsUIController::OnChooseCredentials(
   auto* raw_controller = new CredentialManagerDialogControllerImpl(
       Profile::FromBrowserContext(web_contents()->GetBrowserContext()), this);
   dialog_controller_.reset(raw_controller);
+  // Showing the account chooser activates a web-modal dialog, which can
+  // synchronously close this tab and destroy `this` (or run `Cleanup()`).
+  // Return `true` if destroyed so callers do not fall back to touching freed
+  // tab-owned state.
+  base::WeakPtr<ManagePasswordsUIController> weak_this =
+      lifecycle_weak_ptr_factory_.GetWeakPtr();
   raw_controller->ShowAccountChooser(CreateAccountChooser(raw_controller),
                                      std::move(local_credentials));
+  if (!weak_this || !web_contents()) {
+    return true;
+  }
   UpdateBubbleAndIconVisibility();
   return true;
 }
@@ -1100,10 +1135,12 @@ void ManagePasswordsUIController::SavePassword(
   }
   UpdatePasswordFormUsernameAndPassword(username, password,
                                         passwords_data_.form_manager());
-  SavePendingPassword();
+  // The bubble then calls `MaybeShowCrossDevicePasswordPromo()`.
+  SavePendingPassword(/*may_show_cross_device_signin_promo=*/true);
 }
 
-void ManagePasswordsUIController::SavePendingPassword() {
+void ManagePasswordsUIController::SavePendingPassword(
+    bool may_show_cross_device_signin_promo) {
   if (auto* sentiment_service =
           TrustSafetySentimentServiceFactory::GetForProfile(
               Profile::FromBrowserContext(
@@ -1120,6 +1157,15 @@ void ManagePasswordsUIController::SavePendingPassword() {
             kTriggeredManualFallbackForSaving);
   }
   save_fallback_timer_.Stop();
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  last_saved_to_account_or_sync_ =
+      may_show_cross_device_signin_promo &&
+      (GetPasswordFeatureManager()->ComputePasswordAccountStorageUsageLevel() ==
+           password_manager::features_util::PasswordAccountStorageUsageLevel::
+               kSyncing ||
+       IsStoreUsedForSavingPendingCredentials(
+           passwords_data_.client()->GetAccountPasswordStore()));
+#endif
   passwords_data_.form_manager()->Save();
 
   // If we just saved a password to the account store, notify the IPH tracker
@@ -1152,8 +1198,17 @@ void ManagePasswordsUIController::SavePendingPassword() {
   BrowserWindowInterface* browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
           web_contents());
-  // Do not trigger the IPH if the sign in promo will be shown.
-  if (browser &&
+  bool will_show_cross_device_promo = false;
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  will_show_cross_device_promo =
+      may_show_cross_device_signin_promo && browser &&
+      last_saved_to_account_or_sync_ && IsActiveTab(browser, web_contents()) &&
+      CanShowCrossDeviceSigninQrPromo(
+          CrossDeviceSigninPromoEntryPoint::kPasswordSave,
+          browser->GetProfile(), /*record_metrics=*/false);
+#endif
+  // Do not trigger the IPH if a sign-in or cross-device promo will be shown.
+  if (browser && !will_show_cross_device_promo &&
       !signin::ShouldShowPasswordSignInPromo(*browser->GetProfile())) {
     // Only one of these promos will be able to show. Try the more specific one
     // first.
@@ -1199,11 +1254,22 @@ void ManagePasswordsUIController::ChooseCredential(
   CHECK(dialog_controller_);
   CHECK_EQ(password_manager::CredentialType::CREDENTIAL_TYPE_PASSWORD,
            credential_type);
-  // Copy the argument before destroying the controller. |form| is a member of
-  // |dialog_controller_|.
+  // Copy the argument before destroying the controller. `form` is a member of
+  // `dialog_controller_`.
   password_manager::PasswordForm copy_form = form;
   dialog_controller_.reset();
+  // Running the credential callback may synchronously trigger UI (such as the
+  // auto sign-in first-run dialog) whose activation can close this tab and
+  // destroy `this` (or run `Cleanup()`).
+  base::WeakPtr<ManagePasswordsUIController> weak_this =
+      lifecycle_weak_ptr_factory_.GetWeakPtr();
   passwords_data_.ChooseCredential(&copy_form);
+  if (!weak_this || !web_contents() ||
+      passwords_data_.state() !=
+          password_manager::ui::CREDENTIAL_REQUEST_STATE ||
+      (dialog_controller_ && dialog_controller_->IsShowingAccountChooser())) {
+    return;
+  }
   ClearPopUpFlagForBubble();
   passwords_data_.TransitionToState(password_manager::ui::MANAGE_STATE);
   UpdateBubbleAndIconVisibility();
@@ -1237,12 +1303,12 @@ void ManagePasswordsUIController::NavigateToPasswordCheckup(
 
 void ManagePasswordsUIController::OnDialogHidden() {
   dialog_controller_.reset();
+  passwords_data_.clear_selected_password();
   if (GetState() == password_manager::ui::CREDENTIAL_REQUEST_STATE) {
     ClearPopUpFlagForBubble();
     passwords_data_.TransitionToState(password_manager::ui::MANAGE_STATE);
     UpdateBubbleAndIconVisibility();
   }
-  passwords_data_.clear_selected_password();
 }
 
 void ManagePasswordsUIController::OnLeakDialogHidden() {
@@ -1304,7 +1370,7 @@ void ManagePasswordsUIController::AuthenticateUserWithMessage(
 #else
   base::OnceClosure on_reauth_completed =
       base::BindOnce(&ManagePasswordsUIController::OnReauthCompleted,
-                     auth_weak_ptr_factory_.GetWeakPtr());
+                     lifecycle_weak_ptr_factory_.GetWeakPtr());
 
   CancelAnyOngoingBiometricAuth();
   biometric_authenticator_ = passwords_data_.client()->GetDeviceAuthenticator();
@@ -1313,23 +1379,57 @@ void ManagePasswordsUIController::AuthenticateUserWithMessage(
 #endif  // !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
 }
 
-void ManagePasswordsUIController::MaybeShowIOSPasswordPromo() {
+void ManagePasswordsUIController::MaybeShowCrossDevicePasswordPromo() {
+  tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(web_contents());
   BrowserWindowInterface* browser =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
-          web_contents());
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
   if (!browser) {
     return;
   }
+
+  bool suppress_legacy_ios_qr_promo = false;
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (std::exchange(last_saved_to_account_or_sync_, false)) {
+    if (auto* promo_controller =
+            CrossDeviceSigninQrPromoBubbleController::FromWebContents(
+                web_contents())) {
+      auto weak_this = weak_ptr_factory_.GetWeakPtr();
+      if (promo_controller->MaybeShow(
+              CrossDeviceSigninPromoEntryPoint::kPasswordSave,
+              base::BindOnce(&ManagePasswordsUIController::
+                                 PrepareForCrossDeviceSigninQrPromo,
+                             weak_this),
+              /*replaced_bubble=*/this)) {
+        return;
+      }
+      if (!weak_this || !web_contents()) {
+        return;
+      }
+      tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+      browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+      if (!browser) {
+        return;
+      }
+    }
+  }
+  if (IsCrossDeviceSigninPromoBubbleOpen(browser->GetProfile())) {
+    return;
+  }
+  suppress_legacy_ios_qr_promo = IsCrossDeviceSigninPromoEntryPointEnabled(
+      CrossDeviceSigninPromoEntryPoint::kPasswordSave);
+#endif
 
   if (MobilePromoOnDesktopTypeEnabled(
           MobilePromoOnDesktopPromoType::kAutofillPromo)) {
     IOSPromoTriggerService* service =
         IOSPromoTriggerServiceFactory::GetForProfile(browser->GetProfile());
-    if (service) {
+    if (service && (!suppress_legacy_ios_qr_promo ||
+                    service->GetIOSDeviceToRemind() != nullptr)) {
       service->NotifyPromoShouldBeShown(
           desktop_to_mobile_promos::PromoType::kPassword);
     }
-  } else {
+  } else if (!suppress_legacy_ios_qr_promo) {
     ios_promos_utils::VerifyIOSPromoEligibility(
         desktop_to_mobile_promos::PromoType::kPassword, browser);
   }
@@ -1422,7 +1522,14 @@ void ManagePasswordsUIController::UpdatePasswordIconAndBubbleState(
   // close the bubble on a state transition if it belongs to this tab, so
   // background tab updates do not dismiss another tab's or window's bubble.
   if (state != last_page_action_state_) {
+    // Closing this tab's bubble notifies `BubbleManager`, which may show the
+    // next queued bubble and synchronously destroy `this` (or run `Cleanup()`).
+    base::WeakPtr<ManagePasswordsUIController> weak_this =
+        lifecycle_weak_ptr_factory_.GetWeakPtr();
     CloseBubbleIfOwnedByThisTab();
+    if (!weak_this || !web_contents()) {
+      return;
+    }
   }
   // Update the last known state.
   last_page_action_state_ = state;
@@ -1455,10 +1562,20 @@ void ManagePasswordsUIController::UpdatePasswordIconAndBubbleState(
     // transitions into an auto-pop-up state (`show_bubble == true`), its
     // request will be queued by `BubbleManager` and must not dismiss the active
     // tab's open bubble first.
+    base::WeakPtr<ManagePasswordsUIController> weak_this =
+        lifecycle_weak_ptr_factory_.GetWeakPtr();
     CloseBubbleIfOwnedByThisTab();
+    if (!weak_this || !web_contents()) {
+      return;
+    }
     // This will detach any existing bubble so OnBubbleHidden() isn't called.
     weak_ptr_factory_.InvalidateWeakPtrs();
+    // Showing or queuing a bubble via `BubbleManager` may synchronously destroy
+    // `this`.
     QueueOrShowBubble(/*user_action=*/false);
+    if (!weak_this || !web_contents()) {
+      return;
+    }
     // If the bubble appeared then the status is updated in OnBubbleShown().
     ClearPopUpFlagForBubble();
   }
@@ -1521,6 +1638,18 @@ void ManagePasswordsUIController::PrimaryPageChanged(content::Page& page) {
   }
 
   // Otherwise, reset the password manager.
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  // Close this tab's post-save cross-device QR bubble when resetting an active
+  // passwords state hides its omnibox anchor icon, without dismissing another
+  // surface's QR promo when passwords UI is already inactive.
+  if (passwords_data_.state() != password_manager::ui::INACTIVE_STATE) {
+    if (auto* promo_controller =
+            CrossDeviceSigninQrPromoBubbleController::FromWebContents(
+                web_contents())) {
+      promo_controller->HideBubble(/*initiated_by_bubble_manager=*/false);
+    }
+  }
+#endif
   ResetAutoSaveAfterErrorResolution(
       SaveWithTrustedVaultErrorOutcome::kErrorResolutionAbandoned);
   DestroyPopups();
@@ -1628,7 +1757,7 @@ void ManagePasswordsUIController::WebContentsDestroyed() {
 void ManagePasswordsUIController::Cleanup() {
   ResetAutoSaveAfterErrorResolution(
       SaveWithTrustedVaultErrorOutcome::kTabDestroyed);
-  auth_weak_ptr_factory_.InvalidateWeakPtrs();
+  lifecycle_weak_ptr_factory_.InvalidateWeakPtrs();
   biometric_authenticator_.reset();
   if (!web_contents()) {
     return;
@@ -1646,6 +1775,9 @@ void ManagePasswordsUIController::Cleanup() {
   dialog_controller_.reset();
   auto_signin_toast_delegate_.reset();
   HideBubble(/*initiated_by_bubble_manager=*/false);
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  last_saved_to_account_or_sync_ = false;
+#endif
   Observe(nullptr);
 }
 
@@ -1653,12 +1785,21 @@ void ManagePasswordsUIController::OnTriggerPostSaveCompromisedBubble(
     password_manager::PostSaveCompromisedHelper::BubbleType type,
     size_t count_compromised_passwords_) {
   using password_manager::PostSaveCompromisedHelper;
-  // If the controller changed the state in the mean time or the Sign-in promo
-  // is still open, don't show anything.
+  // If the controller changed the state in the mean time or a post-save
+  // sign-in / cross-device QR promo opened by this tab is open, don't show
+  // anything.
   if (passwords_data_.state() != password_manager::ui::MANAGE_STATE ||
       bubble_status_ != BubbleStatus::NOT_SHOWN) {
     return;
   }
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (const auto* promo_controller =
+          CrossDeviceSigninQrPromoBubbleController::FromWebContents(
+              web_contents());
+      promo_controller && promo_controller->IsShowingBubble()) {
+    return;
+  }
+#endif
   password_manager::ui::State state;
   switch (type) {
     case PostSaveCompromisedHelper::BubbleType::kNoBubble:
@@ -1675,6 +1816,25 @@ void ManagePasswordsUIController::OnTriggerPostSaveCompromisedBubble(
   bubble_status_ = BubbleStatus::SHOULD_POP_UP;
   UpdateBubbleAndIconVisibility();
 }
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+void ManagePasswordsUIController::PrepareForCrossDeviceSigninQrPromo() {
+  // `bubble_status_` intentionally stays `SHOWN_PENDING_ICON_UPDATE`
+  // (`IsShowingBubble() == true`) until `OnBubbleHidden()` runs so closing
+  // `PasswordSaveUpdateView` refreshes the omnibox icon for `MANAGE_STATE`.
+  // This does not block the replacement QR promo because
+  // `OnBubbleHiddenByController()` already clears `BubbleManager`'s active
+  // bubble controller.
+  if (IsShowingBubble()) {
+    if (auto* manager =
+            autofill::BubbleManager::GetForWebContents(web_contents())) {
+      manager->OnBubbleHiddenByController(*this,
+                                          /*show_next_bubble=*/false);
+    }
+  }
+  PasswordBubbleViewBase::ReleaseActionItemForReplacementBubble(web_contents());
+}
+#endif
 
 void ManagePasswordsUIController::OnMovePasswordToAccountStoreComplete(
     std::list<std::unique_ptr<MovePasswordToAccountStoreHelper>>::iterator
@@ -1733,7 +1893,7 @@ void ManagePasswordsUIController::ShowBubble() {
     // synchronously destroy this controller or its tab. Capture `weak_this` to
     // verify this controller is still alive before calling
     // `UpdateBubbleAndIconVisibility()` below.
-    auto weak_this = weak_ptr_factory_.GetWeakPtr();
+    auto weak_this = lifecycle_weak_ptr_factory_.GetWeakPtr();
     if (auto* manager =
             autofill::BubbleManager::GetForWebContents(web_contents())) {
       manager->OnBubbleHiddenByController(
@@ -1973,8 +2133,15 @@ void ManagePasswordsUIController::QueueOrShowBubble(bool user_action) {
 
   // `QueueOrShowBubble()` may be called on a background tab (where
   // `BubbleManager` queues the request until tab activation), so only close an
-  // existing bubble if it belongs to this tab.
+  // existing bubble if it belongs to this tab. Closing it notifies
+  // `BubbleManager`, which may synchronously destroy `this` (or run
+  // `Cleanup()`).
+  base::WeakPtr<ManagePasswordsUIController> weak_this =
+      lifecycle_weak_ptr_factory_.GetWeakPtr();
   CloseBubbleIfOwnedByThisTab();
+  if (!weak_this || !web_contents()) {
+    return;
+  }
   if (ShouldBeSuppressedDueToFullscreen(web_contents())) {
     ClearPopUpFlagForBubble();
     return;

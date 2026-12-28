@@ -312,7 +312,7 @@ class Port(object):
         self.server_process_constructor = (
             server_process.ServerProcess
         )  # This can be overridden for testing.
-        self._dump_reader = None
+        self._crash_dumps_directory = None
 
         # Configuration and target are always set by PortFactory so this is only
         # relevant in cases where a Port is created without it (testing mostly).
@@ -499,6 +499,14 @@ class Port(object):
             )
         )
 
+    def driver_start_timeout(self):
+        """Returns the amount of time in seconds to wait for the driver to start."""
+        # Wait at least 30 seconds, scaled up for slower builds (Debug, DCHECK,
+        # sanitizers, etc.) matching timeout_ms().
+        timeout_ms = float(self.get_option('timeout_ms') or self.timeout_ms())
+        multiplier = max(1, timeout_ms / self._default_timeout_ms())
+        return multiplier * 30.0
+
     def driver_stop_timeout(self):
         """Returns the amount of time in seconds to wait before killing the process in driver.stop()."""
         # We want to wait for at least 3 seconds, but if we are really slow, we
@@ -610,9 +618,6 @@ class Port(object):
         if not self._check_file_exists(
             self._path_to_image_diff(), 'image_diff'
         ):
-            return exit_codes.UNEXPECTED_ERROR_EXIT_STATUS
-
-        if self._dump_reader and not self._dump_reader.check_is_functional():
             return exit_codes.UNEXPECTED_ERROR_EXIT_STATUS
 
         if needs_http and not self.check_httpd():
@@ -1442,7 +1447,10 @@ class Port(object):
         )
         # Also ignore all WPT directories. Note that this is only an
         # optimization; is_non_wpt_test_file should skip WPT regardless.
-        skipped_directories |= set(self.WPT_DIRS)
+        skipped_directories |= {
+            self._filesystem.normpath(self.abspath_for_test(wpt_dir))
+            for wpt_dir in self.WPT_DIRS
+        }
         files = find_files.find(
             self._filesystem,
             self.web_tests_dir(),
@@ -2390,10 +2398,8 @@ class Port(object):
         if self._filesystem.exists(cachedir):
             self._filesystem.rmtree(cachedir)
 
-        if self._dump_reader:
-            self._filesystem.maybe_make_directory(
-                self._dump_reader.crash_dumps_directory()
-            )
+        if self._crash_dumps_directory:
+            self._filesystem.maybe_make_directory(self._crash_dumps_directory)
 
     def num_workers(self, requested_num_workers):
         """Returns the number of available workers (possibly less than the number requested)."""
@@ -2879,7 +2885,10 @@ class Port(object):
         self.clobber_old_port_specific_results()
 
     def clobber_old_port_specific_results(self):
-        pass
+        if self._crash_dumps_directory and self._filesystem.isdir(
+            self._crash_dumps_directory
+        ):
+            self._filesystem.rmtree(self._crash_dumps_directory)
 
     def use_system_httpd(self):
         # We use system httpd on linux-arm64 and BSD

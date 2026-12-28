@@ -1284,12 +1284,10 @@ void ClientSideDetectionHostBase::OnTextCopiedToClipboard(
   base::UmaHistogramCounts10000(
       "SBClientPhishing.ClipboardCopyApi.PayloadLength", copied_text.length());
 
-  if (copied_text.length() <
-      static_cast<size_t>(kCsdClipboardCopyApiMinLength.Get())) {
+  if (copied_text.length() < kCsdClipboardCopyApiMinLength.Get()) {
     return;
   }
-  if (copied_text.length() >
-      static_cast<size_t>(kCsdClipboardCopyApiMaxLength.Get())) {
+  if (copied_text.length() > kCsdClipboardCopyApiMaxLength.Get()) {
     return;
   }
 
@@ -2115,6 +2113,29 @@ void ClientSideDetectionHostBase::MaybeStartIntelligentScanForScamDetection(
                           did_match_high_confidence_allowlist, is_invalid_ip,
                           /*is_intelligent_scan_invoked=*/false);
       return;
+    }
+
+    if (model_type == IntelligentScanDelegate::ModelType::kServerSide) {
+      bool is_at_quota = intelligent_scan_delegate_->IsAtIntelligentScanQuota();
+      base::UmaHistogramBoolean(
+          "SBClientPhishing.ServerSideModelHitQuotaAtInquiryTime", is_at_quota);
+      if (is_at_quota) {
+        // Short-circuit before inner text extraction and multimodal screenshot
+        // capture when the server-side daily quota is already exhausted.
+        // Post-extraction concurrent quota hits are re-checked and logged
+        // separately inside `StartIntelligentScan()`.
+        IntelligentScanInfo intelligent_scan_info;
+        intelligent_scan_info.set_model_type(
+            IntelligentScanModelType::SERVER_SIDE_MODEL);
+        intelligent_scan_info.set_no_info_reason(
+            IntelligentScanInfo::SERVER_SIDE_MODEL_EXCEED_QUOTA);
+        *verdict->mutable_intelligent_scan_info() =
+            std::move(intelligent_scan_info);
+        MaybeGetAccessToken(std::move(verdict),
+                            did_match_high_confidence_allowlist, is_invalid_ip,
+                            /*is_intelligent_scan_invoked=*/false);
+        return;
+      }
     }
 
     GetInnerText(

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/files/file_path.h"
 #include "base/run_loop.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
@@ -29,6 +30,7 @@
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
@@ -64,9 +66,12 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/incognito_clear_browsing_data_dialog_coordinator.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/common/webui_url_constants.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -122,6 +127,7 @@
 #include "chrome/browser/ash/login/test/guest_session_mixin.h"
 #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_controller.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/lens/region_search/lens_region_search_controller.h"
 #include "chrome/browser/ttc/app/public/audio_controller.h"
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ttc/core/test_utils.h"
@@ -130,9 +136,11 @@
 #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
 #include "chrome/test/base/mixin_based_in_process_browser_test.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "components/lens/lens_metrics.h"
 #include "content/public/browser/browser_context.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "ui/aura/window.h"
+#include "ui/views/widget/widget.h"
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
@@ -583,6 +591,69 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest,
   BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   EXPECT_TRUE(
       chrome::IsCommandEnabled(incognito_browser, IDC_CLEAR_BROWSING_DATA));
+}
+
+// Runs with document picture-in-picture windows that are backed by a browser,
+// which have their own command controller.
+class BrowserCommandControllerDocumentPipBrowserTest
+    : public BrowserCommandControllerBrowserTest {
+ public:
+  BrowserCommandControllerDocumentPipBrowserTest() {
+    feature_list_.InitAndDisableFeature(features::kDocumentPipStandaloneWindow);
+  }
+
+ protected:
+  // Opens a document picture-in-picture window from the active tab of `opener`
+  // and returns its browser.
+  BrowserWindowInterface* OpenDocumentPip(BrowserWindowInterface* opener) {
+    const GURL url = chrome_test_utils::GetTestUrl(
+        base::FilePath(base::FilePath::kCurrentDirectory),
+        base::FilePath(
+            FILE_PATH_LITERAL("media/picture-in-picture/document-pip.html")));
+    EXPECT_TRUE(ui_test_utils::NavigateToURL(opener, url));
+    EXPECT_EQ(true, content::EvalJs(
+                        opener->GetTabStripModel()->GetActiveWebContents(),
+                        "createDocumentPipWindow()"));
+    return GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+        PictureInPictureWindowManager::GetInstance()->GetChildWebContents());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(BrowserCommandControllerDocumentPipBrowserTest,
+                       WebUiCommandsOpenInOpener) {
+  BrowserWindowInterface* pip_browser = OpenDocumentPip(browser());
+  ASSERT_TRUE(pip_browser);
+  ASSERT_NE(browser(), pip_browser);
+
+  TabStripModel* tab_strip_model = browser()->GetTabStripModel();
+  ASSERT_EQ(1, tab_strip_model->count());
+
+  EXPECT_TRUE(chrome::ExecuteCommand(pip_browser, IDC_SHOW_HISTORY));
+  ASSERT_EQ(2, tab_strip_model->count());
+  EXPECT_EQ(GURL(chrome::kChromeUIHistoryURL),
+            tab_strip_model->GetActiveWebContents()->GetVisibleURL());
+
+  EXPECT_TRUE(chrome::ExecuteCommand(pip_browser, IDC_SHOW_BOOKMARK_MANAGER));
+  ASSERT_EQ(3, tab_strip_model->count());
+  EXPECT_EQ(GURL(chrome::kChromeUIBookmarksURL),
+            tab_strip_model->GetActiveWebContents()->GetVisibleURL());
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserCommandControllerDocumentPipBrowserTest,
+                       IncognitoHistoryDisclaimerShowsInOpener) {
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* pip_browser = OpenDocumentPip(incognito_browser);
+  ASSERT_TRUE(pip_browser);
+  ASSERT_NE(incognito_browser, pip_browser);
+
+  EXPECT_TRUE(chrome::ExecuteCommand(pip_browser, IDC_SHOW_HISTORY));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return IncognitoClearBrowsingDataDialogCoordinator::From(incognito_browser)
+        ->IsShowing();
+  }));
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, AppFullScreen) {
@@ -1100,6 +1171,45 @@ IN_PROC_BROWSER_TEST_P(BrowserCommandControllerBrowserTestLockedFullscreen,
   ExitOnTaskPrepared();
   EXPECT_FALSE(platform_util::IsBrowserLockedFullscreen(browser()));
   EXPECT_TRUE(command_controller->IsCommandEnabled(IDC_EXIT));
+}
+
+IN_PROC_BROWSER_TEST_P(BrowserCommandControllerBrowserTestLockedFullscreen,
+                       ClosesLensRegionSearchAndBlocksRestart) {
+  auto* const controller = lens::LensRegionSearchController::From(browser());
+  ASSERT_TRUE(controller);
+  content::WebContents* const web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(web_contents);
+
+  controller->Start(web_contents, /*use_fullscreen_capture=*/false,
+                    /*is_google_default_search_provider=*/true,
+                    lens::AmbientSearchEntryPoint::
+                        CONTEXT_MENU_SEARCH_REGION_WITH_GOOGLE_LENS);
+  ASSERT_TRUE(controller->IsCaptureModeActiveForTesting());
+
+  // Entering locked fullscreen cancels the active region search capture.
+  EnterLockedFullscreen();
+  EXPECT_FALSE(controller->IsCaptureModeActiveForTesting());
+
+  // Starting region search via either entry point is blocked while locked.
+  controller->Start(web_contents, /*use_fullscreen_capture=*/false,
+                    /*is_google_default_search_provider=*/true,
+                    lens::AmbientSearchEntryPoint::
+                        CONTEXT_MENU_SEARCH_REGION_WITH_GOOGLE_LENS);
+  EXPECT_FALSE(controller->IsCaptureModeActiveForTesting());
+
+  controller->StartForRegionSelection(web_contents, /*is_multi_capture=*/false,
+                                      base::DoNothing(), base::DoNothing());
+  EXPECT_FALSE(controller->IsCaptureModeActiveForTesting());
+
+  // Exiting locked fullscreen allows starting region search again.
+  ExitLockedFullscreen();
+  controller->Start(web_contents, /*use_fullscreen_capture=*/false,
+                    /*is_google_default_search_provider=*/true,
+                    lens::AmbientSearchEntryPoint::
+                        CONTEXT_MENU_SEARCH_REGION_WITH_GOOGLE_LENS);
+  EXPECT_TRUE(controller->IsCaptureModeActiveForTesting());
+  controller->CloseWithReason(views::Widget::ClosedReason::kLostFocus);
 }
 
 INSTANTIATE_TEST_SUITE_P(All,

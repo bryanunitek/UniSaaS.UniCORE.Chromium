@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/observer_list_types.h"
@@ -223,21 +224,6 @@ std::optional<mojom::ModelNotSupportedDetailedReason>
     NotSupportedDetailedReasonFromEligibilityReason(
         OnDeviceModelEligibilityReason);
 
-// Observer that is notified when the on-device model availability changes for
-// the on-device eligible features.
-class OnDeviceModelAvailabilityObserver : public base::CheckedObserver {
- public:
-  // Notifies the consumers whenever the on-device model availability for the
-  // `feature` changes. `reason` indicates the current availability of the
-  // model. This could be invoked without the model availability state toggling.
-  // This is not called automatically when the observer is added initially.
-  // Consumers should call `OnDeviceModelServiceController::CanCreateSession` to
-  // check the initial (or current) model availability state.
-  virtual void OnDeviceModelAvailabilityChanged(
-      mojom::OnDeviceFeature feature,
-      OnDeviceModelEligibilityReason reason) = 0;
-};
-
 // The model's configured limits on tokens.
 struct TokenLimits {
   // The full combined limit for input and output tokens.
@@ -395,6 +381,19 @@ class OnDeviceModelControl {
   };
   // LINT.ThenChange(//chrome/browser/resources/settings/ai_page/on_device_ai_browser_proxy.ts:OnDeviceModelStatus)
 
+  // Identifies the set of user-visible base models that `GetModels()`,
+  // `GetModelStatus()`, and `AddModelsChangedCallback()` operate on.
+  enum class ModelSet {
+    // Only models that are currently installed or in progress (`kReady`,
+    // `kDownloading`, `kUpdating`). Skips feature-flag checks on
+    // `kDownloadable` models.
+    kInstalledOrInProgress,
+
+    // Installed or in-progress models plus `kDownloadable` models enabled by
+    // client-side feature flags.
+    kAll,
+  };
+
   // Information about a user-visible base model in the manifest.
   struct ModelInfo {
     ModelInfo(OnDeviceBaseModel base_model,
@@ -432,28 +431,31 @@ class OnDeviceModelControl {
 
   // Installs a specific base model capability identified by `base_model` along
   // with any dependent adaptations and safety models. No-op unless the model
-  // is user-visible (i.e. returned by `GetModels()`) and currently in
-  // `kDownloadable` status.
+  // has complete manifest UI metadata, is currently in `kDownloadable` status,
+  // and is enabled by client-side feature flags.
   virtual void InstallCapability(OnDeviceBaseModel base_model) = 0;
 
   // Uninstalls a specific base model capability identified by `base_model`
   // along with any dependent adaptations and unshared safety models. No-op
-  // unless the model is user-visible (i.e. returned by `GetModels()`) and
-  // currently in `kReady` status.
+  // unless the model has complete manifest UI metadata and is currently in
+  // `kReady` status.
   virtual void UninstallCapability(OnDeviceBaseModel base_model) = 0;
 
   // Waits for broker initialization (raising manifest load priority), then
   // replies on the calling sequence with user-visible base models (those with
-  // complete manifest UI metadata that are also enabled by client-side feature
-  // flags), their status, and their sizes (for `kReady` models) already
-  // computed. Models hidden by the manifest or feature flags are omitted.
-  virtual void GetModels(ModelsCallback callback) = 0;
+  // complete manifest UI metadata) in `model_set`, their status, and their
+  // sizes (for `kReady` models) already computed. Installed or in-progress
+  // models (`kReady`, `kDownloading`, `kUpdating`) are always included;
+  // `kDownloadable` models are only included under `ModelSet::kAll` when
+  // enabled by client-side feature flags.
+  virtual void GetModels(ModelSet model_set, ModelsCallback callback) = 0;
 
   // Synchronously returns the live operational status of `base_model` if the
-  // broker has finished initialization and the model is user-visible (matching
-  // `GetModels()`), or `std::nullopt` otherwise. Does not promote broker
-  // initialization or compute disk sizes.
+  // broker has finished initialization and the model is in `model_set`
+  // (consistent with `GetModels(model_set, ...)`), or `std::nullopt`
+  // otherwise. Does not promote broker initialization or compute disk sizes.
   virtual std::optional<ModelStatus> GetModelStatus(
+      ModelSet model_set,
       OnDeviceBaseModel base_model) const = 0;
 
   // Returns the persisted ledger install history for `base_model` without
@@ -465,6 +467,17 @@ class OnDeviceModelControl {
 
   virtual void AddObserver(Observer* observer) = 0;
   virtual void RemoveObserver(Observer* observer) = 0;
+
+  // Registers `callback` to run when `GetModels(model_set, ...)` changes: a
+  // model enters or leaves `model_set` (e.g., `kDownloadable` ->
+  // `kDownloading` or `kReady` -> `kDownloadable` for
+  // `kInstalledOrInProgress`), or changes status, metadata, or installed
+  // version within it. Does not replay history; pass the same `model_set` to
+  // `GetModels()` for the initial fetch and refreshes so updates stay aligned
+  // across manifest reloads.
+  virtual base::CallbackListSubscription AddModelsChangedCallback(
+      ModelSet model_set,
+      base::RepeatingClosure callback) = 0;
 };
 
 // Provides capability information about the on-device models to be served by
@@ -497,14 +510,6 @@ class OnDeviceCapability {
       mojom::OnDeviceFeature feature,
       const SessionConfigParams& config_params,
       base::WeakPtr<OptimizationGuideLogger> logger);
-
-  // Observer for on-device model availability changes.
-  virtual void AddOnDeviceModelAvailabilityChangeObserver(
-      mojom::OnDeviceFeature feature,
-      OnDeviceModelAvailabilityObserver* observer);
-  virtual void RemoveOnDeviceModelAvailabilityChangeObserver(
-      mojom::OnDeviceFeature feature,
-      OnDeviceModelAvailabilityObserver* observer);
 
   virtual OnDeviceModelEligibilityReason GetOnDeviceModelEligibility(
       mojom::OnDeviceFeature feature);

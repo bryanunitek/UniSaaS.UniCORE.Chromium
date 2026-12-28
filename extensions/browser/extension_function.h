@@ -167,8 +167,10 @@ class ExtensionFunction : public base::RefCountedThreadSafe<
   // Returns true if the function has permission to run.
   //
   // This checks the Extension's permissions against the features declared in
-  // the *_features.json files. Note that some functions may perform additional
-  // checks in Run(), such as for specific host permissions or user gestures.
+  // the *_features.json files, and asks the embedder through
+  // ExtensionsBrowserClient::IsApiAllowedForExtension(). Note that some
+  // functions may perform additional checks in Run(), such as for specific
+  // host permissions or user gestures.
   bool HasPermission() const;
 
   // Sends `error` as an error response.
@@ -365,13 +367,6 @@ class ExtensionFunction : public base::RefCountedThreadSafe<
 
   // Returns whether the renderer reported an active user gesture for this call
   // (or whether a `ScopedUserGestureForTests` is active).
-  //
-  // WARNING: This value comes directly from the renderer without browser-side
-  // validation, and is not consumed when checked. Do not treat it as a security
-  // boundary against a compromised renderer or assume a single gesture can only
-  // trigger one call.
-  // TODO(crbug.com/40055124): Validate `RequestParams::user_gesture` in
-  // `ExtensionFunctionDispatcher` and update this comment.
   bool user_gesture() const;
 
   void set_histogram_value(

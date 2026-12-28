@@ -6,12 +6,11 @@
 #define CONTENT_BROWSER_SPEECH_TTS_MAC_H_
 
 #import <AVFAudio/AVFAudio.h>
+#import <Foundation/Foundation.h>
 
-#include <memory>
 #include <string>
 #include <vector>
 
-#include "base/feature_list.h"
 #include "base/functional/callback.h"
 #include "base/no_destructor.h"
 #include "base/sequence_checker.h"
@@ -19,16 +18,6 @@
 #include "base/thread_annotations.h"
 #include "base/threading/sequence_bound.h"
 #include "content/browser/speech/tts_platform_impl.h"
-
-namespace content {
-
-class TtsSynthesizerHostMac;
-
-// Synthesizes speech in a sandboxed utility process (see TtsSynthesizerHostMac)
-// instead of in the browser process.
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kMacOutOfProcessTts);
-
-}  // namespace content
 
 class TtsPlatformImplMac;
 
@@ -64,7 +53,9 @@ class CONTENT_EXPORT TtsPlatformImplMacBackgroundWorker {
 
 @interface ChromeTtsDelegate : NSObject <AVSpeechSynthesizerDelegate>
 
-- (instancetype)initWithPlatformImplMac:(TtsPlatformImplMac*)ttsImplMac;
+- (instancetype)initWithPlatformImplMac:(TtsPlatformImplMac*)ttsImplMac
+    NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
 
 @end
 
@@ -99,8 +90,6 @@ class TtsPlatformImplMac : public content::TtsPlatformImpl {
 
   void RefreshVoices() override;
 
-  void Shutdown() override;
-
   // Called by ChromeTtsDelegate when we get a callback from the
   // native speech engine.
   void OnSpeechEvent(int utterance_id,
@@ -108,10 +97,6 @@ class TtsPlatformImplMac : public content::TtsPlatformImpl {
                      int char_index,
                      int char_length,
                      const std::string& error_message);
-
-  // Returns whether the out-of-process utility service connection is currently
-  // bound.
-  CONTENT_EXPORT bool IsOutOfProcessServiceBoundForTesting() const;
 
   // Get the single instance of this class.
   CONTENT_EXPORT static TtsPlatformImplMac* GetInstance();
@@ -141,24 +126,15 @@ class TtsPlatformImplMac : public content::TtsPlatformImpl {
   void OnGotDefaultVoiceIdentifier(std::string default_voice_identifier);
   void OnApplicationWillBecomeActive();
 
-  // Lazily creates the in-process `AVSpeechSynthesizer` and its delegate.
-  void EnsureInProcessSynthesizer();
-
   SEQUENCE_CHECKER(sequence_checker_);
 
-  // Created by the first Speak() that goes to the utility process.
-  std::unique_ptr<content::TtsSynthesizerHostMac> oop_host_
-      GUARDED_BY_CONTEXT(sequence_checker_);
-
-  // Null until EnsureInProcessSynthesizer() is called.
-  AVSpeechSynthesizer* __strong speech_synthesizer_ = nil;
-  ChromeTtsDelegate* __strong delegate_ = nil;
+  AVSpeechSynthesizer* __strong speech_synthesizer_;
+  ChromeTtsDelegate* __strong delegate_;
   id __strong application_active_observer_ = nil;
   int utterance_id_ = kInvalidUtteranceId;
   std::string utterance_;
   int last_char_index_ = 0;
   bool paused_ = false;
-  bool is_shut_down_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
 
   // Empty until the first LoadVoices() completes; PlatformImplInitialized()
   // is false until then, so TtsController queues utterances and reports no

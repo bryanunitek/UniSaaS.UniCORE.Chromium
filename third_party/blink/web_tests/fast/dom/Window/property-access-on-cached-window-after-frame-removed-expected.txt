@@ -126,6 +126,7 @@ PASS childWindow.onloadstart is null
 PASS childWindow.onlostpointercapture is null
 PASS childWindow.onmessage is null
 PASS childWindow.onmessageerror is null
+PASS childWindow.onmonetization is null
 PASS childWindow.onmousedown is null
 PASS childWindow.onmouseenter is null
 PASS childWindow.onmouseleave is null
@@ -230,8 +231,6 @@ PASS childWindow.speechSynthesis.speaking is false
 PASS childWindow.status is ''
 PASS childWindow.statusbar.visible is false
 PASS childWindow.styleMedia.type is ''
-PASS childWindow.toolManager.ontoolactivated is null
-PASS childWindow.toolManager.ontoolcancel is null
 PASS childWindow.toolbar.visible is false
 PASS childWindow.trustedTypes.defaultPolicy is null
 PASS childWindow.viewport.segments is null

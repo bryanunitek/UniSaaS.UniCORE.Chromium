@@ -27,7 +27,6 @@
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "base/time/time.h"
-#include "base/win/windows_version.h"
 #include "build/build_config.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/download/chrome_download_manager_delegate.h"
@@ -250,15 +249,6 @@ CreateSymbolicLinkResult CreateWinSymbolicLink(const base::FilePath& target,
   // SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE flag, which allows the
   // creation of symbolic links by processes with lower privileges, provided
   // that Developer Mode is enabled.
-  //
-  // On older versions of Windows where the
-  // SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE flag does not exist, the OS
-  // will return the error code ERROR_INVALID_PARAMETER when attempting to
-  // create a symbolic link without sufficient privileges.
-  if (base::win::GetVersion() < base::win::Version::WIN10_RS3) {
-    return CreateSymbolicLinkResult::kUnsupported;
-  }
-
   DWORD flags = is_directory ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
 
   if (!::CreateSymbolicLink(
@@ -8039,8 +8029,8 @@ TEST_F(ChromeFileSystemAccessPermissionContextTest,
                                   CONTENT_SETTING_BLOCK);
   EXPECT_FALSE(permission_context()->CanRequestObjectPermission(kTestOrigin2));
 
-  // Allowlist providers (`WebUIAllowlist` and `devtools://` scheme allowlist)
-  // retain `ALLOW` and disable persisted-object requests.
+  // Allowlist providers (`WebUIAllowlist`) retain `ALLOW` and disable
+  // persisted-object requests.
   auto* allowlist = WebUIAllowlist::GetOrCreate(browser_context());
   allowlist->RegisterAutoGrantedPermission(
       kChromeOrigin, ContentSettingsType::FILE_SYSTEM_READ_GUARD);
@@ -8058,10 +8048,22 @@ TEST_F(ChromeFileSystemAccessPermissionContextTest,
 
   const url::Origin kDevToolsOrigin =
       url::Origin::Create(GURL("devtools://devtools"));
+  allowlist->RegisterAutoGrantedPermission(
+      kDevToolsOrigin, ContentSettingsType::FILE_SYSTEM_WRITE_GUARD);
   EXPECT_FALSE(
       permission_context()->CanRequestObjectPermission(kDevToolsOrigin));
   auto devtools_write = permission_context()->GetWritePermissionGrant(
       kDevToolsOrigin, kTestPathInfo, HandleType::kFile,
       AccessTrigger::kLoadFromStorage);
   EXPECT_EQ(devtools_write->GetStatus(), PermissionStatus::GRANTED);
+
+  // Remote DevTools frontends are not allowlisted.
+  const url::Origin kDevToolsRemoteOrigin =
+      url::Origin::Create(GURL("devtools://devtools-remote"));
+  EXPECT_TRUE(
+      permission_context()->CanRequestObjectPermission(kDevToolsRemoteOrigin));
+  auto devtools_remote_write = permission_context()->GetWritePermissionGrant(
+      kDevToolsRemoteOrigin, kTestPathInfo, HandleType::kFile,
+      AccessTrigger::kLoadFromStorage);
+  EXPECT_EQ(devtools_remote_write->GetStatus(), PermissionStatus::ASK);
 }

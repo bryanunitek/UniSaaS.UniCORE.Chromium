@@ -4,44 +4,19 @@
 
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 
-#include "base/memory/ptr_util.h"
 #include "chrome/browser/profiles/profile.h"
-#include "components/feature_engagement/public/android/wrapping_test_tracker.h"
 #include "components/feature_engagement/public/tracker.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/browser/feature_engagement/jni_headers/TrackerFactory_jni.h"
 
-namespace {
-
-std::unique_ptr<KeyedService> CreateWrapperTrackerFactory(
-    jni_zero::ScopedJavaGlobalRef<jobject> jtracker,
-    content::BrowserContext* context) {
-  return base::WrapUnique(
-      new feature_engagement::WrappingTestTracker(jtracker));
-}
-
-}  // namespace
-
-static jni_zero::ScopedJavaLocalRef<jobject>
-JNI_TrackerFactory_GetTrackerForProfile(JNIEnv* env, Profile* profile) {
+static jni_zero::ScopedJavaLocalRef<JTracker>
+JNI_TrackerFactory_GetTrackerForProfile(Profile* profile) {
   CHECK(profile, base::NotFatalUntil::M161);
   return feature_engagement::Tracker::GetJavaObject(
       feature_engagement::TrackerFactory::GetInstance()->GetForBrowserContext(
           profile));
-}
-
-static void JNI_TrackerFactory_SetTestingFactory(
-    JNIEnv* env,
-    Profile* profile,
-    jni_zero::JavaRef<jobject> jtracker) {
-  CHECK(profile, base::NotFatalUntil::M161);
-
-  feature_engagement::TrackerFactory::GetInstance()->SetTestingFactory(
-      profile,
-      base::BindRepeating(&CreateWrapperTrackerFactory,
-                          jni_zero::ScopedJavaGlobalRef<jobject>(jtracker)));
 }
 
 DEFINE_JNI(TrackerFactory)

@@ -36,6 +36,7 @@
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/identity_utils.h"
+#include "components/sync/base/features.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
@@ -77,6 +78,12 @@ std::string_view GetEntryPointHistogramSuffix(
       return "BookmarkSave";
     case CrossDeviceSigninPromoEntryPoint::kPasswordSave:
       return "PasswordSave";
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
+      return "OtherDeviceTabsMenu";
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+      return "AddressSave";
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
+      return "PaymentSave";
   }
   // LINT.ThenChange(//tools/metrics/histograms/metadata/signin/histograms.xml:CrossDeviceSigninPromoEntryPointVariant)
 }
@@ -112,11 +119,16 @@ std::optional<CrossDevicePromoSurface> GetPromoSurfaceForEntryPoint(
     case CrossDeviceSigninPromoEntryPoint::kProfileMenu:
     case CrossDeviceSigninPromoEntryPoint::kSendTabToSelf:
     case CrossDeviceSigninPromoEntryPoint::kForeignTabs:
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
       return std::nullopt;
     case CrossDeviceSigninPromoEntryPoint::kBookmarkSave:
       return CrossDevicePromoSurface::kBookmarkSave;
     case CrossDeviceSigninPromoEntryPoint::kPasswordSave:
       return CrossDevicePromoSurface::kPasswordSave;
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+      return CrossDevicePromoSurface::kAddressSave;
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
+      return CrossDevicePromoSurface::kPaymentSave;
   }
 }
 
@@ -276,6 +288,17 @@ std::string_view GetCrossDevicePromoCampaign(
       // TODO(crbug.com/564793759): Update with the final password save campaign
       // value once registered.
       return "XDevicePasswordSave";
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
+      // TODO(crbug.com/571868522): Update with the final campaign value.
+      return "XDeviceOtherDeviceTabsMenu";
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+      // TODO(crbug.com/564793759): Update with the final address save campaign
+      // value once registered.
+      return "XDeviceAddressSave";
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
+      // TODO(crbug.com/564793759): Update with the final payment save campaign
+      // value once registered.
+      return "XDevicePaymentSave";
   }
 }
 
@@ -313,6 +336,7 @@ bool ShouldReplaceExistingBubble(CrossDeviceSigninPromoEntryPoint entry_point) {
     case CrossDeviceSigninPromoEntryPoint::kSendTabToSelf:
     case CrossDeviceSigninPromoEntryPoint::kWhatsNewPage:
     case CrossDeviceSigninPromoEntryPoint::kForeignTabs:
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
       // Permanent entry point, which cannot observe the bubble state to disable
       // itself: reopen the bubble where the user asked for it.
       return true;
@@ -322,6 +346,8 @@ bool ShouldReplaceExistingBubble(CrossDeviceSigninPromoEntryPoint entry_point) {
       return false;
     case CrossDeviceSigninPromoEntryPoint::kBookmarkSave:
     case CrossDeviceSigninPromoEntryPoint::kPasswordSave:
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
       // Post-save promos must not steal an already open bubble.
       return false;
   }
@@ -363,40 +389,55 @@ class QrBubbleState : public base::SupportsUserData::Data {
       base::WeakPtr<SigninViewController> controller,
       base::OnceClosure closing_callback) {
     const bool was_open = is_open();
-    // Disarm the replaced bubble's `OnBubbleClosed()` before closing its
-    // widget.
+    // Disarm the replaced bubble's deferred destruction callback before closing
+    // its widget, and run its `closing_callback` synchronously so owners of the
+    // replaced bubble (such as `CrossDeviceSigninQrPromoBubbleController`)
+    // release their state before the replacement bubble takes over the window's
+    // `SigninViewController`.
     active_bubble_weak_factory_.InvalidateWeakPtrs();
+    base::WeakPtr<SigninViewController> previous_controller =
+        std::move(open_controller_);
+    base::OnceClosure previous_closing_callback =
+        std::move(active_closing_callback_);
     base::WeakPtr<QrBubbleState> weak_this =
         active_bubble_weak_factory_.GetWeakPtr();
-    base::OnceClosure on_closed = base::BindOnce(
-        [](base::WeakPtr<QrBubbleState> state, base::OnceClosure callback) {
-          if (state) {
-            state->OnBubbleClosed();
-          }
-          if (callback) {
-            std::move(callback).Run();
-          }
-        },
-        weak_this, std::move(closing_callback));
 
-    if (auto previous_controller =
-            std::exchange(open_controller_, std::move(controller))) {
-      previous_controller->CloseBubbleSignin();
+    if (previous_controller) {
+      previous_controller->CloseCrossDeviceSigninQrBubble();
+      if (!weak_this) {
+        return base::OnceClosure();
+      }
+    }
+    if (previous_closing_callback) {
+      std::move(previous_closing_callback).Run();
+      if (!weak_this) {
+        return base::OnceClosure();
+      }
     }
     if (!was_open) {
       observers_.Notify(true);
+      if (!weak_this) {
+        return base::OnceClosure();
+      }
     }
-    return on_closed;
+    open_controller_ = std::move(controller);
+    active_closing_callback_ = std::move(closing_callback);
+    return base::BindOnce(&QrBubbleState::OnBubbleClosed, weak_this);
   }
 
  private:
   void OnBubbleClosed() {
     active_bubble_weak_factory_.InvalidateWeakPtrs();
     open_controller_ = nullptr;
+    base::OnceClosure closing_callback = std::move(active_closing_callback_);
     observers_.Notify(false);
+    if (closing_callback) {
+      std::move(closing_callback).Run();
+    }
   }
 
   base::WeakPtr<SigninViewController> open_controller_;
+  base::OnceClosure active_closing_callback_;
   base::RepeatingCallbackList<void(bool)> observers_;
   base::WeakPtrFactory<QrBubbleState> active_bubble_weak_factory_{this};
 };
@@ -410,12 +451,18 @@ bool ShouldCheckForMobileDevice(CrossDeviceSigninPromoEntryPoint entry_point) {
     case CrossDeviceSigninPromoEntryPoint::kForeignTabs:
     case CrossDeviceSigninPromoEntryPoint::kBookmarkSave:
     case CrossDeviceSigninPromoEntryPoint::kPasswordSave:
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
       return true;
     case CrossDeviceSigninPromoEntryPoint::kSendTabToSelf:
       // Send Tab To Self is only triggered when there is no valid target
       // device, which already accounts for devices: a phone can be listed in
       // the device info without being a valid target (e.g. inactive), and the
       // promo must still be offered in that case.
+      return false;
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
+      // Only shown when the menu lists no tabs from other devices, so a phone
+      // in device info must not block the promo.
       return false;
     case CrossDeviceSigninPromoEntryPoint::kWhatsNewPage:
       // The What's New page always shows a QR code when the user asks for one,
@@ -439,9 +486,14 @@ std::optional<syncer::UserSelectableType> GetRequiredSyncTypeForEntryPoint(
       return syncer::UserSelectableType::kBookmarks;
     case CrossDeviceSigninPromoEntryPoint::kPasswordSave:
       return syncer::UserSelectableType::kPasswords;
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+      return syncer::UserSelectableType::kAutofill;
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
+      return syncer::UserSelectableType::kPayments;
     case CrossDeviceSigninPromoEntryPoint::kWhatsNewPage:
     case CrossDeviceSigninPromoEntryPoint::kProfileMenu:
     case CrossDeviceSigninPromoEntryPoint::kSendTabToSelf:
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
       return std::nullopt;
   }
   NOTREACHED();
@@ -533,13 +585,62 @@ bool OpenSigninToPhoneQrCodeBubbleInternal(
   GURL qr_code_url =
       GetCrossDeviceSigninQrCodeUrl(entry_point, primary_account_info.email);
   SigninViewController* controller = SigninViewController::From(browser_window);
+  base::WeakPtr<Profile> weak_profile = profile->GetWeakPtr();
   base::OnceClosure on_closed =
       state->OnBubbleOpening(controller ? controller->AsWeakPtr() : nullptr,
                              std::move(closing_callback));
+  if (!weak_profile || !on_closed) {
+    return false;
+  }
   signin_ui_util::ShowCrossDeviceSigninQrBubble(
       browser_window, std::move(qr_code_url), std::move(on_closed), entry_point,
       std::move(explicit_dismissal_callback));
   return true;
+}
+
+bool OpenCrossDeviceSigninQrPromoInternal(
+    BrowserWindowInterface* browser_window,
+    CrossDeviceSigninPromoEntryPoint entry_point,
+    base::OnceClosure promo_will_show_callback,
+    base::OnceClosure promo_closed_callback) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+  CHECK(GetPromoSurfaceForEntryPoint(entry_point).has_value());
+  if (!browser_window) {
+    return false;
+  }
+  Profile* profile = browser_window->GetProfile();
+  if (!profile) {
+    return false;
+  }
+
+  base::OnceClosure will_show_and_record = base::BindOnce(
+      [](base::OnceClosure promo_will_show_callback,
+         CrossDeviceSigninPromoEntryPoint entry_point, Profile* profile) {
+        if (promo_will_show_callback) {
+          std::move(promo_will_show_callback).Run();
+        }
+        OnCrossDeviceSigninPromoShown(entry_point, profile);
+      },
+      std::move(promo_will_show_callback), entry_point, profile);
+
+  // The closing callback runs once when this bubble closes for any reason,
+  // including its replacement by another QR code bubble and failing to create
+  // it, so `promo_closed_callback` runs at most once too.
+  // `explicit_dismissal_callback` only runs when the user explicitly closes
+  // the bubble (close button or Escape key).
+  return OpenSigninToPhoneQrCodeBubbleInternal(
+      browser_window, entry_point, std::move(will_show_and_record),
+      std::move(promo_closed_callback),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> weak_profile,
+             CrossDeviceSigninPromoEntryPoint entry_point) {
+            if (weak_profile && ShouldKeepShowingCrossDeviceSigninPromo(
+                                    entry_point, weak_profile.get())) {
+              OnCrossDeviceSigninPromoDismissed(entry_point,
+                                                weak_profile.get());
+            }
+          },
+          profile->GetWeakPtr(), entry_point));
 }
 
 }  // namespace
@@ -553,6 +654,10 @@ bool IsCrossDeviceSigninPromoEntryPointEnabled(
     case CrossDeviceSigninPromoEntryPoint::kProfileMenu:
     case CrossDeviceSigninPromoEntryPoint::kHistoryPage:
       return true;
+    case CrossDeviceSigninPromoEntryPoint::kOtherDeviceTabsMenu:
+      // Not gated on `kCrossDeviceSigninFromDesktopFollowup`, so that it
+      // launches with the "Other device tabs" menu.
+      return base::FeatureList::IsEnabled(syncer::kCrossDeviceTabsInAppMenu);
     case CrossDeviceSigninPromoEntryPoint::kWhatsNewPage:
       return base::FeatureList::IsEnabled(
                  switches::kCrossDeviceSigninFromDesktopFollowup) &&
@@ -569,6 +674,14 @@ bool IsCrossDeviceSigninPromoEntryPointEnabled(
       return base::FeatureList::IsEnabled(
                  switches::kCrossDeviceSigninFromDesktopFollowup) &&
              switches::kCrossDeviceSigninFromDesktopPasswordSave.Get();
+    case CrossDeviceSigninPromoEntryPoint::kAddressSave:
+      return base::FeatureList::IsEnabled(
+                 switches::kCrossDeviceSigninFromDesktopFollowup) &&
+             switches::kCrossDeviceSigninFromDesktopAddressSave.Get();
+    case CrossDeviceSigninPromoEntryPoint::kPaymentSave:
+      return base::FeatureList::IsEnabled(
+                 switches::kCrossDeviceSigninFromDesktopFollowup) &&
+             switches::kCrossDeviceSigninFromDesktopPaymentSave.Get();
   }
   NOTREACHED();
 }
@@ -683,35 +796,20 @@ bool MaybeShowCrossDeviceSigninQrPromo(
   if (!CanShowCrossDeviceSigninQrPromo(entry_point, profile)) {
     return false;
   }
+  return OpenCrossDeviceSigninQrPromoInternal(
+      browser_window, entry_point, std::move(promo_will_show_callback),
+      std::move(promo_closed_callback));
+}
 
-  base::OnceClosure will_show_and_record = base::BindOnce(
-      [](base::OnceClosure promo_will_show_callback,
-         CrossDeviceSigninPromoEntryPoint entry_point, Profile* profile) {
-        if (promo_will_show_callback) {
-          std::move(promo_will_show_callback).Run();
-        }
-        OnCrossDeviceSigninPromoShown(entry_point, profile);
-      },
-      std::move(promo_will_show_callback), entry_point, profile);
-
-  // The closing callback runs once when this bubble closes for any reason,
-  // including its replacement by another QR code bubble and failing to create
-  // it, so `promo_closed_callback` runs at most once too.
-  // `explicit_dismissal_callback` only runs when the user explicitly closes
-  // the bubble (close button or Escape key).
-  return OpenSigninToPhoneQrCodeBubbleInternal(
-      browser_window, entry_point, std::move(will_show_and_record),
-      std::move(promo_closed_callback),
-      base::BindOnce(
-          [](base::WeakPtr<Profile> weak_profile,
-             CrossDeviceSigninPromoEntryPoint entry_point) {
-            if (weak_profile && ShouldKeepShowingCrossDeviceSigninPromo(
-                                    entry_point, weak_profile.get())) {
-              OnCrossDeviceSigninPromoDismissed(entry_point,
-                                                weak_profile.get());
-            }
-          },
-          profile->GetWeakPtr(), entry_point));
+bool OpenCrossDeviceSigninQrPromoForAutofillBubble(
+    base::PassKey<CrossDeviceSigninQrPromoBubbleController>,
+    BrowserWindowInterface* browser_window,
+    CrossDeviceSigninPromoEntryPoint entry_point,
+    base::OnceClosure promo_will_show_callback,
+    base::OnceClosure promo_closed_callback) {
+  return OpenCrossDeviceSigninQrPromoInternal(
+      browser_window, entry_point, std::move(promo_will_show_callback),
+      std::move(promo_closed_callback));
 }
 
 void OpenSigninToPhoneQrCodeBubble(BrowserWindowInterface* browser_window,

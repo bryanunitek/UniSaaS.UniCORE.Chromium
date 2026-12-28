@@ -186,7 +186,7 @@ std::u16string GetAcceleratorText(int command_id,
 }  // namespace
 
 namespace saved_tab_group_prefs = tab_groups::saved_tab_groups::prefs;
-namespace shared_tab_group_metrics = tab_groups::saved_tab_groups::metrics;
+namespace saved_tab_group_metrics = tab_groups::saved_tab_groups::metrics;
 
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabGroupEditorBubbleView,
                                       kTabGroupEditorBubbleViewId);
@@ -256,8 +256,11 @@ void TabGroupEditorBubbleView::AddedToWidget() {
         color_provider->GetColor(kColorTabGroupDialogIconEnabled);
     const SkColor icon_color = enabled ? enabled_icon_color : text_color;
 
-    const std::optional<ui::ImageModel>& old_image_model =
+    std::optional<ui::ImageModel> old_image_model =
         menu_item->GetImageModel(button_state);
+    if (!old_image_model && button_state == views::Button::STATE_DISABLED) {
+      old_image_model = menu_item->GetImageModel(views::Button::STATE_NORMAL);
+    }
     if (old_image_model.has_value() && !old_image_model->IsEmpty() &&
         old_image_model->IsVectorIcon()) {
       ui::VectorIconModel vector_icon_model = old_image_model->GetVectorIcon();
@@ -419,8 +422,8 @@ void TabGroupEditorBubbleView::UpdateGroup() {
   if (current_visual_data->color() != updated_color) {
     base::RecordAction(
         base::UserMetricsAction("TabGroups_TabGroupBubble_ColorChanged"));
-    shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-        shared_tab_group_metrics::TabGroupEditorBubbleAction::kColorChanged);
+    saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+        saved_tab_group_metrics::TabGroupEditorBubbleAction::kColorChanged);
   }
 
   // If the old close button is being displayed, then update it's text.
@@ -730,8 +733,8 @@ TabGroupEditorBubbleView::BuildAskGeminiButton() {
 }
 
 void TabGroupEditorBubbleView::AskGeminiPressed() {
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::kAskGemini);
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::kAskGemini);
   glic::GlicKeyedService* service =
       glic::GlicKeyedServiceFactory::GetGlicKeyedService(browser_->GetProfile(),
                                                          /*create=*/true);
@@ -752,14 +755,15 @@ TabGroupEditorBubbleView::BuildCopyLinksButton() {
                                          ? vector_icons::kContentCopyIcon
                                          : vector_icons::kContentCopyOldIcon,
                                      ui::kColorMenuIcon, kDefaultIconSize));
+  menu_item->SetEnabled(CanCopyLinks());
   return menu_item;
 }
 
 void TabGroupEditorBubbleView::CopyLinksPressed() {
   base::RecordAction(
       base::UserMetricsAction("TabGroups_TabGroupBubble_CopyLinks"));
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::kCopyLinks);
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::kCopyLinks);
 
   TabStripModel* const model = browser_->GetTabStripModel();
   if (!model->group_model()->ContainsTabGroup(group_)) {
@@ -790,8 +794,8 @@ void TabGroupEditorBubbleView::CopyLinksPressed() {
 void TabGroupEditorBubbleView::NewTabInGroupPressed() {
   base::RecordAction(
       base::UserMetricsAction("TabGroups_TabGroupBubble_NewTabInGroup"));
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::kNewTabInGroup);
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::kNewTabInGroup);
   TabStripModel* const model = browser_->GetTabStripModel();
   const auto tabs = model->group_model()->GetTabGroup(group_)->ListTabs();
   model->delegate()->AddTabAt(GURL(), tabs.end(), true, group_);
@@ -803,8 +807,8 @@ void TabGroupEditorBubbleView::NewTabInGroupPressed() {
 void TabGroupEditorBubbleView::UngroupPressed() {
   base::RecordAction(
       base::UserMetricsAction("TabGroups_TabGroupBubble_Ungroup"));
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::kUngroup);
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::kUngroup);
 
   base::WeakPtr<views::Widget> widget = GetWidget()->GetWeakPtr();
 
@@ -833,8 +837,8 @@ void TabGroupEditorBubbleView::UngroupPressed() {
 void TabGroupEditorBubbleView::CloseGroupPressed() {
   base::RecordAction(
       base::UserMetricsAction("TabGroups_TabGroupBubble_CloseGroup"));
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::kCloseGroup);
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::kCloseGroup);
 
   base::WeakPtr<views::Widget> widget = GetWidget()->GetWeakPtr();
 
@@ -861,8 +865,8 @@ void TabGroupEditorBubbleView::DeleteGroupPressed() {
     return CloseGroupPressed();
   }
 
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::kDeleteGroup);
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::kDeleteGroup);
 
   base::WeakPtr<views::Widget> widget = GetWidget()->GetWeakPtr();
 
@@ -876,8 +880,8 @@ void TabGroupEditorBubbleView::DeleteGroupPressed() {
 
 void TabGroupEditorBubbleView::MoveGroupToNewWindowPressed(
     const ui::Event& event) {
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::
           kMoveGroupToNewWindow);
   base::WeakPtr<views::Widget> widget = GetWidget()->GetWeakPtr();
 
@@ -897,8 +901,8 @@ void TabGroupEditorBubbleView::MoveGroupToNewWindowPressed(
 void TabGroupEditorBubbleView::FocusGroupPressed() {
   base::RecordAction(
       base::UserMetricsAction("TabGroups_TabGroupBubble_FocusGroup"));
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::
           kFocusOrUnfocusGroup);
   TabStripModel* const model = browser_->GetTabStripModel();
   model->EnterFocusMode(group_, TabGroupFocusEntryPoint::kEditorBubble);
@@ -908,8 +912,8 @@ void TabGroupEditorBubbleView::FocusGroupPressed() {
 void TabGroupEditorBubbleView::UnfocusGroupPressed() {
   base::RecordAction(
       base::UserMetricsAction("TabGroups_TabGroupBubble_UnfocusGroup"));
-  shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-      shared_tab_group_metrics::TabGroupEditorBubbleAction::
+  saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+      saved_tab_group_metrics::TabGroupEditorBubbleAction::
           kFocusOrUnfocusGroup);
   TabStripModel* const model = browser_->GetTabStripModel();
   model->ExitFocusMode(TabGroupFocusExitReason::kEditorBubble);
@@ -923,12 +927,29 @@ bool TabGroupEditorBubbleView::CanMoveGroupToNewWindow() {
                                                       ->tab_count();
 }
 
+bool TabGroupEditorBubbleView::CanCopyLinks() const {
+  const TabStripModel* const model = browser_->GetTabStripModel();
+  if (!model || !model->group_model() ||
+      !model->group_model()->ContainsTabGroup(group_)) {
+    return false;
+  }
+  const gfx::Range tabs = model->group_model()->GetTabGroup(group_)->ListTabs();
+  for (size_t i = tabs.start(); i < tabs.end(); ++i) {
+    if (tabs::GetURLForTabCopy(
+            model->GetWebContentsAt(base::checked_cast<int>(i)))
+            .is_valid()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void TabGroupEditorBubbleView::OnBubbleClose() {
   if (title_at_opening_ != title_field_->GetText()) {
     base::RecordAction(
         base::UserMetricsAction("TabGroups_TabGroupBubble_NameChanged"));
-    shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
-        shared_tab_group_metrics::TabGroupEditorBubbleAction::kNameChanged);
+    saved_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+        saved_tab_group_metrics::TabGroupEditorBubbleAction::kNameChanged);
   }
 
   if (browser_ &&

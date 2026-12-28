@@ -447,6 +447,12 @@ constexpr CGFloat kSecondHistoryMenuRowVerticalOffset = 45.0;
 // history menu tears down intermediate coordinators so folders can still be
 // opened from the root.
 - (void)testBackButtonLongPressJumpToRootAllowsBrowsingAgain {
+  // TODO(crbug.com/599976952): Failing on iOS 18.5 because the back button
+  // does not expose accessibility identifier "BackButton" on iOS < 26.
+  if (!base::ios::IsRunningOnIOS26OrLater()) {
+    EARL_GREY_TEST_DISABLED(@"Disabled on iOS < 26; see crbug.com/599976952.");
+  }
+
   [SigninEarlGrey signinWithFakeIdentity:[FakeSystemIdentity fakeIdentity1]];
   [DriveFilePickerAppInterface startChoosingSingleFileInCurrentWebState];
   [DriveFilePickerAppInterface showDriveFilePicker];
@@ -476,11 +482,28 @@ constexpr CGFloat kSecondHistoryMenuRowVerticalOffset = 45.0;
   XCUIApplication* app = [[XCUIApplication alloc] init];
   XCUIElement* picker =
       app.otherElements[kDriveFilePickerAccessibilityIdentifier];
-  XCUIElement* backButton = picker.navigationBars.buttons[@"BackButton"];
-  if (!backButton.exists) {
+  // Not scoped to `navigationBars`: UIKit's floating vertical bar (iPhone Duo
+  // folded layout, 27.1+ SDK) hosts the back button outside of the navigation
+  // bar.
+  XCUIElement* backButton = picker.buttons[@"BackButton"];
+  if (!backButton.exists && !base::ios::IsRunningOnIOS26OrLater()) {
+    // iOS 18 doesn't set the "BackButton" identifier on the back button, which
+    // is then the first button of the navigation bar. Later versions
+    // (including folded iPhone Duo, where that first button is Confirm) must
+    // find it by identifier.
     backButton = picker.navigationBars.buttons.firstMatch;
   }
-  GREYAssertTrue(backButton.exists, @"Expected navigation bar back button.");
+  GREYAssertTrue(backButton.exists, @"Expected back button.");
+
+  if ([ChromeEarlGrey isDuoFoldedLayout]) {
+    // The skip is intentionally after the navigation above (not at the top of
+    // the test), so folded Duo still covers drilling into folders and finding
+    // the back button outside of the navigation bar.
+    // TODO(crbug.com/585252907): Support the history menu drag on iPhone Duo.
+    EARL_GREY_TEST_SKIPPED(@"The back button history menu is anchored to the "
+                           @"floating vertical bar on iPhone Duo, so the "
+                           @"menu row offset below doesn't apply.");
+  }
 
   // Drag straight down from the back button to the second menu row (root).
   // Releasing without dragging activates row 0 ("My Drive") because the menu

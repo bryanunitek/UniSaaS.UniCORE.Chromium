@@ -72,7 +72,7 @@ NetworkChangeNotifier::ConnectionSubtype ConvertConnectionSubtype(
 // static
 void NetworkChangeNotifierDelegateAndroid::JavaLongArrayToNetworkMap(
     JNIEnv* env,
-    JavaRef<jlongArray> long_array,
+    JavaRef<JArray<int64_t>> long_array,
     NetworkMap* network_map) {
   std::vector<int64_t> int64_list;
   base::android::JavaLongArrayToInt64Vector(env, long_array, &int64_list);
@@ -91,41 +91,37 @@ NetworkChangeNotifierDelegateAndroid::NetworkChangeNotifierDelegateAndroid(
     net::NetworkChangeNotifierDelegateAndroid::ForceUpdateNetworkState
         force_update_network_state)
     : java_network_change_notifier_(
-          Java_NetworkChangeNotifier_init(jni_zero::AttachCurrentThread())),
+          NetworkChangeNotifierJni::init(jni_zero::AttachCurrentThread())),
       register_network_callback_failed_(
-          Java_NetworkChangeNotifier_registerNetworkCallbackFailed(
-              jni_zero::AttachCurrentThread(),
-              java_network_change_notifier_)) {
+          java_network_change_notifier_->registerNetworkCallbackFailed(
+              jni_zero::AttachCurrentThread())) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_addNativeObserver(
-      env, java_network_change_notifier_, reinterpret_cast<intptr_t>(this));
-  SetCurrentConnectionType(
-      ConvertConnectionType(Java_NetworkChangeNotifier_getCurrentConnectionType(
-          env, java_network_change_notifier_)));
-  SetCurrentConnectionCost(
-      ConvertConnectionCost(Java_NetworkChangeNotifier_getCurrentConnectionCost(
-          env, java_network_change_notifier_)));
+  java_network_change_notifier_->addNativeObserver(
+      env, reinterpret_cast<intptr_t>(this));
+  SetCurrentConnectionType(ConvertConnectionType(
+      java_network_change_notifier_->getCurrentConnectionType(env)));
+  SetCurrentConnectionCost(ConvertConnectionCost(
+      java_network_change_notifier_->getCurrentConnectionCost(env)));
   auto connection_subtype = ConvertConnectionSubtype(
-      Java_NetworkChangeNotifier_getCurrentConnectionSubtype(
-          env, java_network_change_notifier_,
+      java_network_change_notifier_->getCurrentConnectionSubtype(
+          env,
           force_update_network_state == ForceUpdateNetworkState::kEnabled));
   SetCurrentConnectionSubtype(connection_subtype);
   SetCurrentMaxBandwidth(
       NetworkChangeNotifierAndroid::GetMaxBandwidthMbpsForConnectionSubtype(
           connection_subtype));
-  SetCurrentDefaultNetwork(Java_NetworkChangeNotifier_getCurrentDefaultNetId(
-      env, java_network_change_notifier_));
+  SetCurrentDefaultNetwork(
+      java_network_change_notifier_->getCurrentDefaultNetId(env));
   NetworkMap network_map;
-  ScopedJavaLocalRef<jlongArray> networks_and_types =
-      Java_NetworkChangeNotifier_getCurrentNetworksAndTypes(
-          env, java_network_change_notifier_);
+  ScopedJavaLocalRef<JArray<int64_t>> networks_and_types =
+      java_network_change_notifier_->getCurrentNetworksAndTypes(env);
   JavaLongArrayToNetworkMap(env, networks_and_types, &network_map);
   SetCurrentNetworksAndTypes(network_map);
-  java_network_active_notifier_ = Java_NetworkActiveNotifier_build(
+  java_network_active_notifier_ = NetworkActiveNotifierJni::build(
       jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this));
   // Mirror the feature flag into Java; Cronet excludes FeatureList from its
   // package.
-  Java_NetworkChangeNotifier_setDeriveConnectionTypeFromCapabilities(
+  NetworkChangeNotifierJni::setDeriveConnectionTypeFromCapabilities(
       env, base::FeatureList::IsEnabled(
                features::kDeriveConnectionTypeFromCapabilities));
 }
@@ -138,8 +134,8 @@ NetworkChangeNotifierDelegateAndroid::~NetworkChangeNotifierDelegateAndroid() {
     DCHECK(!observer_);
   }
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_removeNativeObserver(
-      env, java_network_change_notifier_, reinterpret_cast<intptr_t>(this));
+  java_network_change_notifier_->removeNativeObserver(
+      env, reinterpret_cast<intptr_t>(this));
 }
 
 NetworkChangeNotifier::ConnectionType
@@ -195,12 +191,10 @@ void NetworkChangeNotifierDelegateAndroid::GetCurrentlyConnectedNetworks(
 
 bool NetworkChangeNotifierDelegateAndroid::IsDefaultNetworkActive() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  return Java_NetworkActiveNotifier_isDefaultNetworkActive(
-      env, java_network_active_notifier_);
+  return java_network_active_notifier_->isDefaultNetworkActive(env);
 }
 
 void NetworkChangeNotifierDelegateAndroid::NotifyConnectionCostChanged(
-    JNIEnv* env,
     int32_t new_connection_cost) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   const ConnectionCost actual_connection_cost =
@@ -212,7 +206,6 @@ void NetworkChangeNotifierDelegateAndroid::NotifyConnectionCostChanged(
 }
 
 void NetworkChangeNotifierDelegateAndroid::NotifyConnectionTypeChanged(
-    JNIEnv* env,
     int32_t new_connection_type,
     int64_t default_netid) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
@@ -247,20 +240,7 @@ void NetworkChangeNotifierDelegateAndroid::NotifyConnectionTypeChanged(
     observer_->OnConnectionTypeChanged();
 }
 
-int32_t NetworkChangeNotifierDelegateAndroid::GetConnectionType(JNIEnv*,
-                                                                jobject) const {
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  return GetCurrentConnectionType();
-}
-
-int32_t NetworkChangeNotifierDelegateAndroid::GetConnectionCost(JNIEnv*,
-                                                                jobject) {
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  return GetCurrentConnectionCost();
-}
-
 void NetworkChangeNotifierDelegateAndroid::NotifyConnectionSubtypeChanged(
-    JNIEnv* env,
     int32_t subtype) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   double new_max_bandwidth =
@@ -276,7 +256,6 @@ void NetworkChangeNotifierDelegateAndroid::NotifyConnectionSubtypeChanged(
 }
 
 void NetworkChangeNotifierDelegateAndroid::NotifyOfNetworkConnect(
-    JNIEnv* env,
     int64_t net_id,
     int32_t connection_type) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
@@ -303,7 +282,6 @@ void NetworkChangeNotifierDelegateAndroid::NotifyOfNetworkConnect(
 }
 
 void NetworkChangeNotifierDelegateAndroid::NotifyOfNetworkSoonToDisconnect(
-    JNIEnv* env,
     int64_t net_id) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   handles::NetworkHandle network = net_id;
@@ -318,7 +296,6 @@ void NetworkChangeNotifierDelegateAndroid::NotifyOfNetworkSoonToDisconnect(
 }
 
 void NetworkChangeNotifierDelegateAndroid::NotifyOfNetworkDisconnect(
-    JNIEnv* env,
     int64_t net_id) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   handles::NetworkHandle network = net_id;
@@ -336,7 +313,7 @@ void NetworkChangeNotifierDelegateAndroid::NotifyOfNetworkDisconnect(
 
 void NetworkChangeNotifierDelegateAndroid::NotifyPurgeActiveNetworkList(
     JNIEnv* env,
-    JavaRef<jlongArray> active_networks) {
+    JavaRef<JArray<int64_t>> active_networks) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   NetworkList active_network_list;
   base::android::JavaLongArrayToInt64Vector(env, active_networks,
@@ -358,11 +335,10 @@ void NetworkChangeNotifierDelegateAndroid::NotifyPurgeActiveNetworkList(
     }
   }
   for (auto disconnected_network : disconnected_networks)
-    NotifyOfNetworkDisconnect(env, disconnected_network);
+    NotifyOfNetworkDisconnect(disconnected_network);
 }
 
-void NetworkChangeNotifierDelegateAndroid::NotifyOfDefaultNetworkActive(
-    JNIEnv* env) {
+void NetworkChangeNotifierDelegateAndroid::NotifyOfDefaultNetworkActive() {
   base::AutoLock auto_lock(observer_lock_);
   if (observer_)
     observer_->OnDefaultNetworkActive();
@@ -396,15 +372,13 @@ void NetworkChangeNotifierDelegateAndroid::
 void NetworkChangeNotifierDelegateAndroid::
     EnableDefaultNetworkActiveNotifications() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkActiveNotifier_enableNotifications(env,
-                                                 java_network_active_notifier_);
+  java_network_active_notifier_->enableNotifications(env);
 }
 
 void NetworkChangeNotifierDelegateAndroid::
     DisableDefaultNetworkActiveNotifications() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkActiveNotifier_disableNotifications(
-      env, java_network_active_notifier_);
+  java_network_active_notifier_->disableNotifications(env);
 }
 
 void NetworkChangeNotifierDelegateAndroid::SetCurrentConnectionType(
@@ -445,37 +419,37 @@ void NetworkChangeNotifierDelegateAndroid::SetCurrentNetworksAndTypes(
 
 void NetworkChangeNotifierDelegateAndroid::SetOnline() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_forceConnectivityState(env, true);
+  NetworkChangeNotifierJni::forceConnectivityState(env, true);
 }
 
 void NetworkChangeNotifierDelegateAndroid::SetOffline() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_forceConnectivityState(env, false);
+  NetworkChangeNotifierJni::forceConnectivityState(env, false);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakeNetworkConnected(
     handles::NetworkHandle network,
     ConnectionType type) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakeNetworkConnected(env, network, type);
+  NetworkChangeNotifierJni::fakeNetworkConnected(env, network, type);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakeNetworkSoonToBeDisconnected(
     handles::NetworkHandle network) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakeNetworkSoonToBeDisconnected(env, network);
+  NetworkChangeNotifierJni::fakeNetworkSoonToBeDisconnected(env, network);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakeNetworkDisconnected(
     handles::NetworkHandle network) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakeNetworkDisconnected(env, network);
+  NetworkChangeNotifierJni::fakeNetworkDisconnected(env, network);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakePurgeActiveNetworkList(
     NetworkChangeNotifier::NetworkList networks) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakePurgeActiveNetworkList(
+  NetworkChangeNotifierJni::fakePurgeActiveNetworkList(
       env, base::android::ToJavaLongArray(env, networks));
 }
 
@@ -483,31 +457,30 @@ void NetworkChangeNotifierDelegateAndroid::FakeDefaultNetwork(
     handles::NetworkHandle network,
     ConnectionType type) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakeDefaultNetwork(env, network, type);
+  NetworkChangeNotifierJni::fakeDefaultNetwork(env, network, type);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakeConnectionCostChanged(
     ConnectionCost cost) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakeConnectionCostChanged(env, cost);
+  NetworkChangeNotifierJni::fakeConnectionCostChanged(env, cost);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakeConnectionSubtypeChanged(
     ConnectionSubtype subtype) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_fakeConnectionSubtypeChanged(env, subtype);
+  NetworkChangeNotifierJni::fakeConnectionSubtypeChanged(env, subtype);
 }
 
 void NetworkChangeNotifierDelegateAndroid::FakeDefaultNetworkActive() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkActiveNotifier_fakeDefaultNetworkActive(
-      env, java_network_active_notifier_);
+  java_network_active_notifier_->fakeDefaultNetworkActive(env);
 }
 
 void NetworkChangeNotifierDelegateAndroid::
     EnableNetworkChangeNotifierAutoDetectForTest() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  Java_NetworkChangeNotifier_setAutoDetectConnectivityState(env, true);
+  NetworkChangeNotifierJni::setAutoDetectConnectivityState(env, true);
 }
 
 }  // namespace net

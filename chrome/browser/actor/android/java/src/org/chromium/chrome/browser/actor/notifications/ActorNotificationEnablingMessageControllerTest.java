@@ -12,6 +12,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -89,6 +90,8 @@ public class ActorNotificationEnablingMessageControllerTest {
     @Mock private Profile mProfile;
     @Mock private MessageDispatcher mMessageDispatcher;
     @Mock private GlicEnabling.Natives mGlicEnablingJniMock;
+    @Mock private ActorNotificationEnablingMessageController.Observer mControllerObserver;
+    @Mock private ActorNotificationEnablingMessageController.Observer mStaleControllerObserver;
 
     private Activity mActivity;
     private SharedPreferencesManager mPrefs;
@@ -430,9 +433,8 @@ public class ActorNotificationEnablingMessageControllerTest {
                 model.get(MessageBannerProperties.PRIMARY_BUTTON_TEXT));
         assertEquals(
                 R.drawable.ic_spark_blue_24dp, model.get(MessageBannerProperties.ICON_RESOURCE_ID));
-        assertEquals(
-                MessageBannerProperties.TINT_NONE,
-                model.get(MessageBannerProperties.ICON_TINT_COLOR));
+        // Left unset so the banner applies its default primary icon tint, like other messages.
+        assertFalse(model.getAllSetProperties().contains(MessageBannerProperties.ICON_TINT_COLOR));
 
         model.get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(false);
         assertEquals(
@@ -596,5 +598,140 @@ public class ActorNotificationEnablingMessageControllerTest {
                         new String[] {NOTIF_PERM}, new int[] {PackageManager.PERMISSION_DENIED});
         assertFalse(NotificationProxyUtils.areNotificationsEnabled());
         watcher.assertExpected();
+    }
+
+    @Test
+    public void testMessageFullyVisibleSupplier_FollowsVisibilityUntilDismissed() {
+        assertTrue(mController.maybeShowMessageForTask(TASK_ID));
+        PropertyModel model = captureEnqueuedMessage();
+        assertFalse(mController.getMessageFullyVisibleSupplier().get());
+
+        model.get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(true);
+        assertTrue(mController.getMessageFullyVisibleSupplier().get());
+        model.get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(false);
+        assertFalse(mController.getMessageFullyVisibleSupplier().get());
+        model.get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(true);
+        assertTrue(mController.getMessageFullyVisibleSupplier().get());
+
+        model.get(MessageBannerProperties.ON_DISMISSED).onResult(DismissReason.GESTURE);
+        assertFalse(mController.getMessageFullyVisibleSupplier().get());
+    }
+
+    @Test
+    public void testMessageFullyVisibleSupplier_FalseAfterFeatureDismiss() {
+        assertTrue(mController.maybeShowMessageForTask(TASK_ID));
+        captureEnqueuedMessage().get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(true);
+
+        mController.dismissMessageForTask(TASK_ID);
+
+        assertFalse(mController.getMessageFullyVisibleSupplier().get());
+    }
+
+    @Test
+    public void testMessageFullyVisibleSupplier_FalseAfterDestroy() {
+        assertTrue(mController.maybeShowMessage());
+        captureEnqueuedMessage().get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(true);
+
+        mController.destroy();
+
+        assertFalse(mController.getMessageFullyVisibleSupplier().get());
+    }
+
+    @Test
+    public void testMessageFullyVisibleSupplier_StaleMessageDoesNotBecomeVisible() {
+        assertTrue(mController.maybeShowMessage());
+        PropertyModel staleModel = captureEnqueuedMessage();
+        mController.dismissActiveMessage(DismissReason.DISMISSED_BY_FEATURE);
+        assertTrue(mController.maybeShowMessage());
+
+        staleModel.get(MessageBannerProperties.ON_FULLY_VISIBLE).onResult(true);
+
+        assertFalse(mController.getMessageFullyVisibleSupplier().get());
+    }
+
+    private PropertyModel captureEnqueuedMessage() {
+        ArgumentCaptor<PropertyModel> modelCaptor = ArgumentCaptor.forClass(PropertyModel.class);
+        verify(mMessageDispatcher).enqueueWindowScopedMessage(modelCaptor.capture(), anyBoolean());
+        return modelCaptor.getValue();
+    }
+
+    @Test
+    public void testPermissionGrantedForTask_AfterMessageDismissed_NotifiesObserver() {
+        mController.setObserver(mControllerObserver);
+        assertTrue(mController.maybeShowMessageForTask(TASK_ID));
+
+        PermissionCallback callback = clickPrimaryAction();
+        callback.onRequestPermissionsResult(
+                new String[] {NOTIF_PERM}, new int[] {PackageManager.PERMISSION_GRANTED});
+
+        verify(mControllerObserver).onPermissionGrantedForTask(TASK_ID);
+    }
+
+    @Test
+    public void testPermissionDeniedForTask_DoesNotNotifyObserver() {
+        mController.setObserver(mControllerObserver);
+        assertTrue(mController.maybeShowMessageForTask(TASK_ID));
+
+        PermissionCallback callback = clickPrimaryAction();
+        callback.onRequestPermissionsResult(
+                new String[] {NOTIF_PERM}, new int[] {PackageManager.PERMISSION_DENIED});
+
+        verify(mControllerObserver, never()).onPermissionGrantedForTask(anyInt());
+    }
+
+    @Test
+    public void testPermissionGrantedWithoutTask_DoesNotNotifyObserver() {
+        mController.setObserver(mControllerObserver);
+        assertTrue(mController.maybeShowMessage());
+
+        PermissionCallback callback = clickPrimaryAction();
+        callback.onRequestPermissionsResult(
+                new String[] {NOTIF_PERM}, new int[] {PackageManager.PERMISSION_GRANTED});
+
+        verify(mControllerObserver, never()).onPermissionGrantedForTask(anyInt());
+    }
+
+    @Test
+    public void testRemoveObserver_StaleObserver_KeepsCurrentObserver() {
+        mController.setObserver(mStaleControllerObserver);
+        mController.setObserver(mControllerObserver);
+        mController.removeObserver(mStaleControllerObserver);
+        assertTrue(mController.maybeShowMessageForTask(TASK_ID));
+
+        PermissionCallback callback = clickPrimaryAction();
+        callback.onRequestPermissionsResult(
+                new String[] {NOTIF_PERM}, new int[] {PackageManager.PERMISSION_GRANTED});
+
+        verify(mControllerObserver).onPermissionGrantedForTask(TASK_ID);
+        verify(mStaleControllerObserver, never()).onPermissionGrantedForTask(anyInt());
+    }
+
+    @Test
+    public void testRemoveObserver_CurrentObserver_StopsNotifying() {
+        mController.setObserver(mControllerObserver);
+        mController.removeObserver(mControllerObserver);
+        assertTrue(mController.maybeShowMessageForTask(TASK_ID));
+
+        PermissionCallback callback = clickPrimaryAction();
+        callback.onRequestPermissionsResult(
+                new String[] {NOTIF_PERM}, new int[] {PackageManager.PERMISSION_GRANTED});
+
+        verify(mControllerObserver, never()).onPermissionGrantedForTask(anyInt());
+    }
+
+    // Clicks Manage on the enqueued message, then dismisses it the way the message system does for
+    // DISMISS_IMMEDIATELY, and returns the pending OS permission prompt callback.
+    private PermissionCallback clickPrimaryAction() {
+        ArgumentCaptor<PropertyModel> modelCaptor = ArgumentCaptor.forClass(PropertyModel.class);
+        verify(mMessageDispatcher).enqueueWindowScopedMessage(modelCaptor.capture(), anyBoolean());
+        PropertyModel model = modelCaptor.getValue();
+        assertEquals(
+                PrimaryActionClickBehavior.DISMISS_IMMEDIATELY,
+                (int) model.get(MessageBannerProperties.ON_PRIMARY_ACTION).get());
+        model.get(MessageBannerProperties.ON_DISMISSED).onResult(DismissReason.PRIMARY_ACTION);
+        ArgumentCaptor<PermissionCallback> callbackCaptor =
+                ArgumentCaptor.forClass(PermissionCallback.class);
+        verify(mWindowAndroid).requestPermissions(any(), callbackCaptor.capture());
+        return callbackCaptor.getValue();
     }
 }

@@ -6,6 +6,7 @@
 #define MEDIA_BASE_ANDROID_JNI_HDR_METADATA_H_
 
 #include "base/memory/raw_ref.h"
+#include "media/base/android/media_jni_headers/HdrMetadata_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/gfx/hdr_metadata.h"
 
@@ -20,26 +21,26 @@ class JniHdrMetadata {
 
   ~JniHdrMetadata();
 
-  jni_zero::ScopedJavaLocalRef<jobject> obj() { return jobject_; }
+  jni_zero::ScopedJavaLocalRef<JHdrMetadata> obj() { return jobject_; }
 
   // Java HdrMetadata implementation.
 
-  float PrimaryRChromaticityX(JNIEnv* env);
-  float PrimaryRChromaticityY(JNIEnv* env);
-  float PrimaryGChromaticityX(JNIEnv* env);
-  float PrimaryGChromaticityY(JNIEnv* env);
-  float PrimaryBChromaticityX(JNIEnv* env);
-  float PrimaryBChromaticityY(JNIEnv* env);
-  float WhitePointChromaticityX(JNIEnv* env);
-  float WhitePointChromaticityY(JNIEnv* env);
-  float MaxColorVolumeLuminance(JNIEnv* env);
-  float MinColorVolumeLuminance(JNIEnv* env);
-  int32_t MaxContentLuminance(JNIEnv* env);
-  int32_t MaxFrameAverageLuminance(JNIEnv* env);
+  float PrimaryRChromaticityX();
+  float PrimaryRChromaticityY();
+  float PrimaryGChromaticityX();
+  float PrimaryGChromaticityY();
+  float PrimaryBChromaticityX();
+  float PrimaryBChromaticityY();
+  float WhitePointChromaticityX();
+  float WhitePointChromaticityY();
+  float MaxColorVolumeLuminance();
+  float MinColorVolumeLuminance();
+  int32_t MaxContentLuminance();
+  int32_t MaxFrameAverageLuminance();
 
  private:
   const raw_ref<const gfx::HDRMetadata> hdr_metadata_;
-  jni_zero::ScopedJavaLocalRef<jobject> jobject_;
+  jni_zero::ScopedJavaLocalRef<JHdrMetadata> jobject_;
 };
 
 }  // namespace media

@@ -258,12 +258,8 @@ void PasswordManualFallbackFlow::DidSelectSuggestion(
   }
   switch (suggestion.type) {
     case autofill::SuggestionType::kPasswordEntry: {
-      const auto entry_payload =
-          suggestion.GetPayload<Suggestion::PasswordSuggestionDetails>();
-      if (base::FeatureList::IsEnabled(
-              password_manager::features::
-                  kFallbackNoPreviewForCrossDomainCredentials) &&
-          entry_payload.is_cross_domain) {
+      if (suggestion.GetPayload<Suggestion::PasswordSuggestionDetails>()
+              .is_cross_domain) {
         // Do not preview cross-domain credentials to avoid leaking sensitive
         // data without a consent.
         return;
@@ -281,10 +277,7 @@ void PasswordManualFallbackFlow::DidSelectSuggestion(
       break;
     }
     case autofill::SuggestionType::kPasswordFieldByFieldFilling: {
-      if (base::FeatureList::IsEnabled(
-              password_manager::features::
-                  kFallbackNoPreviewForCrossDomainCredentials) &&
-          suggestion.GetPayload<Suggestion::PasswordSuggestionDetails>()
+      if (suggestion.GetPayload<Suggestion::PasswordSuggestionDetails>()
               .is_cross_domain) {
         // Do not preview cross-domain credentials to avoid leaking sensitive
         // data without a consent.
@@ -368,7 +361,7 @@ void PasswordManualFallbackFlow::DidAcceptSuggestion(
           field_id_.renderer_id, suggestion.main_text.value,
           autofill::FieldPropertiesFlags::
               kAutofilledPasswordFormFilledViaManualFallback,
-          base::DoNothing());
+          autofill::IsSensitiveValue(false), base::DoNothing());
       break;
     case autofill::SuggestionType::kFillPassword: {
       Suggestion::PasswordSuggestionDetails payload =
@@ -385,7 +378,7 @@ void PasswordManualFallbackFlow::DidAcceptSuggestion(
                         field_id, password.value(),
                         autofill::FieldPropertiesFlags::
                             kAutofilledPasswordFormFilledViaManualFallback,
-                        base::DoNothing());
+                        autofill::IsSensitiveValue(true), base::DoNothing());
                   },
                   base::Unretained(password_manager_driver_),
                   field_id_.renderer_id, payload.password),

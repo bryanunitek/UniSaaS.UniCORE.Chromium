@@ -220,10 +220,12 @@
 #include "third_party/blink/public/mojom/frame/deferred_fetch_policy.mojom-shared.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom.h"
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
+#include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/image_downloader/image_downloader.mojom.h"
 #include "third_party/blink/public/mojom/input/input_handler.mojom-shared.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
+#include "third_party/blink/public/mojom/selection_menu/selection_menu_behavior.mojom-shared.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/accessibility/ax_tree_combiner.h"
@@ -4618,6 +4620,13 @@ void WebContentsImpl::Init(const WebContents::CreateParams& params,
   is_never_composited_ = params.is_never_composited;
 
   privileged_params_ = params.privileged_params;
+  disallow_service_worker_control_ = params.disallow_service_worker_control;
+  disallow_shared_workers_ = params.disallow_shared_workers;
+  if (privileged_params_) {
+    disallow_service_worker_control_ |=
+        privileged_params_->disallow_service_worker_control;
+    disallow_shared_workers_ |= privileged_params_->disallow_shared_workers;
+  }
 
   is_for_initial_webui_ = params.is_for_initial_webui;
 
@@ -7421,16 +7430,18 @@ WebContents* WebContentsImpl::OpenURL(
       FrameTree& frame_tree = frame_tree_node->frame_tree();
       CHECK_EQ(frame_tree.page_delegate(), this);
 
-      // Prerendering and fenced frame navigations are hidden from embedders.
-      // If the navigation is targeting a frame in a prerendering or fenced
-      // frame tree, we shouldn't run that navigation through the embedder
-      // delegate. Embedder implementations of
-      // `WebContentsDelegate::OpenURLFromTab` assume that the primary
-      // frame tree Navigation controller should be used for navigating.
-      // Instead, we just navigate directly on the relevant frame
-      // tree.
+      // Prerendering, fenced frame, and same-tab persistent widget navigations
+      // are hidden from embedders. If the navigation is targeting a frame in
+      // one of those frame trees, we shouldn't run that navigation through the
+      // embedder delegate. Embedder implementations of
+      // `WebContentsDelegate::OpenURLFromTab` assume that the primary frame
+      // tree Navigation controller should be used for navigating. Instead, we
+      // just navigate directly on the relevant frame tree.
       if (frame_tree.is_prerendering() ||
-          frame_tree_node->IsInFencedFrameTree()) {
+          frame_tree_node->IsInFencedFrameTree() ||
+          (frame_tree.is_persistent_widget() &&
+           params.disposition ==
+               ui::mojom::WindowOpenDisposition::kCurrentTab)) {
         DCHECK_EQ(params.disposition,
                   ui::mojom::WindowOpenDisposition::kCurrentTab);
         frame_tree.controller().LoadURLWithParams(
@@ -7911,22 +7922,6 @@ void WebContentsImpl::SaveFrameWithHeaders(
 
   OPTIONAL_TRACE_EVENT2("content", "WebContentsImpl::SaveFrameWithHeaders",
                         "url", url, "headers", headers);
-  // Check and see if the guest can handle this.
-  if (delegate_) {
-    WebContents* guest_web_contents = nullptr;
-    if (browser_plugin_embedder_) {
-      BrowserPluginGuest* guest = browser_plugin_embedder_->GetFullPageGuest();
-      if (guest) {
-        guest_web_contents = guest->GetWebContents();
-      }
-    } else if (browser_plugin_guest_) {
-      guest_web_contents = this;
-    }
-
-    if (guest_web_contents && delegate_->GuestSaveFrame(guest_web_contents)) {
-      return;
-    }
-  }
 
   if (!GetLastCommittedURL().is_valid()) {
     return;
@@ -11848,12 +11843,11 @@ void WebContentsImpl::BoostBackgroundExecution() {
 }
 
 bool WebContentsImpl::DoesWebContentsDisallowServiceWorkerControl() {
-  return privileged_params_ &&
-         privileged_params_->disallow_service_worker_control;
+  return disallow_service_worker_control_;
 }
 
 bool WebContentsImpl::DoesWebContentsDisallowSharedWorkers() {
-  return privileged_params_ && privileged_params_->disallow_shared_workers;
+  return disallow_shared_workers_;
 }
 
 WebContents* WebContentsImpl::GetDocumentPictureInPictureOpener() {
@@ -12276,6 +12270,7 @@ void WebContentsImpl::CreateRenderWidgetHostViewForRenderManager(
       case FrameTree::Type::kPrerender:
         return false;
       case FrameTree::Type::kGuest:
+      case FrameTree::Type::kPersistentWidget:
         return true;
     }
   }();
@@ -12367,9 +12362,12 @@ bool WebContentsImpl::CreateRenderViewForRenderManager(
 
 #if BUILDFLAG(IS_ANDROID)
 
-jni_zero::ScopedJavaLocalRef<jobject> WebContentsImpl::GetJavaWebContents() {
+jni_zero::ScopedJavaLocalRef<JWebContents>
+WebContentsImpl::GetJavaWebContents() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  return GetWebContentsAndroid()->GetJavaObject();
+  // JNI mirror types have a flat hierarchy, and `WebContentsImpl` implements
+  // `WebContents`.
+  return GetWebContentsAndroid()->GetJavaObject().As<JWebContents>();
 }
 
 jni_zero::ScopedJavaLocalRef<jthrowable>

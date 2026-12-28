@@ -55,7 +55,8 @@ enum class TrustedVaultRecoveryFactorRegistrationOutcomeForUMA {
   kPrimaryAccountChangeAccessTokenFetchError = 5,
   kNetworkError = 6,
   kOtherError = 7,
-  kMaxValue = kOtherError,
+  kSecurityDomainCreationNotAllowed = 8,
+  kMaxValue = kSecurityDomainCreationNotAllowed,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/trusted_vault/enums.xml:TrustedVaultRecoveryFactorRegistrationOutcome)
 
@@ -66,7 +67,8 @@ enum class TrustedVaultURLFetchReasonForUMA {
   kRegisterLockScreenKnowledgeFactor,
   kRegisterUnspecifiedAuthenticationFactor,
   kDownloadKeys,
-  kDownloadIsRecoverabilityDegraded,
+  kDownloadIsRecoverabilityDegraded,  // Used only on iOS.
+  kDownloadSecurityDomainState,
   kDownloadAuthenticationFactorsRegistrationState,
   kRegisterGpmPin,
   kRegisterICloudKeychain,
@@ -74,6 +76,9 @@ enum class TrustedVaultURLFetchReasonForUMA {
   kDownloadGaiaPasswordPublicKey,
   kDownloadRecoveryFactorsForKeyRotation,
   kRotateSharedKey,
+  kReregisterDevice,
+  kListProductKeys,
+  kStoreProductKey,
 };
 
 // Used to provide UMA metric breakdowns.
@@ -185,6 +190,18 @@ enum class TrustedVaultRecoveryFlowEndpoint {
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
+// LINT.IfChange(TrustedVaultStoreKeysStatus)
+enum class TrustedVaultStoreKeysStatusForUMA {
+  kNoPriorNonConstantKeys = 0,
+  kKeysUnchanged = 1,
+  kOverlappingKeys = 2,
+  kDisjointKeys = 3,
+  kMaxValue = kDisjointKeys,
+};
+// LINT.ThenChange(/tools/metrics/histograms/metadata/trusted_vault/enums.xml:TrustedVaultStoreKeysStatus)
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
 // LINT.IfChange(TrustedVaultCanEnrollOutcome)
 enum class TrustedVaultCanEnrollOutcomeForUMA {
   kEligible = 0,
@@ -291,6 +308,12 @@ void RecordTrustedVaultEnrollOutcome(SecurityDomainId security_domain_id,
 void RecordTrustedVaultRecoverKeysOutcome(
     SecurityDomainId security_domain_id,
     TrustedVaultRecoverKeysOutcomeForUMA status);
+
+// Records how keys supplied to an external `StoreKeys()` call compare against
+// any previously stored non-constant keys for `security_domain_id`.
+void RecordTrustedVaultStoreKeysStatus(
+    SecurityDomainId security_domain_id,
+    TrustedVaultStoreKeysStatusForUMA status);
 
 void RecordTrustedVaultFileReadStatusForSecurityDomain(
     SecurityDomainId security_domain_id,

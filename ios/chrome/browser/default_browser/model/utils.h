@@ -25,6 +25,8 @@ enum class DefaultBrowserPromoOverflowMenuType;
 enum class IOSDefaultBrowserPromoAction {
   kActionButton = 0,
   kCancel = 1,
+  // Obsolete; no longer emitted, kept because it may be persisted in local
+  // state.
   kRemindMeLater = 2,
   kDismiss = 3,
   kMaxValue = kDismiss,
@@ -68,6 +70,7 @@ enum class IOSDefaultBrowserVideoPromoAction {
   kPrimaryActionTapped = 0,
   kSecondaryActionTapped = 1,
   kSwipeDown = 2,
+  // Obsolete; no longer emitted, kept to preserve `kMaxValue`.
   kTertiaryActionTapped = 3,
   kMaxValue = kTertiaryActionTapped,
 };
@@ -303,7 +306,6 @@ void RecordDefaultBrowserFREPromoShown();
 bool WasDefaultBrowserFREPromoShownRecently(base::TimeDelta window);
 
 // Opens the appropriate iOS settings to set Chromium as default browser. If
-// the relevant feature flags are enabled or if
 // `force_default_apps_if_available` is set to true, the new Default Apps page
 // will be used as the destination if the device supports it. Otherwise, the
 // Chromium settings will be used. The second parameter is to facilitate mocking

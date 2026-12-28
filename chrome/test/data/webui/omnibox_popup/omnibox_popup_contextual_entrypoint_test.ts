@@ -335,6 +335,114 @@ suite('OmniboxPopupContextualEntrypointTest', () => {
     assertEquals(ToolMode.kDeepSearch, newElement.inputState?.allowedTools[0]);
   });
 
+  test('GetInputStateIgnoredAfterDisconnect', async () => {
+    let resolveGetInputState: (value: {state: InputState}) => void;
+    testProxy.handler.resetResolver('getInputState');
+    testProxy.handler.setResultFor('getInputState', new Promise(resolve => {
+                                     resolveGetInputState = resolve;
+                                   }));
+    const newElement =
+        document.createElement('omnibox-popup-contextual-entrypoint');
+    newElement.inputState = null;
+    document.body.appendChild(newElement);
+    await testProxy.handler.whenCalled('getInputState');
+
+    newElement.remove();
+    resolveGetInputState!({
+      state: {
+        ...createDefaultInputState(),
+        allowedTools: [ToolMode.kDeepSearch],
+      },
+    });
+    await microtasksFinished();
+
+    assertEquals(null, newElement.inputState);
+  });
+
+  test('StaleGetInputStateIgnoredAfterReconnect', async () => {
+    let resolveFirstGetInputState: (value: {state: InputState}) => void;
+    let resolveSecondGetInputState: (value: {state: InputState}) => void;
+    testProxy.handler.resetResolver('getInputState');
+    testProxy.handler.setResultFor('getInputState', new Promise(resolve => {
+                                     resolveFirstGetInputState = resolve;
+                                   }));
+    const newElement =
+        document.createElement('omnibox-popup-contextual-entrypoint');
+    newElement.inputState = null;
+    document.body.appendChild(newElement);
+    await testProxy.handler.whenCalled('getInputState');
+
+    // Disconnect while the first pull is pending, then reconnect.
+    newElement.remove();
+    testProxy.handler.resetResolver('getInputState');
+    testProxy.handler.setResultFor('getInputState', new Promise(resolve => {
+                                     resolveSecondGetInputState = resolve;
+                                   }));
+    document.body.appendChild(newElement);
+    await testProxy.handler.whenCalled('getInputState');
+
+    // Resolving the stale pull from the prior connection must not populate
+    // inputState or block the current connection's pull.
+    resolveFirstGetInputState!({
+      state: {
+        ...createDefaultInputState(),
+        allowedTools: [ToolMode.kImageGen],
+      },
+    });
+    await microtasksFinished();
+    assertEquals(null, newElement.inputState);
+
+    resolveSecondGetInputState!({
+      state: {
+        ...createDefaultInputState(),
+        allowedTools: [ToolMode.kDeepSearch],
+      },
+    });
+    await microtasksFinished();
+    const updatedState = newElement.inputState as InputState | null;
+    assertTrue(!!updatedState);
+    assertEquals(1, updatedState.allowedTools.length);
+    assertEquals(ToolMode.kDeepSearch, updatedState.allowedTools[0]);
+  });
+
+  test('ReconnectRefetchesInputStateAfterPopulatedDisconnect', async () => {
+    testProxy.handler.resetResolver('getInputState');
+    testProxy.handler.setPromiseResolveFor<'getInputState'>('getInputState', {
+      state: {
+        ...createDefaultInputState(),
+        allowedTools: [ToolMode.kImageGen],
+      },
+    });
+    const newElement =
+        document.createElement('omnibox-popup-contextual-entrypoint');
+    newElement.inputState = null;
+    document.body.appendChild(newElement);
+    await testProxy.handler.whenCalled('getInputState');
+    await microtasksFinished();
+    const initialState = newElement.inputState as InputState | null;
+    assertTrue(!!initialState);
+    assertEquals(ToolMode.kImageGen, initialState.allowedTools[0]);
+
+    newElement.remove();
+    assertEquals(null, newElement.inputState);
+
+    testProxy.handler.resetResolver('getInputState');
+    testProxy.handler.setPromiseResolveFor<'getInputState'>('getInputState', {
+      state: {
+        ...createDefaultInputState(),
+        allowedTools: [ToolMode.kDeepSearch],
+      },
+    });
+    document.body.appendChild(newElement);
+    await testProxy.handler.whenCalled('getInputState');
+    await microtasksFinished();
+
+    const updatedState = newElement.inputState as InputState | null;
+    assertTrue(!!updatedState);
+    assertEquals(1, updatedState.allowedTools.length);
+    assertEquals(ToolMode.kDeepSearch, updatedState.allowedTools[0]);
+  });
+
   // Name of the native element identifier that anchors the AskG Lens icon IPH.
   const LENS_ICON_IPH_ANCHOR_ID = 'kOmniboxPopupLensIconElementId';
 
@@ -463,13 +571,17 @@ suite('OmniboxPopupContextualEntrypointWebUIMenuTest', () => {
     popupCallbackRouter = remote;
     omniboxPopupBrowserProxyFactory.setInstance(instance);
 
-    element = document.createElement('omnibox-popup-contextual-entrypoint');
-    element.webuiShadowEnabled = true;
-    element.inputState = {
+    const initialInputState = {
       ...createDefaultInputState(),
       allowedInputTypes:
           [InputType.kBrowserTab, InputType.kLensImage, InputType.kLensFile],
     };
+    testProxy.handler.setPromiseResolveFor<'getInputState'>(
+        'getInputState', {state: initialInputState});
+
+    element = document.createElement('omnibox-popup-contextual-entrypoint');
+    element.webuiShadowEnabled = true;
+    element.inputState = initialInputState;
     document.body.appendChild(element);
     testProxy.initVisibilityPrefs();
     await microtasksFinished();
@@ -812,5 +924,67 @@ suite('OmniboxPopupContextualEntrypointWebUIMenuTest', () => {
     assertEquals(
         7, await testProxy.handler.whenCalled('waitForTabFaviconLoad'));
     assertEquals('data:image/png;base64,AA==', await favicon);
+  });
+
+  test('OpensMenuModallyOutsideUnboundedHost', () => {
+    const menu = getMenu();
+    assertFalse(menu.nonModal);
+    assertFalse(menu.useScreenBounds);
+  });
+
+  test('UnboundedHostOpensMenuInPlace', async () => {
+    // The omnibox hosted in an unbounded element, e.g. in the location bar.
+    // The unbounded host draws its own shadow, so `webuiShadowEnabled` is
+    // false there, yet the WebUI menu still opens in place.
+    element.webuiShadowEnabled = false;
+    const host = document.createElement('div');
+    host.setAttribute('unbounded', '');
+    host.style.position = 'relative';
+    host.style.top = '40px';
+    host.style.left = '60px';
+    host.style.width = '400px';
+    document.body.appendChild(host);
+    host.appendChild(element);
+    await microtasksFinished();
+
+    const menu = getMenu();
+    assertTrue(menu.nonModal);
+    assertTrue(menu.useScreenBounds);
+
+    await openMenu();
+    const dialog = menu.$.menu.getDialog();
+
+    // `ContextMenuExpander` pins the host without growing it or the document.
+    assertEquals('fixed', host.style.position);
+    assertEquals('', host.style.minHeight);
+    assertEquals('', document.body.style.minHeight);
+    const anchor = menu.getMenuAnchor()!;
+    assertTrue(menu.$.menu.open);
+    assertEquals('', dialog.style.opacity);
+    assertTrue(isVisible(dialog));
+    assertFalse(dialog.matches(':modal'));
+    const anchorRect = anchor.getBoundingClientRect();
+    const dialogRect = dialog.getBoundingClientRect();
+    assertTrue(Math.abs(dialogRect.left - anchorRect.left) <= 1);
+    assertTrue(Math.abs(dialogRect.top - anchorRect.bottom) <= 1);
+
+    // Clicking the entrypoint again closes the non-modal menu and restores
+    // the host's style.
+    const closed = eventToPromise('context-menu-closed', menu);
+    anchor.click();
+    await closed;
+    assertFalse(menu.$.menu.open);
+    assertEquals('relative', host.style.position);
+  });
+
+  test('HidingDropdownClosesMenu', async () => {
+    const menu = await openMenu();
+    assertTrue(menu.$.menu.open);
+    assertTrue(!!document.body.style.minHeight);
+
+    element.dropdownIsVisible = false;
+    await microtasksFinished();
+    assertFalse(menu.$.menu.open);
+    assertEquals('', document.body.style.minHeight);
   });
 });

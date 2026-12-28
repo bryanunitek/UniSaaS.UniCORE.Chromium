@@ -11,23 +11,23 @@
 
 namespace content {
 
-jni_zero::ScopedJavaLocalRef<jobject> JNI_SurfaceWrapper_create(
+jni_zero::ScopedJavaLocalRef<JSurfaceWrapper> JNI_SurfaceWrapper_create(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> surface,
+    jni_zero::JavaRef<JSurface> surface,
     bool canBeUsedWithSurfaceControl,
-    jni_zero::JavaRef<jobject> browserInputToken) {
-  return Java_SurfaceWrapper_create(env, surface, canBeUsedWithSurfaceControl,
-                                    browserInputToken);
+    jni_zero::JavaRef<JInputTransferToken> browserInputToken) {
+  return SurfaceWrapperJni::create(env, surface, canBeUsedWithSurfaceControl,
+                                   browserInputToken);
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> JNI_SurfaceWrapper_create(
+jni_zero::ScopedJavaLocalRef<JSurfaceWrapper> JNI_SurfaceWrapper_create(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> surface,
+    jni_zero::JavaRef<JSurface> surface,
     bool canBeUsedWithSurfaceControl) {
-  return Java_SurfaceWrapper_create(env, surface, canBeUsedWithSurfaceControl);
+  return SurfaceWrapperJni::create(env, surface, canBeUsedWithSurfaceControl);
 }
 
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JSurfaceWrapper>
 JNI_SurfaceWrapper_createFromSurfaceControl(
     JNIEnv* env,
     gl::ScopedJavaSurfaceControl surface_control) {
@@ -35,37 +35,38 @@ JNI_SurfaceWrapper_createFromSurfaceControl(
   auto java_surface_control =
       surface_control.TakeJavaSurfaceControl(release_on_destroy);
   CHECK(!release_on_destroy);
-  return Java_SurfaceWrapper_createFromSurfaceControl(env,
-                                                      java_surface_control);
+  return SurfaceWrapperJni::createFromSurfaceControl(env, java_surface_control);
 }
 
 bool JNI_SurfaceWrapper_canBeUsedWithSurfaceControl(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> obj) {
-  return Java_SurfaceWrapper_canBeUsedWithSurfaceControl(env, obj);
+    jni_zero::JavaRef<JSurfaceWrapper> obj) {
+  return obj->canBeUsedWithSurfaceControl(env);
 }
 
-bool JNI_SurfaceWrapper_getWrapsSurface(JNIEnv* env,
-                                        jni_zero::JavaRef<jobject> obj) {
-  return Java_SurfaceWrapper_getWrapsSurface(env, obj);
-}
-
-jni_zero::ScopedJavaLocalRef<jobject> JNI_SurfaceWrapper_takeSurface(
+bool JNI_SurfaceWrapper_getWrapsSurface(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> obj) {
-  return Java_SurfaceWrapper_takeSurface(env, obj);
+    jni_zero::JavaRef<JSurfaceWrapper> obj) {
+  return obj->getWrapsSurface(env);
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> JNI_SurfaceWrapper_takeSurfaceControl(
+jni_zero::ScopedJavaLocalRef<JSurface> JNI_SurfaceWrapper_takeSurface(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> obj) {
-  return Java_SurfaceWrapper_takeSurfaceControl(env, obj);
+    jni_zero::JavaRef<JSurfaceWrapper> obj) {
+  return obj->takeSurface(env);
 }
 
-jni_zero::ScopedJavaLocalRef<jobject> JNI_SurfaceWrapper_getBrowserInputToken(
+jni_zero::ScopedJavaLocalRef<JSurfaceControl>
+JNI_SurfaceWrapper_takeSurfaceControl(JNIEnv* env,
+                                      jni_zero::JavaRef<JSurfaceWrapper> obj) {
+  return obj->takeSurfaceControl(env);
+}
+
+jni_zero::ScopedJavaLocalRef<JInputTransferToken>
+JNI_SurfaceWrapper_getBrowserInputToken(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> obj) {
-  return Java_SurfaceWrapper_getBrowserInputToken(env, obj);
+    jni_zero::JavaRef<JSurfaceWrapper> obj) {
+  return obj->getBrowserInputToken(env);
 }
 
 }  // namespace content.

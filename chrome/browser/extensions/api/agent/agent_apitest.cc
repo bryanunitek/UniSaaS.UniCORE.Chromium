@@ -45,6 +45,7 @@
 #include "base/functional/callback_helpers.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/devtools/devtools_window_testing.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 namespace extensions {
@@ -78,6 +79,43 @@ auto EqualsConversation(std::string id,
 auto EqualsShortcut(std::string id, std::u16string title) {
   return AllOf(Field(&Agent::Shortcut::id, std::move(id)),
                Field(&Agent::Shortcut::title, std::move(title)));
+}
+
+struct ExpectedTaskPermissions {
+  std::vector<int> read_tabs;
+  std::vector<int> write_tabs;
+  std::vector<std::string> origins;
+};
+
+void ExpectTaskPermissionsDict(const base::DictValue* dict,
+                               const ExpectedTaskPermissions& expected) {
+  ASSERT_NE(nullptr, dict);
+  EXPECT_THAT(
+      dict->FindList("allowedReadTabs"),
+      testing::Pointee(testing::UnorderedElementsAreArray(expected.read_tabs)));
+  EXPECT_THAT(dict->FindList("allowedWriteTabs"),
+              testing::Pointee(
+                  testing::UnorderedElementsAreArray(expected.write_tabs)));
+  EXPECT_THAT(
+      dict->FindList("allowedOrigins"),
+      testing::Pointee(testing::UnorderedElementsAreArray(expected.origins)));
+}
+
+void ExpectQueryTaskPermissionsResult(
+    const base::Value& result_value,
+    const ExpectedTaskPermissions& expected_granted,
+    const ExpectedTaskPermissions& expected_not_granted) {
+  ASSERT_TRUE(result_value.is_dict()) << result_value;
+  {
+    SCOPED_TRACE("granted");
+    ExpectTaskPermissionsDict(result_value.GetDict().FindDict("granted"),
+                              expected_granted);
+  }
+  {
+    SCOPED_TRACE("notGranted");
+    ExpectTaskPermissionsDict(result_value.GetDict().FindDict("notGranted"),
+                              expected_not_granted);
+  }
 }
 
 }  // namespace
@@ -196,22 +234,36 @@ class AgentApiTest : public ExtensionApiTest {
   base::Value CallAgentFunction(const ExtensionId& extension_id,
                                 const std::string& function,
                                 const std::string& args_js) {
+    return CallAgentFunctionImpl(extension_id, function, args_js, "'ok'");
+  }
+
+  // Calls `chrome.agent.<function>(<args_js>)` and returns its resolved value
+  // or the error message on rejection or synchronous throw.
+  base::Value CallAgentFunctionForResult(const ExtensionId& extension_id,
+                                         const std::string& function,
+                                         const std::string& args_js) {
+    return CallAgentFunctionImpl(extension_id, function, args_js, "result");
+  }
+
+ private:
+  base::Value CallAgentFunctionImpl(const ExtensionId& extension_id,
+                                    const std::string& function,
+                                    const std::string& args_js,
+                                    const char* result_expr) {
     return ExecuteScriptInBackgroundPage(
         extension_id, base::StringPrintf(
                           R"(
               (async () => {
                 try {
-                  await chrome.agent.%s(%s);
-                  chrome.test.sendScriptResult('ok');
+                  const result = await chrome.agent.%s(%s);
+                  chrome.test.sendScriptResult(%s);
                 } catch (error) {
                   chrome.test.sendScriptResult(error.message);
                 }
               })();
             )",
-                          function.c_str(), args_js.c_str()));
+                          function.c_str(), args_js.c_str(), result_expr));
   }
-
- private:
   ScopedCurrentChannel current_channel_{version_info::Channel::STABLE};
   base::test::ScopedFeatureList feature_list_;
   TestExtensionDir test_dir_;
@@ -982,9 +1034,16 @@ IN_PROC_BROWSER_TEST_F(AgentApiTest,
   EXPECT_EQ(
       "Conversation not found: missing.",
       CallAgentFunction(extension->id(), "getTaskAllowedOrigins", "'missing'"));
-  EXPECT_EQ("Conversation has no active task: existing.",
+  EXPECT_EQ("Conversation has no active or completed task: existing.",
             CallAgentFunction(extension->id(), "getTaskAllowedOrigins",
                               "'existing'"));
+
+  EXPECT_EQ("ID must not be empty.",
+            CallAgentFunction(extension->id(), "respondToNavigationReview",
+                              "'', 'allow'"));
+  EXPECT_EQ("Navigation review request not found: missing-req.",
+            CallAgentFunction(extension->id(), "respondToNavigationReview",
+                              "'missing-req', 'deny'"));
 
   // Start a task and confirm invalid permission updates leave it unchanged.
   AgentService* service = AgentServiceFactory::GetForProfile(profile());
@@ -1033,8 +1092,319 @@ IN_PROC_BROWSER_TEST_F(AgentApiTest,
   }
 }
 
-// Tests that `chrome.agent.startTask()` and `setTaskPermissions()` reject
-// incognito tab IDs even when the agent extension is allowed in incognito.
+// Tests that `chrome.agent.queryTaskPermissions()` partitions queried
+// permissions into `granted` and `notGranted`, accounting for active task
+// permissions, implicit tab authorization, auto-approve mode,
+// cross-conversation isolation, and non-mutation.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, QueryTaskPermissions) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 1000},
+    {id: 'c2', title: 'Second', status: 'ongoing', lastActivityTime: 2000}
+  ])"));
+
+  TabInfo tab1 = GetTabInfo(GetActiveWebContents());
+  TabInfo tab2 = OpenTab();
+  TabInfo tab3 = OpenTab();
+
+  // Create a tab via the extension so it is implicitly authorized.
+  base::Value agent_tab_id_value =
+      ExecuteScriptInBackgroundPage(extension->id(), R"(
+        (async () => {
+          const tab = await chrome.tabs.create({url: 'about:blank'});
+          chrome.test.sendScriptResult(tab.id);
+        })();
+      )");
+  ASSERT_TRUE(agent_tab_id_value.is_int());
+  const int agent_tab_id = agent_tab_id_value.GetInt();
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(false);
+
+  // Empty permissions object returns empty lists for both `granted` and
+  // `notGranted` without creating a task.
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 "'c1', {}"),
+      /*expected_granted=*/{}, /*expected_not_granted=*/{});
+
+  // Before starting a task (with auto-approve disabled), non-implicit tabs and
+  // origins are not granted, while the agent-created tab is implicitly granted.
+  // Duplicates in the input are removed.
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(
+          extension->id(), "queryTaskPermissions",
+          base::StringPrintf(R"('c1', {
+            allowedReadTabs: [%d, %d, %d],
+            allowedWriteTabs: [%d, %d],
+            allowedOrigins: ['https://example.com', 'https://example.com/']
+          })",
+                             tab1.id, tab1.id, agent_tab_id, tab2.id,
+                             agent_tab_id)),
+      /*expected_granted=*/
+      {.read_tabs = {agent_tab_id}, .write_tabs = {agent_tab_id}},
+      /*expected_not_granted=*/
+      {.read_tabs = {tab1.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}});
+
+  // Auto-approve with no active task returns all queried permissions as granted
+  // and does not start a task.
+  service->SetAutoApprovePermissions(true);
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 base::StringPrintf(R"('c1', {
+            allowedReadTabs: [%d],
+            allowedWriteTabs: [%d],
+            allowedOrigins: ['https://example.com']
+          })",
+                                                    tab1.id, tab2.id)),
+      /*expected_granted=*/
+      {.read_tabs = {tab1.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}},
+      /*expected_not_granted=*/{});
+  {
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    ASSERT_EQ(2u, agent->conversations.size());
+    EXPECT_EQ(std::nullopt, agent->conversations[0].active_task);
+  }
+
+  // Start a task with auto-approve temporarily enabled to grant `tab1` (read),
+  // `tab2` (write), and `https://example.com`, then turn auto-approve off.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask",
+                                    base::StringPrintf(R"('c1', {
+                          title: 'Active task',
+                          permissions: {
+                            allowedReadTabs: [%d],
+                            allowedWriteTabs: [%d],
+                            allowedOrigins: ['https://example.com']
+                          }
+                        })",
+                                                       tab1.id, tab2.id)));
+  service->SetAutoApprovePermissions(false);
+
+  // Active task permissions are reflected in `granted` (write implies read),
+  // while ungranted tabs/origins appear in `notGranted`.
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 base::StringPrintf(R"('c1', {
+            allowedReadTabs: [%d, %d, %d],
+            allowedWriteTabs: [%d, %d, %d],
+            allowedOrigins: ['https://example.com/', 'https://other.example']
+          })",
+                                                    tab1.id, tab2.id, tab3.id,
+                                                    tab1.id, tab2.id, tab3.id)),
+      /*expected_granted=*/
+      {.read_tabs = {tab1.id, tab2.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}},
+      /*expected_not_granted=*/
+      {.read_tabs = {tab3.id},
+       .write_tabs = {tab1.id, tab3.id},
+       .origins = {"https://other.example"}});
+
+  // Permissions granted to `c1` are not visible when querying `c2`.
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 base::StringPrintf(R"('c2', {
+            allowedReadTabs: [%d],
+            allowedWriteTabs: [%d],
+            allowedOrigins: ['https://example.com']
+          })",
+                                                    tab1.id, tab2.id)),
+      /*expected_granted=*/{},
+      /*expected_not_granted=*/
+      {.read_tabs = {tab1.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}});
+
+  // With auto-approve enabled, all queried permissions are returned as granted
+  // without mutating the active task's stored permissions.
+  service->SetAutoApprovePermissions(true);
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(
+          extension->id(), "queryTaskPermissions",
+          base::StringPrintf(R"('c1', {
+            allowedReadTabs: [%d, %d],
+            allowedWriteTabs: [%d, %d],
+            allowedOrigins: ['https://example.com', 'https://other.example']
+          })",
+                             tab1.id, tab3.id, tab1.id, tab3.id)),
+      /*expected_granted=*/
+      {.read_tabs = {tab1.id, tab3.id},
+       .write_tabs = {tab1.id, tab3.id},
+       .origins = {"https://example.com", "https://other.example"}},
+      /*expected_not_granted=*/{});
+  {
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    ASSERT_EQ(2u, agent->conversations.size());
+    ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+    EXPECT_THAT(
+        agent->conversations[0].active_task->permissions.allowed_read_tabs,
+        ElementsAre(tab1.handle));
+    EXPECT_THAT(
+        agent->conversations[0].active_task->permissions.allowed_write_tabs,
+        ElementsAre(tab2.handle));
+    EXPECT_THAT(
+        agent->conversations[0].active_task->permissions.allowed_origins,
+        ElementsAre(url::Origin::Create(GURL("https://example.com"))));
+  }
+
+  // Stopping the task clears its grants for subsequent queries.
+  service->SetAutoApprovePermissions(false);
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "stopTask", "'c1'"));
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 base::StringPrintf(R"('c1', {
+            allowedReadTabs: [%d],
+            allowedWriteTabs: [%d],
+            allowedOrigins: ['https://example.com']
+          })",
+                                                    tab1.id, tab2.id)),
+      /*expected_granted=*/{},
+      /*expected_not_granted=*/
+      {.read_tabs = {tab1.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}});
+}
+
+// Tests that user-granted permissions persisted in memory survive `stopTask()`
+// across tasks and conversations for the same agent, and per-tab grants are
+// cleared when the tab closes.
+IN_PROC_BROWSER_TEST_F(AgentApiTest,
+                       PersistedPermissionsSurviveStopTaskUntilTabCloses) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 1000},
+    {id: 'c2', title: 'Second', status: 'ongoing', lastActivityTime: 2000}
+  ])"));
+
+  TabInfo tab1 = GetTabInfo(GetActiveWebContents());
+  TabInfo tab2 = OpenTab();
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(false);
+
+  // Record user-granted permissions on tab1 (read), tab2 (write), and an
+  // origin.
+  Agent::Conversation::Permissions granted;
+  granted.allowed_read_tabs.insert(tab1.handle);
+  granted.allowed_write_tabs.insert(tab2.handle);
+  granted.allowed_origins.insert(
+      url::Origin::Create(GURL("https://example.com")));
+  service->RecordGrantedPermissions(extension->id(), granted);
+
+  // Starting a task with those permissions succeeds without prompting even when
+  // auto-approve is disabled.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask",
+                                    base::StringPrintf(R"('c1', {
+                                title: 'Turn 1',
+                                permissions: {
+                                  allowedReadTabs: [%d],
+                                  allowedWriteTabs: [%d],
+                                  allowedOrigins: ['https://example.com']
+                                }
+                              })",
+                                                       tab1.id, tab2.id)));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "stopTask", "'c1'"));
+
+  // After stopTask(), queryTaskPermissions() on both c1 and c2 still reports
+  // the persisted permissions as granted, while a new origin is notGranted.
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 base::StringPrintf(R"('c1', {
+            allowedReadTabs: [%d],
+            allowedWriteTabs: [%d],
+            allowedOrigins: ['https://example.com', 'https://example.org']
+          })",
+                                                    tab1.id, tab2.id)),
+      /*expected_granted=*/
+      {.read_tabs = {tab1.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}},
+      /*expected_not_granted=*/
+      {.origins = {"https://example.org"}});
+
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(extension->id(), "queryTaskPermissions",
+                                 base::StringPrintf(R"('c2', {
+            allowedReadTabs: [%d],
+            allowedWriteTabs: [%d],
+            allowedOrigins: ['https://example.com']
+          })",
+                                                    tab1.id, tab2.id)),
+      /*expected_granted=*/
+      {.read_tabs = {tab1.id},
+       .write_tabs = {tab2.id},
+       .origins = {"https://example.com"}},
+      /*expected_not_granted=*/{});
+
+  // Closing tab2 prunes its persisted grant while keeping tab1 and the origin.
+  ASSERT_NE(nullptr, tab2.handle.Get());
+  tab2.handle.Get()->Close();
+  EXPECT_TRUE(service->HasPersistedTabPermission(extension->id(), tab1.handle,
+                                                 /*require_write=*/false));
+  EXPECT_FALSE(service->HasPersistedTabPermission(extension->id(), tab2.handle,
+                                                  /*require_write=*/true));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(
+      extension->id(), url::Origin::Create(GURL("https://example.com"))));
+}
+
+// Tests that `chrome.agent.queryTaskPermissions()` rejects invalid input and
+// unknown conversations.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, QueryTaskPermissionsRejectsInvalidInput) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 1000}
+  ])"));
+
+  EXPECT_EQ(
+      "ID must not be empty.",
+      CallAgentFunction(extension->id(), "queryTaskPermissions", "'', {}"));
+  EXPECT_EQ("ID is limited to 256 characters.",
+            CallAgentFunction(extension->id(), "queryTaskPermissions",
+                              "'a'.repeat(257), {}"));
+  EXPECT_EQ("Conversation not found: missing.",
+            CallAgentFunction(extension->id(), "queryTaskPermissions",
+                              "'missing', {}"));
+  EXPECT_EQ("Too many read tabs: maximum is 100.",
+            CallAgentFunction(
+                extension->id(), "queryTaskPermissions",
+                "'c1', {allowedReadTabs: Array.from({length: 101}, (_, i) => "
+                "i + 1)}"));
+  EXPECT_EQ("Too many write tabs: maximum is 100.",
+            CallAgentFunction(
+                extension->id(), "queryTaskPermissions",
+                "'c1', {allowedWriteTabs: Array.from({length: 101}, (_, i) => "
+                "i + 1)}"));
+  EXPECT_EQ("Too many origins: maximum is 100.",
+            CallAgentFunction(
+                extension->id(), "queryTaskPermissions",
+                "'c1', {allowedOrigins: Array.from({length: 101}, (_, i) => "
+                "`https://example${i}.com`)}"));
+  EXPECT_EQ("No tab with id: 999999.",
+            CallAgentFunction(extension->id(), "queryTaskPermissions",
+                              "'c1', {allowedReadTabs: [999999]}"));
+  EXPECT_EQ("Invalid origin: https://example.com/path.",
+            CallAgentFunction(
+                extension->id(), "queryTaskPermissions",
+                "'c1', {allowedOrigins: ['https://example.com/path']}"));
+}
+
+// Tests that `chrome.agent.startTask()`, `setTaskPermissions()`, and
+// `queryTaskPermissions()` reject incognito tab IDs even when the agent
+// extension is allowed in incognito.
 IN_PROC_BROWSER_TEST_F(AgentApiTest, TaskPermissionsRejectIncognitoTabs) {
   TestExtensionDir incognito_dir;
   incognito_dir.WriteManifest(R"({
@@ -1090,6 +1460,16 @@ IN_PROC_BROWSER_TEST_F(AgentApiTest, TaskPermissionsRejectIncognitoTabs) {
   EXPECT_EQ(
       expected_error,
       CallAgentFunction(extension->id(), "setTaskPermissions",
+                        base::StringPrintf("'c1', {allowedWriteTabs: [%d]}",
+                                           incognito_tab_id)));
+  EXPECT_EQ(
+      expected_error,
+      CallAgentFunction(extension->id(), "queryTaskPermissions",
+                        base::StringPrintf("'c1', {allowedReadTabs: [%d]}",
+                                           incognito_tab_id)));
+  EXPECT_EQ(
+      expected_error,
+      CallAgentFunction(extension->id(), "queryTaskPermissions",
                         base::StringPrintf("'c1', {allowedWriteTabs: [%d]}",
                                            incognito_tab_id)));
 }
@@ -2116,6 +2496,207 @@ IN_PROC_BROWSER_TEST_F(AgentApiTest, GetTaskAllowedOriginsReportsSources) {
       result);
 }
 
+// Tests that `chrome.agent.getTaskAllowedOrigins()` rejects before any task
+// runs, returns the snapshotted origins and sources after `stopTask()` (even
+// after conversation metadata updates and subsequent settings changes), and
+// switches back to live origins when a new task starts.
+IN_PROC_BROWSER_TEST_F(AgentApiTest,
+                       GetTaskAllowedOriginsSnapshotsFinishedTask) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  PrefService* prefs = profile()->GetPrefs();
+  ASSERT_NE(nullptr, prefs);
+
+  ASSERT_TRUE(agents::prefs::AddAlwaysAllowedOrigin(
+      prefs, url::Origin::Create(GURL("https://settings-user.example"))));
+  service->SetAutoApprovePermissions(true);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'Conv', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+
+  // Before any task runs, getTaskAllowedOrigins rejects.
+  EXPECT_EQ(
+      "Conversation has no active or completed task: c1.",
+      CallAgentFunction(extension->id(), "getTaskAllowedOrigins", "'c1'"));
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask", R"(
+    'c1', {
+      title: 'Browse',
+      permissions: {allowedOrigins: ['https://auto-chrome.example']}
+    }
+  )"));
+  service->SetAutoApprovePermissions(false);
+  ASSERT_TRUE(service->GrantTaskOriginPermission(
+      extension->id(), "c1",
+      url::Origin::Create(GURL("https://self-critic.example")),
+      agents::OriginPermissionSource::kAgent));
+
+  // Stop the task, then update conversation status and mutate global settings.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "stopTask", "'c1'"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'Conv', status: 'finished', lastActivityTime: 1000}
+  ])"));
+  agents::prefs::RemoveAlwaysAllowedOrigin(
+      prefs, url::Origin::Create(GURL("https://settings-user.example")));
+  ASSERT_TRUE(agents::prefs::AddAlwaysAllowedOrigin(
+      prefs, url::Origin::Create(GURL("https://later-settings.example"))));
+
+  // Finished task still returns the snapshot captured at stopTask().
+  const base::Value snapshot =
+      ExecuteScriptInBackgroundPage(extension->id(), R"(
+    (async () => {
+      try {
+        const origins = await chrome.agent.getTaskAllowedOrigins('c1');
+        chrome.test.sendScriptResult(
+            origins.map(entry => `${entry.origin}=${entry.grantedBy}`)
+                .join(','));
+      } catch (error) {
+        chrome.test.sendScriptResult('error:' + (error.message || error));
+      }
+    })();
+  )");
+  EXPECT_EQ(
+      "https://auto-chrome.example=chrome,"
+      "https://self-critic.example=agent,"
+      "https://settings-user.example=user",
+      snapshot);
+
+  // Starting a new task replaces the snapshot with the new task's live origins.
+  service->SetAutoApprovePermissions(true);
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask", R"(
+    'c1', {title: 'Second run', permissions: {}}
+  )"));
+  const base::Value next_live =
+      ExecuteScriptInBackgroundPage(extension->id(), R"(
+    (async () => {
+      try {
+        const origins = await chrome.agent.getTaskAllowedOrigins('c1');
+        chrome.test.sendScriptResult(
+            origins.map(entry => `${entry.origin}=${entry.grantedBy}`)
+                .join(','));
+      } catch (error) {
+        chrome.test.sendScriptResult('error:' + (error.message || error));
+      }
+    })();
+  )");
+  EXPECT_EQ("https://later-settings.example=user", next_live);
+}
+
+// Tests that `chrome.agent.getOriginSettings()` and
+// `chrome.agent.setOriginSettings()` manage strictly per-agent origin settings,
+// never modify global user settings, enforce validation/disallow precedence,
+// and flow into `chrome.agent.getTaskAllowedOrigins()`.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, PerAgentOriginSettingsApiAndIsolation) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  PrefService* prefs = profile()->GetPrefs();
+  ASSERT_NE(nullptr, prefs);
+
+  ASSERT_TRUE(agents::prefs::AddAlwaysDisallowedOrigin(
+      prefs, url::Origin::Create(GURL("https://user-blocked.example"))));
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'Task conv', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask", R"(
+    'c1', {title: 'Browse'}
+  )"));
+
+  const base::Value result = ExecuteScriptInBackgroundPage(extension->id(), R"(
+    (async () => {
+      try {
+        const initial = await chrome.agent.getOriginSettings();
+        if (initial.alwaysAllowedOrigins.length !== 0 ||
+            initial.alwaysDisallowedOrigins.length !== 0) {
+          chrome.test.sendScriptResult(
+              'unexpected-initial:' + JSON.stringify(initial));
+          return;
+        }
+
+        // Invalid non-HTTP(S) and port-0 origins are rejected with an invalid
+        // origin error.
+        for (const badOrigin of ['chrome://settings',
+                                 'https://example.com:0']) {
+          let rejected = false;
+          try {
+            await chrome.agent.setOriginSettings({
+              alwaysAllowedOrigins: [badOrigin],
+            });
+          } catch (e) {
+            rejected = String(e.message || e).includes('Invalid origin');
+          }
+          if (!rejected) {
+            chrome.test.sendScriptResult(
+                'expected-invalid-rejection:' + badOrigin);
+            return;
+          }
+        }
+
+        // Setting per-agent lists canonicalizes and enforces disallow over
+        // allow.
+        const updated = await chrome.agent.setOriginSettings({
+          alwaysAllowedOrigins: [
+            'https://agent-ok.example/',
+            'https://overlap.example',
+            'https://user-blocked.example',
+          ],
+          alwaysDisallowedOrigins: ['https://overlap.example'],
+        });
+        if (JSON.stringify(updated) !== JSON.stringify({
+              alwaysAllowedOrigins: [
+                'https://agent-ok.example',
+                'https://user-blocked.example',
+              ],
+              alwaysDisallowedOrigins: ['https://overlap.example'],
+            })) {
+          chrome.test.sendScriptResult(
+              'unexpected-updated:' + JSON.stringify(updated));
+          return;
+        }
+
+        // Partial update preserves the omitted list.
+        const partial = await chrome.agent.setOriginSettings({
+          alwaysDisallowedOrigins: ['https://agent-no.example'],
+        });
+        if (JSON.stringify(partial) !== JSON.stringify({
+              alwaysAllowedOrigins: [
+                'https://agent-ok.example',
+                'https://user-blocked.example',
+              ],
+              alwaysDisallowedOrigins: ['https://agent-no.example'],
+            })) {
+          chrome.test.sendScriptResult(
+              'unexpected-partial:' + JSON.stringify(partial));
+          return;
+        }
+
+        // Task allowed origins reflects per-agent allow with `agent` source,
+        // while global user disallow still blocks `user-blocked.example`.
+        const taskOrigins = await chrome.agent.getTaskAllowedOrigins('c1');
+        chrome.test.sendScriptResult(
+            taskOrigins.map(entry => `${entry.origin}=${entry.grantedBy}`)
+                .join(','));
+      } catch (error) {
+        chrome.test.sendScriptResult('error:' + (error.message || error));
+      }
+    })();
+  )");
+
+  EXPECT_EQ("https://agent-ok.example=agent", result);
+  // Global user prefs were never mutated by the agent API.
+  EXPECT_TRUE(agents::prefs::GetAlwaysAllowedOrigins(prefs).empty());
+  EXPECT_THAT(agents::prefs::GetAlwaysDisallowedOrigins(prefs),
+              testing::ElementsAre(
+                  url::Origin::Create(GURL("https://user-blocked.example"))));
+}
+
 // Runs `chrome.agent` function tests with `features::kAgents` disabled while
 // `extensions_features::kApiAgent` remains enabled.
 class AgentApiWithoutAgentsFeatureTest : public AgentApiTest {
@@ -2148,9 +2729,19 @@ IN_PROC_BROWSER_TEST_F(AgentApiWithoutAgentsFeatureTest,
   EXPECT_EQ(
       "Agents are not available.",
       CallAgentFunction(extension->id(), "setTaskPermissions", "'c1', {}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "getOriginSettings", ""));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "setOriginSettings", "{}"));
   EXPECT_EQ(
       "Agents are not available.",
       CallAgentFunction(extension->id(), "getTaskAllowedOrigins", "'c1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "respondToNavigationReview",
+                              "'req-1', 'allow'"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "queryTaskPermissions", "'c1', {}"));
   EXPECT_EQ("Agents are not available.",
             CallAgentFunction(extension->id(), "stopTask", "'c1'"));
   EXPECT_EQ("Agents are not available.",
@@ -2158,6 +2749,14 @@ IN_PROC_BROWSER_TEST_F(AgentApiWithoutAgentsFeatureTest,
   EXPECT_EQ(
       "Agents are not available.",
       CallAgentFunction(extension->id(), "attachSession", "'session-1', 'c1'"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "action.setFlyout", "'flyout.html'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "action.setBadge",
+                              "{type: 'working'}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "action.clearBadge", ""));
 #if !BUILDFLAG(IS_ANDROID)
   EXPECT_EQ("Agents are not available.",
             CallAgentFunction(extension->id(), "createPane",
@@ -2180,7 +2779,583 @@ IN_PROC_BROWSER_TEST_F(AgentApiWithoutAgentsFeatureTest,
             CallAgentFunction(extension->id(), "getCurrentPane", ""));
   EXPECT_EQ("Agents are not available.",
             CallAgentFunction(extension->id(), "closePane", "'p1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.createPane",
+                              "{url: 'panel.html', mode: 'hidden'}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.createPaneFromTab",
+                              "1, {targetTabs: [2]}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.bindToTabs", "'p1', []"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.showAsTab", "'p1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.showAsPip", "'p1'"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "panes.setPaneTask", "'p1', 'c1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.getPanes", ""));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.getCurrentPane", ""));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "panes.closePane", "'p1'"));
 #endif  // !BUILDFLAG(IS_ANDROID)
+}
+
+// Tests `chrome.agent.action` end to end: `setFlyout`, `setBadge`,
+// `clearBadge`, validation, and `onEntryPointAction` delivery with user
+// gesture.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, AgentActionSubNamespaceBehavior) {
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Agent Action Test",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), "");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.html"), "<!doctype html>");
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+
+  // Coexistence with legacy flat methods.
+  EXPECT_EQ(
+      true,
+      ExecuteScriptInBackgroundPage(
+          extension->id(),
+          "chrome.test.sendScriptResult("
+          "typeof chrome.agent.setConversations === 'function' && "
+          "typeof chrome.agent.action === 'object' && "
+          "typeof chrome.agent.action.onEntryPointAction?.addListener === "
+          "'function');"));
+
+  // setFlyout sets a resolved extension URL, rejects external URLs, and clears
+  // on empty string.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "action.setFlyout",
+                                    "'flyout.html'"));
+  EXPECT_EQ(extension->GetResourceURL("flyout.html"),
+            service->GetAgent(extension->id())->flyout_url);
+  EXPECT_EQ("Flyout path must be an extension-relative resource path.",
+            CallAgentFunction(extension->id(), "action.setFlyout",
+                              "'https://evil.example/flyout.html'"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "action.setFlyout", "''"));
+  EXPECT_TRUE(service->GetAgent(extension->id())->flyout_url.is_empty());
+
+  // setBadge validates count and tooltip, ignores count on "working", and
+  // clearBadge resets badge state.
+  EXPECT_EQ("Badge count must be positive.",
+            CallAgentFunction(extension->id(), "action.setBadge",
+                              "{type: 'done', count: 0}"));
+  EXPECT_EQ("ok", CallAgentFunction(
+                      extension->id(), "action.setBadge",
+                      "{type: 'needs_attention', count: 2, tooltip: 'Ready'}"));
+  ASSERT_TRUE(service->GetAgent(extension->id())->badge.has_value());
+  EXPECT_EQ(Agent::Badge::Type::kNeedsAttention,
+            service->GetAgent(extension->id())->badge->type);
+  EXPECT_EQ(2, service->GetAgent(extension->id())->badge->count);
+  EXPECT_EQ(u"Ready", service->GetAgent(extension->id())->badge->tooltip);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "action.setBadge",
+                                    "{type: 'working', count: 5}"));
+  EXPECT_FALSE(service->GetAgent(extension->id())->badge->count.has_value());
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "action.clearBadge", ""));
+  EXPECT_FALSE(service->GetAgent(extension->id())->badge.has_value());
+
+  // onEntryPointAction dispatches windowId, type, and optional tabId with a
+  // user gesture, and `chat_about_tab` grants pending co-browse authorization
+  // for a real HTTP(S) tab on desktop.
+#if !BUILDFLAG(IS_ANDROID)
+  ASSERT_TRUE(embedded_test_server()->Start());
+  content::RenderFrameHost* target_rfh =
+      NavigateToURLInNewTab(embedded_test_server()->GetURL("/empty.html"));
+  ASSERT_NE(nullptr, target_rfh);
+  const TabInfo target_tab =
+      GetTabInfo(content::WebContents::FromRenderFrameHost(target_rfh));
+  ASSERT_NE(api::tabs::TAB_ID_NONE, target_tab.id);
+  service->SetAutoApprovePermissions(false);
+  ASSERT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'Chat', status: 'ongoing', lastActivityTime: 1000}
+  ])"));
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(
+          extension->id(), "queryTaskPermissions",
+          base::StringPrintf("'c1', {allowedReadTabs: [%d]}", target_tab.id)),
+      /*expected_granted=*/{},
+      /*expected_not_granted=*/{.read_tabs = {target_tab.id}});
+#else
+  const TabInfo target_tab = OpenTab();
+  ASSERT_NE(api::tabs::TAB_ID_NONE, target_tab.id);
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+  EXPECT_EQ("registered", ExecuteScriptInBackgroundPage(extension->id(), R"(
+    globalThis.entryPointActionPromise = new Promise((resolve) => {
+      chrome.agent.action.onEntryPointAction.addListener((action) => {
+        const gesture = chrome.test.isProcessingUserGesture();
+        resolve(`${action.type}:${action.windowId}:${action.tabId}:${gesture}`);
+      });
+    });
+    chrome.test.sendScriptResult('registered');
+  )"));
+  ASSERT_TRUE(service->NotifyEntryPointAction(
+      extension->id(),
+      {.type = AgentService::EntryPointAction::Type::kChatAboutTab,
+       .window_id = 7,
+       .tab_id = target_tab.id}));
+  EXPECT_EQ(base::StringPrintf("chat_about_tab:7:%d:true", target_tab.id),
+            ExecuteScriptInBackgroundPage(
+                extension->id(),
+                "globalThis.entryPointActionPromise.then("
+                "  (v) => chrome.test.sendScriptResult(v));"));
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Opening a co-browse pane without a user gesture consumes the pending
+  // authorization recorded by `OnEntryPointAction()`.
+  EXPECT_EQ("ok", ExecuteScriptInBackgroundPage(
+                      extension->id(), base::StringPrintf(R"(
+                  setTimeout(async () => {
+                    try {
+                      if (chrome.test.isProcessingUserGesture()) {
+                        throw new Error('Unexpected user gesture');
+                      }
+                      await chrome.agent.createPane({
+                        url: 'panel.html',
+                        mode: 'cobrowse',
+                        targetTabs: [%d],
+                        conversationId: 'c1',
+                      });
+                      chrome.test.sendScriptResult('ok');
+                    } catch (e) {
+                      chrome.test.sendScriptResult('error:' + (e.message || e));
+                    }
+                  }, 0);
+                )",
+                                                          target_tab.id)));
+  ExpectQueryTaskPermissionsResult(
+      CallAgentFunctionForResult(
+          extension->id(), "queryTaskPermissions",
+          base::StringPrintf("'c1', {allowedReadTabs: [%d]}", target_tab.id)),
+      /*expected_granted=*/{.read_tabs = {target_tab.id}},
+      /*expected_not_granted=*/{});
+#endif  // !BUILDFLAG(IS_ANDROID)
+}
+
+// Tests that `chrome.agent.notifications` is exposed alongside legacy flat
+// `chrome.agent` methods and its stubs reject with "Not implemented.".
+IN_PROC_BROWSER_TEST_F(AgentApiTest, AgentNotificationsSubNamespaceAvailable) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ(
+      true,
+      ExecuteScriptInBackgroundPage(
+          extension->id(),
+          "chrome.test.sendScriptResult("
+          "typeof chrome.agent.setConversations === 'function' && "
+          "typeof chrome.agent.notifications === 'object' && "
+          "typeof chrome.agent.notifications.onClicked?.addListener === "
+          "'function' && "
+          "typeof chrome.agent.notifications.onDismissed?.addListener === "
+          "'function');"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "notifications.deliver",
+                              "{title: 'Done', type: 'done'}"));
+  EXPECT_EQ(
+      "Not implemented.",
+      CallAgentFunction(extension->id(), "notifications.getDelivered", ""));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "notifications.removeDelivered",
+                              "['n1']"));
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+// Tests that `chrome.agent.panes` coexists with legacy flat `chrome.agent`
+// methods, drives `AgentPaneManager` end to end (create, getCurrentPane,
+// setPaneTask, bindToTabs, showAsTab, showAsPip, getPanes, createPaneFromTab,
+// closePane), and dispatches `chrome.agent.panes.onPanePresentationChanged`.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, AgentPanesSubNamespaceLifecycle) {
+  const TabInfo base_tab = OpenTab();
+  const TabInfo second_tab = OpenTab();
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Agent Panes SubNamespace Test",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                     "<!doctype html><script src=\"panel.js\"></script>");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.js"), R"(
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === 'get_current_pane') {
+        chrome.agent.panes.getCurrentPane().then((pane) => {
+          sendResponse({pane});
+        });
+        return true;
+      }
+    });
+    chrome.runtime.sendMessage({type: 'panel_ready'});
+  )");
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), R"(
+    const readyResolvers = [];
+    const queuedChanges = [];
+    const changeWaiters = [];
+    const queuedLegacyChanges = [];
+    const legacyChangeWaiters = [];
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'panel_ready' && readyResolvers.length > 0) {
+        readyResolvers.shift()();
+      }
+    });
+    chrome.agent.panes.onPanePresentationChanged.addListener((change) => {
+      if (changeWaiters.length > 0) {
+        changeWaiters.shift()(change);
+      } else {
+        queuedChanges.push(change);
+      }
+    });
+    chrome.agent.onPanePresentationChanged.addListener((change) => {
+      if (legacyChangeWaiters.length > 0) {
+        legacyChangeWaiters.shift()(change);
+      } else {
+        queuedLegacyChanges.push(change);
+      }
+    });
+    globalThis.waitForPanelReady = () =>
+      new Promise((resolve) => readyResolvers.push(resolve));
+    globalThis.nextChange = () => {
+      if (queuedChanges.length > 0) {
+        return Promise.resolve(queuedChanges.shift());
+      }
+      return new Promise((resolve) => changeWaiters.push(resolve));
+    };
+    globalThis.nextLegacyChange = () => {
+      if (queuedLegacyChanges.length > 0) {
+        return Promise.resolve(queuedLegacyChanges.shift());
+      }
+      return new Promise((resolve) => legacyChangeWaiters.push(resolve));
+    };
+  )");
+
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  const std::string script = base::StringPrintf(
+      R"(
+        (async () => {
+          try {
+            if (typeof chrome.agent.createPane !== 'function' ||
+                typeof chrome.agent.panes.createPane !== 'function') {
+              throw new Error('Expected legacy and namespaced APIs to coexist');
+            }
+
+            if ((await chrome.agent.panes.getCurrentPane()) !== null) {
+              throw new Error('Expected null from service worker');
+            }
+
+            await chrome.agent.setConversations([
+              {
+                id: 'task-1',
+                title: 'Task 1',
+                status: 'ongoing',
+                lastActivityTime: 1000,
+              },
+              {
+                id: 'task-2',
+                title: 'Task 2',
+                status: 'ongoing',
+                lastActivityTime: 2000,
+              },
+            ]);
+
+            const readyPromise = waitForPanelReady();
+            const created = await chrome.agent.panes.createPane({
+              url: 'panel.html',
+              mode: 'cobrowse',
+              targetTabs: [%d],
+              taskId: 'task-1',
+            });
+            if (created.mode !== 'cobrowse' ||
+                created.targetTabs.length !== 1 ||
+                created.targetTabs[0] !== %d ||
+                created.taskId !== 'task-1') {
+              throw new Error('Unexpected created pane: ' +
+                              JSON.stringify(created));
+            }
+            await readyPromise;
+
+            // Inside the pane document, getCurrentPane() resolves to itself.
+            const reply = await chrome.runtime.sendMessage(
+                {type: 'get_current_pane'});
+            if (!reply.pane || reply.pane.paneId !== created.paneId ||
+                reply.pane.taskId !== 'task-1') {
+              throw new Error('Unexpected getCurrentPane: ' +
+                              JSON.stringify(reply));
+            }
+
+            // setPaneTask updates and clears taskId.
+            const relinked =
+                await chrome.agent.panes.setPaneTask(created.paneId, 'task-2');
+            if (relinked.taskId !== 'task-2') {
+              throw new Error('Expected task-2: ' + JSON.stringify(relinked));
+            }
+            const filtered =
+                await chrome.agent.panes.getPanes({taskId: 'task-2'});
+            if (filtered.length !== 1 ||
+                filtered[0].paneId !== created.paneId) {
+              throw new Error('Unexpected getPanes(taskId): ' +
+                              JSON.stringify(filtered));
+            }
+            const cleared =
+                await chrome.agent.panes.setPaneTask(created.paneId);
+            if (cleared.taskId !== undefined) {
+              throw new Error('Expected cleared taskId: ' +
+                              JSON.stringify(cleared));
+            }
+
+            // bindToTabs([]) transitions cobrowse -> hidden and fires both the
+            // namespaced and legacy presentation-changed events.
+            const hiddenChangePromise = nextChange();
+            const hiddenLegacyChangePromise = nextLegacyChange();
+            const hidden =
+                await chrome.agent.panes.bindToTabs(created.paneId, []);
+            const hiddenChange = await hiddenChangePromise;
+            const hiddenLegacyChange = await hiddenLegacyChangePromise;
+            if (hidden.mode !== 'hidden' ||
+                hiddenChange.paneId !== created.paneId ||
+                hiddenChange.previousMode !== 'cobrowse' ||
+                hiddenChange.newMode !== 'hidden' ||
+                hiddenChange.reason !== 'api' ||
+                hiddenLegacyChange.paneId !== created.paneId ||
+                hiddenLegacyChange.newMode !== 'hidden') {
+              throw new Error('Unexpected hidden transition: ' +
+                              JSON.stringify({
+                                hidden,
+                                hiddenChange,
+                                hiddenLegacyChange,
+                              }));
+            }
+
+            // showAsTab promotes hidden -> tab, then showAsPip pops out.
+            const tabChangePromise = nextChange();
+            const asTab = await chrome.agent.panes.showAsTab(created.paneId);
+            const tabChange = await tabChangePromise;
+            if (asTab.mode !== 'tab' || typeof asTab.tabId !== 'number' ||
+                tabChange.newMode !== 'tab') {
+              throw new Error('Unexpected showAsTab: ' +
+                              JSON.stringify({asTab, tabChange}));
+            }
+
+            const pipChangePromise = nextChange();
+            const asPip = await chrome.agent.panes.showAsPip(
+                created.paneId, {bounds: {width: 420, height: 600}});
+            const pipChange = await pipChangePromise;
+            if (asPip.mode !== 'pip' || pipChange.newMode !== 'pip') {
+              throw new Error('Unexpected showAsPip: ' +
+                              JSON.stringify({asPip, pipChange}));
+            }
+
+            // closePane closes and emits closed change event.
+            const closeChangePromise = nextChange();
+            await chrome.agent.panes.closePane(created.paneId);
+            const closeChange = await closeChangePromise;
+            if (closeChange.paneId !== created.paneId ||
+                closeChange.newMode !== 'closed') {
+              throw new Error('Unexpected closeChange: ' +
+                              JSON.stringify(closeChange));
+            }
+
+            // createPaneFromTab claims an existing same-origin tab.
+            const claimReadyPromise = waitForPanelReady();
+            const extTab = await chrome.tabs.create({
+              url: chrome.runtime.getURL('panel.html'),
+              active: false,
+            });
+            await claimReadyPromise;
+            const claimed = await chrome.agent.panes.createPaneFromTab(
+                extTab.id, {targetTabs: [%d], taskId: 'task-1'});
+            if (claimed.mode !== 'cobrowse' ||
+                claimed.targetTabs.length !== 1 ||
+                claimed.targetTabs[0] !== %d ||
+                claimed.taskId !== 'task-1') {
+              throw new Error('Unexpected claimed pane: ' +
+                              JSON.stringify(claimed));
+            }
+            await chrome.agent.panes.closePane(claimed.paneId);
+
+            // Validation paths and tab-mode creation.
+            const expectReject = async (fn, label) => {
+              let rejected = false;
+              try {
+                await fn();
+              } catch (e) {
+                rejected = true;
+              }
+              if (!rejected) {
+                throw new Error('Expected rejection for: ' + label);
+              }
+            };
+            await expectReject(
+                () => chrome.agent.panes.createPane({
+                  url: 'panel.html',
+                  mode: 'pip',
+                  pipBounds: {width: 0, height: 100},
+                }),
+                'non-positive pipBounds');
+            await expectReject(
+                () => chrome.agent.panes.createPane({
+                  url: 'panel.html',
+                  mode: 'pip',
+                  pipBounds: {width: 200, height: 200, left: 10},
+                }),
+                'incomplete pipBounds origin');
+            await expectReject(
+                () => chrome.agent.panes.createPane({
+                  url: 'panel.html',
+                  mode: 'hidden',
+                  taskId: '',
+                }),
+                'empty taskId');
+            await expectReject(
+                () => chrome.agent.panes.createPane({
+                  url: 'panel.html',
+                  mode: 'hidden',
+                  taskId: 'unknown-task',
+                }),
+                'unknown taskId');
+
+            const unknownTabPanes =
+                await chrome.agent.panes.getPanes({targetTab: 999999});
+            if (unknownTabPanes.length !== 0) {
+              throw new Error('Expected [] for unknown targetTab: ' +
+                              JSON.stringify(unknownTabPanes));
+            }
+
+            const tabReadyPromise = waitForPanelReady();
+            const tabPane = await chrome.agent.panes.createPane({
+              url: 'panel.html',
+              mode: 'tab',
+              active: false,
+            });
+            await tabReadyPromise;
+            if (tabPane.mode !== 'tab' || typeof tabPane.tabId !== 'number') {
+              throw new Error('Unexpected tab-mode pane: ' +
+                              JSON.stringify(tabPane));
+            }
+            await expectReject(
+                () => chrome.agent.panes.setPaneTask(tabPane.paneId, ''),
+                'setPaneTask empty taskId');
+            await expectReject(
+                () => chrome.agent.panes.setPaneTask(
+                    tabPane.paneId, 'unknown-task'),
+                'setPaneTask unknown taskId');
+            await expectReject(
+                () => chrome.agent.panes.showAsPip(
+                    tabPane.paneId, {bounds: {width: -1, height: 100}}),
+                'showAsPip invalid bounds');
+            await chrome.agent.panes.closePane(tabPane.paneId);
+
+            chrome.test.sendScriptResult('ok');
+          } catch (error) {
+            chrome.test.sendScriptResult('error:' + (error.message || error));
+          }
+        })();
+      )",
+      base_tab.id, base_tab.id, second_tab.id, second_tab.id);
+
+  EXPECT_EQ("ok", ExecuteScriptInBackgroundPage(extension->id(), script));
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+#if !BUILDFLAG(IS_ANDROID)
+// Tests that `chrome.agent.headlessTabs` is exposed alongside legacy flat
+// `chrome.agent` methods and its stubs reject with "Not implemented.".
+IN_PROC_BROWSER_TEST_F(AgentApiTest, AgentHeadlessTabsSubNamespaceAvailable) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ(true,
+            ExecuteScriptInBackgroundPage(
+                extension->id(),
+                "chrome.test.sendScriptResult("
+                "typeof chrome.agent.setConversations === 'function' && "
+                "typeof chrome.agent.headlessTabs === 'object' && "
+                "typeof chrome.agent.headlessTabs.onCreated?.addListener === "
+                "'function' && "
+                "typeof chrome.agent.headlessTabs.onUpdated?.addListener === "
+                "'function' && "
+                "typeof chrome.agent.headlessTabs.onRemoved?.addListener === "
+                "'function');"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "headlessTabs.create", "'t1'"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "headlessTabs.close", "1"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "headlessTabs.adoptFromTab",
+                              "'t1', 1"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "headlessTabs.toTab", "1"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "headlessTabs.get", "1"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "headlessTabs.query", "'t1'"));
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+// Tests that `chrome.agent.tasks` is exposed alongside legacy flat
+// `chrome.agent` methods and its stubs reject with "Not implemented.".
+IN_PROC_BROWSER_TEST_F(AgentApiTest, AgentTasksSubNamespaceAvailable) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ(
+      true,
+      ExecuteScriptInBackgroundPage(
+          extension->id(),
+          "chrome.test.sendScriptResult("
+          "typeof chrome.agent.startTask === 'function' && "
+          "typeof chrome.agent.tasks === 'object' && "
+          "typeof chrome.agent.tasks.onTaskStopped?.addListener === "
+          "'function' && "
+          "typeof chrome.agent.tasks.onTaskPermissionsChanged?.addListener === "
+          "'function' && "
+          "typeof chrome.agent.tasks.onNavigationReviewRequested?.addListener "
+          "=== 'function');"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.startTask",
+                              "'t1', {title: 'Test'}"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.setTaskPermissions",
+                              "'t1', {}"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.queryTaskPermissions",
+                              "'t1', {}"));
+  EXPECT_EQ(
+      "Not implemented.",
+      CallAgentFunction(extension->id(), "tasks.getTaskPermissions", "'t1'"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.getTasks", ""));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.stopTask", "'t1'"));
+  EXPECT_EQ(
+      "Not implemented.",
+      CallAgentFunction(extension->id(), "tasks.attachSession", "'s1', 't1'"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.setTabStates", "[]"));
+  EXPECT_EQ("Not implemented.",
+            CallAgentFunction(extension->id(), "tasks.setTabInputLocked",
+                              "'t1', 1, false"));
+  EXPECT_EQ(
+      "Not implemented.",
+      CallAgentFunction(extension->id(), "tasks.respondToNavigationReview",
+                        "'req-1', 'allow'"));
 }
 
 }  // namespace extensions

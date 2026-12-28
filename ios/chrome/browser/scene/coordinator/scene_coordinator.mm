@@ -1321,21 +1321,6 @@ void DisplaySafariDataImportAfterClosingViews(
   }];
 }
 
-- (void)showSuggestionsFromGeminiHelpImprove {
-  if (_settingsNavigationController) {
-    [_settingsNavigationController showSuggestionsFromGeminiHelpImprove];
-    return;
-  }
-
-  _settingsNavigationController = [SettingsNavigationController
-      geminiHelpImproveControllerForBrowser:_regularBrowser.get()
-                                   delegate:self];
-
-  [self.activeViewController presentViewController:_settingsNavigationController
-                                          animated:YES
-                                        completion:nil];
-}
-
 // TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
 - (void)showGoogleServicesSettingsFromViewController:
     (UIViewController*)baseViewController {
@@ -2724,6 +2709,27 @@ void DisplaySafariDataImportAfterClosingViews(
   }
   if (completion) {
     completion();
+  }
+}
+
+- (void)forceDismissGeminiFlow {
+  [self stopGeminiEntryFlowCoordinatorWithCompletion:nil];
+  [self stopGeminiLiveFirstRunCoordinator];
+  [self stopGeminiActorFirstRunCoordinatorWithCompletion:nil];
+
+  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
+    // Clear before force-dismissing so any in-flight dismissal completion does
+    // not re-entrantly stop the coordinator.
+    GeminiContainerCoordinator* coordinator = _geminiContainerCoordinator;
+    _geminiContainerCoordinator = nil;
+    [coordinator forceDismiss];
+    return;
+  }
+
+  GeminiBrowserAgent* geminiBrowserAgent =
+      GeminiBrowserAgent::FromBrowser(_regularBrowser.get());
+  if (geminiBrowserAgent) {
+    geminiBrowserAgent->ForceDismissFloaty();
   }
 }
 

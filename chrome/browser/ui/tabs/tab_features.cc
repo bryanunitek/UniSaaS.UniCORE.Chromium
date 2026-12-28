@@ -123,7 +123,6 @@
 #include "chrome/browser/ui/autofill/payments/omnibox_autofill_bubble_controller.h"
 #include "chrome/browser/ui/autofill/payments/omnibox_autofill_page_action_controller.h"
 #include "chrome/browser/ui/autofill/payments/payments_churned_users_bubble_controller.h"
-#include "chrome/browser/ui/autofill/payments/payments_churned_users_page_action_controller.h"
 #include "chrome/browser/ui/autofill/payments/wallet_reminder_notice_bubble_controller.h"
 #include "chrome/browser/ui/autofill/payments/wallet_reminder_notice_page_action_controller.h"
 #include "chrome/browser/ui/blocked_content/framebust_block_tab_helper.h"
@@ -333,6 +332,7 @@
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "chrome/browser/contextual_tasks/search_ai_mode_promo_tab_helper.h"
+#include "chrome/browser/ui/signin/promos/cross_device_signin_qr_promo_bubble_controller.h"
 #include "components/signin/public/base/signin_switches.h"
 #endif
 
@@ -809,9 +809,6 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
 
   if (page_action_controller_->ActionExists(
           kActionShowPaymentsChurnedUsersBubble)) {
-    payments_churned_users_page_action_controller_ =
-        std::make_unique<autofill::PaymentsChurnedUsersPageActionController>(
-            tab, *page_action_controller_);
     payments_churned_users_bubble_controller_ =
         GetUserDataFactory()
             .CreateInstance<autofill::PaymentsChurnedUsersBubbleController>(
@@ -1166,6 +1163,11 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
         GetUserDataFactory()
             .CreateInstance<contextual_tasks::SearchAiModePromoTabHelper>(
                 tab, tab, tab.GetContents());
+  }
+  if (profile->IsRegularProfile() && tab.IsInNormalWindow()) {
+    cross_device_signin_qr_promo_bubble_controller_ =
+        GetUserDataFactory()
+            .CreateInstance<CrossDeviceSigninQrPromoBubbleController>(tab, tab);
   }
 #endif
 
@@ -2262,7 +2264,15 @@ void TabFeatures::CreateTextSelectionActionTabHelper(
   text_selection_action_tab_helper_ =
       GetUserDataFactory()
           .CreateInstance<text_selection::TextSelectionActionTabHelper>(
-              tab, tab, web_contents, base::RepeatingClosure());
+              tab, tab, web_contents,
+              base::BindRepeating(&TabFeatures::DismissGlicSelectionAffordance,
+                                  weak_factory_.GetWeakPtr()));
+}
+
+void TabFeatures::DismissGlicSelectionAffordance() {
+  if (glic_selection_observer_) {
+    glic_selection_observer_->SuppressAffordanceForEntityAction();
+  }
 }
 
 }  // namespace tabs

@@ -5,9 +5,11 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_INSPECTOR_SANDBOX_WORLD_NODE_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_INSPECTOR_SANDBOX_WORLD_NODE_H_
 
+#include <cstdint>
 #include <optional>
 
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
+#include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/heap/member.h"
@@ -17,6 +19,7 @@
 namespace blink {
 
 class AtomicString;
+class CheckVisibilityOptions;
 class ExceptionState;
 class Node;
 class SandboxWorldContext;
@@ -26,7 +29,7 @@ class ScriptState;
 // A sandbox world gets SandboxWorldNode wrappers and never gets wrappers of
 // the Node. All members return primitive values or other SandboxWorldNode
 // objects. No member runs main world script or changes the DOM.
-class SandboxWorldNode final : public ScriptWrappable {
+class CORE_EXPORT SandboxWorldNode final : public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
@@ -36,22 +39,79 @@ class SandboxWorldNode final : public ScriptWrappable {
   String nodeName(ExceptionState&) const;
   String nodeValue(ExceptionState&) const;
   String textContent(ExceptionState&) const;
+  String innerText(ExceptionState&) const;
   String tagName(ExceptionState&) const;
   String id(ExceptionState&) const;
   String className(ExceptionState&) const;
 
   SandboxWorldNode* body(ExceptionState&);
+  SandboxWorldNode* documentElement(ExceptionState&);
+  SandboxWorldNode* head(ExceptionState&);
+  SandboxWorldNode* scrollingElement(ExceptionState&);
+  String URL(ExceptionState&) const;
+  String title(ExceptionState&) const;
+  String readyState(ExceptionState&) const;
+  String referrer(ExceptionState&) const;
+  String visibilityState(ExceptionState&) const;
+  std::optional<bool> hidden(ExceptionState&) const;
+  ScriptValue location(ScriptState*, ExceptionState&) const;
+  SandboxWorldNode* activeElement(ExceptionState&);
+  SandboxWorldNode* getElementById(const String& element_id, ExceptionState&);
+  SandboxWorldNode* elementFromPoint(double x, double y, ExceptionState&);
+  HeapVector<Member<SandboxWorldNode>> elementsFromPoint(double x,
+                                                         double y,
+                                                         ExceptionState&);
   SandboxWorldNode* parentNode(ExceptionState&) const;
+  SandboxWorldNode* parentElement(ExceptionState&);
   SandboxWorldNode* firstChild(ExceptionState&) const;
   SandboxWorldNode* lastChild(ExceptionState&) const;
   SandboxWorldNode* previousSibling(ExceptionState&) const;
   SandboxWorldNode* nextSibling(ExceptionState&) const;
+  SandboxWorldNode* firstElementChild(ExceptionState&);
+  SandboxWorldNode* lastElementChild(ExceptionState&);
+  SandboxWorldNode* previousElementSibling(ExceptionState&);
+  SandboxWorldNode* nextElementSibling(ExceptionState&);
+  uint32_t childElementCount(ExceptionState&) const;
+  bool isConnected(ExceptionState&) const;
+  bool contains(const SandboxWorldNode* other, ExceptionState&) const;
+  SandboxWorldNode* getRootNode(ExceptionState&);
   SandboxWorldNode* shadowRoot(ExceptionState&) const;
+  SandboxWorldNode* host(ExceptionState&);
+  SandboxWorldNode* assignedSlot(ExceptionState&);
+  HeapVector<Member<SandboxWorldNode>> assignedNodes(ExceptionState&);
+  HeapVector<Member<SandboxWorldNode>> assignedElements(ExceptionState&);
   HeapVector<Member<SandboxWorldNode>> children(ExceptionState&) const;
   HeapVector<Member<SandboxWorldNode>> getChildNodes(ExceptionState&) const;
+  HeapVector<Member<SandboxWorldNode>> getElementsByTagName(
+      const String& qualified_name,
+      ExceptionState&);
+  HeapVector<Member<SandboxWorldNode>> getElementsByClassName(
+      const String& class_names,
+      ExceptionState&);
 
+  // Form control values (`value()` / `checked()` / `selected()` /
+  // `selectedIndex()` / `selectedOptions()`), `value` attributes, text under
+  // sensitive elements (`nodeValue()` / `textContent()` / `innerText()`), and
+  // scroll geometry (`scrollWidth()` / `scrollHeight()` / `scrollTop()` /
+  // `scrollLeft()`) are redacted when `Element::ShouldRedactSensitiveContent()`
+  // is true; see //docs/security/sensitive-field-values.md.
   String value(ExceptionState&) const;
   std::optional<bool> checked(ExceptionState&) const;
+  std::optional<bool> disabled(ExceptionState&) const;
+  std::optional<bool> readOnly(ExceptionState&) const;
+  std::optional<bool> required(ExceptionState&) const;
+  std::optional<bool> multiple(ExceptionState&) const;
+  std::optional<bool> selected(ExceptionState&) const;
+  std::optional<int32_t> selectedIndex(ExceptionState&) const;
+  HeapVector<Member<SandboxWorldNode>> options(ExceptionState&);
+  HeapVector<Member<SandboxWorldNode>> selectedOptions(ExceptionState&);
+  String placeholder(ExceptionState&) const;
+  String type(ExceptionState&) const;
+  String name(ExceptionState&) const;
+  String href(ExceptionState&) const;
+  String src(ExceptionState&) const;
+  String alt(ExceptionState&) const;
+  std::optional<int32_t> tabIndex(ExceptionState&) const;
 
   bool hasAttribute(const String& name, ExceptionState&) const;
   String getAttribute(const String& name, ExceptionState&) const;
@@ -65,6 +125,18 @@ class SandboxWorldNode final : public ScriptWrappable {
   SandboxWorldNode* closest(const String& selectors, ExceptionState&) const;
   bool matches(const String& selectors, ExceptionState&) const;
   ScriptValue getBoundingClientRect(ScriptState*, ExceptionState&) const;
+  ScriptValue getClientRects(ScriptState*, ExceptionState&) const;
+  std::optional<int32_t> scrollWidth(ExceptionState&) const;
+  std::optional<int32_t> scrollHeight(ExceptionState&) const;
+  std::optional<double> scrollTop(ExceptionState&) const;
+  std::optional<double> scrollLeft(ExceptionState&) const;
+  std::optional<int32_t> clientWidth(ExceptionState&) const;
+  std::optional<int32_t> clientHeight(ExceptionState&) const;
+  std::optional<int32_t> offsetWidth(ExceptionState&) const;
+  std::optional<int32_t> offsetHeight(ExceptionState&) const;
+  std::optional<int32_t> offsetTop(ExceptionState&) const;
+  std::optional<int32_t> offsetLeft(ExceptionState&) const;
+  bool checkVisibility(CheckVisibilityOptions* options, ExceptionState&) const;
 
   // Web IDL named property getter/query/enumerator backed by
   // SandboxWorldObjectMirror.

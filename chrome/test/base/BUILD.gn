@@ -453,7 +453,7 @@ source_set("testing_browser_process") {
     "//chrome/browser/upgrade_detector",
     "//chrome/common:buildflags",
     "//components/safe_browsing:buildflags",
-    "//components/signin/core/browser",
+    "//components/signin/public/browser",
     "//extensions/buildflags",
     "//media:media_buildflags",
     "//printing/buildflags",
@@ -477,7 +477,7 @@ source_set("testing_browser_process_impl") {
     "//chrome/browser",
     "//chrome/browser:browser_process_platform_part",
     "//chrome/common:buildflags",
-    "//components/signin/core/browser",
+    "//components/signin/public/browser",
     "//extensions/buildflags",
     "//media:media_buildflags",
     "//printing/buildflags",
@@ -643,7 +643,7 @@ source_set("chrome_unit_test_suite") {
       "//chrome/browser/web_applications/isolated_web_apps",
     ]
   }
-  if (enable_extensions) {
+  if (enable_extensions_core) {
     deps += [ "//extensions/common" ]
   }
 }
@@ -919,13 +919,13 @@ if (!is_android) {
       "//chrome/browser/ui:toolbar_controller_util",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/browser_window:create_browser_window",
+      "//chrome/browser/ui/initial_webui:utils",
+      "//chrome/browser/ui/initial_webui:window_creation",
       "//chrome/browser/ui/navigator",
       "//chrome/browser/ui/omnibox",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/tabs:tab",
       "//chrome/browser/ui/views/toolbar:test_support",
-      "//chrome/browser/ui/waap:waap_utils",
-      "//chrome/browser/ui/waap:window_creation",
       "//chrome/browser/ui/webui/whats_new",
       "//chrome/common",
       "//chrome/renderer",
@@ -1387,11 +1387,11 @@ if (!is_android) {
       "//chrome/browser/preloading:test_support",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/browser_window:create_browser_window",
+      "//chrome/browser/ui/initial_webui:utils",
+      "//chrome/browser/ui/initial_webui:window_metrics_manager",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/toolbar",
-      "//chrome/browser/ui/waap:waap_utils",
-      "//chrome/browser/ui/waap:window_metrics_manager",
       "//chrome/common",
       "//content/public/browser",
       "//content/test:test_support",
@@ -1744,8 +1744,8 @@ if (use_aura || is_android || is_mac) {
       ]
     } else if (is_android) {
       sources += [ "android/drag_and_drop_test_utils_android.cc" ]
+      public_deps += [ "//chrome/test:drag_and_drop_test_support_jni_headers" ]
       deps += [
-        "//chrome/test:drag_and_drop_test_support_jni_headers",
         "//content/public/android:jar_jni",
         "//content/public/common",
         "//net",

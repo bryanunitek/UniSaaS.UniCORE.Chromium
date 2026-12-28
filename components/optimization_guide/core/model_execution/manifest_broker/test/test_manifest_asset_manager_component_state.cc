@@ -11,6 +11,7 @@
 
 #include "base/byte_size.h"
 #include "base/callback_list.h"
+#include "base/check.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/files/file_path.h"
@@ -26,6 +27,7 @@
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager_delegate.h"
 #include "components/optimization_guide/core/model_execution/test/fake_component_update_service.h"
 #include "testing/gmock/include/gmock/gmock.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 
 namespace optimization_guide {
 
@@ -72,8 +74,8 @@ class TestManifestAssetManagerComponentState::DelegateImpl final
   base::CallbackListSubscription ListenForManifestReady(
       ReadyCallback on_ready) override {
     if (state_) {
-      if (state_->manifest_path_) {
-        on_ready.Run(*state_->manifest_path_);
+      if (state_->manifest_install_completed_) {
+        on_ready.Run(state_->manifest_path_);
       }
       return state_->manifest_ready_callbacks_.Add(std::move(on_ready));
     }
@@ -110,6 +112,7 @@ class TestManifestAssetManagerComponentState::DelegateImpl final
     registration.target.public_key_hex = public_key_hex;
     registration.target.version = std::nullopt;
     registration.pending_uninstall = true;
+    ++registration.uninstall_count;
 
     if (!state_->defer_registration_callbacks_) {
       state_->RunPendingRegistrations(registration);
@@ -166,7 +169,7 @@ class TestManifestAssetManagerComponentState::DelegateImpl final
               }
             },
             state_, std::move(callback),
-            state_ ? state_->free_disk_space_ : base::ByteSize(0)));
+            state_ ? state_->free_disk_space_ : std::nullopt));
   }
 
   void GetStagingFreeDiskSpace(
@@ -337,13 +340,16 @@ void TestManifestAssetManagerComponentState::RunPendingRegistrations(
   }
   if (registration.pending_uninstall) {
     registration.pending_uninstall = false;
-    installed_components_.erase(registration.target.public_key_hex);
+    if (!uninstall_leaves_files_) {
+      installed_components_.erase(registration.target.public_key_hex);
+    }
     if (manager_) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
           base::BindOnce(
               &ManifestAssetManagerDelegate::AssetManager::OnAssetUninstalled,
-              manager_, registration.target.public_key_hex));
+              manager_, registration.target.public_key_hex,
+              uninstall_leaves_files_));
     }
   }
 }
@@ -427,9 +433,14 @@ void TestManifestAssetManagerComponentState::UpdateManifest(
   // registered. However, we usually call this Update when "shutdown" to
   // simulate starting up with a new manifest after getting the new manifest but
   // not applying it yet.
-  manifest_path_ = manifest_dir->path();
-  manifest_ready_callbacks_.Notify(*manifest_path_);
-  manifest_assets_.push_back(std::move(manifest_dir));
+  manifest_install_completed_ = true;
+  if (manifest_dir) {
+    manifest_path_ = manifest_dir->path();
+    manifest_assets_.push_back(std::move(manifest_dir));
+  } else {
+    manifest_path_.reset();
+  }
+  manifest_ready_callbacks_.Notify(manifest_path_);
 }
 
 void TestManifestAssetManagerComponentState::UpdateBaseModel(
@@ -486,7 +497,7 @@ void TestManifestAssetManagerComponentState::SimulateExternalUninstall(
       FROM_HERE,
       base::BindOnce(
           &ManifestAssetManagerDelegate::AssetManager::OnAssetUninstalled,
-          manager_, public_key));
+          manager_, public_key, /*files_remaining=*/false));
 }
 
 void TestManifestAssetManagerComponentState::SimulateDownloadFailed(
@@ -524,6 +535,12 @@ int TestManifestAssetManagerComponentState::GetRegistrationCount(
     const std::string& public_key) const {
   auto it = registrations_.find(public_key);
   return it == registrations_.end() ? 0 : it->second.registration_count;
+}
+
+int TestManifestAssetManagerComponentState::GetUninstallCount(
+    const std::string& public_key) const {
+  auto it = registrations_.find(public_key);
+  return it == registrations_.end() ? 0 : it->second.uninstall_count;
 }
 
 bool TestManifestAssetManagerComponentState::IsRegistered(
@@ -574,6 +591,15 @@ bool TestManifestAssetManagerComponentState::IsInstalled(
 bool TestManifestAssetManagerComponentState::IsUninstalled(
     const std::string& public_key) const {
   return !installed_components_.contains(public_key);
+}
+
+void TestManifestAssetManagerComponentState::SendAssetReady(
+    const std::string& public_key,
+    const base::Version& version,
+    const base::FilePath& install_dir) {
+  if (manager_) {
+    manager_->OnAssetReady(public_key, version, install_dir);
+  }
 }
 
 void TestManifestAssetManagerComponentState::SendUpdateEvent(

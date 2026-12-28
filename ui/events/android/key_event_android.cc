@@ -16,11 +16,11 @@ using jni_zero::ScopedJavaLocalRef;
 
 namespace ui {
 
-KeyEventAndroid::KeyEventAndroid(jni_zero::JavaRef<jobject> key_event) {
+KeyEventAndroid::KeyEventAndroid(jni_zero::JavaRef<JKeyEvent> key_event) {
   event_.Reset(key_event);
 
   JNIEnv* env = AttachCurrentThread();
-  key_code_ = JNI_KeyEvent::Java_KeyEvent_getKeyCode(env, event_);
+  key_code_ = event_->getKeyCode(env);
 }
 
 KeyEventAndroid::KeyEventAndroid(int action, int key_code, int meta_state)
@@ -31,9 +31,8 @@ KeyEventAndroid::KeyEventAndroid(int action, int key_code, int meta_state)
   int event_time = 0;
   int repeat = 0;
 
-  jni_zero::ScopedJavaLocalRef<jobject> event =
-      JNI_KeyEvent::Java_KeyEvent_Constructor(
-          env, down_time, event_time, action, key_code, repeat, meta_state);
+  jni_zero::ScopedJavaLocalRef<JKeyEvent> event = KeyEventJni::New(
+      env, down_time, event_time, action, key_code, repeat, meta_state);
 
   event_.Reset(event);
 }
@@ -44,18 +43,18 @@ KeyEventAndroid& KeyEventAndroid::KeyEventAndroid::operator=(
 
 KeyEventAndroid::~KeyEventAndroid() = default;
 
-ScopedJavaLocalRef<jobject> KeyEventAndroid::GetJavaObject() const {
-  return ScopedJavaLocalRef<jobject>(event_);
+ScopedJavaLocalRef<JKeyEvent> KeyEventAndroid::GetJavaObject() const {
+  return ScopedJavaLocalRef<JKeyEvent>(event_);
 }
 
 int KeyEventAndroid::MetaState() const {
   JNIEnv* env = AttachCurrentThread();
-  return JNI_KeyEvent::Java_KeyEvent_getMetaState(env, event_);
+  return event_->getMetaState(env);
 }
 
 int KeyEventAndroid::Action() const {
   JNIEnv* env = AttachCurrentThread();
-  return JNI_KeyEvent::Java_KeyEvent_getAction(env, event_);
+  return event_->getAction(env);
 }
 
 }  // namespace ui

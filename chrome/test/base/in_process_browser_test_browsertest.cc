@@ -18,9 +18,9 @@
 #include "chrome/browser/preloading/scoped_prewarm_feature_list.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_utils.h"
+#include "chrome/browser/ui/initial_webui/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
-#include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_view_host.h"
@@ -139,7 +139,7 @@ IN_PROC_BROWSER_TEST_F(InProcessBrowserTest,
   EXPECT_EQ(BrowserWindowInterface::TYPE_NORMAL, new_browser->GetType());
   auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
   ASSERT_TRUE(manager);
-  EXPECT_EQ(waap::NewWindowCreationSource::kTest,
+  EXPECT_EQ(initial_webui::NewWindowCreationSource::kTest,
             manager->GetCreationSourceForTesting());
 }
 
@@ -159,7 +159,7 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(BrowserWindowInterface::TYPE_NORMAL, new_browser->GetType());
   auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
   ASSERT_TRUE(manager);
-  EXPECT_EQ(waap::NewWindowCreationSource::kTest,
+  EXPECT_EQ(initial_webui::NewWindowCreationSource::kTest,
             manager->GetCreationSourceForTesting());
 }
 

@@ -17,13 +17,13 @@
         // show up in the log first.
         window.initialHiddenController = new AbortController();
         window.toolManager.registerTool(
-            { name: "initial_hidden_tool", execute: echo },
-            { signal: window.initialHiddenController.signal });
+            { name: "initial_hidden_tool", execute: echo,
+              signal: window.initialHiddenController.signal });
         window.initialVisibleController = new AbortController();
         window.toolManager.registerTool(
             { name: "initial_visible_tool", execute: echo,
-              naturalLanguageProperties },
-            { signal: window.initialVisibleController.signal });
+              naturalLanguageProperties,
+              signal: window.initialVisibleController.signal });
 
         window.registerNewTools = function() {
           window.toolManager.registerTool(
@@ -40,11 +40,14 @@
           window.initialVisibleController.abort();
         };
 
+        // Executes the tool called name with Tool#execute(), which is what
+        // runs tools without natural language properties, and returns the
+        // JSON of its result, or the message of its rejection.
         window.executeFromPage = async function(name) {
           const tools = await document.modelContext.getTools();
           const tool = tools.find(tool => tool.name === name);
           try {
-            return await document.modelContext.executeTool(tool, {});
+            return JSON.stringify(await tool.execute({}));
           } catch (e) {
             return e.message;
           }

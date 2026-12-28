@@ -14,16 +14,17 @@ use scoped_refptr::ScopedRefPtr;
 use sequenced_task_runner::SequencedTaskRunnerHandle;
 use std::sync::{Arc, RwLock};
 
-fn get_test_ref_ptr(
+/// # Safety
+/// `b` must be non-null, properly aligned, and point to an initialized `bool`
+/// that remains valid for the entire lifetime of the returned `ScopedRefPtr`
+/// (as `~TestRefCounted()` writes to `*b` on destruction).
+unsafe fn get_test_ref_ptr(
     b: *mut bool,
 ) -> ScopedRefPtr<sequenced_task_runner_test_bridge::ffi::TestRefCounted> {
-    // SAFETY: CreateTestRefCounted provides a released pointer
-    unsafe {
-        ScopedRefPtr::wrap_ref_counted(
-            sequenced_task_runner_test_bridge::ffi::CreateTestRefCounted(&mut *b),
-        )
-    }
-    .unwrap()
+    // SAFETY: Caller guarantees `b` is valid until `TestRefCounted` is dropped.
+    let raw_ptr = unsafe { sequenced_task_runner_test_bridge::ffi::CreateTestRefCounted(b) };
+    // SAFETY: `CreateTestRefCounted` returns a pointer with an owned ref-count.
+    unsafe { ScopedRefPtr::wrap_ref_counted(raw_ptr) }.unwrap()
 }
 
 #[gtest(RustSequences, TestScopedRefPtr)]
@@ -31,7 +32,9 @@ fn test_scoped_refptr() {
     // Put the flag in an UnsafeCell so Rust won't move it around while C++
     // has it, and the borrow checker won't stop us from examining it.
     let destroyed_flag: std::cell::UnsafeCell<bool> = false.into();
-    let test_ref_counted_ptr = get_test_ref_ptr(destroyed_flag.get());
+    // SAFETY: `destroyed_flag` is initialized and lives on the stack for the
+    // entire test, outliving `test_ref_counted_ptr` and any clones.
+    let test_ref_counted_ptr = unsafe { get_test_ref_ptr(destroyed_flag.get()) };
     expect_true!(test_ref_counted_ptr.HasOneRef());
     expect_true!(test_ref_counted_ptr.HasAtLeastOneRef());
     // SAFETY: We're single-threaded so nothing else is examining this bool

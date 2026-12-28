@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string_view>
 
 #include "base/functional/bind.h"
@@ -747,11 +748,11 @@ IN_PROC_BROWSER_TEST_P(TabViewTest, LogsTabCloseMetrics_SplitView) {
   base::UserActionTester user_action_tester;
 
   AppendSplitTab();
+  FinishAnimationsAndLayout();
   TabCollectionNode* tab_node = root_node()->GetNodeForHandle(
       tab_strip_model()->GetActiveTab()->GetHandle());
   TabCloseButton* close_button =
       views::AsViewClass<TabView>(tab_node->view())->close_button_for_testing();
-  WaitForLayout(tab_node->view());
   ASSERT_TRUE(close_button->GetVisible());
 
   close_button->button_controller()->NotifyClick();
@@ -762,13 +763,13 @@ IN_PROC_BROWSER_TEST_P(TabViewTest, LogsTabCloseMetrics_SplitView) {
   user_action_tester.ResetCounts();
 
   AppendSplitTab();
+  FinishAnimationsAndLayout();
   tab_node = root_node()->GetNodeForHandle(
       tab_strip_model()
           ->GetTabAtIndex(tab_strip_model()->active_index() + 1)
           ->GetHandle());
   close_button =
       views::AsViewClass<TabView>(tab_node->view())->close_button_for_testing();
-  WaitForLayout(tab_node->view());
   ASSERT_TRUE(close_button->GetVisible());
 
   close_button->button_controller()->NotifyClick();
@@ -1043,288 +1044,6 @@ IN_PROC_BROWSER_TEST_P(TabViewTest, HoverCardRefreshesOnDocumentTitleUpdate) {
   ASSERT_EQ(title_watcher.WaitAndGetTitle(), u"Dynamic Title");
 
   EXPECT_EQ(bubble->GetTitleViewForTesting()->GetText(), u"Dynamic Title");
-}
-
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
-// Verifies that horizontal tabs ignore mouse enter/move in the bottom 6px
-// hover-card overlap deadzone on Linux/ChromeOS and activate hover once the
-// cursor crosses above it, while vertical tabs have no bottom deadzone.
-IN_PROC_BROWSER_TEST_P(TabViewTest, BottomHoverCardOverlapDeadzone) {
-  constexpr int kHoverCardOverlap = 6;
-  TabHoverCardController::set_disable_animations_for_testing(true);
-  base::ScopedClosureRunner reset_animations(base::BindOnce(
-      &TabHoverCardController::set_disable_animations_for_testing, false));
-  tab_strip_collection_controller()
-      ->animation_coordinator()
-      .StopAllAnimationsForTesting();
-  RunScheduledLayouts();
-  ResetTabHoverStates();
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-
-  TabView* const tab0 = GetTabView(0);
-  ASSERT_NE(tab0, nullptr);
-  ASSERT_GT(tab0->height(), kHoverCardOverlap);
-  ASSERT_FALSE(tab0->IsHovering());
-  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
-  views::View* const tab0_view = tab0;
-  const int mid_x = tab0->width() / 2;
-
-  const gfx::Point bottom_edge(mid_x, tab0->height() - 1);
-  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered,
-                                           bottom_edge, bottom_edge,
-                                           ui::EventTimeForNow(), 0, 0));
-
-  // Vertical tabs have no bottom overlap deadzone, so entering the bottom edge
-  // hovers immediately.
-  if (GetParam() == TabStripOrientation::kVertical) {
-    EXPECT_TRUE(tab0->IsHovering());
-    EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-    EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-    return;
-  }
-
-  EXPECT_FALSE(tab0->IsHovering());
-  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), nullptr);
-
-  // The top boundary of the 6px deadzone (`height - 6`) is still ignored.
-  const gfx::Point deadzone_top(mid_x, tab0->height() - kHoverCardOverlap);
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved,
-                                         deadzone_top, deadzone_top,
-                                         ui::EventTimeForNow(), 0, 0));
-
-  EXPECT_FALSE(tab0->IsHovering());
-  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), nullptr);
-
-  // Crossing above the deadzone triggers hover and shows the hover card.
-  const gfx::Point above_deadzone(mid_x,
-                                  tab0->height() - kHoverCardOverlap - 1);
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved,
-                                         above_deadzone, above_deadzone,
-                                         ui::EventTimeForNow(), 0, 0));
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-}
-
-// Verifies that RootView-dispatched mouse moves onto a tab's close button (both
-// directly and when crossing upward from the horizontal bottom deadzone) hover
-// the tab and show its hover card.
-IN_PROC_BROWSER_TEST_P(TabViewTest,
-                       RootViewCloseButtonEnterAndDeadzoneTransitionHoverTab) {
-  TabHoverCardController::set_disable_animations_for_testing(true);
-  base::ScopedClosureRunner reset_animations(base::BindOnce(
-      &TabHoverCardController::set_disable_animations_for_testing, false));
-  tab_strip_collection_controller()
-      ->animation_coordinator()
-      .StopAllAnimationsForTesting();
-  RunScheduledLayouts();
-  ResetTabHoverStates();
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-
-  TabView* const tab0 = GetTabView(0);
-  ASSERT_NE(tab0, nullptr);
-  TabCloseButton* const close_button = tab0->close_button_for_testing();
-  ASSERT_NE(close_button, nullptr);
-  ASSERT_TRUE(close_button->GetVisible());
-  views::View* const root_view = tab0->GetWidget()->GetRootView();
-  ASSERT_NE(root_view, nullptr);
-
-  auto move_in_root = [root_view](const gfx::Point& point) {
-    root_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, point,
-                                           point, ui::EventTimeForNow(), 0, 0));
-  };
-  const gfx::Point close_center_in_root = views::View::ConvertPointToTarget(
-      close_button, root_view, close_button->GetLocalBounds().CenterPoint());
-  const gfx::Point below_tab_in_root = views::View::ConvertPointToTarget(
-      tab0, root_view,
-      gfx::Point(close_button->bounds().CenterPoint().x(),
-                 tab0->height() + 20));
-  const gfx::Point deadzone_in_root = views::View::ConvertPointToTarget(
-      tab0, root_view,
-      gfx::Point(close_button->bounds().CenterPoint().x(), tab0->height() - 2));
-
-  move_in_root(below_tab_in_root);
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-  ASSERT_FALSE(tab0->IsHovering());
-  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
-
-  // Direct entry onto the close button via RootView verifies that child-to-tab
-  // coordinate conversion avoids RootView's unconverted enter coordinates.
-  move_in_root(close_center_in_root);
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-
-  move_in_root(below_tab_in_root);
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-  ASSERT_FALSE(tab0->IsHovering());
-  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
-
-  // Entering the deadzone first and then moving onto the close button does not
-  // trigger a second `TabView` enter, so `ChildMouseEventHandler` must recover
-  // hover on child `kMouseEntered`.
-  move_in_root(deadzone_in_root);
-  if (GetParam() == TabStripOrientation::kHorizontal) {
-    EXPECT_FALSE(tab0->IsHovering());
-    EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
-  }
-
-  move_in_root(close_center_in_root);
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-}
-#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
-
-// Verifies that dismissing an open hover card suppresses re-opening on
-// subsequent `OnMouseMoved()` events until the cursor exits and re-enters the
-// tab.
-IN_PROC_BROWSER_TEST_P(TabViewTest,
-                       DismissedHoverCardDoesNotReopenOnMouseMoveUntilExit) {
-  TabHoverCardController::set_disable_animations_for_testing(true);
-  base::ScopedClosureRunner reset_animations(base::BindOnce(
-      &TabHoverCardController::set_disable_animations_for_testing, false));
-  tab_strip_collection_controller()
-      ->animation_coordinator()
-      .StopAllAnimationsForTesting();
-  RunScheduledLayouts();
-  ResetTabHoverStates();
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-
-  TabView* const tab0 = GetTabView(0);
-  ASSERT_NE(tab0, nullptr);
-  views::View* const tab0_view = tab0;
-  const gfx::Point center(tab0->width() / 2, tab0->height() / 2);
-
-  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
-                                           center, ui::EventTimeForNow(), 0,
-                                           0));
-  ASSERT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
-
-  // Mouse movement while still inside the tab must not reopen a dismissed card.
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
-                                         center, ui::EventTimeForNow(), 0, 0));
-
-  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
-
-  // Exiting clears `mouse_hovered_`, allowing the next entry to show the card
-  // again.
-  tab0_view->OnMouseExited(ui::MouseEvent(ui::EventType::kMouseExited, center,
-                                          center, ui::EventTimeForNow(), 0, 0));
-  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
-                                           center, ui::EventTimeForNow(), 0,
-                                           0));
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-}
-
-IN_PROC_BROWSER_TEST_P(TabViewTest,
-                       HideHoverAndReparentingResetMouseHoverState) {
-  TabHoverCardController::set_disable_animations_for_testing(true);
-  base::ScopedClosureRunner reset_animations(base::BindOnce(
-      &TabHoverCardController::set_disable_animations_for_testing, false));
-  tab_strip_collection_controller()
-      ->animation_coordinator()
-      .StopAllAnimationsForTesting();
-  RunScheduledLayouts();
-  ResetTabHoverStates();
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-
-  TabView* const tab0 = GetTabView(0);
-  ASSERT_NE(tab0, nullptr);
-  views::View* const tab0_view = tab0;
-  const gfx::Point center(tab0->width() / 2, tab0->height() / 2);
-
-  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
-                                           center, ui::EventTimeForNow(), 0,
-                                           0));
-  ASSERT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-  tab0->HideHover(TabStyle::HideHoverStyle::kImmediate);
-
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
-                                         center, ui::EventTimeForNow(), 0, 0));
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-
-  // Grouping reparents `tab0` across containers (triggering `RemovedFromWidget`
-  // without `OnMouseExited`), which must also reset `mouse_hovered_`.
-  tab_strip_model()->AddToNewGroup({0});
-  tab_strip_collection_controller()
-      ->animation_coordinator()
-      .StopAllAnimationsForTesting();
-  RunScheduledLayouts();
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-  ASSERT_EQ(GetTabView(0), tab0);
-  ASSERT_FALSE(tab0->IsHovering());
-
-  const gfx::Point grouped_center(tab0->width() / 2, tab0->height() / 2);
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved,
-                                         grouped_center, grouped_center,
-                                         ui::EventTimeForNow(), 0, 0));
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
-}
-
-IN_PROC_BROWSER_TEST_P(TabViewTest,
-                       TouchSynthesizedMouseEventsDoNotShowHoverCard) {
-  TabHoverCardController::set_disable_animations_for_testing(true);
-  base::ScopedClosureRunner reset_animations(base::BindOnce(
-      &TabHoverCardController::set_disable_animations_for_testing, false));
-  tab_strip_collection_controller()
-      ->animation_coordinator()
-      .StopAllAnimationsForTesting();
-  RunScheduledLayouts();
-  ResetTabHoverStates();
-  hover_card_controller()->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-
-  TabView* const tab0 = GetTabView(0);
-  ASSERT_NE(tab0, nullptr);
-  ASSERT_FALSE(tab0->IsHovering());
-  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
-  views::View* const tab0_view = tab0;
-  const gfx::Point center(tab0->width() / 2, tab0->height() / 2);
-
-  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
-                                           center, ui::EventTimeForNow(),
-                                           ui::EF_FROM_TOUCH, 0));
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
-                                         center, ui::EventTimeForNow(),
-                                         ui::EF_FROM_TOUCH, 0));
-
-  EXPECT_FALSE(tab0->IsHovering());
-  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), nullptr);
-
-  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
-                                         center, ui::EventTimeForNow(), 0, 0));
-
-  EXPECT_TRUE(tab0->IsHovering());
-  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
-  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
 }
 
 IN_PROC_BROWSER_TEST_P(TabViewTest, MultiSelectUserActions) {
@@ -1804,7 +1523,6 @@ class TabViewTabMutingEnabledTest : public TabViewTest {
       override {
     auto enabled = TabViewTest::GetEnabledFeatures();
     enabled.push_back({media::kEnableTabMuting, {}});
-    enabled.push_back({features::kTabStripDeclutter, {}});
     return enabled;
   }
 };
@@ -2204,13 +1922,6 @@ IN_PROC_BROWSER_TEST_F(VerticalTabViewTest,
 
 class HorizontalTabViewTest : public TabViewTestBase {
  public:
-  const std::vector<base::test::FeatureRef> GetDisabledFeatures() override {
-    auto disabled =
-        TabStripBrowserTestMixin<InProcessBrowserTest>::GetDisabledFeatures();
-    disabled.push_back(features::kTabStripDeclutter);
-    return disabled;
-  }
-
   void SetUpOnMainThread() override {
     TabViewTestBase::SetUpOnMainThread();
     ResetTabHoverStates();
@@ -2242,7 +1953,8 @@ class HorizontalTabViewTest : public TabViewTestBase {
       EXPECT_EQ(has_alert, showing_alert_indicator);
       EXPECT_FALSE(title->GetVisible());
       EXPECT_FALSE(showing_close_button);
-    } else if (tab.IsActive()) {
+    } else if (tab.IsActive() &&
+               !features::IsTabStripDeclutterActiveTabCloseHideEnabled()) {
       EXPECT_TRUE(showing_close_button);
       switch (visible_icon_count) {
         case 1:
@@ -2258,7 +1970,7 @@ class HorizontalTabViewTest : public TabViewTestBase {
           EXPECT_TRUE(has_alert);
           break;
       }
-    } else {  // Tab not active and not pinned tab.
+    } else {  // Tab not active and not pinned tab, or active declutter.
       switch (visible_icon_count) {
         case 1:
           EXPECT_FALSE(showing_close_button);
@@ -2282,15 +1994,27 @@ class HorizontalTabViewTest : public TabViewTestBase {
     // centered on the contents bounds.
     const gfx::Rect contents_bounds = tab.GetContentsBounds();
     const gfx::Rect alert_bounds = alert_indicator->bounds();
-    const bool center_icon = !tab.pinned() && !tab.IsActive() &&
-                             contents_bounds.width() <
-                                 (showing_alert_indicator ? alert_bounds.width()
-                                                          : gfx::kFaviconSize);
+    const int max_width_to_center_icon =
+        GetLayoutConstant(LayoutConstant::kTabPreTitlePadding) +
+        GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding);
+    const int single_icon_width =
+        showing_alert_indicator
+            ? alert_bounds.width()
+            : (showing_icon
+                   ? gfx::kFaviconSize
+                   : GetLayoutConstant(LayoutConstant::kTabCloseButtonSize) +
+                         GetLayoutConstant(
+                             LayoutConstant::kTabAfterTitlePadding));
+    const bool center_icon =
+        !tab.pinned() && visible_icon_count == 1 &&
+        contents_bounds.width() - single_icon_width < max_width_to_center_icon;
     if (showing_icon) {
       gfx::Rect icon_bounds = icon->bounds();
       icon_bounds.Inset(icon->GetInsets());
       if (center_icon) {
-        EXPECT_LE(icon_bounds.x(), contents_bounds.x());
+        EXPECT_LE(std::abs(icon_bounds.CenterPoint().x() -
+                           tab.GetLocalBounds().CenterPoint().x()),
+                  1);
       } else {
         EXPECT_LE(contents_bounds.x(), icon_bounds.x());
       }
@@ -2316,7 +2040,9 @@ class HorizontalTabViewTest : public TabViewTestBase {
         EXPECT_LE(title->bounds().right(), alert_bounds.x());
       }
       if (center_icon) {
-        EXPECT_LE(contents_bounds.right(), alert_bounds.right());
+        EXPECT_LE(std::abs(alert_bounds.CenterPoint().x() -
+                           tab.GetLocalBounds().CenterPoint().x()),
+                  1);
       } else {
         EXPECT_LE(alert_bounds.right(), contents_bounds.right());
       }
@@ -2428,6 +2154,9 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
   const int width = tab_view->tab_styling()->GetContentsInsets().width() +
                     close_button_width + alert_icon_width + gfx::kFaviconSize -
                     1;
+  // Hover the active tab so its close button stays visible instead of being
+  // hidden by declutter, allowing the alert indicator to evict the favicon.
+  tab_view->UpdateHovered(true);
   tab_view->SetBounds(0, 0, width, height);
   LayoutTab(tab_view);
   ASSERT_TRUE(icon->GetVisible());
@@ -2484,6 +2213,9 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
   const int narrow_width =
       tab_view->tab_styling()->GetContentsInsets().width() +
       close_button_width + gfx::kFaviconSize - 1;
+  // Hover the active tab so its close button stays visible instead of being
+  // hidden by declutter, evicting the favicon at `narrow_width`.
+  tab_view->UpdateHovered(true);
   tab_view->SetBounds(0, 0, narrow_width, height);
   LayoutTab(tab_view);
   ASSERT_FALSE(tab_view->GetTabIconForTesting()->GetVisible());
@@ -3010,10 +2742,16 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, SmallTabsHideCloseButton) {
   ASSERT_TRUE(tab_view);
   EXPECT_FALSE(tab_view->IsActive());
 
+  const bool use_declutter_threshold =
+      features::IsTabStripDeclutterInactiveTabCloseHideEnabled();
   constexpr int kMinimumContentsWidthForCloseButtons = 68;
   const int height = GetLayoutConstant(LayoutConstant::kTabHeight);
-  const int width = tab_view->tab_styling()->GetContentsInsets().width() +
-                    kMinimumContentsWidthForCloseButtons;
+  const int width =
+      tab_view->tab_styling()->GetContentsInsets().width() +
+      (use_declutter_threshold
+           ? gfx::kFaviconSize +
+                 features::kTabStripDeclutterMaxTabWidthForCloseHide.Get() + 1
+           : kMinimumContentsWidthForCloseButtons);
   tab_view->SetBounds(0, 0, width, height);
   LayoutTab(tab_view);
   const views::View* close = tab_view->close_button_for_testing();
@@ -3078,23 +2816,49 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
   const int min_width_for_close_and_alert =
       insets_width + close_button_width + alert_icon_width;
 
-  tab_view->SetBounds(
-      0, 0, min_width_for_close_and_alert + gfx::kFaviconSize - 1, height);
-  LayoutTab(tab_view);
-  EXPECT_FALSE(tab_view->GetTabIconForTesting()->GetVisible());
+  if (features::IsTabStripDeclutterActiveTabCloseHideEnabled()) {
+    const int min_width_for_all =
+        min_width_for_close_and_alert + gfx::kFaviconSize;
+    tab_view->SetBounds(0, 0, min_width_for_all, height);
+    LayoutTab(tab_view);
+    EXPECT_TRUE(tab_view->GetTabIconForTesting()->GetVisible());
+    EXPECT_TRUE(close->GetVisible());
+    EXPECT_TRUE(alert->GetVisible());
 
-  tab_view->SetBounds(0, 0, min_width_for_close_and_alert, height);
-  LayoutTab(tab_view);
-  EXPECT_TRUE(close->GetVisible());
-  EXPECT_TRUE(alert->GetVisible());
+    // The alert indicator moves closer because the extra padding is gone.
+    EXPECT_LT(close->x() - alert->bounds().right(), original_spacing);
 
-  // The alert indicator moves closer because the extra padding is gone.
-  EXPECT_LT(close->x() - alert->bounds().right(), original_spacing);
+    tab_view->SetBounds(0, 0, min_width_for_all - 1, height);
+    LayoutTab(tab_view);
+    EXPECT_TRUE(tab_view->GetTabIconForTesting()->GetVisible());
+    EXPECT_FALSE(close->GetVisible());
+    EXPECT_TRUE(alert->GetVisible());
 
-  tab_view->SetBounds(0, 0, min_width_for_close_and_alert - 1, height);
-  LayoutTab(tab_view);
-  EXPECT_TRUE(close->GetVisible());
-  EXPECT_FALSE(alert->GetVisible());
+    tab_view->SetBounds(
+        0, 0, insets_width + alert_icon_width + gfx::kFaviconSize - 1, height);
+    LayoutTab(tab_view);
+    EXPECT_FALSE(tab_view->GetTabIconForTesting()->GetVisible());
+    EXPECT_FALSE(close->GetVisible());
+    EXPECT_TRUE(alert->GetVisible());
+  } else {
+    tab_view->SetBounds(
+        0, 0, min_width_for_close_and_alert + gfx::kFaviconSize - 1, height);
+    LayoutTab(tab_view);
+    EXPECT_FALSE(tab_view->GetTabIconForTesting()->GetVisible());
+
+    tab_view->SetBounds(0, 0, min_width_for_close_and_alert, height);
+    LayoutTab(tab_view);
+    EXPECT_TRUE(close->GetVisible());
+    EXPECT_TRUE(alert->GetVisible());
+
+    // The alert indicator moves closer because the extra padding is gone.
+    EXPECT_LT(close->x() - alert->bounds().right(), original_spacing);
+
+    tab_view->SetBounds(0, 0, min_width_for_close_and_alert - 1, height);
+    LayoutTab(tab_view);
+    EXPECT_TRUE(close->GetVisible());
+    EXPECT_FALSE(alert->GetVisible());
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, DiscardIndicatorResponsiveness) {
@@ -3151,6 +2915,58 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, HideContentsWhenVeryNarrow) {
     EXPECT_FALSE(tab_view->close_button_for_testing()->GetVisible());
     EXPECT_FALSE(tab_view->title_for_testing()->GetVisible());
   }
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
+                       PreferredSizeClampsWidthWhileLayoutUsesLiveWidth) {
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  const TabStyle* tab_style = tab_view->tab_styling()->tab_style();
+  const int height = tab_style->GetStandardHeight();
+  const int unsplit_width = tab_style->GetStandardWidth(/*is_split=*/false);
+  const int wide_available_width = unsplit_width * 2;
+
+  // Bounded available widths larger than the tab's preferred width remain
+  // clamped in GetPreferredSize() for unpinned, pinned, and split tabs.
+  EXPECT_EQ(tab_view->GetPreferredSize(
+                views::SizeBounds(wide_available_width, height)),
+            gfx::Size(unsplit_width, height));
+
+  tab_strip_model()->SetTabPinned(0, true);
+  tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  ASSERT_TRUE(tab_view->pinned());
+  EXPECT_EQ(tab_view->GetPreferredSize(
+                views::SizeBounds(wide_available_width, height)),
+            gfx::Size(tab_style->GetPinnedWidth(/*is_split=*/false), height));
+
+  tab_strip_model()->SetTabPinned(0, false);
+  AppendTab();
+  tab_strip_model()->ActivateTabAt(0);
+  tab_strip_model()->AddToNewSplit(
+      {1}, split_tabs::SplitTabVisualData(),
+      split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  ASSERT_TRUE(tab_view->split());
+
+  const int split_width = tab_style->GetStandardWidth(/*is_split=*/true);
+  ASSERT_LT(split_width, unsplit_width);
+  EXPECT_EQ(tab_view->GetPreferredSize(
+                views::SizeBounds(wide_available_width, height)),
+            gfx::Size(split_width, height));
+
+  // Laying out a split tab at a live width wider than its preferred split width
+  // (e.g. while animating down from unsplit width) still uses the live width.
+  tab_view->SetBounds(0, 0, split_width, height);
+  LayoutTab(tab_view);
+  const int close_button_x_at_split_width =
+      tab_view->close_button_for_testing()->x();
+
+  tab_view->SetBounds(0, 0, unsplit_width, height);
+  LayoutTab(tab_view);
+  EXPECT_GT(tab_view->close_button_for_testing()->x(),
+            close_button_x_at_split_width);
 }
 
 namespace {
@@ -3370,8 +3186,6 @@ class HorizontalTabViewDeclutterTest
       override {
     auto enabled =
         HorizontalTabViewPinnedStylingDisabledTest::GetEnabledFeatures();
-    enabled.emplace_back(features::kTabStripDeclutter,
-                         base::FieldTrialParams{});
     enabled.emplace_back(features::kTabStripDeclutterFollowUp,
                          declutter_params_);
     return enabled;

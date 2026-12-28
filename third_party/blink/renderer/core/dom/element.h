@@ -1556,10 +1556,15 @@ class CORE_EXPORT Element : public ContainerNode {
   bool ContainsKeyboardFocusableElementsSlow(
       UpdateBehavior update_behavior) const;
 
-  // The implementations of |innerText()| and |GetInnerTextWithoutUpdate()| are
-  // found in "element_inner_text.cc".
-  // Avoids layout update.
+  // The implementations of `innerText()` and `GetInnerTextWithoutUpdate()` are
+  // found in "element_inner_text.cc". `GetRedactedInnerTextWithoutUpdate()` is
+  // also found in that file, behaving similarly to
+  // `GetInnerTextWithoutUpdate()` (avoiding a layout update) but omitting text
+  // from elements where `ShouldRedactSensitiveContent()` is true (and their
+  // descendants), as well as light-DOM nodes assigned to a slot under a
+  // sensitive shadow ancestor.
   String GetInnerTextWithoutUpdate(TextVisitor* visitor = nullptr);
+  String GetRedactedInnerTextWithoutUpdate();
   // `visitor` is called as each node is considered. Note that this is not
   // called for nodes that are not considered in generating the text. For
   // example, all descendants of hidden nodes are not considered.
@@ -2272,21 +2277,19 @@ class CORE_EXPORT Element : public ContainerNode {
   // heuristics.
   void SetHasBeenHeuristicCustomPasswordCSS();
 
+  // Returns true if this element contains or has been marked as containing
+  // sensitive content that should be redacted (native/heuristic password
+  // fields or form controls filled with a sensitive value).
+  // See //docs/security/sensitive-field-values.md.
+  virtual bool ShouldRedactSensitiveContent() const;
+
   void ClearSkeletonPseudo();
   PseudoElement& EnsureSkeletonPseudo();
 
  protected:
-  // Returns true if this element is a native password field or has been
-  // identified as a custom password field via CSS or JS heuristics.
-  virtual bool IsNativeOrHeuristicPassword() const;
-
-  // Returns true if the element's coordinates should currently be tracked
-  // by the compositor for redaction purposes.
-  virtual bool ShouldTrackPassword() const;
-
   // Updates the TrackedElementSubRect on feature `kPasswordTracking` for this
   // element.
-  void UpdatePasswordTracking();
+  void UpdateSensitiveElementTracking();
 
   bool HasElementFlag(ElementFlags mask) const;
   void SetElementFlag(ElementFlags, bool value = true);

@@ -140,6 +140,7 @@ class MockStubPasswordManagerDriver
               (autofill::FieldRendererId,
                const std::u16string&,
                autofill::FieldPropertiesFlags,
+               autofill::IsSensitiveValue,
                base::OnceCallback<void(bool)>),
               (override));
   MOCK_METHOD(bool, IsDirectChildOfPrimaryMainFrame, (), (const, override));
@@ -161,10 +162,7 @@ class MockPasswordManagerClient
               GetPasswordManager,
               (),
               (const, override));
-  MOCK_METHOD(bool,
-              IsFillingEnabled,
-              (const url::Origin&, base::optional_ref<const GURL>),
-              (const, override));
+  MOCK_METHOD(bool, IsFillingEnabled, (const url::Origin&), (const, override));
   MOCK_METHOD(bool,
               IsReauthBeforeFillingRequired,
               (DeviceAuthAvailabilityChecker*),
@@ -253,7 +251,7 @@ class ActorLoginCredentialFillerTestBase : public ::testing::Test {
 
     ON_CALL(mock_password_manager_, GetClient())
         .WillByDefault(Return(&mock_client_));
-    ON_CALL(mock_client_, IsFillingEnabled(_, _)).WillByDefault(Return(true));
+    ON_CALL(mock_client_, IsFillingEnabled).WillByDefault(Return(true));
     ON_CALL(mock_client_, IsReauthBeforeFillingRequired)
         .WillByDefault(Return(false));
     ON_CALL(mock_client_, IsReauthBeforeFillingRequiredLegacy)
@@ -627,11 +625,13 @@ TEST_P(ActorLoginCredentialFillerTest, FillsAndroidAppCredentialMatch) {
       .WillRepeatedly(Return(base::span(form_managers)));
 
   EXPECT_CALL(mock_driver_,
-              FillField(parsed_form->username_element_renderer_id, _, _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+              FillField(parsed_form->username_element_renderer_id, _, _,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(mock_driver_,
-              FillField(parsed_form->password_element_renderer_id, _, _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+              FillField(parsed_form->password_element_renderer_id, _, _,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler.AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -780,11 +780,13 @@ TEST_P(ActorLoginCredentialFillerTest, FillsNestedFrameWithSameOrigin) {
   EXPECT_CALL(mock_form_cache_, GetFormManagers)
       .WillRepeatedly(Return(base::span(form_managers)));
   EXPECT_CALL(mock_driver_,
-              FillField(parsed_form->username_element_renderer_id, _, _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+              FillField(parsed_form->username_element_renderer_id, _, _,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(mock_driver_,
-              FillField(parsed_form->password_element_renderer_id, _, _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+              FillField(parsed_form->password_element_renderer_id, _, _,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -928,11 +930,13 @@ TEST_P(ActorLoginCredentialFillerTest,
       .WillRepeatedly(Return(base::span(form_managers)));
 
   EXPECT_CALL(mock_driver_,
-              FillField(parsed_form->username_element_renderer_id, _, _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+              FillField(parsed_form->username_element_renderer_id, _, _,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(mock_driver_,
-              FillField(parsed_form->password_element_renderer_id, _, _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+              FillField(parsed_form->password_element_renderer_id, _, _,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler.AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -988,25 +992,27 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   const int attempt_login_time = 50;
   base::TimeDelta delay = base::Milliseconds(attempt_login_time);
@@ -1114,23 +1120,27 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
   EXPECT_CALL(
       same_site_driver_2,
       FillField(parsed_form_2->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       same_site_driver_2,
       FillField(parsed_form_2->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -1225,13 +1235,15 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   EXPECT_CALL(same_site_driver_2, FillField).Times(0);
 
@@ -1310,13 +1322,15 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       same_site_driver_2,
       FillField(parsed_form_2->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       same_site_driver_2,
       FillField(parsed_form_2->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -1392,13 +1406,15 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   // Second iframe (same_site_driver_2) has a PSL match, should NOT be filled.
   EXPECT_CALL(same_site_driver_2, FillField).Times(0);
@@ -1477,13 +1493,15 @@ TEST_P(
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   // Second iframe (same_site_driver_2) has an affiliated match, but reference
   // match is exact, so it should NOT be filled.
@@ -1562,18 +1580,18 @@ TEST_P(ActorLoginCredentialFillerTest,
       .WillByDefault(WithArg<1>(&PostResponse<true>));
 
   // The main frame form (with PSL match) is filled because it is preferred.
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(parsed_form_main->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(parsed_form_main->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(parsed_form_main->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(parsed_form_main->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   // The iframe form (also with PSL match) should NOT be filled.
   EXPECT_CALL(iframe_driver, FillField).Times(0);
@@ -1650,25 +1668,27 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       same_site_driver_1,
       FillField(parsed_form_1->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   // The second form manager doesn't have best matches, don't fill the
   // corresponding form.
   EXPECT_CALL(
       same_site_driver_2,
       FillField(parsed_form_2->username_element_renderer_id, _,
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _, _))
       .Times(0);
   EXPECT_CALL(
       same_site_driver_2,
       FillField(parsed_form_2->password_element_renderer_id, _,
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _, _))
       .Times(0);
 
   filler.AttemptLogin(&mock_password_manager_);
@@ -1743,24 +1763,30 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form_1->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form_1->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(mock_iframe_driver_1,
-              FillField(parsed_form_2->username_element_renderer_id, _, _, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(
+      mock_iframe_driver_1,
+      FillField(parsed_form_2->username_element_renderer_id, _, _, _, _))
       .Times(0);
-  EXPECT_CALL(mock_iframe_driver_1,
-              FillField(parsed_form_2->password_element_renderer_id, _, _, _))
+  EXPECT_CALL(
+      mock_iframe_driver_1,
+      FillField(parsed_form_2->password_element_renderer_id, _, _, _, _))
       .Times(0);
-  EXPECT_CALL(mock_iframe_driver_2,
-              FillField(parsed_form_3->username_element_renderer_id, _, _, _))
+  EXPECT_CALL(
+      mock_iframe_driver_2,
+      FillField(parsed_form_3->username_element_renderer_id, _, _, _, _))
       .Times(0);
-  EXPECT_CALL(mock_iframe_driver_2,
-              FillField(parsed_form_3->password_element_renderer_id, _, _, _))
+  EXPECT_CALL(
+      mock_iframe_driver_2,
+      FillField(parsed_form_3->password_element_renderer_id, _, _, _, _))
       .Times(0);
 
   filler.AttemptLogin(&mock_password_manager_);
@@ -1811,25 +1837,27 @@ TEST_P(ActorLoginCredentialFillerTest, StoresPermissionWhenFillingAllFields) {
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
   ASSERT_TRUE(future.Get().has_value());
@@ -1940,25 +1968,27 @@ TEST_P(ActorLoginCredentialFillerTest, FillOnlyUsernameInAllEligibleFields) {
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
 
   const int attempt_login_time = 50;
   base::TimeDelta delay = base::Milliseconds(attempt_login_time);
@@ -2053,25 +2083,27 @@ TEST_P(ActorLoginCredentialFillerTest, FillOnlyPasswordInAllEligibleFields) {
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
 
   const int attempt_login_time = 50;
   base::TimeDelta delay = base::Milliseconds(attempt_login_time);
@@ -2165,25 +2197,27 @@ TEST_P(ActorLoginCredentialFillerTest, FillingFailsInAllEligibleFields) {
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(false));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(false));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(false));
 
   filler->AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -2236,8 +2270,7 @@ TEST_P(ActorLoginCredentialFillerTest, FillingIsDisabled) {
   const Credential credential =
       CreateTestCredential(u"username", origin.GetURL(), origin);
 
-  EXPECT_CALL(mock_client_, IsFillingEnabled(origin, _))
-      .WillOnce(Return(false));
+  EXPECT_CALL(mock_client_, IsFillingEnabled(origin)).WillOnce(Return(false));
 
   base::MockCallback<LoginStatusResultOrErrorReply> mock_callback;
   auto filler = std::make_unique<ActorLoginCredentialFiller>(
@@ -2316,24 +2349,26 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
       .Times(0);
 
   const int kRequestDurationMs = 5;
@@ -2431,25 +2466,27 @@ TEST_P(ActorLoginCredentialFillerTest,
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(username_only_parsed_form->username_element_renderer_id,
-                Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(username_only_parsed_form->username_element_renderer_id,
+                        Eq(kTestUsername),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(false), _))
       .Times(0);
-  EXPECT_CALL(
-      mock_driver_,
-      FillField(password_only_parsed_form->password_element_renderer_id,
-                Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+  EXPECT_CALL(mock_driver_,
+              FillField(password_only_parsed_form->password_element_renderer_id,
+                        Eq(kTestPassword),
+                        autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                        autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   AttemptLoginDetails expected_details;
   expected_details.set_outcome(
@@ -2576,11 +2613,13 @@ TEST_P(ActorLoginCredentialFillerTest, AffiliatedOrigin_FillSuccess) {
 
   // Filling should succeed because it is an strongly affiliated origin.
   EXPECT_CALL(mock_driver_, FillField(parsed_form->username_element_renderer_id,
-                                      Eq(kTestUsername), _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                                      Eq(kTestUsername), _,
+                                      autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(mock_driver_, FillField(parsed_form->password_element_renderer_id,
-                                      Eq(kTestPassword), _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                                      Eq(kTestPassword), _,
+                                      autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
 
@@ -2639,11 +2678,13 @@ TEST_P(ActorLoginCredentialFillerTest,
   // the affiliated password because this is the one it was requested for
   // (`credential_request_origin`).
   EXPECT_CALL(mock_driver_, FillField(parsed_form->password_element_renderer_id,
-                                      Eq(u"affiliated_pass"), _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                                      Eq(u"affiliated_pass"), _,
+                                      autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
   EXPECT_CALL(mock_driver_, FillField(parsed_form->username_element_renderer_id,
-                                      Eq(kTestUsername), _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                                      Eq(kTestUsername), _,
+                                      autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -2706,14 +2747,16 @@ TEST_P(ActorLoginCredentialFillerTest,
   // Eventhought an exact match exists for the `current_origin`, it should use
   // the affiliated password because this is the one it was requested for
   // (`credential_request_origin`).
-  EXPECT_CALL(iframe_driver,
-              FillField(parsed_form->password_element_renderer_id,
-                        Eq(u"affiliated_pass"), _, _))
-      .WillOnce(RunOnceCallback<3>(true));
-  EXPECT_CALL(iframe_driver,
-              FillField(parsed_form->username_element_renderer_id,
-                        Eq(kTestUsername), _, _))
-      .WillOnce(RunOnceCallback<3>(true));
+  EXPECT_CALL(
+      iframe_driver,
+      FillField(parsed_form->password_element_renderer_id,
+                Eq(u"affiliated_pass"), _, autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
+  EXPECT_CALL(
+      iframe_driver,
+      FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername), _,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler->AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -2831,7 +2874,8 @@ TEST_P(ActorLoginCredentialFillerTest,
       .WillRepeatedly(Return(base::span(form_managers)));
 
   EXPECT_CALL(mock_driver_, FillField)
-      .WillRepeatedly([&](auto, auto, auto, base::OnceCallback<void(bool)> cb) {
+      .WillRepeatedly([&](auto, auto, auto, auto,
+                          base::OnceCallback<void(bool)> cb) {
         execution_order.push_back("fill_field");
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindOnce(std::move(cb), true));
@@ -3013,14 +3057,16 @@ TEST_P(ActorLoginCredentialFillerReauthTest,
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
-      .WillOnce(RunOnceCallback<3>(true));
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
+      .WillOnce(RunOnceCallback<4>(true));
 
   filler.AttemptLogin(&mock_password_manager_);
   const LoginStatusResultOrError& result = future.Get();
@@ -3113,13 +3159,15 @@ TEST_P(ActorLoginCredentialFillerReauthTest, DoesntFillIfReauthFails) {
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->username_element_renderer_id, Eq(kTestUsername),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(false), _))
       .Times(0);
 
   EXPECT_CALL(
       mock_driver_,
       FillField(parsed_form->password_element_renderer_id, Eq(kTestPassword),
-                autofill::FieldPropertiesFlags::kAutofilledActorLogin, _))
+                autofill::FieldPropertiesFlags::kAutofilledActorLogin,
+                autofill::IsSensitiveValue(true), _))
       .Times(0);
 
   filler->AttemptLogin(&mock_password_manager_);

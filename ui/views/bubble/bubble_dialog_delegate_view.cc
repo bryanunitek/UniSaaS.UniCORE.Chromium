@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -14,7 +15,6 @@
 #include <vector>
 
 #include "base/check.h"
-#include "base/containers/adapters.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -54,6 +54,7 @@
 #include "ui/gfx/geometry/vector2d_conversions.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
+#include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/bubble_histograms_variant.h"
 #include "ui/views/controls/button/button.h"
@@ -63,11 +64,13 @@
 #include "ui/views/layout/layout_manager.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/style/platform_style.h"
+#include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/views_features.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/dialog_client_view.h"
+#include "ui/views/window/dialog_delegate.h"
 
 #if BUILDFLAG(IS_WIN)
 #include "ui/base/win/shell.h"
@@ -1204,9 +1207,7 @@ gfx::Rect BubbleDialogDelegate::GetDesiredBubbleBounds() {
 }
 
 gfx::Size BubbleDialogDelegateView::GetMinimumSize() const {
-  // Note that although BubbleDialogFrameView will never invoke this, a subclass
-  // may override CreateFrameView() to provide a FrameView
-  // that does. See http://crbug.com/844359.
+  // BubbleDialogFrameView never invokes this. See http://crbug.com/844359.
   return gfx::Size();
 }
 
@@ -1344,7 +1345,7 @@ BubbleDialogDelegate* BubbleDialogDelegate::GetAnchoredDialog(
   }
   if (ui::TrackedElement* element = anchor.GetIfElement()) {
     for (BubbleDialogDelegate* delegate :
-         base::Reversed(GetAnchoredTrackedElementDelegates())) {
+         std::views::reverse(GetAnchoredTrackedElementDelegates())) {
       if (delegate->anchor_tracked_element_.get() == element) {
         return delegate;
       }

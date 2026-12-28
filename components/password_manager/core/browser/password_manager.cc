@@ -208,31 +208,31 @@ bool AreChangePasswordFieldsEmpty(const FormData& form_data,
 
 bool AreLoginFieldsIdentical(const PasswordForm& form,
                              const FormData& observed_form) {
-  // Form render ids must match.
   if (form.form_data.renderer_id() != observed_form.renderer_id()) {
     return false;
   }
 
-  autofill::FieldRendererId username_id = form.username_element_renderer_id;
-  autofill::FieldRendererId password_id = form.password_element_renderer_id;
-  // Not a login form. Skip.
-  if (!username_id && !password_id) {
-    return false;
-  }
+  auto contains_field = [&](FieldRendererId id) {
+    return std::ranges::contains(observed_form.fields(), id,
+                                 &autofill::FormFieldData::renderer_id);
+  };
 
-  if (password_id &&
-      !std::ranges::count(observed_form.fields(), password_id,
-                          &autofill::FormFieldData::renderer_id)) {
-    return false;
+  FieldRendererId username_id = form.username_element_renderer_id;
+  FieldRendererId password_id = form.password_element_renderer_id;
+  // Form with both username and password fields.
+  if (username_id && password_id) {
+    return contains_field(username_id) && contains_field(password_id);
   }
-  if (username_id &&
-      !std::ranges::count(observed_form.fields(), username_id,
-                          &autofill::FormFieldData::renderer_id)) {
-    return false;
+  // Username-only form.
+  if (username_id) {
+    return contains_field(username_id);
   }
-
-  return base::FeatureList::IsEnabled(
-      features::kCheckIfSubmittedFormIdenticalToObserved);
+  // Password-only form.
+  if (password_id) {
+    return contains_field(password_id);
+  }
+  // Not a login form.
+  return false;
 }
 
 // Returns true if the user needs to be prompted before a password can be
@@ -650,6 +650,10 @@ void PasswordManager::RegisterProfilePrefs(
   registry->RegisterBooleanPref(
       prefs::kAutomaticPasskeyUpgrades, true,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PRIORITY_PREF);
+  registry->RegisterIntegerPref(
+      prefs::kRemoteActorManualAuthSaveToGpmDefault,
+      constants::kRemoteActorManualAuthSaveToGpmDefaultValue,
+      user_prefs::PrefRegistrySyncable::SYNCABLE_PRIORITY_PREF);
   registry->RegisterTimePref(
       prefs::kAccountStoreBackupPasswordCleaningLastTimestamp, base::Time());
   registry->RegisterTimePref(
@@ -696,8 +700,8 @@ void PasswordManager::OnGeneratedPasswordAccepted(
     const PasswordString& password) {
   // Saving and filling can become disabled after generation was offered (for
   // example, if the page ran untrusted active content).
-  if (!driver || !client_->IsSavingAndFillingEnabled(
-                     driver->GetLastCommittedOrigin(), form_data.url())) {
+  if (!driver ||
+      !client_->IsSavingAndFillingEnabled(driver->GetLastCommittedOrigin())) {
     return;
   }
   PasswordFormManager* manager =
@@ -721,7 +725,7 @@ void PasswordManager::OnPasswordNoLongerGenerated(PasswordManagerDriver* driver,
   // Saving and filling can become disabled after generation was offered (for
   // example, if the page ran untrusted active content); ignore updates from
   // untrusted frames.
-  if (!client_->IsSavingAndFillingEnabled(origin, form_data.url())) {
+  if (!client_->IsSavingAndFillingEnabled(origin)) {
     return;
   }
 
@@ -740,10 +744,10 @@ void PasswordManager::SetGenerationElementAndTypeForForm(
   PasswordFormManager* form_manager = GetMatchedManagerForForm(driver, form_id);
   // Saving can become disabled between offering generation and updating the
   // form manager (for example, if the page ran untrusted active content).
-  if (form_manager && client_->IsSavingAndFillingEnabled(
-                          driver ? driver->GetLastCommittedOrigin()
-                                 : url::Origin::Create(form_manager->GetURL()),
-                          form_manager->GetURL())) {
+  if (form_manager &&
+      client_->IsSavingAndFillingEnabled(
+          driver ? driver->GetLastCommittedOrigin()
+                 : url::Origin::Create(form_manager->GetURL()))) {
     form_manager->SetGenerationElement(generation_element);
     form_manager->SetGenerationPopupWasShown(type);
   }
@@ -755,7 +759,7 @@ void PasswordManager::OnPresaveGeneratedPassword(
     const std::u16string& generated_password) {
   url::Origin origin = driver ? driver->GetLastCommittedOrigin()
                               : url::Origin::Create(form_data.url());
-  if (!client_->IsSavingAndFillingEnabled(origin, form_data.url())) {
+  if (!client_->IsSavingAndFillingEnabled(origin)) {
     return;
   }
   PasswordFormManager* form_manager =
@@ -1230,8 +1234,7 @@ void PasswordManager::CreateFormManagers(
 PasswordFormManager* PasswordManager::CreateFormManager(
     PasswordManagerDriver& driver,
     const autofill::FormData& form) {
-  url::Origin origin = driver.GetLastCommittedOrigin();
-  if (!client_->IsFillingEnabled(origin, form.url())) {
+  if (!client_->IsFillingEnabled(driver.GetLastCommittedOrigin())) {
     return nullptr;
   }
 
@@ -1527,7 +1530,7 @@ void PasswordManager::PropagateFieldDataManagerInfo(
     }
     url::Origin origin = driver ? driver->GetLastCommittedOrigin()
                                 : url::Origin::Create(manager->GetURL());
-    if (!client_->IsSavingAndFillingEnabled(origin, manager->GetURL())) {
+    if (!client_->IsSavingAndFillingEnabled(origin)) {
       RecordProvisionalSaveFailure(
           client_, PasswordManagerMetricsRecorder::SAVING_DISABLED);
       continue;
@@ -2096,7 +2099,7 @@ void PasswordManager::ShowManualFallbackForSaving(
   url::Origin origin = driver ? driver->GetLastCommittedOrigin()
                               : url::Origin::Create(form_data.url());
   if (!password_manager_util::IsAbleToSavePasswords(client_) ||
-      !client_->IsSavingAndFillingEnabled(origin, form_data.url()) ||
+      !client_->IsSavingAndFillingEnabled(origin) ||
       ShouldBlockPasswordForSameOriginButDifferentScheme(form_data.url())) {
     return;
   }
@@ -2186,7 +2189,7 @@ bool PasswordManager::DetectPotentialSubmission(
   // Do not attempt to detect submission if saving is disabled.
   url::Origin origin = driver ? driver->GetLastCommittedOrigin()
                               : url::Origin::Create(form_manager->GetURL());
-  if (!client_->IsSavingAndFillingEnabled(origin, form_manager->GetURL())) {
+  if (!client_->IsSavingAndFillingEnabled(origin)) {
     RecordProvisionalSaveFailure(
         client_, PasswordManagerMetricsRecorder::SAVING_DISABLED);
     return false;

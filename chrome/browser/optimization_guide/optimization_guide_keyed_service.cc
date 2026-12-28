@@ -196,7 +196,14 @@ void OptimizationGuideKeyedService::SetIsOfficialBuildForTesting(
 
 OptimizationGuideKeyedService::OptimizationGuideKeyedService(
     content::BrowserContext* browser_context)
-    : browser_context_(browser_context) {
+    : browser_context_(browser_context)
+#if BUILDFLAG(IS_ANDROID)
+      ,
+      android_bridge_(
+          std::make_unique<
+              optimization_guide::android::OptimizationGuideBridge>(this))
+#endif
+{
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
   if (browser_context_) {  // Null in MockOptimizationGuideKeyedService.
     Initialize();
@@ -234,9 +241,7 @@ OptimizationGuideKeyedService::CreateModelBrokerClient() {
 jni_zero::ScopedJavaLocalRef<JOptimizationGuideBridge>
 OptimizationGuideKeyedService::GetJavaObject() {
   if (!android_bridge_) {
-    android_bridge_ =
-        std::make_unique<optimization_guide::android::OptimizationGuideBridge>(
-            this);
+    return nullptr;
   }
   return android_bridge_->GetJavaObject();
 }
@@ -306,8 +311,7 @@ void OptimizationGuideKeyedService::Initialize() {
     hint_store = hint_store_ ? hint_store_->AsWeakPtr() : nullptr;
   }
 
-  optimization_guide_logger_ = OptimizationGuideLogger::GetInstance();
-  CHECK(optimization_guide_logger_, base::NotFatalUntil::M161);
+  optimization_guide_logger_ = std::make_unique<OptimizationGuideLogger>();
   hints_manager_ = std::make_unique<optimization_guide::ChromeHintsManager>(
       profile, profile->GetPrefs(), hint_store, top_host_provider_.get(),
       tab_url_provider_.get(), url_loader_factory,
@@ -547,23 +551,6 @@ void OptimizationGuideKeyedService::PrewarmModelExecution(
   model_execution_manager_->PrewarmModelExecution(feature);
 }
 
-void OptimizationGuideKeyedService::AddOnDeviceModelAvailabilityChangeObserver(
-    optimization_guide::mojom::OnDeviceFeature feature,
-    optimization_guide::OnDeviceModelAvailabilityObserver* observer) {
-  GetGlobalState()
-      .on_device_capability()
-      .AddOnDeviceModelAvailabilityChangeObserver(feature, observer);
-}
-
-void OptimizationGuideKeyedService::
-    RemoveOnDeviceModelAvailabilityChangeObserver(
-        optimization_guide::mojom::OnDeviceFeature feature,
-        optimization_guide::OnDeviceModelAvailabilityObserver* observer) {
-  GetGlobalState()
-      .on_device_capability()
-      .RemoveOnDeviceModelAvailabilityChangeObserver(feature, observer);
-}
-
 void OptimizationGuideKeyedService::OnProfileInitializationComplete(
     Profile* profile) {
   CHECK(profile_observation_.IsObservingSource(profile),
@@ -615,6 +602,9 @@ void OptimizationGuideKeyedService::ClearData() {
 }
 
 void OptimizationGuideKeyedService::Shutdown() {
+#if BUILDFLAG(IS_ANDROID)
+  android_bridge_.reset();
+#endif
   hints_manager_->Shutdown();
   if (model_execution_manager_) {
     model_execution_manager_->Shutdown();

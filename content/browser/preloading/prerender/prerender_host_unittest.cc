@@ -6,15 +6,20 @@
 
 #include <memory>
 #include <optional>
+#include <string_view>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/gmock_expected_support.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
+#include "base/time/time.h"
 #include "base/types/strong_alias.h"
 #include "build/build_config.h"
 #include "components/ukm/test_ukm_recorder.h"
+#include "content/browser/preloading/preload_activation_report_manager.h"
 #include "content/browser/preloading/preload_pipeline_info_impl.h"
 #include "content/browser/preloading/preloading.h"
 #include "content/browser/preloading/prerender/prerender_attributes.h"
@@ -22,13 +27,15 @@
 #include "content/browser/preloading/prerender/prerender_final_status.h"
 #include "content/browser/preloading/prerender/prerender_host_registry.h"
 #include "content/browser/preloading/prerender/prerender_metrics.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/preload_pipeline_info.h"
 #include "content/public/browser/preloading.h"
 #include "content/public/browser/preloading_data.h"
 #include "content/public/browser/prerender_handle.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/common/content_features.h"
 #include "content/public/test/mock_web_contents_observer.h"
-#include "content/public/test/navigation_simulator.h"
 #include "content/public/test/preloading_test_util.h"
 #include "content/public/test/prerender_test_util.h"
 #include "content/public/test/test_navigation_ui_data.h"
@@ -37,9 +44,20 @@
 #include "content/test/test_render_frame_host.h"
 #include "content/test/test_render_view_host.h"
 #include "content/test/test_web_contents.h"
+#include "net/cookies/canonical_cookie.h"
+#include "net/cookies/cookie_access_result.h"
+#include "net/cookies/cookie_options.h"
+#include "net/cookies/cookie_util.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_version.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/network/public/cpp/headers_matcher.h"
+#include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
+#include "services/network/public/mojom/cookie_manager.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "services/network/test/test_url_loader_factory.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/loader/loader_constants.h"
 #include "third_party/blink/public/mojom/speculation_rules/speculation_rules.mojom-shared.h"
 
@@ -57,17 +75,29 @@ void CommitPrerenderNavigation(
     PrerenderHost& host,
     ExpectedReadyForActivationState ready_for_activation =
         ExpectedReadyForActivationState(true),
-    scoped_refptr<net::HttpResponseHeaders> headers = nullptr) {
+    scoped_refptr<net::HttpResponseHeaders> headers = nullptr,
+    base::RepeatingCallback<void(network::mojom::URLResponseHead&)>
+        response_postprocess_hook = {}) {
   // Normally we could use EmbeddedTestServer to provide a response, but these
   // tests use RenderViewHostImplTestHarness so the load goes through a
   // TestNavigationURLLoader which we don't have access to in order to
   // complete. Use NavigationSimulator to finish the navigation.
   FrameTreeNode* ftn = FrameTreeNode::From(host.GetPrerenderedMainFrameHost());
-  std::unique_ptr<NavigationSimulator> sim =
+  std::unique_ptr<NavigationSimulatorImpl> sim =
       NavigationSimulatorImpl::CreateFromPendingInFrame(ftn);
   sim->SetResponseHeaders(headers);
+  if (response_postprocess_hook) {
+    sim->set_response_postprocess_hook(std::move(response_postprocess_hook));
+  }
   sim->Commit();
   EXPECT_EQ(host.is_ready_for_activation(), ready_for_activation.value());
+}
+
+scoped_refptr<net::HttpResponseHeaders> MakeActivationBeaconHeaders(
+    std::string_view beacon_url = "/beacon") {
+  return net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+      .AddHeader("on-prefetch-activation", beacon_url)
+      .Build();
 }
 
 std::unique_ptr<NavigationSimulatorImpl> CreateActivation(
@@ -188,6 +218,372 @@ TEST_F(PrerenderHostTest, IsNoVarySearchHeaderSet) {
           .AddHeader("No-Vary-Search", "params=(\"a\")")
           .Build());
   EXPECT_TRUE(prerender_host->no_vary_search().has_value());
+}
+
+TEST_F(PrerenderHostTest, StoreRequestCookiesOnReadyToCommitNavigation) {
+  base::test::ScopedFeatureList feature_list(
+      features::kPrerenderActivationBeacon);
+
+  const GURL kPrerenderingUrl("https://example.com/next");
+  PrerenderHostId prerender_host_id =
+      contents()->AddPrerender(kPrerenderingUrl);
+  PrerenderHost* prerender_host =
+      registry().FindNonReservedHostById(prerender_host_id);
+  ASSERT_NE(prerender_host, nullptr);
+  EXPECT_THAT(prerender_host->request_cookies_for_testing(),
+              testing::IsEmpty());
+
+  const net::cookie_util::ParsedRequestCookies kExpectedCookies = {
+      {"cookie1", "value1"}, {"cookie2", "value2"}};
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      MakeActivationBeaconHeaders(),
+      base::BindLambdaForTesting(
+          [&kExpectedCookies](network::mojom::URLResponseHead& response) {
+            response.request_cookies = kExpectedCookies;
+          }));
+
+  EXPECT_EQ(prerender_host->request_cookies_for_testing(), kExpectedCookies);
+}
+
+TEST_F(PrerenderHostTest,
+       SubsequentPrerenderNavigationDoesNotOverwriteRequestCookies) {
+  base::test::ScopedFeatureList feature_list(
+      features::kPrerenderActivationBeacon);
+
+  const GURL kPrerenderingUrl("https://example.com/next");
+  PrerenderHostId prerender_host_id =
+      contents()->AddPrerender(kPrerenderingUrl);
+  PrerenderHost* prerender_host =
+      registry().FindNonReservedHostById(prerender_host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  const net::cookie_util::ParsedRequestCookies kExpectedCookies = {
+      {"cookie1", "value1"}, {"cookie2", "value2"}};
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      MakeActivationBeaconHeaders(),
+      base::BindLambdaForTesting(
+          [&kExpectedCookies](network::mojom::URLResponseHead& response) {
+            response.request_cookies = kExpectedCookies;
+          }));
+
+  const GURL kNextUrl("https://example.com/next2");
+  std::unique_ptr<NavigationSimulatorImpl> next_sim =
+      NavigationSimulatorImpl::CreateRendererInitiated(
+          kNextUrl, prerender_host->GetPrerenderedMainFrameHost());
+  next_sim->SetResponseHeaders(MakeActivationBeaconHeaders("/beacon2"));
+  next_sim->set_response_postprocess_hook(
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.request_cookies = {{"cookie3", "value3"}};
+      }));
+  next_sim->ReadyToCommit();
+
+  EXPECT_EQ(prerender_host->request_cookies_for_testing(), kExpectedCookies);
+}
+
+TEST_F(PrerenderHostTest, DoesNotStoreRequestCookiesWithoutBeaconHeader) {
+  base::test::ScopedFeatureList feature_list(
+      features::kPrerenderActivationBeacon);
+
+  const GURL kUrl("https://example.com/no-beacon");
+  PrerenderHostId host_id = contents()->AddPrerender(kUrl);
+  PrerenderHost* prerender_host = registry().FindNonReservedHostById(host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      /*headers=*/nullptr,
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.request_cookies = {{"session", "secret"}};
+      }));
+
+  EXPECT_THAT(prerender_host->request_cookies_for_testing(),
+              testing::IsEmpty());
+}
+
+TEST_F(PrerenderHostTest,
+       DoesNotStoreRequestCookiesWhenBeaconFeaturesDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({}, {features::kPrerenderActivationBeacon,
+                                     features::kPrefetchActivationBeacon});
+
+  const GURL kUrl("https://example.com/kill-switched");
+  PrerenderHostId host_id = contents()->AddPrerender(kUrl);
+  PrerenderHost* prerender_host = registry().FindNonReservedHostById(host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      MakeActivationBeaconHeaders(),
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.was_in_prefetch_cache = true;
+        response.request_cookies = {{"session", "secret"}};
+      }));
+
+  EXPECT_THAT(prerender_host->request_cookies_for_testing(),
+              testing::IsEmpty());
+}
+
+TEST_F(
+    PrerenderHostTest,
+    DoesNotStoreRequestCookiesForDirectPrerenderWhenOnlyPrefetchBeaconEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kPrefetchActivationBeacon},
+                                {features::kPrerenderActivationBeacon});
+
+  const GURL kUrl("https://example.com/direct-disabled");
+  PrerenderHostId host_id = contents()->AddPrerender(kUrl);
+  PrerenderHost* prerender_host = registry().FindNonReservedHostById(host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      MakeActivationBeaconHeaders(),
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.request_cookies = {{"session", "secret"}};
+      }));
+
+  EXPECT_THAT(prerender_host->request_cookies_for_testing(),
+              testing::IsEmpty());
+}
+
+TEST_F(PrerenderHostTest,
+       DoesNotStoreRequestCookiesWithCrossOriginBeaconHeader) {
+  base::test::ScopedFeatureList feature_list(
+      features::kPrerenderActivationBeacon);
+
+  const GURL kUrl("https://example.com/cross-origin-beacon");
+  PrerenderHostId host_id = contents()->AddPrerender(kUrl);
+  PrerenderHost* prerender_host = registry().FindNonReservedHostById(host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      MakeActivationBeaconHeaders("https://cross-origin.example/beacon"),
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.request_cookies = {{"session", "secret"}};
+      }));
+
+  EXPECT_THAT(prerender_host->request_cookies_for_testing(),
+              testing::IsEmpty());
+}
+
+TEST_F(PrerenderHostTest, StoreRequestCookiesForPrefetchBeaconFallback) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kPrefetchActivationBeacon},
+                                {features::kPrerenderActivationBeacon});
+
+  const net::cookie_util::ParsedRequestCookies kExpectedCookies = {
+      {"session", "secret"}};
+  const GURL kUrl("https://example.com/prefetch-fallback");
+  PrerenderHostId host_id = contents()->AddPrerender(kUrl);
+  PrerenderHost* prerender_host = registry().FindNonReservedHostById(host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  CommitPrerenderNavigation(
+      *prerender_host, ExpectedReadyForActivationState(true),
+      MakeActivationBeaconHeaders(),
+      base::BindLambdaForTesting(
+          [&kExpectedCookies](network::mojom::URLResponseHead& response) {
+            response.navigation_delivery_type =
+                network::mojom::NavigationDeliveryType::kNavigationalPrefetch;
+            response.request_cookies = kExpectedCookies;
+          }));
+
+  EXPECT_EQ(prerender_host->request_cookies_for_testing(), kExpectedCookies);
+}
+
+TEST_F(PrerenderHostTest,
+       FallbackBeaconAttachesInitialCookiesAfterSameDocumentNavigation) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kPrefetchActivationBeacon},
+                                {features::kPrerenderActivationBeacon});
+
+  network::TestURLLoaderFactory test_url_loader_factory;
+  auto* manager = PreloadActivationReportManager::GetOrCreateForBrowserContext(
+      contents()->GetBrowserContext());
+  manager->SetURLLoaderFactoryForTesting(
+      test_url_loader_factory.GetSafeWeakWrapper());
+
+  const GURL kPrerenderingUrl("https://example.com/initial");
+  const GURL kSameDocUrl("https://example.com/initial#fragment");
+  const GURL kInitialBeaconUrl("https://example.com/beacon1");
+
+  auto cookie = net::CanonicalCookie::CreateForTesting(
+      kPrerenderingUrl, "initial_cookie=live; Path=/initial", base::Time::Now(),
+      net::CookieSourceType::kOther);
+  ASSERT_TRUE(cookie);
+  base::test::TestFuture<net::CookieAccessResult> set_cookie_future;
+  contents()
+      ->GetBrowserContext()
+      ->GetDefaultStoragePartition()
+      ->GetCookieManagerForBrowserProcess()
+      ->SetCanonicalCookie(*cookie, kPrerenderingUrl,
+                           net::CookieOptions::MakeAllInclusive(),
+                           set_cookie_future.GetCallback());
+  ASSERT_TRUE(set_cookie_future.Get().status.IsInclude());
+
+  PrerenderHostId prerender_host_id =
+      contents()->AddPrerender(kPrerenderingUrl);
+  PrerenderHost* prerender_host =
+      registry().FindNonReservedHostById(prerender_host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  FrameTreeNode* ftn =
+      FrameTreeNode::From(prerender_host->GetPrerenderedMainFrameHost());
+  std::unique_ptr<NavigationSimulatorImpl> initial_sim =
+      NavigationSimulatorImpl::CreateFromPendingInFrame(ftn);
+  initial_sim->SetResponseHeaders(
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("on-prefetch-activation", "/beacon1")
+          .Build());
+  initial_sim->set_response_postprocess_hook(
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.was_in_prefetch_cache = true;
+        response.request_cookies = {{"initial_cookie", "1"}};
+      }));
+  initial_sim->Commit();
+  EXPECT_EQ(prerender_host->GetInitialNavigationId(),
+            prerender_host->GetPrerenderedMainFrameHost()->GetNavigationId());
+
+  FrameNavigationEntry* root_fne =
+      ftn->frame_tree().controller().GetLastCommittedEntry()->GetFrameEntry(
+          ftn);
+  auto params = mojom::DidCommitProvisionalLoadParams::New();
+  params->did_create_new_entry = false;
+  params->url = kSameDocUrl;
+  params->origin = url::Origin::Create(kSameDocUrl);
+  params->referrer = blink::mojom::Referrer::New();
+  params->transition = ui::PAGE_TRANSITION_LINK;
+  params->should_update_history = true;
+  params->method = "GET";
+  params->post_id = -1;
+  params->item_sequence_number = root_fne->item_sequence_number();
+  params->document_sequence_number = root_fne->document_sequence_number();
+  params->page_state = blink::PageState::CreateForTestingWithSequenceNumbers(
+      kSameDocUrl, params->item_sequence_number,
+      params->document_sequence_number);
+  static_cast<TestRenderFrameHost*>(
+      prerender_host->GetPrerenderedMainFrameHost())
+      ->SendDidCommitSameDocumentNavigation(
+          std::move(params),
+          blink::mojom::SameDocumentNavigationType::kFragment,
+          /*should_replace_current_entry=*/true);
+  EXPECT_EQ(
+      prerender_host->GetPrerenderedMainFrameHost()->GetLastCommittedURL(),
+      kSameDocUrl);
+  EXPECT_EQ(prerender_host->GetInitialNavigationId(),
+            prerender_host->GetPrerenderedMainFrameHost()->GetNavigationId());
+
+  test::PrerenderHostObserver prerender_host_observer(*contents(),
+                                                      prerender_host_id);
+  CreateActivation(kPrerenderingUrl, *contents())->Commit();
+  prerender_host_observer.WaitForDestroyed();
+  EXPECT_TRUE(prerender_host_observer.was_activated());
+  ExpectFinalStatus(PrerenderFinalStatus::kActivated);
+
+  test_url_loader_factory.WaitForRequest(kInitialBeaconUrl);
+  ASSERT_EQ(test_url_loader_factory.NumPending(), 1);
+  const network::ResourceRequest& beacon_request =
+      test_url_loader_factory.GetPendingRequest(0)->request;
+  EXPECT_EQ(beacon_request.url, kInitialBeaconUrl);
+  EXPECT_EQ(beacon_request.headers.GetHeader(net::HttpRequestHeaders::kCookie),
+            "initial_cookie=live");
+}
+
+TEST_F(PrerenderHostTest,
+       FallbackBeaconDoesNotAttachInitialCookiesAfterInPrerenderNavigation) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kPrefetchActivationBeacon},
+                                {features::kPrerenderActivationBeacon});
+
+  network::TestURLLoaderFactory test_url_loader_factory;
+  auto* manager = PreloadActivationReportManager::GetOrCreateForBrowserContext(
+      contents()->GetBrowserContext());
+  manager->SetURLLoaderFactoryForTesting(
+      test_url_loader_factory.GetSafeWeakWrapper());
+
+  const GURL kPrerenderingUrl("https://example.com/initial");
+  const GURL kNextUrl("https://example.com/next");
+  const GURL kNextBeaconUrl("https://example.com/beacon2");
+
+  // Seed `initial_cookie` in the cookie store so omitting the Cookie header
+  // below proves the initial preload's cookies were not forwarded rather than
+  // passing trivially on an empty jar.
+  auto cookie = net::CanonicalCookie::CreateForTesting(
+      kPrerenderingUrl, "initial_cookie=live; Path=/", base::Time::Now(),
+      net::CookieSourceType::kOther);
+  ASSERT_TRUE(cookie);
+  base::test::TestFuture<net::CookieAccessResult> set_cookie_future;
+  contents()
+      ->GetBrowserContext()
+      ->GetDefaultStoragePartition()
+      ->GetCookieManagerForBrowserProcess()
+      ->SetCanonicalCookie(*cookie, kPrerenderingUrl,
+                           net::CookieOptions::MakeAllInclusive(),
+                           set_cookie_future.GetCallback());
+  ASSERT_TRUE(set_cookie_future.Get().status.IsInclude());
+
+  PrerenderHostId prerender_host_id =
+      contents()->AddPrerender(kPrerenderingUrl);
+  PrerenderHost* prerender_host =
+      registry().FindNonReservedHostById(prerender_host_id);
+  ASSERT_NE(prerender_host, nullptr);
+
+  FrameTreeNode* ftn =
+      FrameTreeNode::From(prerender_host->GetPrerenderedMainFrameHost());
+  std::unique_ptr<NavigationSimulatorImpl> initial_sim =
+      NavigationSimulatorImpl::CreateFromPendingInFrame(ftn);
+  initial_sim->SetResponseHeaders(
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("on-prefetch-activation", "/beacon1")
+          .Build());
+  initial_sim->set_response_postprocess_hook(
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.was_in_prefetch_cache = true;
+        response.request_cookies = {{"initial_cookie", "1"}};
+      }));
+  initial_sim->Commit();
+  EXPECT_TRUE(prerender_host->is_ready_for_activation());
+  EXPECT_EQ(prerender_host->GetInitialNavigationId(),
+            prerender_host->GetPrerenderedMainFrameHost()->GetNavigationId());
+
+  // Navigate the prerendered main frame to `kNextUrl` (also marked prefetched)
+  // before activation. `initial_cookie=1` must not be attached to
+  // `kNextBeaconUrl`.
+  std::unique_ptr<NavigationSimulatorImpl> next_sim =
+      NavigationSimulatorImpl::CreateRendererInitiated(
+          kNextUrl, prerender_host->GetPrerenderedMainFrameHost());
+  next_sim->SetHasUserGesture(false);
+  next_sim->set_should_replace_current_entry(true);
+  next_sim->SetResponseHeaders(
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("on-prefetch-activation", "/beacon2")
+          .Build());
+  next_sim->set_response_postprocess_hook(
+      base::BindLambdaForTesting([](network::mojom::URLResponseHead& response) {
+        response.was_in_prefetch_cache = true;
+      }));
+  next_sim->Commit();
+  EXPECT_TRUE(prerender_host->is_ready_for_activation());
+  EXPECT_NE(prerender_host->GetInitialNavigationId(),
+            prerender_host->GetPrerenderedMainFrameHost()->GetNavigationId());
+
+  test::PrerenderHostObserver prerender_host_observer(*contents(),
+                                                      prerender_host_id);
+  CreateActivation(kPrerenderingUrl, *contents())->Commit();
+  prerender_host_observer.WaitForDestroyed();
+  EXPECT_TRUE(prerender_host_observer.was_activated());
+  EXPECT_EQ(contents()->GetPrimaryMainFrame()->GetLastCommittedURL(), kNextUrl);
+  ExpectFinalStatus(PrerenderFinalStatus::kActivated);
+
+  ASSERT_EQ(test_url_loader_factory.NumPending(), 1);
+  const network::ResourceRequest& beacon_request =
+      test_url_loader_factory.GetPendingRequest(0)->request;
+  EXPECT_EQ(beacon_request.url, kNextBeaconUrl);
+  EXPECT_FALSE(
+      beacon_request.headers.HasHeader(net::HttpRequestHeaders::kCookie));
 }
 
 TEST_F(PrerenderHostTest, Activate) {

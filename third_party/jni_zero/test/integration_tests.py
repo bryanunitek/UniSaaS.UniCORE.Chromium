@@ -967,6 +967,98 @@ class MyFile {
                               src_files_for_asserts_and_stubs=[java_pickle],
                               use_proxy_hash=True)
 
+  def testGenericArityMismatchAcrossPickles(self):
+    with tempfile.TemporaryDirectory() as tdir:
+      generic_java = pathlib.Path(tdir) / 'Box.java'
+      generic_java.write_text('package foo;\n'
+                              'public class Box<T> {\n'
+                              '  @CalledByNative\n'
+                              '  static Box<String> create() { return null; }\n'
+                              '}\n')
+      # Use a ForTesting method to verify the check runs before test-only
+      # natives are stripped (since *_shared_jni.h still emits their types).
+      raw_java = pathlib.Path(tdir) / 'RawUser.java'
+      raw_java.write_text('package foo;\n'
+                          'public class RawUser {\n'
+                          '  @NativeMethods\n'
+                          '  interface Natives {\n'
+                          '    void takeForTesting(Box box);\n'
+                          '  }\n'
+                          '}\n')
+      wildcard_java = pathlib.Path(tdir) / 'WildcardUser.java'
+      wildcard_java.write_text('package foo;\n'
+                               'public class WildcardUser {\n'
+                               '  @NativeMethods\n'
+                               '  interface Natives {\n'
+                               '    void take(Box<?> box);\n'
+                               '  }\n'
+                               '}\n')
+      generic_pickle = os.path.join(tdir, 'generic.jni.pickle')
+      raw_pickle = os.path.join(tdir, 'raw.jni.pickle')
+      module_raw_pickle = os.path.join(tdir, 'module_raw.jni.pickle')
+      wildcard_pickle = os.path.join(tdir, 'wildcard.jni.pickle')
+      _WriteJniPickle(generic_pickle, [str(generic_java)])
+      _WriteJniPickle(raw_pickle, [str(raw_java)])
+      _WriteJniPickle(module_raw_pickle, [str(raw_java)], module_name='module')
+      _WriteJniPickle(wildcard_pickle, [str(wildcard_java)])
+
+      def run_final(pickles):
+        sources_file = pathlib.Path(tdir) / 'sources.json'
+        _WriteMetadataJson(sources_file, pickles, bazel_format=False)
+        cmd = CliOptions(is_final=True).to_args() + [
+            '--java-sources-file',
+            str(sources_file),
+            '--srcjar-path',
+            os.path.join(tdir, 'out.srcjar'),
+        ]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+      result = run_final([generic_pickle, raw_pickle])
+      self.assertEqual(result.returncode, 1, result.stderr)
+      self.assertIn('foo.Box', result.stderr)
+      self.assertIn('0 type arg(s)', result.stderr)
+      self.assertIn('1 type arg(s)', result.stderr)
+
+      # module_name only namespaces GEN_JNI, not C++ mirror types.
+      result = run_final([generic_pickle, module_raw_pickle])
+      self.assertEqual(result.returncode, 1, result.stderr)
+      self.assertIn('foo.Box', result.stderr)
+
+      result = run_final([generic_pickle, wildcard_pickle])
+      self.assertEqual(result.returncode, 0, result.stderr)
+
+  def testStaticAndInstanceOverloadMangling(self):
+    with tempfile.TemporaryDirectory() as tdir:
+      java_file = pathlib.Path(tdir) / 'Overloads.java'
+      java_file.write_text(
+          'package foo;\n'
+          'public class Overloads {\n'
+          '  @CalledByNative Overloads dup() { return null; }\n'
+          '  @CalledByNative static Overloads dup(Object fd) { return null; }\n'
+          '  @CalledByNative void set(boolean flag) {}\n'
+          '  @CalledByNative static void set(Object target, boolean flag) {}\n'
+          '  @CalledByNative void distinct(int x) {}\n'
+          '  @CalledByNative static void distinct(String s) {}\n'
+          '}\n')
+      options = CliOptions(input_files=[str(java_file)],
+                           output_dir=tdir,
+                           shared_header_files=['Overloads_shared_jni.h'],
+                           unshared_header_files=['Overloads_jni.h'])
+      subprocess.check_call(options.to_args())
+      header = pathlib.Path(tdir, 'Overloads_jni.h').read_text()
+
+      # Instance dup() and static dup(Object) both take 1 arg after env.
+      self.assertIn('Java_Overloads_dup(', header)
+      self.assertIn('Java_Overloads_dup__Object(', header)
+      # Instance set(boolean) and static set(Object, boolean) both take 2 args.
+      self.assertIn('Java_Overloads_set__boolean(', header)
+      self.assertIn('Java_Overloads_set__Object__boolean(', header)
+      self.assertNotIn('Java_Overloads_set(', header)
+      # Instance distinct(int) (2 args) and static distinct(String) (1 arg)
+      # have different C++ arities, so neither needs mangling.
+      self.assertEqual(header.count('static void Java_Overloads_distinct('), 2)
+      self.assertNotIn('Java_Overloads_distinct__', header)
+
 
 def _IterTests(suite):
   for item in suite:

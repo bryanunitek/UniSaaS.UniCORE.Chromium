@@ -1988,9 +1988,11 @@ void AXObject::SerializeInlineTextBox(ui::AXNodeData* node_data) const {
   DCHECK_EQ(name_from, ax::mojom::blink::NameFrom::kContents);
   node_data->SetNameFrom(ax::mojom::blink::NameFrom::kContents);
 
-  // TODO(kevers): This data can be calculated on demand from the text content
-  // and should not need to be serialized.
-  if (!name.ContainsOnlyWhitespaceOrEmpty()) {
+  // Live frame trees can compute words across adjacent boxes on demand.
+  const bool compute_words_in_browser =
+      ::features::IsAccessibilityBrowserContextualWordBoundariesEnabled() &&
+      !AXObjectCache().IsForSnapshot();
+  if (!compute_words_in_browser && !name.ContainsOnlyWhitespaceOrEmpty()) {
     Vector<int> word_starts;
     Vector<int> word_ends;
     GetWordBoundariesForText(word_starts, word_ends, name);
@@ -5187,7 +5189,15 @@ String AXObject::SimplifyName(const String& str,
 
   String simplified = str.SimplifyWhiteSpace(IsHTMLSpace<UChar>);
 
-  if (GetElement() && !simplified.empty() && IsNameProhibited()) {
+  // TODO(crbug.com/350528330): Role::kTerm still computes its name from
+  // contents in SupportsNameFromContents(), even though RoleIsNameProhibited()
+  // returns true for it. Do not treat that Blink-generated kContents name as a
+  // prohibited author name until kTerm stops supporting name from contents.
+  const bool is_term_name_from_contents =
+      RoleValue() == ax::mojom::blink::Role::kTerm &&
+      name_from == ax::mojom::blink::NameFrom::kContents;
+  if (GetElement() && !simplified.empty() && IsNameProhibited() &&
+      !is_term_name_from_contents) {
     // Enforce that names cannot occur on prohibited roles in Web UI.
     static bool name_on_prohibited_role_error_shown;
     if (!name_on_prohibited_role_error_shown) {
@@ -9190,8 +9200,10 @@ bool AXObject::SupportsNameFromContents(bool recursive,
       break;
   }
 
-  // TODO(accessibility): The ARIA spec says name from: prohibited on the term
-  // role, but that breaks DumpAccessibilityTreeTest.AccessibilityAriaTerm.
+  // TODO(crbug.com/350528330): The ARIA spec says name from: prohibited on the
+  // term role, but that breaks DumpAccessibilityTreeTest.AccessibilityAriaTerm.
+  // When removing this, also remove the paired kTerm kContents bypass in
+  // SimplifyName().
   if (RoleValue() == ax::mojom::blink::Role::kTerm) {
     return true;
   }
@@ -9208,6 +9220,16 @@ bool AXObject::SupportsNameFromContents(bool recursive,
   // duplicate "contents" name source later.
   if (RoleValue() == ax::mojom::blink::Role::kMenuListOption) {
     return !GetElement()->HasOneTextChild();
+  }
+
+  if (RoleValue() == ax::mojom::blink::Role::kComment) {
+    // TODO(https://crbug.com/599486986): The spec says name from: contents.
+#if BUILDFLAG(IS_ANDROID)
+    if (::features::
+            IsAccessibilityMapToNewEditorialAnnotationsClassNamesEnabled()) {
+      return true;
+    }
+#endif
   }
 
   // Check if the ARIA role supports name from contents according to the spec.

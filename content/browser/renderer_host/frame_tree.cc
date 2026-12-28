@@ -436,8 +436,6 @@ FrameTreeNode* FrameTree::AddFrame(
       devtools_navigation_token, frame_policy, frame_name, frame_unique_name,
       std::move(sandbox_origin_token));
 
-  added_node->SetFencedFramePropertiesIfNeeded();
-
   if (browser_interface_broker_receiver.is_valid()) {
     added_node->current_frame_host()->BindBrowserInterfaceBrokerReceiver(
         std::move(browser_interface_broker_receiver));
@@ -514,31 +512,36 @@ FrameTreeNode* FrameTree::CreateDelegateFrameTreeNode(
 RenderFrameProxyHost* FrameTree::ConnectOuterDelegateProxy(
     FrameTreeNode* outer_delegate_node,
     RenderFrameHostImpl* embedder_rfh,
-    const blink::RemoteFrameToken& frame_token,
     blink::mojom::RemoteFrameInterfacesFromRendererPtr
         remote_frame_interfaces) {
   CHECK(base::FeatureList::IsEnabled(blink::features::kPersistentWidgetAPI));
+  CHECK(is_persistent_widget());
   outer_delegate_node->current_frame_host()
       ->set_inner_tree_main_frame_tree_node_id(root()->frame_tree_node_id());
 
   FrameTreeNode* inner_root = root();
-  RenderFrameProxyHost* proxy_host =
-      inner_root->current_frame_host()
-          ->browsing_context_state()
-          ->GetRenderFrameProxyHost(embedder_rfh->GetSiteInstance()->group());
-  if (!proxy_host) {
-    proxy_host =
-        inner_root->current_frame_host()
-            ->browsing_context_state()
-            ->CreateOuterDelegateProxy(embedder_rfh->GetSiteInstance()->group(),
-                                       inner_root, frame_token);
+  SiteInstanceGroup* group = embedder_rfh->GetSiteInstance()->group();
+  BrowsingContextState* browsing_context_state =
+      inner_root->current_frame_host()->browsing_context_state().get();
+  // When a persistent widget is re-attached to a new embedder document in the
+  // same `SiteInstanceGroup` (e.g. after a same-process navigation or attribute
+  // change), an outer delegate proxy for `group` already exists in
+  // `browsing_context_state` from the previous attachment. Delete the old proxy
+  // first so a fresh proxy can be created and bound to the new `RemoteFrame`
+  // interfaces.
+  if (browsing_context_state->GetRenderFrameProxyHost(
+          group, BrowsingContextState::ProxyAccessMode::kAllowOuterDelegate)) {
+    browsing_context_state->DeleteRenderFrameProxyHost(
+        group, BrowsingContextState::ProxyAccessMode::kAllowOuterDelegate);
   }
+  RenderFrameProxyHost* proxy_host =
+      browsing_context_state->CreateOuterDelegateProxy(
+          group, inner_root, blink::RemoteFrameToken());
 
   proxy_host->BindRemoteFrameInterfaces(
       std::move(remote_frame_interfaces->frame),
       std::move(remote_frame_interfaces->frame_host_receiver));
 
-  inner_root->current_frame_host()->PropagateEmbeddingTokenToParentFrame();
   proxy_host->SetRenderFrameProxyCreated(true);
   return proxy_host;
 }
@@ -1064,7 +1067,6 @@ void FrameTree::Init(SiteInstanceImpl* main_frame_site_instance,
   root_.render_manager()->InitRoot(main_frame_site_instance,
                                    renderer_initiated_creation, frame_policy,
                                    main_frame_name, devtools_frame_token);
-  root_.SetFencedFramePropertiesIfNeeded();
 
   // The initial empty document should inherit the origin (the origin may
   // change after the first commit) and other state (such as the

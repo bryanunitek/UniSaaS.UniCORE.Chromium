@@ -59,6 +59,7 @@
 #include "chrome/browser/consent_auditor/consent_auditor_factory.h"
 #include "chrome/browser/critical_actions/critical_action_factory.h"
 #include "chrome/browser/device_reauth/chrome_device_authenticator_factory.h"
+#include "chrome/browser/glic/public/glic_conversation_util.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
@@ -126,7 +127,6 @@
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type_names.h"
 #include "components/autofill/core/browser/filling/filling_product.h"
 #include "components/autofill/core/browser/form_import/form_data_importer.h"
-#include "components/autofill/core/browser/form_predictions_tracker.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/autofill/core/browser/foundations/browser_autofill_manager.h"
@@ -168,7 +168,6 @@
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/password_manager/content/browser/content_password_manager_driver.h"
 #include "components/password_manager/content/browser/password_form_classification_util.h"
-#include "components/password_manager/core/browser/features/password_features.h"
 #include "components/password_manager/core/browser/password_manager_metrics_util.h"
 #include "components/password_manager/core/browser/password_manager_setting.h"
 #include "components/password_manager/core/browser/password_manager_settings_service.h"
@@ -1089,6 +1088,13 @@ bool ChromeAutofillClient::IsTabInActorMode() const {
   return actor_autofill_manager_ && actor_autofill_manager_->IsTabInActorMode();
 }
 
+bool ChromeAutofillClient::IsActorTaskActive() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto* actor_service = actor::ActorKeyedService::Get(GetProfile());
+  return actor_service &&
+         actor_service->GetActingActorTaskForWebContents(web_contents());
+}
+
 ActorAutofillManager* ChromeAutofillClient::GetActorAutofillManager() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!actor_autofill_manager_) {
@@ -1416,8 +1422,7 @@ ChromeAutofillClient::ChromeAutofillClient(content::WebContents* web_contents)
   // when requested by other Autofill classes.
   GetStrikeDatabase();
   if (base::FeatureList::IsEnabled(features::kAutofillAiWithDataSchema)) {
-    autofill_ai_manager_ = std::make_unique<AutofillAiManager>(
-        this, StrikeDatabaseFactory::GetForProfile(GetProfile()));
+    autofill_ai_manager_ = std::make_unique<AutofillAiManager>(this);
   }
   // When AutofillCustomFormControlExtraction is enabled,
   // `AutofillManager::OnFormsSeen()` loads the script instead.
@@ -1470,7 +1475,6 @@ ChromeAutofillClient::ChromeAutofillClient(content::WebContents* web_contents)
                                 base::Unretained(this)));
   }
 
-  form_predictions_tracker_ = std::make_unique<FormPredictionsTracker>(this);
   if (base::FeatureList::IsEnabled(features::debug::kAutofillForceActorMode) ||
       !base::FeatureList::IsEnabled(
           ::features::kLazyKeyedServiceInstantiation) ||
@@ -1553,20 +1557,20 @@ void ChromeAutofillClient::ShowEmailVerificationErrorToast() {
       EmailVerificationController::CompletionStatus::kError);
 }
 
-void ChromeAutofillClient::ShowGmailOtpOptInBubble(
+base::OnceClosure ChromeAutofillClient::ShowGmailOtpOptInBubble(
     const std::u16string& account_email,
     base::OnceCallback<void(GmailOtpOptInResult)> callback) {
 #if !BUILDFLAG(IS_ANDROID)
   tabs::TabInterface* tab = GetTabInterface();
   if (auto* controller =
           tab ? GmailOtpOptInBubbleController::From(*tab) : nullptr) {
-    controller->SetUpAndShowBubble(account_email, std::move(callback));
-    return;
+    return controller->SetUpAndShowBubble(account_email, std::move(callback));
   }
 #endif
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(std::move(callback), GmailOtpOptInResult::kDiscarded));
+  return base::NullCallback();
 }
 
 void ChromeAutofillClient::ShowAutofillSuggestionsImpl(
@@ -1577,9 +1581,7 @@ void ChromeAutofillClient::ShowAutofillSuggestionsImpl(
   if (!delegate) {
     return;
   }
-  if (expected_field_id && delegate->GetQueriedFieldId() != expected_field_id &&
-      base::FeatureList::IsEnabled(
-          features::kAutofillCheckTriggeringFieldDoesNotChangeDuringFilling)) {
+  if (expected_field_id && delegate->GetQueriedFieldId() != expected_field_id) {
     return;
   }
 
@@ -1708,15 +1710,7 @@ OtpMetricsTracker* ChromeAutofillClient::GetOtpMetricsTracker() {
 }
 
 OtpPhishGuardDelegate* ChromeAutofillClient::GetOtpPhishGuardDelegate() {
-  if (base::FeatureList::IsEnabled(
-          password_manager::features::kOtpPhishGuard)) {
-    return otp_phish_guard_delegate_.get();
-  }
-  return nullptr;
-}
-
-FormPredictionsTracker* ChromeAutofillClient::GetFormPredictionsTracker() {
-  return form_predictions_tracker_.get();
+  return otp_phish_guard_delegate_.get();
 }
 
 one_time_tokens::SmsOtpService* ChromeAutofillClient::GetSmsOtpService() const {
@@ -2004,20 +1998,12 @@ void ChromeAutofillClient::OnActorTaskStateChange(actor::ActorTask& task) {
     return;
   }
 
-  std::string conversation_id;
-  if (task.source_info().conversation) {
-    switch (task.source_info().conversation->provider) {
-      case actor::TaskSourceInfo::Conversation::Provider::kGemini:
-        conversation_id = task.source_info().conversation->id;
-        break;
-    }
-  }
-
   // TODO(crbug.com/469428128): Evaluate whether
   // `actor::ActorTask::State::kCreated` state should enable the actor mode.
   GetActorAutofillManager()->OnActorTaskStateChanged(
       ActorAutofillManager::ActorTaskInfo{
-          .conversation_id = std::move(conversation_id),
+          .conversation_id = std::string(
+              glic::GetGeminiConversationId(task.source_info()).value_or("")),
           .task_id = task_id,
           .is_under_user_control = task.IsUnderUserControl(),
           .should_log_critical_actions =

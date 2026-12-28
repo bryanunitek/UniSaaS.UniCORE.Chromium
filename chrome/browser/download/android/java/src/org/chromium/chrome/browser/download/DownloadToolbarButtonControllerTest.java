@@ -53,7 +53,7 @@ public class DownloadToolbarButtonControllerTest {
 
     @Mock private OfflineContentProvider mProvider;
     @Mock private IncognitoStateProvider mIncognitoStateProvider;
-    @Captor private ArgumentCaptor<Callback<ArrayList<OfflineItem>>> mGetAllItemsCallbackCaptor;
+    @Captor private ArgumentCaptor<Callback<List<OfflineItem>>> mGetAllItemsCallbackCaptor;
     @Captor private ArgumentCaptor<IncognitoStateObserver> mIncognitoStateObserverCaptor;
 
     private DownloadStateModel mModel;
@@ -686,6 +686,21 @@ public class DownloadToolbarButtonControllerTest {
                         /* downloadCount= */ 0,
                         /* progressPercent= */ 0,
                         /* progressCertain= */ true));
+    }
+
+    @Test
+    public void testExternallyRemovedDownload_hidesButton() {
+        onAllItemsRetrieved();
+
+        // A lingering completion hides immediately when marked externally removed.
+        onItemAdded(createInProgressItem("a"));
+        onItemUpdated(createCompletedItem("a"));
+        assertTrue(state().shouldShow);
+
+        OfflineItem removed = createCompletedItem("a");
+        removed.externallyRemoved = true;
+        onItemUpdated(removed);
+        assertState(DownloadToolbarButtonState.HIDDEN);
     }
 
     @Test

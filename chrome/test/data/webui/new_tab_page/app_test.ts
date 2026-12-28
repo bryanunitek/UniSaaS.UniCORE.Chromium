@@ -4779,11 +4779,16 @@ suite('NewTabPageAppTest', () => {
           height: 88,
         },
       };
-      handler.setPromiseResolveFor('getDoodle', {doodle});
+      const doodleResolver = new PromiseResolver<{doodle: Doodle | null}>();
+      handler.setResultFor('getDoodle', doodleResolver.promise);
       await setThreadsRailEnabled(true);
 
       const leftHandSide = $$(app, 'cr-left-hand-side');
       assertTrue(!!leftHandSide);
+      assertEquals(undefined, leftHandSide.doodle);
+
+      doodleResolver.resolve({doodle});
+      await microtasksFinished();
       assertDeepEquals(doodle, leftHandSide.doodle);
     });
 
@@ -7924,7 +7929,7 @@ suite('NewTabPageAppTest', () => {
           await microtasksFinished();
 
           assertFalse(!!app.shadowRoot.querySelector('ntp-browse-widgets'));
-          assertStyle(modules, 'display', 'none');
+          assertNotStyle(modules, 'display', 'none');
 
           app.shadowRoot.querySelector<HTMLElement>('#undoButton')!.click();
           await microtasksFinished();
@@ -7956,8 +7961,8 @@ suite('NewTabPageAppTest', () => {
     });
 
     test(
-        'unhides #modules when widgets load dynamically while browse widgets ' +
-            'is dismissed',
+        'keeps #modules unhidden after modules load when no widget is shown ' +
+            'and browse widgets is dismissed',
         async () => {
           loadTimeData.overrideValues({
             widgetPlatformEnabled: true,
@@ -7965,17 +7970,28 @@ suite('NewTabPageAppTest', () => {
             modulesEnabled: true,
           });
           await recreateApp();
-          await dispatchModulesLoaded(0);
 
           const modules = app.shadowRoot.querySelector<HTMLElement>('#modules');
           assertTrue(!!modules);
-          assertFalse(!!modules.querySelector('ntp-browse-widgets'));
           assertStyle(modules, 'display', 'none');
+
+          await dispatchModulesLoaded(0);
+
+          assertFalse(!!modules.querySelector('ntp-browse-widgets'));
+          assertNotStyle(modules, 'display', 'none');
+          // The empty element must not take space in the page.
+          assertEquals(0, modules.offsetHeight);
 
           modules.dispatchEvent(new CustomEvent(
               'modules-shown-to-user-changed', {detail: {value: true}}));
           await microtasksFinished();
+          assertNotStyle(modules, 'display', 'none');
 
+          // #modules must stay after its last widget goes away, so that the
+          // undo toast inside it can show.
+          modules.dispatchEvent(new CustomEvent(
+              'modules-shown-to-user-changed', {detail: {value: false}}));
+          await microtasksFinished();
           assertNotStyle(modules, 'display', 'none');
 
           const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
@@ -7990,11 +8006,6 @@ suite('NewTabPageAppTest', () => {
                                '#startButton')!.click();
           await microtasksFinished();
           assertNotStyle(modules, 'display', 'none');
-
-          modules.dispatchEvent(new CustomEvent(
-              'modules-shown-to-user-changed', {detail: {value: false}}));
-          await microtasksFinished();
-          assertStyle(modules, 'display', 'none');
         });
 
     test('focus mode hides browse widgets and restores it', async () => {
@@ -8275,6 +8286,62 @@ suite('NewTabPageAppTest', () => {
           await pushWidgetPlatformState('classic', /*previewing=*/ false);
           assertFalse(isOnboardingBannerShown());
           assertTrue(!!browseWidgets.shadowRoot.querySelector('#heading'));
+        });
+
+    test(
+        'browse widgets width aligns with onboarding banner when no modules ' +
+            'are shown',
+        async () => {
+          // Disable shortcuts so <cr-most-visited> (which sizes against
+          // window.matchMedia while enableThreadsRail is off, e.g. Android's
+          // default PopularSites tiles) does not keep #rhsContent wider than
+          // the resized #rhsWrapper.
+          await createOnboardingApp({
+            browserPromosEnabled: false,
+            shortcutsEnabled: false,
+          });
+          await pushWidgetPlatformState('classic', /*previewing=*/ true);
+          await dispatchModulesLoaded(0);
+
+          const banner = getOnboardingBanner();
+          const modules = app.shadowRoot.querySelector<HTMLElement>('#modules');
+          const browseWidgets =
+              app.shadowRoot.querySelector<BrowseWidgetsElement>(
+                  'ntp-browse-widgets');
+          const rhsWrapper = $$<HTMLElement>(app, '#rhsWrapper');
+          assertTrue(!!banner && !!modules && !!browseWidgets && !!rhsWrapper);
+          assertTrue(isOnboardingBannerShown());
+
+          async function setWidth(width: number) {
+            rhsWrapper!.style.flex = 'none';
+            rhsWrapper!.style.width = `${width}px`;
+            for (let i = 0; i < 2; i++) {
+              await new Promise(resolve => requestAnimationFrame(resolve));
+            }
+            await microtasksFinished();
+          }
+
+          await setWidth(1600);
+          let bannerRect = banner.getBoundingClientRect();
+          let browseRect = browseWidgets.getBoundingClientRect();
+          assertNear(916, bannerRect.width, LAYOUT_TOLERANCE_PX);
+          assertNear(bannerRect.width, browseRect.width, LAYOUT_TOLERANCE_PX);
+          assertNear(bannerRect.left, browseRect.left, LAYOUT_TOLERANCE_PX);
+
+          await setWidth(800);
+          bannerRect = banner.getBoundingClientRect();
+          browseRect = browseWidgets.getBoundingClientRect();
+          assertNear(bannerRect.width, browseRect.width, LAYOUT_TOLERANCE_PX);
+          assertNear(bannerRect.left, browseRect.left, LAYOUT_TOLERANCE_PX);
+          assertLE(browseRect.width, 800 - 48 + LAYOUT_TOLERANCE_PX);
+
+          await setWidth(1600);
+          assertFalse(modules.hasAttribute('modules-shown-to-user'));
+          modules.dispatchEvent(new CustomEvent(
+              'modules-shown-to-user-changed', {detail: {value: true}}));
+          await microtasksFinished();
+          assertTrue(modules.hasAttribute('modules-shown-to-user'));
+          assertNotStyle(modules, 'width', '916px');
         });
 
     test(

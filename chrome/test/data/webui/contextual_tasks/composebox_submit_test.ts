@@ -8,7 +8,7 @@ import 'chrome://contextual-tasks/app.js';
 import type {ContextualTasksAppElement} from 'chrome://contextual-tasks/app.js';
 import {IconType} from 'chrome://contextual-tasks/contextual_tasks.mojom-webui.js';
 import type {PageRemote} from 'chrome://contextual-tasks/contextual_tasks.mojom-webui.js';
-import type {ComposeboxFile} from 'chrome://resources/cr_components/composebox/common.js';
+import type {ContextualTasksInnerComposeboxElement} from 'chrome://contextual-tasks/contextual_tasks_inner_composebox.js';
 import {PageHandlerRemote as ComposeboxPageHandlerRemote} from 'chrome://resources/cr_components/composebox/composebox.mojom-webui.js';
 import {ComposeboxProxyImpl} from 'chrome://resources/cr_components/composebox/composebox_proxy.js';
 import {ContextUploadStatus, ToolMode} from 'chrome://resources/cr_components/composebox/composebox_query.mojom-webui.js';
@@ -39,7 +39,7 @@ function pressEnter(element: HTMLElement) {
 }
 
 let contextualTasksApp: ContextualTasksAppElement;
-let composebox: any;
+let composebox: ContextualTasksInnerComposeboxElement;
 let testHandler: TestContextualTasksPageHandler;
 let callbackRouterRemote: PageRemote;
 let mockComposeboxPageHandler: TestMock<ComposeboxPageHandlerRemote>&
@@ -55,20 +55,6 @@ function installComposeboxSubmitTestHooks() {
   let mockTimer: MockTimer;
 
   setup(async () => {
-    const win = window as unknown as {chrome: any, trustedTypes: any};
-
-    if (!win.chrome) {
-      win.chrome = {};
-    }
-
-    if (!win.chrome.histograms) {
-      win.chrome.histograms = {
-        recordEnumerationValue: () => {},
-        recordUserAction: () => {},
-        recordBoolean: () => {},
-      };
-    }
-
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
 
     mockTimer = new MockTimer();
@@ -328,7 +314,7 @@ suite('ContextualTasksComposeboxSubmitTest BasicModeAndUploads', () => {
     await microtasksFinished();
     await composebox.updateComplete;
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
     assertTrue(!!submitButton, 'Submit button should exist');
     assertFalse(submitButton?.disabled, 'Submit button should not be disabled');
 
@@ -379,7 +365,7 @@ suite('ContextualTasksComposeboxSubmitTest BasicModeAndUploads', () => {
         composebox.fileUploadsComplete,
         'Files should not be finished uploading');
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
 
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Submit button should be disabled');
@@ -503,7 +489,7 @@ suite('ContextualTasksComposeboxSubmitTest KeyboardAndAnimations', () => {
         composebox.fileUploadsComplete,
         'Files should not be finished uploading');
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
 
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Submit button should be disabled');
@@ -561,24 +547,16 @@ suite('ContextualTasksComposeboxSubmitTest KeyboardAndAnimations', () => {
   });
 
   test('Composebox submit button disabled when uploading tabs', async () => {
-    const callback = (file: ComposeboxFile) => {
-      composebox.attachedContext.set(file.uuid, file);
-      composebox.contextFilesSize_ += 1;
-      composebox.submitEnabled_ = composebox.computeSubmitEnabled_();
-      composebox.requestUpdate();
-    };
     mockSearchboxPageHandler.setResultFor(
         ADD_TAB_CONTEXT_FN, Promise.resolve(FAKE_TOKEN_STRING));
 
-    const contextEntrypoint =
-        composebox.shadowRoot.querySelector('#contextEntrypoint');
+    const contextEntrypoint = composebox.getContextEntrypointElement();
     assertTrue(!!contextEntrypoint);
     contextEntrypoint.fire('add-tab-context', {
       id: 0,
       title: 'test',
       url: new URL(fixtureUrl),
       delayUpload: false,
-      onContextAdded: callback,
     });
     await microtasksFinished();
 
@@ -598,7 +576,7 @@ suite('ContextualTasksComposeboxSubmitTest KeyboardAndAnimations', () => {
         composebox.fileUploadsComplete,
         'Tabs should not be finished uploading');
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
 
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Submit button should be disabled');
@@ -696,7 +674,7 @@ suite('ContextualTasksComposeboxSubmitTest KeyboardAndAnimations', () => {
     await microtasksFinished();
     await composebox.updateComplete;
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
     assertTrue(!!submitButton, 'Submit button should exist');
     assertFalse(submitButton?.disabled, 'Submit button should not be disabled');
 
@@ -793,24 +771,15 @@ suite('ContextualTasksComposeboxSubmitTest DelayedTabsAndStatuses', () => {
   installComposeboxSubmitTestHooks();
 
   test('delayed tabs do not delay submission', async () => {
-    const callback = (file: any) => {
-      composebox.attachedContext.set(file.uuid, file);
-      composebox.contextFilesSize_ = 1;
-      composebox.submitEnabled_ = composebox.computeSubmitEnabled_();
-      composebox.requestUpdate();
-    };
-
     mockSearchboxPageHandler.setResultFor(
         ADD_TAB_CONTEXT_FN, Promise.resolve(FAKE_TOKEN_STRING));
-    const contextEntrypoint =
-        composebox.shadowRoot.querySelector('#contextEntrypoint');
+    const contextEntrypoint = composebox.getContextEntrypointElement();
     assertTrue(!!contextEntrypoint);
     contextEntrypoint.fire('add-tab-context', {
       id: 0,
       title: 'test',
       url: new URL(fixtureUrl),
       delayUpload: true,
-      onContextAdded: callback,
     });
     await microtasksFinished();
     await composebox.updateComplete;
@@ -824,7 +793,7 @@ suite('ContextualTasksComposeboxSubmitTest DelayedTabsAndStatuses', () => {
     assertTrue(
         composebox.fileUploadsComplete,
         'Delayed context should have not started uploading');
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
 
     assertTrue(!!submitButton, 'Submit button should exist');
     const submitContainer: HTMLElement|null = getSubmitContainer(composebox);
@@ -861,7 +830,7 @@ suite('ContextualTasksComposeboxSubmitTest DelayedTabsAndStatuses', () => {
         composebox.fileUploadsComplete,
         'Files should not be finished uploading');
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Button should be disabled');
 
@@ -914,7 +883,7 @@ suite('ContextualTasksComposeboxSubmitTest DelayedTabsAndStatuses', () => {
         composebox.fileUploadsComplete,
         'Files should not be finished uploading');
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Button should be disabled');
 
@@ -967,7 +936,7 @@ suite('ContextualTasksComposeboxSubmitTest DelayedTabsAndStatuses', () => {
         composebox.fileUploadsComplete,
         'Files should not be finished uploading');
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Button should be disabled');
 
@@ -1015,7 +984,7 @@ suite('ContextualTasksComposeboxSubmitTest DelayedTabsAndStatuses', () => {
     await composebox.updateComplete;
     await microtasksFinished();
 
-    const submitButton: HTMLButtonElement|null = getSubmitButton(composebox);
+    const submitButton = getSubmitButton(composebox);
     assertTrue(!!submitButton, 'Submit button should exist');
     assertTrue(submitButton?.disabled, 'Button should be disabled');
 
@@ -1048,21 +1017,7 @@ suite('ContextualTasksComposeboxForkSubmitTest', () => {
   let mockTimer: MockTimer;
 
   setup(async () => {
-    const win = window as unknown as {chrome: any, trustedTypes: any};
-
-    if (!win.chrome) {
-      win.chrome = {};
-    }
-
-    if (!win.chrome.histograms) {
-      win.chrome.histograms = {
-        recordEnumerationValue: () => {},
-        recordUserAction: () => {},
-        recordBoolean: () => {},
-      };
-    }
-
-    document.body.innerHTML = win.trustedTypes!.emptyHTML;
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
 
     mockTimer = new MockTimer();
 
@@ -1330,21 +1285,7 @@ let parts: CtComposeboxAppParts;
 // each one can run as its own browser test.
 function installComposeboxForkInjectInputTestHooks() {
   setup(async () => {
-    const win = window as unknown as {chrome: any, trustedTypes: any};
-
-    if (!win.chrome) {
-      win.chrome = {};
-    }
-
-    if (!win.chrome.histograms) {
-      win.chrome.histograms = {
-        recordEnumerationValue: () => {},
-        recordUserAction: () => {},
-        recordBoolean: () => {},
-      };
-    }
-
-    document.body.innerHTML = win.trustedTypes!.emptyHTML;
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
 
     loadTimeData.overrideValues({
       composeboxSmartTabSharingVisible: false,
@@ -1812,6 +1753,350 @@ suite('ContextualTasksComposeboxForkInjectInputTest DeferredAndLate', () => {
     assertFalse(
         innerComposebox.showFileCarousel,
         'showFileCarousel should reset after the deferred submit');
+  });
+
+  test('NonUnimodalPendingUploadWithEmptyQueryDoesNotArmSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    const submitBaseline = mockSearchboxPageHandler.getCallCount('submitQuery');
+
+    await wrapper.injectInput({
+      title: 'chip',
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: FAKE_TOKEN_STRING,
+      supportsUnimodal: false,
+      queryText: '',
+      submitAfterInjection: false,
+    });
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kProcessing, null);
+    await flushAndSettle();
+    assertFalse(innerComposebox.fileUploadsComplete);
+    assertFalse(innerComposebox.hasValidQuery());
+
+    await wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: '',
+      submitAfterInjection: true,
+    });
+    await flushAndSettle();
+
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+    await flushAndSettle();
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'));
+
+    simulateUserInput(innerComposebox.getInputElement().inputElement, 'a');
+    await flushAndSettle();
+    assertTrue(innerComposebox.canSubmitFilesAndInput);
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+        'Invalid deferred injection must not auto-submit later typing');
+  });
+
+  test('UserInputEditCancelsDeferredInjectedSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    await createPendingUpload();
+    const submitBaseline = mockSearchboxPageHandler.getCallCount('submitQuery');
+
+    await wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: 'injected',
+      submitAfterInjection: true,
+    });
+    await flushAndSettle();
+
+    const inputElement = innerComposebox.getInputElement().inputElement;
+    simulateUserInput(inputElement, '');
+    await flushAndSettle();
+    simulateUserInput(inputElement, 'injected');
+    await flushAndSettle();
+    assertEquals('injected', innerComposebox.input);
+
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+    await flushAndSettle();
+    assertTrue(innerComposebox.canSubmitFilesAndInput);
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+        'Editing and restoring input while uploading should cancel ' +
+            'deferred submit');
+  });
+
+  test('EscapeKeyCancelsDeferredInjectedSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    await createPendingUpload();
+    const submitBaseline = mockSearchboxPageHandler.getCallCount('submitQuery');
+
+    await wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: 'injected',
+      submitAfterInjection: true,
+    });
+    await flushAndSettle();
+
+    innerComposebox.getInputElement().inputElement.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          composed: true,
+        }));
+    await flushAndSettle();
+
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+    await flushAndSettle();
+    assertTrue(innerComposebox.canSubmitFilesAndInput);
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+        'Pressing Escape should cancel deferred submit');
+  });
+
+  test('OverlappingNonSubmittingInjectionCancelsDeferredSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    await createPendingUpload();
+    const submitBaseline = mockSearchboxPageHandler.getCallCount('submitQuery');
+
+    const first = wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: 'first',
+      submitAfterInjection: true,
+    });
+    const second = wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: 'first',
+      submitAfterInjection: false,
+    });
+    await Promise.all([first, second]);
+    await flushAndSettle();
+
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+    await flushAndSettle();
+    assertEquals('first', innerComposebox.input);
+    assertTrue(innerComposebox.canSubmitFilesAndInput);
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+        'A newer non-submitting injection should cancel the earlier one');
+  });
+
+  test('ClearInputAndFocusCancelsDeferredSubmitForPendingAutoTab', async () => {
+    const {innerComposebox, wrapper} = parts;
+    const previousAskGEnabled =
+        loadTimeData.valueExists('webUIOmniboxAskGAboutThisPageEnabled') &&
+        loadTimeData.getBoolean('webUIOmniboxAskGAboutThisPageEnabled');
+    loadTimeData.overrideValues({webUIOmniboxAskGAboutThisPageEnabled: true});
+    try {
+      wrapper.isSidePanel = true;
+      await flushAndSettle();
+      assertTrue(innerComposebox.isSidePanel);
+
+      mockSearchboxPageHandler.resetResolver(ADD_TAB_CONTEXT_FN);
+      mockSearchboxPageHandler.setResultFor(
+          ADD_TAB_CONTEXT_FN, Promise.resolve(FAKE_TOKEN_STRING));
+      searchboxCallbackRouterRemote.updateAutoSuggestedTabContext(
+          {
+            tabId: 1,
+            title: 'Auto tab',
+            url: 'https://auto.example.com',
+            lastActive: {internalValue: BigInt(100)},
+            showInCurrentTabChip: true,
+            showInPreviousTabChip: false,
+            isLoading: false,
+            recentTab: false,
+          },
+          'OmniboxPageAction');
+      await searchboxCallbackRouterRemote.$.flushForTesting();
+      await mockSearchboxPageHandler.whenCalled(ADD_TAB_CONTEXT_FN);
+      await flushAndSettle();
+      assertTrue(innerComposebox.getHasAutomaticActiveTabChipToken());
+      assertFalse(innerComposebox.fileUploadsComplete);
+
+      const submitBaseline =
+          mockSearchboxPageHandler.getCallCount('submitQuery');
+      await wrapper.injectInput({
+        title: null,
+        thumbnail: null,
+        iconId: IconType.kUnspecified,
+        fileToken: null,
+        supportsUnimodal: false,
+        queryText: '',
+        submitAfterInjection: true,
+      });
+      await flushAndSettle();
+
+      wrapper.clearInputAndFocus();
+      await flushAndSettle();
+      assertTrue(innerComposebox.getHasAutomaticActiveTabChipToken());
+      assertTrue(innerComposebox.attachedContext.has(FAKE_TOKEN_STRING));
+
+      searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+          FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+      await flushAndSettle();
+      assertTrue(innerComposebox.canSubmitFilesAndInput);
+      assertEquals(
+          submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+          'clearInputAndFocus should cancel deferred submit even when the ' +
+              'automatic active tab stays attached');
+    } finally {
+      loadTimeData.overrideValues(
+          {webUIOmniboxAskGAboutThisPageEnabled: previousAskGEnabled});
+    }
+  });
+
+  test('AddedAttachmentCancelsDeferredInjectedSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    await createPendingUpload();
+    const submitBaseline = mockSearchboxPageHandler.getCallCount('submitQuery');
+
+    await wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: 'injected',
+      submitAfterInjection: true,
+    });
+    await flushAndSettle();
+
+    await uploadFileAndVerify(
+        FAKE_TOKEN_STRING_2, new File(['bar'], 'bar.jpg', {type: 'image/jpeg'}),
+        innerComposebox, mockSearchboxPageHandler,
+        /*expectedInitialFilesCount=*/ 1);
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING_2, ContextUploadStatus.kProcessing, null);
+    await flushAndSettle();
+    assertEquals(2, innerComposebox.attachedContext.size);
+
+    // Remove the added attachment so the token set matches again with no
+    // error scrim, proving cancellation happened on context change.
+    wrapper.deleteFile(FAKE_TOKEN_STRING_2);
+    await flushAndSettle();
+    assertEquals(1, innerComposebox.attachedContext.size);
+    assertTrue(innerComposebox.attachedContext.has(FAKE_TOKEN_STRING));
+    assertEquals('', innerComposebox.errorMessage);
+
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+    await flushAndSettle();
+    assertTrue(innerComposebox.canSubmitFilesAndInput);
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+        'Adding an attachment while uploading should cancel deferred submit');
+  });
+
+  test('ErrorScrimBlocksDeferredInjectedSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    await createPendingUpload();
+    const submitBaseline = mockSearchboxPageHandler.getCallCount('submitQuery');
+
+    await wrapper.injectInput({
+      title: null,
+      thumbnail: null,
+      iconId: IconType.kUnspecified,
+      fileToken: null,
+      supportsUnimodal: false,
+      queryText: 'injected',
+      submitAfterInjection: true,
+    });
+    await flushAndSettle();
+
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([], 'empty.jpg', {type: 'image/jpeg'}));
+    innerComposebox.$.fileInputs.fire(
+        'file-change', {files: dataTransfer.files});
+    await flushAndSettle();
+    assertTrue(!!innerComposebox.errorMessage);
+    assertTrue(!!innerComposebox.shadowRoot.querySelector('#errorScrim'));
+    assertEquals(1, innerComposebox.attachedContext.size);
+
+    searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+        FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+    await flushAndSettle();
+    assertTrue(innerComposebox.canSubmitFilesAndInput);
+    assertEquals(
+        submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+        'Deferred submit should not fire while the error scrim is shown');
+  });
+
+  test('SystemVoiceSearchCancelsDeferredInjectedSubmit', async () => {
+    const {innerComposebox, wrapper} = parts;
+    const previousSystemVoiceSearch =
+        loadTimeData.valueExists('isSystemVoiceSearchEnabled') &&
+        loadTimeData.getBoolean('isSystemVoiceSearchEnabled');
+    const previousWindowProxy = WindowProxy.getInstance();
+    class VoiceWindowProxy extends WindowProxy {
+      override hasWebkitSpeechRecognition(): boolean {
+        return true;
+      }
+    }
+    loadTimeData.overrideValues({isSystemVoiceSearchEnabled: true});
+    WindowProxy.setInstance(new VoiceWindowProxy());
+    try {
+      innerComposebox.requestUpdate();
+      await innerComposebox.updateComplete;
+      await createPendingUpload();
+      const submitBaseline =
+          mockSearchboxPageHandler.getCallCount('submitQuery');
+
+      await wrapper.injectInput({
+        title: null,
+        thumbnail: null,
+        iconId: IconType.kUnspecified,
+        fileToken: null,
+        supportsUnimodal: false,
+        queryText: 'injected',
+        submitAfterInjection: true,
+      });
+      await flushAndSettle();
+
+      const voiceSearchButton =
+          innerComposebox.shadowRoot.querySelector<HTMLElement>(
+              '#voiceSearchButton');
+      assertTrue(!!voiceSearchButton);
+      voiceSearchButton.click();
+      await flushAndSettle();
+      assertEquals(
+          1,
+          mockComposeboxPageHandler.getCallCount(
+              'startPlatformVoiceRecognition'));
+      assertFalse(innerComposebox.inVoiceSearchMode);
+      assertFalse(wrapper.hasAttribute('in-voice-search-mode_'));
+
+      searchboxCallbackRouterRemote.onContextualInputStatusChanged(
+          FAKE_TOKEN_STRING, ContextUploadStatus.kUploadSuccessful, null);
+      await flushAndSettle();
+      assertTrue(innerComposebox.canSubmitFilesAndInput);
+      assertEquals(
+          submitBaseline, mockSearchboxPageHandler.getCallCount('submitQuery'),
+          'Starting system voice search should cancel deferred submit');
+    } finally {
+      WindowProxy.setInstance(previousWindowProxy);
+      loadTimeData.overrideValues(
+          {isSystemVoiceSearchEnabled: previousSystemVoiceSearch});
+    }
   });
 });
 

@@ -201,17 +201,10 @@ bool ApplyCoreAffinityPolicy(PlatformThreadId thread_id,
 
   TRACE_EVENT("base", "SetAffinity", "count", mask.count, "allowed",
               mask.allowed_count);
-  // If the call fails, it's not a correctness issue. However we want to catch
-  // the sandbox returning EPERM.
-  //
-  // EINVAL is expected with `kMidAndBigCores`: the mask may not contain any CPU
-  // that the thread can currently use, for instance while the process is in a
-  // cpuset limited to the little core cluster. The affinity is then left
-  // unchanged, and the caller can try again later.
+  // If the call fails, it's not a correctness issue.
   int retval =
       sched_setaffinity(thread_id.raw(), sizeof(*mask.mask), &*mask.mask);
-  DPCHECK(!retval ||
-          (errno == EINVAL && policy == CoreAffinityPolicy::kMidAndBigCores));
+  DPCHECK(!retval || internal::IsExpectedSetAffinityError(errno, policy));
   return !retval;
 }
 
@@ -323,8 +316,8 @@ void SetCurrentThreadTypeImpl(ThreadType thread_type,
       base::android::android_info::sdk_int() <
           base::android::android_info::SDK_VERSION_T) {
     JNIEnv* env = jni_zero::AttachCurrentThread();
-    Java_ThreadUtils_setThreadPriorityAudio(env,
-                                            PlatformThread::CurrentId().raw());
+    ThreadUtilsJni::setThreadPriorityAudio(env,
+                                           PlatformThread::CurrentId().raw());
   } else if (thread_type == ThreadType::kPresentation &&
              pump_type_hint == MessagePumpType::UI &&
              GetCurrentThreadNiceValue() <=
@@ -339,6 +332,20 @@ void SetCurrentThreadTypeImpl(ThreadType thread_type,
     SetCanRunOnBigCore(PlatformThread::CurrentId(),
                        thread_type >= ThreadType::kPresentation);
   }
+}
+
+bool IsExpectedSetAffinityError(int error, CoreAffinityPolicy policy) {
+  // EPERM can occur even in unsandboxed processes when Android power-management
+  // policies temporarily block `sched_setaffinity()` (for example during app
+  // launch). Android seccomp sandbox coverage for `sched_setaffinity()` is
+  // verified separately by `BaselinePolicyAndroid` tests.
+  //
+  // EINVAL is expected with `kMidAndBigCores`: the mask may not contain any CPU
+  // that the thread can currently use, for instance while the process is in a
+  // cpuset limited to the little core cluster. The affinity is then left
+  // unchanged, and the caller can try again later.
+  return error == EPERM ||
+         (error == EINVAL && policy == CoreAffinityPolicy::kMidAndBigCores);
 }
 
 void ResetInheritedCoreAffinityPolicy() {
@@ -370,7 +377,7 @@ void ResetInheritedCoreAffinityPolicy() {
 
 std::optional<ThreadType> GetCurrentEffectiveThreadTypeForPlatformForTest() {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  if (Java_ThreadUtils_isThreadPriorityAudio(
+  if (ThreadUtilsJni::isThreadPriorityAudio(
           env, PlatformThread::CurrentId().raw())) {
     return std::make_optional(ThreadType::kRealtimeAudio);
   }

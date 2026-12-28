@@ -58,6 +58,7 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/socket_factory.mojom.h"
+#include "services/viz/privileged/mojom/gl/gpu_client_type.mojom-shared.h"
 #include "services/viz/public/mojom/gpu.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "ui/display/display.h"
@@ -92,9 +93,7 @@ static const char* kPassthroughSwitches[]{
     switches::kCastStreamingForceDisableHardwareVp9,
     switches::kCastStreamingForceEnableHardwareAv1,
     switches::kCastStreamingForceEnableHardwareH264,
-    switches::kCastStreamingForceEnableHardwareHevc,
-    switches::kCastStreamingForceEnableHardwareVp8,
-    switches::kCastStreamingForceEnableHardwareVp9};
+    switches::kCastStreamingForceEnableHardwareHevc};
 
 // The Audio Service's CreateLoopbackStream() API requires an observer, but
 // CastMirroringServiceHost does not care about any of the events. The Audio

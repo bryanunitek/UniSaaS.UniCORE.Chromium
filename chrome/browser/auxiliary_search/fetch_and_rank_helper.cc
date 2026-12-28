@@ -182,8 +182,7 @@ void FetchAndRankHelper::OnFetched(ResultStatus status,
                                    URLVisitsMetadata url_visits_metadata,
                                    std::vector<URLVisitAggregate> aggregates) {
   if (status != ResultStatus::kSuccess) {
-    std::vector<jni_zero::ScopedJavaLocalRef<jobject>> entries;
-    std::move(entries_callback_).Run(std::move(entries), url_visits_metadata);
+    std::move(entries_callback_).Run({}, url_visits_metadata);
     return;
   }
 
@@ -197,7 +196,7 @@ void FetchAndRankHelper::OnRanked(URLVisitsMetadata url_visits_metadata,
                                   ResultStatus status,
                                   std::vector<URLVisitAggregate> aggregates) {
   JNIEnv* env = jni_zero::AttachCurrentThread();
-  std::vector<jni_zero::ScopedJavaLocalRef<jobject>> entries;
+  std::vector<jni_zero::ScopedJavaLocalRef<JAuxiliarySearchDataEntry>> entries;
   if (status != ResultStatus::kSuccess) {
     std::move(entries_callback_).Run(std::move(entries), url_visits_metadata);
     return;
@@ -219,7 +218,7 @@ void FetchAndRankHelper::OnRanked(URLVisitsMetadata url_visits_metadata,
                 return;
               }
 
-              entries.push_back(Java_FetchAndRankHelper_addDataEntry(
+              entries.push_back(FetchAndRankHelperJni::addDataEntry(
                   env, static_cast<int>(AuxiliarySearchEntryType::kTab),
                   tab_data.last_active_tab.visit.url,
                   tab_data.last_active_tab.visit.title,
@@ -240,7 +239,7 @@ void FetchAndRankHelper::OnRanked(URLVisitsMetadata url_visits_metadata,
                 return;
               }
 
-              entries.push_back(Java_FetchAndRankHelper_addDataEntry(
+              entries.push_back(FetchAndRankHelperJni::addDataEntry(
                   env, static_cast<int>(AuxiliarySearchEntryType::kCustomTab),
                   history_data.last_visited.url_row.url(),
                   history_data.last_visited.url_row.title(),

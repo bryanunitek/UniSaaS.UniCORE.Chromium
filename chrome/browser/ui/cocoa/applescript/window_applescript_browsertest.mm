@@ -20,7 +20,7 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
 #import "chrome/browser/ui/cocoa/applescript/applescript_test_utils.h"
 #import "chrome/browser/ui/cocoa/applescript/constants_applescript.h"
@@ -28,6 +28,7 @@
 #import "chrome/browser/ui/cocoa/applescript/profile_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/tab_applescript.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "chrome/test/base/ui_test_utils.h"
 #include "content/public/test/browser_test.h"
 #include "crypto/hash.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -194,11 +195,8 @@ IN_PROC_BROWSER_TEST_F(WindowAppleScriptTest, ActiveTabViaIndex) {
   EXPECT_NSEQ(window.activeTab, tab2);
 
   // Switch to bogus tab, verify.
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-  window.activeTabIndex = @100;
   EXPECT_EQ(std::to_underlying(Error::kInvalidTab),
-            fake_script_command.scriptErrorNumber);
+            RunWithScriptCommand([&] { window.activeTabIndex = @100; }));
 }
 
 // Getting and setting the active tab via object.
@@ -224,11 +222,8 @@ IN_PROC_BROWSER_TEST_F(WindowAppleScriptTest, ActiveTabViaObject) {
   // Switch to bogus tab, verify.
   WindowAppleScript* window2 =
       [[WindowAppleScript alloc] initWithBrowser:CreateBrowser(GetProfile())];
-  NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
-  ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
-  window.activeTab = window2.tabs[0];
   EXPECT_EQ(std::to_underlying(Error::kInvalidTab),
-            fake_script_command.scriptErrorNumber);
+            RunWithScriptCommand([&] { window.activeTab = window2.tabs[0]; }));
 }
 
 // Profile of the window.
@@ -263,13 +258,7 @@ IN_PROC_BROWSER_TEST_F(WindowAppleScriptTest, CreationWithSpecificProfile) {
   ASSERT_TRUE(profile_manager);
 
   // Create a second profile.
-  Profile& second_profile = profiles::testing::CreateProfileSync(
-      profile_manager, profile_manager->GenerateNextProfileDirectoryPath());
-  ProfileAttributesEntry* entry =
-      profile_manager->GetProfileAttributesStorage()
-          .GetProfileAttributesWithPath(second_profile.GetPath());
-  ASSERT_TRUE(entry);
-  entry->SetLocalProfileName(u"Work", /*is_default_name=*/false);
+  Profile& second_profile = CreateTestProfile(profile_manager, u"Work");
 
   ProfileAppleScript* work_profile_as =
       [[ProfileAppleScript alloc] initWithProfile:&second_profile];
@@ -348,11 +337,8 @@ IN_PROC_BROWSER_TEST_F(WindowAppleScriptTest, InsertWindowAtIndex) {
   //
   // Create such a command.
 
-  NSScriptSuiteRegistry* registry =
-      NSScriptSuiteRegistry.sharedScriptSuiteRegistry;
   NSScriptCommandDescription* command_desc =
-      [registry commandDescriptionWithAppleEventClass:kAECoreSuite
-                                    andAppleEventCode:kAECreateElement];
+      GetCoreSuiteCommandDescription(kAECreateElement);
   NSScriptCommand* command = [command_desc createCommandInstance];
 
   // Passing `nil` (via a typed local to avoid -Wnonnull) creates an
@@ -386,6 +372,43 @@ IN_PROC_BROWSER_TEST_F(WindowAppleScriptTest, InsertWindowAtIndex) {
   EXPECT_NSEQ(window1, windows[0]);
   EXPECT_NSEQ(window2, windows[1]);
   EXPECT_NSEQ(windowA, windows[2]);
+}
+
+// Verify that a raw AppleScript `delete window 1` command invokes
+// `removeFromAppleScriptWindowsAtIndex:` and closes the target window.
+IN_PROC_BROWSER_TEST_F(WindowAppleScriptTest, DeleteWindowScriptCommand) {
+  ASSERT_TRUE(EnsureAppleScriptSuiteLoaded());
+
+  // The existing window will be in the rear, so call it "2".
+  WindowAppleScript* window2 =
+      [[WindowAppleScript alloc] initWithBrowser:browser()];
+  // A newly created window will be in the front, so call it "1".
+  BrowserWindowInterface* second_browser = CreateBrowser(GetProfile());
+  ASSERT_TRUE(second_browser);
+  WindowAppleScript* window1 =
+      [[WindowAppleScript alloc] initWithBrowser:second_browser];
+
+  NSArray<WindowAppleScript*>* windows = GetWindowsForContainer(std::nullopt);
+  ASSERT_EQ(2u, windows.count);
+  EXPECT_NSEQ(window1, windows[0]);
+  EXPECT_NSEQ(window2, windows[1]);
+
+  NSIndexSpecifier* window1_spec = MakeWindowIndexSpecifier(0);
+  NSAppleEventDescriptor* target_desc = window1_spec.descriptor;
+  ASSERT_TRUE(target_desc);
+
+  NSAppleEventDescriptor* event = MakeCoreSuiteEvent(kAEDelete);
+  [event setParamDescriptor:target_desc forKeyword:keyDirectObject];
+
+  ui_test_utils::BrowserDestroyedObserver destroyed_observer(second_browser);
+  AppleEventResult result = DispatchAppleEventWithResult(event);
+  EXPECT_EQ(0, result.error_number);
+
+  windows = GetWindowsForContainer(std::nullopt);
+  ASSERT_EQ(1u, windows.count);
+  EXPECT_NSEQ(window2, windows[0]);
+
+  destroyed_observer.Wait();
 }
 
 }  // namespace

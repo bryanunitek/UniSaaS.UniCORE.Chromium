@@ -112,6 +112,8 @@
 #include "third_party/blink/public/common/security/protocol_handler_security_level.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
+#include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
+#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-shared.h"
 #include "third_party/blink/public/mojom/image_downloader/image_downloader.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/messaging/delegated_capability.mojom.h"
@@ -4011,6 +4013,26 @@ TEST_F(WebContentsImplTest, PrivilegedParams) {
   EXPECT_TRUE(
       new_contents->privileged_params()->disallow_service_worker_control);
   EXPECT_TRUE(new_contents->privileged_params()->disallow_shared_workers);
+  EXPECT_TRUE(new_contents->IsPrivileged());
+  EXPECT_TRUE(new_contents->DoesWebContentsDisallowServiceWorkerControl());
+  EXPECT_TRUE(new_contents->DoesWebContentsDisallowSharedWorkers());
+}
+
+// Worker restrictions set directly on CreateParams must not make the
+// WebContents privileged.
+TEST_F(WebContentsImplTest, WorkerRestrictionsWithoutPrivilege) {
+  EXPECT_FALSE(contents()->DoesWebContentsDisallowServiceWorkerControl());
+  EXPECT_FALSE(contents()->DoesWebContentsDisallowSharedWorkers());
+
+  WebContents::CreateParams params(browser_context());
+  params.disallow_service_worker_control = true;
+  params.disallow_shared_workers = true;
+  std::unique_ptr<WebContentsImpl> new_contents(
+      WebContentsImpl::CreateWithOpener(params, nullptr));
+  EXPECT_FALSE(new_contents->IsPrivileged());
+  EXPECT_FALSE(new_contents->GetPrivilegedContentsFeatureId().has_value());
+  EXPECT_TRUE(new_contents->DoesWebContentsDisallowServiceWorkerControl());
+  EXPECT_TRUE(new_contents->DoesWebContentsDisallowSharedWorkers());
 }
 
 TEST_F(WebContentsImplTest, DidFirstVisuallyNonEmptyPaint) {

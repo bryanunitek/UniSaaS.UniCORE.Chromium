@@ -179,6 +179,7 @@ source_set("browser_tests") {
     ":views",
     "//base",
     "//base/test:test_support",
+    "//chrome/app:generated_resources",
     "//chrome/browser",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/pdf:pdf_extension_test_utils",
@@ -214,6 +215,7 @@ source_set("browser_tests") {
     "//services/metrics/public/cpp:ukm_builders",
     "//testing/gtest",
     "//ui/accessibility",
+    "//ui/base",
     "//ui/gfx:test_support",
     "//ui/views",
   ]
@@ -283,11 +285,23 @@ source_set("interactive_ui_tests") {
     "//chrome/browser/ui/views/side_panel",
     "//chrome/test:test_support",
     "//chrome/test/user_education:impl",
+    "//components/constrained_window",
     "//components/user_education/views",
     "//content/test:test_support",
     "//testing/gtest",
     "//ui/views",
+    "//ui/views:test_support",
+    "//ui/views/controls/webview",
   ]
+
+  if (enable_print_preview) {
+    sources += [ "read_anything_printing_interactive_uitest.cc" ]
+    deps += [
+      "//chrome/browser/printing",
+      "//chrome/browser/printing:test_support",
+      "//chrome/browser/ui/exclusive_access",
+    ]
+  }
 }
 
 source_set("unit_tests") {

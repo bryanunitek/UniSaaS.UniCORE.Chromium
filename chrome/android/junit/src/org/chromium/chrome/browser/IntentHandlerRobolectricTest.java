@@ -76,11 +76,11 @@ import org.chromium.chrome.browser.glic.GlicIntentConstants;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
 import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteController;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
-import org.chromium.chrome.browser.profiles.ProfileResolver;
-import org.chromium.chrome.browser.profiles.ProfileResolverJni;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactoryJni;
 import org.chromium.chrome.browser.tab.Tab;
@@ -641,11 +641,7 @@ public class IntentHandlerRobolectricTest {
     @Test
     public void testRewriteFromHistoryIntent_KeepsProfileToken() {
         Profile profile = mock(Profile.class);
-        ProfileResolver.Natives profileResolverNatives = mock(ProfileResolver.Natives.class);
-        // The token content doesn't matter here; the resolver is mocked.
-        when(profileResolverNatives.tokenizeProfileToBytes(profile))
-                .thenReturn(new byte[] {1, 2, 3});
-        ProfileResolverJni.setInstanceForTesting(profileResolverNatives);
+        when(profile.getBaseName()).thenReturn("Default");
 
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setData(Uri.parse("about:blank"));
@@ -1009,6 +1005,66 @@ public class IntentHandlerRobolectricTest {
     }
 
     @Test
+    public void testNavigationInitiator_Trusted() {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setData(Uri.parse(GOOGLE_URL));
+        intent.putExtra(
+                IntentHandler.EXTRA_NAVIGATION_INITIATOR,
+                ChromeNavigationInitiator.OMNIBOX_DEFAULT_SEARCH_ENGINE);
+        intent.setPackage(ContextUtils.getApplicationContext().getPackageName());
+        IntentUtils.addTrustedIntentExtras(intent);
+
+        LoadUrlParams params = IntentHandler.createLoadUrlParamsForIntent(GOOGLE_URL, intent, 0);
+        assertTrue(params.getNavigationUIDataSupplier() instanceof ChromeNavigationUiData);
+        var uiData = (ChromeNavigationUiData) params.getNavigationUIDataSupplier();
+        assertEquals(
+                Integer.valueOf(ChromeNavigationInitiator.OMNIBOX_DEFAULT_SEARCH_ENGINE),
+                uiData.getNavigationInitiatorForTesting());
+    }
+
+    @Test
+    public void testNavigationInitiator_TrustedAimMode() {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setData(Uri.parse(GOOGLE_URL));
+        intent.putExtra(
+                IntentHandler.EXTRA_NAVIGATION_INITIATOR,
+                ChromeNavigationInitiator.OMNIBOX_AI_MODE);
+        intent.setPackage(ContextUtils.getApplicationContext().getPackageName());
+        IntentUtils.addTrustedIntentExtras(intent);
+
+        LoadUrlParams params = IntentHandler.createLoadUrlParamsForIntent(GOOGLE_URL, intent, 0);
+        assertTrue(params.getNavigationUIDataSupplier() instanceof ChromeNavigationUiData);
+        var uiData = (ChromeNavigationUiData) params.getNavigationUIDataSupplier();
+        assertEquals(
+                Integer.valueOf(ChromeNavigationInitiator.OMNIBOX_AI_MODE),
+                uiData.getNavigationInitiatorForTesting());
+    }
+
+    @Test
+    public void testNavigationInitiator_UntrustedIgnored() {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setData(Uri.parse(GOOGLE_URL));
+        intent.putExtra(
+                IntentHandler.EXTRA_NAVIGATION_INITIATOR,
+                ChromeNavigationInitiator.OMNIBOX_DEFAULT_SEARCH_ENGINE);
+
+        LoadUrlParams params = IntentHandler.createLoadUrlParamsForIntent(GOOGLE_URL, intent, 0);
+        assertNull(params.getNavigationUIDataSupplier());
+    }
+
+    @Test
+    public void testNavigationInitiator_UnknownValueIgnored() {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setData(Uri.parse(GOOGLE_URL));
+        intent.putExtra(IntentHandler.EXTRA_NAVIGATION_INITIATOR, 999);
+        intent.setPackage(ContextUtils.getApplicationContext().getPackageName());
+        IntentUtils.addTrustedIntentExtras(intent);
+
+        LoadUrlParams params = IntentHandler.createLoadUrlParamsForIntent(GOOGLE_URL, intent, 0);
+        assertNull(params.getNavigationUIDataSupplier());
+    }
+
+    @Test
     public void testCreateLoadUrlParamsForIntent_HandoffRecordsReceivedWithTextFragment() {
         Intent handoffIntent = new Intent(Intent.ACTION_VIEW);
         handoffIntent.putExtra(IntentHandler.EXTRA_INVOKED_FROM_HANDOFF, true);
@@ -1294,11 +1350,25 @@ public class IntentHandlerRobolectricTest {
                 789,
                 IntentHandler.getBringTabToFrontId(actorIntent));
 
-        // Explicit valid tab ID should take precedence.
+        // Live task tab should override a stale stamped tab ID.
         actorIntent.putExtra(IntentHandler.BRING_TAB_TO_FRONT_EXTRA, 42);
         IntentUtils.addTrustedIntentExtras(actorIntent);
         assertEquals(
-                "Explicit tab ID should take precedence.",
+                "Live task tab ID should override stamped tab ID.",
+                789,
+                IntentHandler.getBringTabToFrontId(actorIntent));
+
+        // When the live task exists but has no target tab ID, fall back to the stamped tab ID.
+        when(task.getTargetTabId()).thenReturn(Tab.INVALID_TAB_ID);
+        assertEquals(
+                "Should fall back to stamped tab ID when live task has INVALID_TAB_ID.",
+                42,
+                IntentHandler.getBringTabToFrontId(actorIntent));
+
+        // When the live task is gone, fall back to the stamped tab ID.
+        when(actorKeyedService.getTask(123)).thenReturn(null);
+        assertEquals(
+                "Should fall back to stamped tab ID when task is gone.",
                 42,
                 IntentHandler.getBringTabToFrontId(actorIntent));
 
@@ -1521,9 +1591,7 @@ public class IntentHandlerRobolectricTest {
         mShadowPowerManager.turnScreenOn(true);
         Context context = ApplicationProvider.getApplicationContext();
         Profile profile = mock(Profile.class);
-        ProfileResolver.Natives resolverNatives = mock(ProfileResolver.Natives.class);
-        when(resolverNatives.tokenizeProfileToBytes(profile)).thenReturn(new byte[] {1, 2, 3});
-        ProfileResolverJni.setInstanceForTesting(resolverNatives);
+        when(profile.getBaseName()).thenReturn("Default");
 
         Intent trusted = new Intent(Intent.ACTION_VIEW, Uri.parse("chrome://settings"));
         trusted.setPackage(context.getPackageName());

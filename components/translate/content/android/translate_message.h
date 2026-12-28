@@ -6,14 +6,18 @@
 #define COMPONENTS_TRANSLATE_CONTENT_ANDROID_TRANSLATE_MESSAGE_H_
 
 #include <jni.h>
+#include <stdint.h>
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "components/translate/content/android/jni_headers/TranslateMessage_shared_jni.h"
 #include "components/translate/core/browser/translate_step.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -52,7 +56,8 @@ class TranslateMessage {
   void HandleDismiss(JNIEnv* env, int32_t dismiss_reason);
 
   // Called by Java in order to build the secondary overflow menu.
-  jni_zero::ScopedJavaLocalRef<jobjectArray> BuildOverflowMenu(JNIEnv* env);
+  jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
+  BuildOverflowMenu(JNIEnv* env);
 
   // Called by Java in response to a secondary menu item being clicked. A
   // non-null return value means that another secondary menu with the returned
@@ -67,11 +72,11 @@ class TranslateMessage {
   // would be an empty string. If the user clicks "French" on the "More
   // languages" language picker menu, then |overflow_menu_item_id| would be
   // kChangeTargetLanguage and |language_code| would be "fr".
-  jni_zero::ScopedJavaLocalRef<jobjectArray> HandleSecondaryMenuItemClicked(
-      JNIEnv* env,
-      int32_t overflow_menu_item_id,
-      jni_zero::JavaRef<jstring> language_code,
-      bool had_checkmark);
+  jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
+  HandleSecondaryMenuItemClicked(JNIEnv* env,
+                                 int32_t overflow_menu_item_id,
+                                 jni_zero::JavaRef<jstring> language_code,
+                                 bool had_checkmark);
 
   // Passes on JNI calls to the stored Java TranslateMessage object, if
   // applicable. This interface exists in order to make it easier to test
@@ -99,13 +104,14 @@ class TranslateMessage {
         jni_zero::ScopedJavaLocalRef<jstring> primary_button_text,
         bool has_overflow_menu) = 0;
 
-    virtual jni_zero::ScopedJavaLocalRef<jobjectArray> ConstructMenuItemArray(
+    virtual jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
+    ConstructMenuItemArray(
         JNIEnv* env,
-        jni_zero::ScopedJavaLocalRef<jobjectArray> titles,
-        jni_zero::ScopedJavaLocalRef<jobjectArray> subtitles,
-        jni_zero::ScopedJavaLocalRef<jbooleanArray> has_checkmarks,
-        jni_zero::ScopedJavaLocalRef<jintArray> overflow_menu_item_ids,
-        jni_zero::ScopedJavaLocalRef<jobjectArray> language_codes) = 0;
+        jni_zero::ScopedJavaLocalRef<JArray<jstring>> titles,
+        jni_zero::ScopedJavaLocalRef<JArray<jstring>> subtitles,
+        jni_zero::ScopedJavaLocalRef<JArray<bool>> has_checkmarks,
+        jni_zero::ScopedJavaLocalRef<JArray<int32_t>> overflow_menu_item_ids,
+        std::vector<base::i18n::LanguageTag> language_tags) = 0;
 
     virtual void ClearNativePointer(JNIEnv* env) = 0;
     virtual void Dismiss(JNIEnv* env) = 0;
@@ -142,11 +148,12 @@ class TranslateMessage {
 
   void RevertTranslationAndUpdateMessage();
 
-  jni_zero::ScopedJavaLocalRef<jobjectArray> ConstructLanguagePickerMenu(
+  jni_zero::ScopedJavaLocalRef<JArray<JTranslateMessage_MenuItem>>
+  ConstructLanguagePickerMenu(
       JNIEnv* env,
       OverflowMenuItemId overflow_menu_item_id,
-      base::span<const std::string> content_language_codes,
-      base::span<const std::string> skip_language_codes) const;
+      base::span<const base::i18n::LanguageTag> content_language_tags,
+      base::span<const base::i18n::LanguageTag> skip_language_tags) const;
 
   raw_ptr<content::WebContents> web_contents_;
   base::WeakPtr<TranslateManager> translate_manager_;

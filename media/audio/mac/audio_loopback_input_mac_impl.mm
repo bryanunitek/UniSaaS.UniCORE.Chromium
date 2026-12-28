@@ -4,6 +4,7 @@
 
 #include "media/audio/mac/audio_loopback_input_mac_impl.h"
 
+#import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 #include <memory>
@@ -12,7 +13,6 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/logging.h"
-#include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/sys_string_conversions.h"
@@ -95,9 +95,6 @@ class SharedHelper : public base::RefCountedThreadSafe<SharedHelper> {
     LOG(ERROR) << "Stream error: "
                << base::SysNSStringToUTF8([error localizedDescription]);
 
-    base::UmaHistogramSparse("Media.Audio.Capture.SCK.StreamError",
-                             [error code]);
-
     base::AutoTryLock auto_try_lock(lock_);
     if (auto_try_lock.is_acquired() && !error_callback_.is_null()) {
       error_callback_.Run();
@@ -116,21 +113,10 @@ class SharedHelper : public base::RefCountedThreadSafe<SharedHelper> {
       data->event.Signal();
     }];
 
-    base::TimeTicks enumeration_start = base::TimeTicks::Now();
     // Wait for shareable content to be enumerated.
-    const bool timed_out = !data->event.TimedWait(shareable_content_timeout_);
-    base::TimeDelta enumeration_time =
-        base::TimeTicks::Now() - enumeration_start;
-
-    base::UmaHistogramBoolean(
-        "Media.Audio.Capture.SCK.ContentEnumerationTimedOut", timed_out);
-
-    if (timed_out) {
+    if (!data->event.TimedWait(shareable_content_timeout_)) {
       LOG(ERROR) << "Shareable content enumeration timed out.";
       return AudioInputStream::OpenOutcome::kFailed;
-    } else {
-      base::UmaHistogramTimes(
-          "Media.Audio.Capture.SCK.ContentEnumerationTimeMs", enumeration_time);
     }
 
     if (data->open_outcome == AudioInputStream::OpenOutcome::kSuccess) {
@@ -224,7 +210,8 @@ class SharedHelper : public base::RefCountedThreadSafe<SharedHelper> {
 }
 
 - (instancetype)initWithSharedHelper:
-    (scoped_refptr<media::SharedHelper>)sharedHelper;
+    (scoped_refptr<media::SharedHelper>)sharedHelper NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
 - (void)stream:(SCStream*)stream didStopWithError:(NSError*)error;
 - (void)stream:(SCStream*)stream
     didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer

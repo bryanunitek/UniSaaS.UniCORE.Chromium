@@ -561,6 +561,14 @@ class ActorTask : public base::SupportsUserData {
   // the UI is done.
   void NotifyUiOfAddedTab(tabs::TabHandle tab_handle, AddTabCallback callback);
 
+  // Returns the task state to report to `UiEventDispatcher`, rewriting
+  // user-controlled `WaitingOnUser` states to `kPausedByActor`.
+  State GetUiTaskState() const;
+
+  // Notifies the UI event dispatcher after a headless surface is promoted to
+  // `tab_handle`, provided the task is still actor-controlled.
+  void NotifyUiOfPromotedTab(tabs::TabHandle tab_handle);
+
   // Notifies the flow delegate that `tab_handle` was added if the task and tab
   // are still live.
   void NotifyFlowDelegateOfAddedTab(tabs::TabHandle tab_handle);
@@ -636,6 +644,10 @@ class ActorTask : public base::SupportsUserData {
   // Non-null only while `Stop()` is cancelling in-flight work before entering
   // `InternalState::Completed`, via `base::AutoReset`.
   std::optional<StoppedReason> stopping_reason_;
+
+  // True only while `PauseInternal()` is cancelling in-flight work before
+  // entering `InternalState::Paused`, via `base::AutoReset`.
+  bool is_pausing_ = false;
 
   const raw_ref<ActorKeyedService> service_;
 

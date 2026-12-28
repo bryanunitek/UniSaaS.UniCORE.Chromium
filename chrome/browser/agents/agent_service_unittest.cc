@@ -18,14 +18,17 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -34,19 +37,24 @@
 #include "base/version_info/channel.h"
 #include "build/build_config.h"
 #include "chrome/browser/agents/agent.h"
+#include "chrome/browser/agents/agent_navigation_review.h"
 #include "chrome/browser/agents/agent_permissions_manager.h"
 #include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/agents/agent_service_factory.h"
+#include "chrome/browser/extensions/test_extension_system.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/model/string_ordinal.h"
 #include "components/tabs/public/mock_tab_interface.h"
-#include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/navigation_simulator.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_system.h"
+#include "extensions/browser/uninstall_reason.h"
 #include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_builder.h"
@@ -71,7 +79,8 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
-#include "components/tab_groups/tab_group_visual_data.h"
+#include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_group.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/test_renderer_host.h"
@@ -97,7 +106,11 @@ bool CheckNavigationAllowed(AgentService* service,
                             const GURL& source,
                             const GURL& destination) {
   base::test::TestFuture<bool> future;
-  service->IsNavigationAllowed(tab, source, destination, future.GetCallback());
+  std::string request_id = service->ReviewWriteableTabNavigation(
+      tab, source, destination, /*is_redirect=*/false,
+      /*is_api_initiated=*/true, future.GetCallback());
+  EXPECT_TRUE(request_id.empty());
+  // Review decisions are always posted asynchronously, never reentrantly.
   EXPECT_FALSE(future.IsReady());
   return future.Get();
 }
@@ -1363,11 +1376,21 @@ TEST_F(AgentServiceTest, AgentGetStatusPriority) {
   agent.conversations.push_back(needs_input);
   EXPECT_EQ(Agent::Status::kNeedsHumanInput, agent.GetStatus());
 
-  // Failed takes priority over all other statuses regardless of order.
+  // Already-seen failed conversations do not show a status.
+  Agent::Conversation seen_failed;
+  seen_failed.id = "seen_failed";
+  seen_failed.status = Agent::Conversation::Status::kFailed;
+  seen_failed.unseen = false;
+  agent.conversations = {seen_failed};
+  EXPECT_EQ(Agent::Status::kIdle, agent.GetStatus());
+
+  // Unseen failed takes priority over all other statuses regardless of order.
   Agent::Conversation failed;
   failed.id = "failed";
   failed.status = Agent::Conversation::Status::kFailed;
-  agent.conversations.push_back(failed);
+  failed.unseen = true;
+  agent.conversations = {seen_finished, unseen_finished, ongoing, needs_input,
+                         failed};
   EXPECT_EQ(Agent::Status::kFailed, agent.GetStatus());
   agent.conversations = {failed, needs_input, ongoing};
   EXPECT_EQ(Agent::Status::kFailed, agent.GetStatus());
@@ -1641,12 +1664,14 @@ TEST_F(AgentServiceTest, NotifyFlyoutActionMarksOpenedFailedConversationSeen) {
   const extensions::ExtensionId id = LoadAgentWithConversations(service, {});
   ASSERT_TRUE(service->SetConversations(
       id, {MakeConversation("c1", Agent::Conversation::Status::kFailed)}));
+  ASSERT_EQ(Agent::Status::kFailed, service->GetAgent(id)->GetStatus());
 
   ASSERT_TRUE(service->NotifyFlyoutAction(
       id, {.type = AgentService::FlyoutAction::Type::kOpenConversation,
            .id = "c1"}));
 
   EXPECT_FALSE(service->GetAgent(id)->conversations[0].unseen);
+  EXPECT_EQ(Agent::Status::kIdle, service->GetAgent(id)->GetStatus());
 }
 
 TEST_F(AgentServiceTest, MarkConversationsSeenClearsUnseenFailedConversation) {
@@ -1654,10 +1679,12 @@ TEST_F(AgentServiceTest, MarkConversationsSeenClearsUnseenFailedConversation) {
   const extensions::ExtensionId id = LoadAgentWithConversations(service, {});
   ASSERT_TRUE(service->SetConversations(
       id, {MakeConversation("c1", Agent::Conversation::Status::kFailed)}));
+  ASSERT_EQ(Agent::Status::kFailed, service->GetAgent(id)->GetStatus());
 
   ASSERT_TRUE(service->MarkConversationsSeen(id));
 
   EXPECT_FALSE(service->GetAgent(id)->conversations[0].unseen);
+  EXPECT_EQ(Agent::Status::kIdle, service->GetAgent(id)->GetStatus());
 }
 
 TEST_F(AgentServiceTest,
@@ -1716,7 +1743,8 @@ class AgentServiceOriginGatingTest : public AgentServiceTest {
                           features::kAgentsOriginGating}) {}
 };
 
-TEST_F(AgentServiceOriginGatingTest, IsNavigationAllowedPredicateOrdering) {
+TEST_F(AgentServiceOriginGatingTest,
+       ReviewWriteableTabNavigationPredicateOrdering) {
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
   const extensions::ExtensionId id =
@@ -1758,7 +1786,7 @@ TEST_F(AgentServiceOriginGatingTest, IsNavigationAllowedPredicateOrdering) {
 }
 
 TEST_F(AgentServiceOriginGatingTest,
-       IsNavigationAllowedAutoApproveAllowsHttpOnly) {
+       ReviewWriteableTabNavigationAutoApproveAllowsHttpOnly) {
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
   const extensions::ExtensionId id =
@@ -1793,7 +1821,7 @@ TEST_F(AgentServiceOriginGatingTest,
 }
 
 TEST_F(AgentServiceOriginGatingTest,
-       IsNavigationAllowedUnionsActiveWriteTasksLive) {
+       ReviewWriteableTabNavigationUnionsActiveWriteTasksLive) {
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
   const extensions::ExtensionId id1 =
@@ -1861,7 +1889,7 @@ TEST_F(AgentServiceOriginGatingTest,
 }
 
 TEST_F(AgentServiceOriginGatingTest,
-       IsNavigationAllowedReturnsFalseAfterShutdown) {
+       ReviewWriteableTabNavigationReturnsFalseAfterShutdown) {
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
   service->SetAutoApprovePermissions(true);
@@ -1874,7 +1902,7 @@ TEST_F(AgentServiceOriginGatingTest,
 }
 
 TEST_F(AgentServiceOriginGatingTest,
-       IsNavigationAllowedBlocksWhileActuationPaused) {
+       ReviewWriteableTabNavigationBlocksWhileActuationPaused) {
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
   service->SetAutoApprovePermissions(true);
@@ -1968,6 +1996,699 @@ TEST_F(AgentServiceOriginGatingTest,
                                      GURL("https://blocked.example/next")));
 }
 
+TEST_F(AgentServiceOriginGatingTest,
+       ReviewWriteableTabNavigationPolicyBannerAndSelfCritic) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  PrefService* pref_service = profile_.GetPrefs();
+  ASSERT_NE(nullptr, pref_service);
+
+  const extensions::ExtensionId id =
+      LoadAgentWithConversations(service, {"c1"});
+  const tabs::TabHandle kWriteTab(1);
+  Agent::Conversation::Task task;
+  task.permissions.allowed_write_tabs = {kWriteTab};
+  ASSERT_TRUE(service->StartTask(id, "c1", task));
+
+  const url::Origin kDisallowed =
+      url::Origin::Create(GURL("https://disallowed.example"));
+  const url::Origin kAlwaysAllowed =
+      url::Origin::Create(GURL("https://always.example"));
+  ASSERT_TRUE(prefs::AddAlwaysDisallowedOrigin(pref_service, kDisallowed));
+  ASSERT_TRUE(prefs::AddAlwaysAllowedOrigin(pref_service, kAlwaysAllowed));
+
+  int policy_calls = 0;
+  NavigationReviewDecision next_policy_decision =
+      NavigationReviewDecision::kAllow;
+  service->SetChromeNavigationPolicyCallbackForTesting(
+      base::BindLambdaForTesting(
+          [&](const NavigationReviewRequest& req,
+              base::OnceCallback<void(NavigationReviewDecision)> cb) {
+            ++policy_calls;
+            std::move(cb).Run(next_policy_decision);
+          }));
+
+  int banner_calls = 0;
+  bool next_banner_allow = false;
+  service->SetNavigationPermissionBannerCallback(
+      base::BindLambdaForTesting([&](const NavigationReviewRequest& req,
+                                     base::OnceCallback<void(bool)> cb) {
+        ++banner_calls;
+        std::move(cb).Run(next_banner_allow);
+        return base::OnceClosure();
+      }));
+
+  std::vector<NavigationReviewRequest> dispatched_requests;
+  service->SetNavigationReviewDispatchCallback(
+      base::BindLambdaForTesting([&](const NavigationReviewRequest& req) {
+        dispatched_requests.push_back(req);
+        return NavigationReviewDispatchResult::kDispatched;
+      }));
+
+  auto run_review = [&](const GURL& source, const GURL& dest, bool is_api) {
+    base::test::TestFuture<bool> future;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kWriteTab, source, dest, /*is_redirect=*/false, is_api,
+        future.GetCallback());
+    EXPECT_TRUE(req_id.empty());
+    EXPECT_FALSE(future.IsReady());
+    return future.Get();
+  };
+
+  // Always-disallowed and always-allowed short-circuit before Chrome policy.
+  EXPECT_FALSE(run_review(GURL("about:blank"),
+                          GURL("https://disallowed.example/a"),
+                          /*is_api=*/true));
+  EXPECT_FALSE(run_review(GURL("about:blank"),
+                          GURL("https://disallowed.example/b"),
+                          /*is_api=*/false));
+  EXPECT_TRUE(run_review(GURL("about:blank"), GURL("https://always.example/a"),
+                         /*is_api=*/true));
+  EXPECT_EQ(0, policy_calls);
+  EXPECT_TRUE(dispatched_requests.empty());
+
+  // Chrome policy kDeny blocks without invoking self-critic or banner.
+  next_policy_decision = NavigationReviewDecision::kDeny;
+  EXPECT_FALSE(run_review(GURL("about:blank"),
+                          GURL("https://chrome-denied.example/"),
+                          /*is_api=*/false));
+  EXPECT_EQ(1, policy_calls);
+  EXPECT_EQ(0, banner_calls);
+  EXPECT_TRUE(dispatched_requests.empty());
+
+  // Chrome policy kPrompt invokes banner; user approval grants kUser origin.
+  next_policy_decision = NavigationReviewDecision::kPrompt;
+  next_banner_allow = true;
+  EXPECT_TRUE(run_review(GURL("about:blank"),
+                         GURL("https://chrome-prompted.example/"),
+                         /*is_api=*/false));
+  EXPECT_EQ(2, policy_calls);
+  EXPECT_EQ(1, banner_calls);
+  EXPECT_TRUE(dispatched_requests.empty());
+  // Second navigation to the user-approved origin fast-paths.
+  EXPECT_TRUE(run_review(GURL("about:blank"),
+                         GURL("https://chrome-prompted.example/next"),
+                         /*is_api=*/true));
+  EXPECT_EQ(2, policy_calls);
+
+  // Chrome policy kAllow forwards to agent self-critic.
+  next_policy_decision = NavigationReviewDecision::kAllow;
+  {
+    base::test::TestFuture<bool> result;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://critic-allow.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, result.GetCallback());
+    ASSERT_FALSE(req_id.empty());
+    EXPECT_FALSE(result.IsReady());
+    ASSERT_EQ(1u, dispatched_requests.size());
+    EXPECT_EQ(req_id, dispatched_requests.back().request_id);
+    // Another extension cannot respond to this request.
+    EXPECT_FALSE(service->RespondToNavigationReview(
+        "other-extension", req_id, NavigationReviewDecision::kAllow));
+    EXPECT_TRUE(service->RespondToNavigationReview(
+        id, req_id, NavigationReviewDecision::kAllow));
+    // Callback is posted asynchronously rather than invoked synchronously.
+    EXPECT_FALSE(result.IsReady());
+    EXPECT_TRUE(result.Get());
+    // Duplicate response is rejected.
+    EXPECT_FALSE(service->RespondToNavigationReview(
+        id, req_id, NavigationReviewDecision::kDeny));
+  }
+
+  // Subsequent navigation to a self-critic (`kAgent`) approved origin STILL
+  // runs Chrome's policy stub (so an agent cannot cache past Chrome policy),
+  // but skips a second self-critic dispatch when Chrome returns `kAllow`.
+  {
+    const int policy_calls_before = policy_calls;
+    const size_t dispatches_before = dispatched_requests.size();
+    next_policy_decision = NavigationReviewDecision::kAllow;
+    EXPECT_TRUE(run_review(GURL("https://start.example/"),
+                           GURL("https://critic-allow.example/second"),
+                           /*is_api=*/true));
+    EXPECT_EQ(policy_calls_before + 1, policy_calls);
+    EXPECT_EQ(dispatches_before, dispatched_requests.size());
+
+    // Chrome policy can still deny a specific URL on a `kAgent`-approved
+    // origin.
+    next_policy_decision = NavigationReviewDecision::kDeny;
+    EXPECT_FALSE(run_review(GURL("https://start.example/"),
+                            GURL("https://critic-allow.example/blocked"),
+                            /*is_api=*/true));
+    EXPECT_EQ(policy_calls_before + 2, policy_calls);
+    next_policy_decision = NavigationReviewDecision::kAllow;
+  }
+
+  // Self-critic kDeny cancels navigation.
+  {
+    base::test::TestFuture<bool> result;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://critic-deny.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false, result.GetCallback());
+    ASSERT_FALSE(req_id.empty());
+    EXPECT_TRUE(service->RespondToNavigationReview(
+        id, req_id, NavigationReviewDecision::kDeny));
+    EXPECT_FALSE(result.IsReady());
+    EXPECT_FALSE(result.Get());
+  }
+
+  // Self-critic kPrompt invokes banner and records kUser provenance on allow.
+  next_banner_allow = true;
+  {
+    base::test::TestFuture<bool> result;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://critic-prompt.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false, result.GetCallback());
+    ASSERT_FALSE(req_id.empty());
+    EXPECT_TRUE(service->RespondToNavigationReview(
+        id, req_id, NavigationReviewDecision::kPrompt));
+    EXPECT_FALSE(result.IsReady());
+    EXPECT_TRUE(result.Get());
+    EXPECT_EQ(2, banner_calls);
+  }
+
+  // Verify provenance recorded in `GetTaskAllowedOrigins()`.
+  std::optional<std::vector<AllowedOriginEntry>> allowed =
+      service->GetTaskAllowedOrigins(id, "c1");
+  ASSERT_TRUE(allowed.has_value());
+  EXPECT_THAT(
+      *allowed,
+      testing::ElementsAre(
+          AllowedOriginEntry{kAlwaysAllowed, OriginPermissionSource::kUser},
+          AllowedOriginEntry{
+              url::Origin::Create(GURL("https://chrome-prompted.example")),
+              OriginPermissionSource::kUser},
+          AllowedOriginEntry{
+              url::Origin::Create(GURL("https://critic-allow.example")),
+              OriginPermissionSource::kAgent},
+          AllowedOriginEntry{
+              url::Origin::Create(GURL("https://critic-prompt.example")),
+              OriginPermissionSource::kUser}));
+
+  // Stopping the task cancels any in-flight self-critic review (blocking API
+  // navigations) asynchronously without reentrancy.
+  {
+    base::test::TestFuture<bool> result;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://pending.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, result.GetCallback());
+    ASSERT_FALSE(req_id.empty());
+    ASSERT_TRUE(service->StopTask(id, "c1"));
+    EXPECT_FALSE(result.IsReady());
+    EXPECT_FALSE(result.Get());
+  }
+}
+
+TEST_F(AgentServiceOriginGatingTest,
+       NavigationReviewLifecyclePauseRevocationCancelUnloadAndDispatchResults) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  PrefService* pref_service = profile_.GetPrefs();
+  ASSERT_NE(nullptr, pref_service);
+
+  const extensions::ExtensionId id =
+      LoadAgentWithConversations(service, {"c1"});
+  const tabs::TabHandle kWriteTab(1);
+  const tabs::TabHandle kOtherTab(2);
+  Agent::Conversation::Task task;
+  task.permissions.allowed_write_tabs = {kWriteTab, kOtherTab};
+  ASSERT_TRUE(service->StartTask(id, "c1", task));
+
+  // Unowned plain tab never gets blocked even for non-HTTP(S) or disallowed
+  // origins on renderer-initiated navigations.
+  ASSERT_TRUE(prefs::AddAlwaysDisallowedOrigin(
+      pref_service, url::Origin::Create(GURL("https://blocked.example"))));
+  {
+    base::test::TestFuture<bool> result;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        tabs::TabHandle(99), GURL("https://start.example/"),
+        GURL("https://blocked.example/"), /*is_redirect=*/true,
+        /*is_api_initiated=*/false, result.GetCallback());
+    EXPECT_TRUE(req_id.empty());
+    EXPECT_FALSE(result.IsReady());
+    EXPECT_TRUE(result.Get());
+  }
+  {
+    base::test::TestFuture<bool> result;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        tabs::TabHandle(99), GURL("https://start.example/"),
+        GURL("mailto:user@example.com"), /*is_redirect=*/true,
+        /*is_api_initiated=*/false, result.GetCallback());
+    EXPECT_TRUE(req_id.empty());
+    EXPECT_FALSE(result.IsReady());
+    EXPECT_TRUE(result.Get());
+  }
+
+  // Dispatch fallback: kNoListener blocks API and allows renderer; kFailed
+  // fails closed for BOTH API and renderer.
+  NavigationReviewDispatchResult dispatch_result =
+      NavigationReviewDispatchResult::kNoListener;
+  service->SetNavigationReviewDispatchCallback(base::BindLambdaForTesting(
+      [&](const NavigationReviewRequest&) { return dispatch_result; }));
+  {
+    base::test::TestFuture<bool> api_res;
+    base::test::TestFuture<bool> renderer_res;
+    EXPECT_TRUE(service
+                    ->ReviewWriteableTabNavigation(
+                        kWriteTab, GURL("https://start.example/"),
+                        GURL("https://nolistener.example/"),
+                        /*is_redirect=*/false, /*is_api_initiated=*/true,
+                        api_res.GetCallback())
+                    .empty());
+    EXPECT_TRUE(service
+                    ->ReviewWriteableTabNavigation(
+                        kWriteTab, GURL("https://start.example/"),
+                        GURL("https://nolistener.example/"),
+                        /*is_redirect=*/false, /*is_api_initiated=*/false,
+                        renderer_res.GetCallback())
+                    .empty());
+    EXPECT_FALSE(api_res.Get());
+    EXPECT_TRUE(renderer_res.Get());
+  }
+  dispatch_result = NavigationReviewDispatchResult::kFailed;
+  {
+    base::test::TestFuture<bool> api_res;
+    base::test::TestFuture<bool> renderer_res;
+    EXPECT_TRUE(service
+                    ->ReviewWriteableTabNavigation(
+                        kWriteTab, GURL("https://start.example/"),
+                        GURL("https://dispatch-fail.example/"),
+                        /*is_redirect=*/false, /*is_api_initiated=*/true,
+                        api_res.GetCallback())
+                    .empty());
+    EXPECT_TRUE(service
+                    ->ReviewWriteableTabNavigation(
+                        kWriteTab, GURL("https://start.example/"),
+                        GURL("https://dispatch-fail.example/"),
+                        /*is_redirect=*/false, /*is_api_initiated=*/false,
+                        renderer_res.GetCallback())
+                    .empty());
+    EXPECT_FALSE(api_res.Get());
+    EXPECT_FALSE(renderer_res.Get());
+  }
+
+  // Switch dispatcher to kDispatched and install a cancelable async banner.
+  dispatch_result = NavigationReviewDispatchResult::kDispatched;
+  int banner_cancel_count = 0;
+  base::OnceCallback<void(bool)> pending_banner_cb;
+  service->SetNavigationPermissionBannerCallback(base::BindLambdaForTesting(
+      [&](const NavigationReviewRequest&,
+          base::OnceCallback<void(bool)> cb) -> base::OnceClosure {
+        pending_banner_cb = std::move(cb);
+        return base::BindLambdaForTesting([&]() { ++banner_cancel_count; });
+      }));
+
+  // 1) PauseTabActuation fails closed (false) for ALL already-in-flight
+  // reviews (both API and renderer-initiated, since they started before user
+  // takeover) asynchronously, and cancels any open banner.
+  {
+    base::test::TestFuture<bool> api_res;
+    base::test::TestFuture<bool> renderer_res;
+    std::string api_req = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://pause-api.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, api_res.GetCallback());
+    std::string renderer_req = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://pause-renderer.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false, renderer_res.GetCallback());
+    ASSERT_FALSE(api_req.empty());
+    ASSERT_FALSE(renderer_req.empty());
+    ASSERT_TRUE(service->RespondToNavigationReview(
+        id, renderer_req, NavigationReviewDecision::kPrompt));
+    EXPECT_TRUE(pending_banner_cb);
+
+    ASSERT_TRUE(service->PauseTabActuation(kWriteTab));
+    EXPECT_FALSE(api_res.IsReady());
+    EXPECT_FALSE(renderer_res.IsReady());
+    EXPECT_EQ(1, banner_cancel_count);
+    EXPECT_FALSE(api_res.Get());
+    EXPECT_FALSE(renderer_res.Get());
+    // Late banner callback after pause is ignored and does not grant origin.
+    std::move(pending_banner_cb).Run(true);
+    EXPECT_TRUE(service->GetTaskAllowedOrigins(id, "c1")->empty());
+
+    // New renderer navigations started AFTER pause still proceed.
+    base::test::TestFuture<bool> post_pause_renderer_res;
+    EXPECT_TRUE(service
+                    ->ReviewWriteableTabNavigation(
+                        kWriteTab, GURL("https://start.example/"),
+                        GURL("https://post-pause-renderer.example/"),
+                        /*is_redirect=*/false, /*is_api_initiated=*/false,
+                        post_pause_renderer_res.GetCallback())
+                    .empty());
+    EXPECT_TRUE(post_pause_renderer_res.Get());
+
+    ASSERT_TRUE(service->ResumeTabActuation(kWriteTab));
+  }
+
+  // 2) CancelPendingNavigationReview (throttle destruction) cancels open
+  // banner without invoking the navigation callback.
+  {
+    bool callback_called = false;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://cancel-banner.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false,
+        base::BindLambdaForTesting([&](bool) { callback_called = true; }));
+    ASSERT_FALSE(req_id.empty());
+    ASSERT_TRUE(service->RespondToNavigationReview(
+        id, req_id, NavigationReviewDecision::kPrompt));
+    service->CancelPendingNavigationReview(req_id);
+    base::RunLoop().RunUntilIdle();
+    EXPECT_FALSE(callback_called);
+    EXPECT_EQ(2, banner_cancel_count);
+  }
+
+  // 3) UpdateTaskPermissions revoking write access fails closed (false) for
+  // ALL already-in-flight reviews and prevents late self-critic responses from
+  // granting origins.
+  {
+    base::test::TestFuture<bool> api_res;
+    base::test::TestFuture<bool> renderer_res;
+    std::string api_req = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://revoke-api.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, api_res.GetCallback());
+    std::string renderer_req = service->ReviewWriteableTabNavigation(
+        kWriteTab, GURL("https://start.example/"),
+        GURL("https://revoke-renderer.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false, renderer_res.GetCallback());
+    ASSERT_FALSE(api_req.empty());
+    ASSERT_FALSE(renderer_req.empty());
+
+    Agent::Conversation::Permissions updated;
+    updated.allowed_write_tabs = {kOtherTab};
+    ASSERT_TRUE(service->UpdateTaskPermissions(id, "c1", std::move(updated)));
+    EXPECT_FALSE(api_res.IsReady());
+    EXPECT_FALSE(renderer_res.IsReady());
+    EXPECT_FALSE(api_res.Get());
+    EXPECT_FALSE(renderer_res.Get());
+    EXPECT_FALSE(service->RespondToNavigationReview(
+        id, api_req, NavigationReviewDecision::kAllow));
+    EXPECT_TRUE(service->GetTaskAllowedOrigins(id, "c1")->empty());
+  }
+
+  // 4) StopTask and SetConversations fail closed (false) for both API and
+  // renderer reviews that were already in flight.
+  {
+    base::test::TestFuture<bool> api_res;
+    base::test::TestFuture<bool> renderer_res;
+    std::string api_req = service->ReviewWriteableTabNavigation(
+        kOtherTab, GURL("https://start.example/"),
+        GURL("https://drop-conv-api.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, api_res.GetCallback());
+    std::string renderer_req = service->ReviewWriteableTabNavigation(
+        kOtherTab, GURL("https://start.example/"),
+        GURL("https://drop-conv-renderer.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false, renderer_res.GetCallback());
+    ASSERT_FALSE(api_req.empty());
+    ASSERT_FALSE(renderer_req.empty());
+    ASSERT_TRUE(service->SetConversations(id, {}));
+    EXPECT_FALSE(api_res.IsReady());
+    EXPECT_FALSE(renderer_res.IsReady());
+    EXPECT_FALSE(api_res.Get());
+    EXPECT_FALSE(renderer_res.Get());
+  }
+
+  // 5) OnExtensionUnloaded fails closed (false) for pending reviews of the
+  // unloaded agent.
+  {
+    Agent::Conversation c2;
+    c2.id = "c2";
+    ASSERT_TRUE(service->SetConversations(id, {c2}));
+    Agent::Conversation::Task t2;
+    t2.permissions.allowed_write_tabs = {kOtherTab};
+    ASSERT_TRUE(service->StartTask(id, "c2", t2));
+
+    base::test::TestFuture<bool> api_res;
+    base::test::TestFuture<bool> renderer_res;
+    std::string api_req = service->ReviewWriteableTabNavigation(
+        kOtherTab, GURL("https://start.example/"),
+        GURL("https://unload-agent-api.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, api_res.GetCallback());
+    std::string renderer_req = service->ReviewWriteableTabNavigation(
+        kOtherTab, GURL("https://start.example/"),
+        GURL("https://unload-agent-renderer.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/false, renderer_res.GetCallback());
+    ASSERT_FALSE(api_req.empty());
+    ASSERT_FALSE(renderer_req.empty());
+    scoped_refptr<const extensions::Extension> ext =
+        extensions::ExtensionRegistry::Get(&profile_)
+            ->enabled_extensions()
+            .GetByID(id);
+    ASSERT_TRUE(ext);
+    UnloadExtension(ext);
+    EXPECT_FALSE(api_res.IsReady());
+    EXPECT_FALSE(renderer_res.IsReady());
+    EXPECT_FALSE(api_res.Get());
+    EXPECT_FALSE(renderer_res.Get());
+  }
+}
+
+TEST(AgentServiceNavigationReviewTimeoutTest, SelfCriticTimeoutFailsClosed) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kAgents, extensions_features::kApiAgent,
+       features::kAgentsOriginGating},
+      {});
+  extensions::ScopedCurrentChannel current_channel(
+      version_info::Channel::STABLE);
+  content::BrowserTaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  TestingProfile profile;
+
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile);
+  ASSERT_NE(nullptr, service);
+  scoped_refptr<const extensions::Extension> extension =
+      extensions::ExtensionBuilder("Timeout Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  auto* registry = extensions::ExtensionRegistry::Get(&profile);
+  registry->AddEnabled(extension);
+  registry->TriggerOnLoaded(extension.get());
+
+  Agent::Conversation conv;
+  conv.id = "c1";
+  ASSERT_TRUE(service->SetConversations(extension->id(), {conv}));
+  const tabs::TabHandle kWriteTab(1);
+  Agent::Conversation::Task task;
+  task.permissions.allowed_write_tabs = {kWriteTab};
+  ASSERT_TRUE(service->StartTask(extension->id(), "c1", task));
+
+  service->SetNavigationReviewDispatchCallback(
+      base::BindLambdaForTesting([](const NavigationReviewRequest&) {
+        return NavigationReviewDispatchResult::kDispatched;
+      }));
+
+  base::test::TestFuture<bool> result;
+  std::string req_id = service->ReviewWriteableTabNavigation(
+      kWriteTab, GURL("https://start.example/"),
+      GURL("https://timeout.example/"), /*is_redirect=*/false,
+      /*is_api_initiated=*/true, result.GetCallback());
+  ASSERT_FALSE(req_id.empty());
+  EXPECT_FALSE(result.IsReady());
+
+  task_environment.FastForwardBy(base::Seconds(29));
+  EXPECT_FALSE(result.IsReady());
+
+  task_environment.FastForwardBy(base::Seconds(1));
+  EXPECT_FALSE(result.Get());
+  // Late response after timeout is rejected.
+  EXPECT_FALSE(service->RespondToNavigationReview(
+      extension->id(), req_id, NavigationReviewDecision::kAllow));
+}
+
+TEST_F(AgentServiceOriginGatingTest,
+       PerAgentOriginSettingsAndFourLayerPrecedence) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  PrefService* pref_service = profile_.GetPrefs();
+  ASSERT_NE(nullptr, pref_service);
+
+  const extensions::ExtensionId id1 =
+      LoadAgentWithConversations(service, {"c1"});
+  scoped_refptr<const extensions::Extension> ext2 =
+      extensions::ExtensionBuilder("Agent Two")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  LoadExtension(ext2);
+  Agent::Conversation c2;
+  c2.id = "c2";
+  ASSERT_TRUE(service->SetConversations(ext2->id(), {c2}));
+
+  const tabs::TabHandle kTab1(1);
+  const tabs::TabHandle kTab2(2);
+  Agent::Conversation::Task task1;
+  task1.permissions.allowed_write_tabs = {kTab1};
+  ASSERT_TRUE(service->StartTask(id1, "c1", task1));
+  Agent::Conversation::Task task2;
+  task2.permissions.allowed_write_tabs = {kTab2};
+  ASSERT_TRUE(service->StartTask(ext2->id(), "c2", task2));
+
+  const url::Origin kPolicyDisallowed =
+      url::Origin::Create(GURL("https://policy-block.example"));
+  const url::Origin kUserDisallowed =
+      url::Origin::Create(GURL("https://user-block.example"));
+  const url::Origin kAgentDisallowed =
+      url::Origin::Create(GURL("https://agent-block.example"));
+  const url::Origin kAgentAllowed =
+      url::Origin::Create(GURL("https://agent-allow.example"));
+  const url::Origin kChromeDenied =
+      url::Origin::Create(GURL("https://chrome-deny.example"));
+
+  service->SetEnterprisePolicyDisallowedOriginsForTesting({kPolicyDisallowed});
+  ASSERT_TRUE(prefs::AddAlwaysDisallowedOrigin(pref_service, kUserDisallowed));
+
+  // Agent 1 sets its own per-agent origin settings; unknown agent and invalid
+  // origins (non-HTTP(S), opaque, port 0, or over list limit) fail.
+  EXPECT_EQ(std::nullopt, service->GetAgentOriginSettings("unknown"));
+  EXPECT_EQ(
+      std::nullopt,
+      service->SetAgentOriginSettings(
+          "unknown", std::vector<url::Origin>{kAgentAllowed}, std::nullopt));
+  EXPECT_EQ(std::nullopt, service->SetAgentOriginSettings(
+                              id1,
+                              std::vector<url::Origin>{url::Origin::Create(
+                                  GURL("chrome://settings"))},
+                              std::nullopt));
+  EXPECT_EQ(std::nullopt, service->SetAgentOriginSettings(
+                              id1,
+                              std::vector<url::Origin>{url::Origin::Create(
+                                  GURL("https://example.com:0"))},
+                              std::nullopt));
+  EXPECT_EQ(std::nullopt,
+            service->SetAgentOriginSettings(
+                id1, std::nullopt, std::vector<url::Origin>{url::Origin()}));
+  {
+    std::vector<url::Origin> too_many;
+    too_many.reserve(kMaxPerAgentOriginListSize + 1);
+    for (size_t i = 0; i <= kMaxPerAgentOriginListSize; ++i) {
+      too_many.push_back(url::Origin::Create(
+          GURL("https://site" + base::NumberToString(i) + ".example")));
+    }
+    EXPECT_EQ(std::nullopt,
+              service->SetAgentOriginSettings(id1, too_many, std::nullopt));
+  }
+
+  std::optional<AgentOriginSettings> updated = service->SetAgentOriginSettings(
+      id1,
+      std::vector<url::Origin>{kPolicyDisallowed, kUserDisallowed,
+                               kAgentAllowed, kAgentAllowed, kAgentDisallowed,
+                               kChromeDenied},
+      std::vector<url::Origin>{kAgentDisallowed});
+  ASSERT_TRUE(updated.has_value());
+  // Deduplicated and disallow takes precedence over allow within agent lists.
+  EXPECT_THAT(updated->always_allowed_origins,
+              testing::ElementsAre(kPolicyDisallowed, kUserDisallowed,
+                                   kAgentAllowed, kChromeDenied));
+  EXPECT_THAT(updated->always_disallowed_origins,
+              testing::ElementsAre(kAgentDisallowed));
+  // Global user settings are untouched by per-agent updates.
+  EXPECT_TRUE(prefs::GetAlwaysAllowedOrigins(pref_service).empty());
+  EXPECT_THAT(prefs::GetAlwaysDisallowedOrigins(pref_service),
+              testing::ElementsAre(kUserDisallowed));
+
+  int policy_calls = 0;
+  int critic_calls = 0;
+  service->SetChromeNavigationPolicyCallbackForTesting(
+      base::BindLambdaForTesting(
+          [&](const NavigationReviewRequest& req,
+              base::OnceCallback<void(NavigationReviewDecision)> cb) {
+            ++policy_calls;
+            const url::Origin dest = url::Origin::Create(req.destination_url);
+            if (dest == kChromeDenied) {
+              std::move(cb).Run(NavigationReviewDecision::kDeny);
+              return;
+            }
+            std::move(cb).Run(NavigationReviewDecision::kAllow);
+          }));
+  service->SetNavigationReviewDispatchCallback(
+      base::BindLambdaForTesting([&](const NavigationReviewRequest&) {
+        ++critic_calls;
+        return NavigationReviewDispatchResult::kDispatched;
+      }));
+
+  auto run_review = [&](tabs::TabHandle tab, const GURL& dest) {
+    base::test::TestFuture<bool> future;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        tab, GURL("https://start.example/"), dest, /*is_redirect=*/false,
+        /*is_api_initiated=*/true, future.GetCallback());
+    EXPECT_TRUE(req_id.empty());
+    EXPECT_FALSE(future.IsReady());
+    return future.Get();
+  };
+
+  // Layer 1 (enterprise policy) & Layer 2 (global user) disallow block even
+  // when listed in Agent 1's per-agent always_allowed.
+  EXPECT_FALSE(run_review(kTab1, GURL("https://policy-block.example/")));
+  EXPECT_FALSE(run_review(kTab1, GURL("https://user-block.example/")));
+  // Layer 4 (per-agent disallow) blocks Agent 1 without blocking Agent 2.
+  EXPECT_FALSE(run_review(kTab1, GURL("https://agent-block.example/")));
+  EXPECT_EQ(0, policy_calls);
+
+  // Layer 3 (Chrome policy) still runs BEFORE Agent 1's per-agent allow list
+  // and can deny an origin Agent 1 put in its own per-agent always_allowed.
+  EXPECT_FALSE(run_review(kTab1, GURL("https://chrome-deny.example/")));
+  EXPECT_EQ(1, policy_calls);
+  EXPECT_EQ(0, critic_calls);
+
+  // When Chrome policy returns kAllow, Agent 1's per-agent always_allowed
+  // allows immediately without invoking the self-critic.
+  EXPECT_TRUE(run_review(kTab1, GURL("https://agent-allow.example/")));
+  EXPECT_EQ(2, policy_calls);
+  EXPECT_EQ(0, critic_calls);
+
+  // Agent 2 does NOT inherit Agent 1's per-agent always_allowed (it reaches
+  // the self-critic instead).
+  {
+    base::test::TestFuture<bool> future;
+    std::string req_id = service->ReviewWriteableTabNavigation(
+        kTab2, GURL("https://start.example/"),
+        GURL("https://agent-allow.example/"), /*is_redirect=*/false,
+        /*is_api_initiated=*/true, future.GetCallback());
+    EXPECT_FALSE(req_id.empty());
+    EXPECT_FALSE(future.IsReady());
+    EXPECT_EQ(1, critic_calls);
+    service->CancelPendingNavigationReview(req_id);
+  }
+
+  // `GetTaskAllowedOrigins()` includes Agent 1's effective per-agent allowed
+  // origins with `kAgent` provenance, excluding policy/user/agent disallowed.
+  std::optional<std::vector<AllowedOriginEntry>> allowed1 =
+      service->GetTaskAllowedOrigins(id1, "c1");
+  ASSERT_TRUE(allowed1.has_value());
+  EXPECT_THAT(
+      *allowed1,
+      testing::ElementsAre(
+          AllowedOriginEntry{kAgentAllowed, OriginPermissionSource::kAgent},
+          AllowedOriginEntry{kChromeDenied, OriginPermissionSource::kAgent}));
+
+  // Stored in `ExtensionPrefs`, so uninstalling an agent automatically deletes
+  // its per-agent origin settings without affecting other agents.
+  extensions::ExtensionPrefs* ext_prefs =
+      extensions::ExtensionPrefs::Get(&profile_);
+  ASSERT_NE(nullptr, ext_prefs);
+  ASSERT_TRUE(service->SetAgentOriginSettings(
+      ext2->id(), std::vector<url::Origin>{kAgentAllowed}, std::nullopt));
+  ASSERT_TRUE(service->SetAgentOriginSettings(
+      id1, std::vector<url::Origin>{kAgentAllowed}, std::nullopt));
+  ext_prefs->DeleteExtensionPrefs(id1);
+  std::optional<AgentOriginSettings> after_delete =
+      service->GetAgentOriginSettings(id1);
+  ASSERT_TRUE(after_delete.has_value());
+  EXPECT_TRUE(after_delete->always_allowed_origins.empty());
+  EXPECT_TRUE(after_delete->always_disallowed_origins.empty());
+  std::optional<AgentOriginSettings> ext2_settings =
+      service->GetAgentOriginSettings(ext2->id());
+  ASSERT_TRUE(ext2_settings.has_value());
+  EXPECT_THAT(ext2_settings->always_allowed_origins,
+              testing::ElementsAre(kAgentAllowed));
+}
+
 TEST_F(AgentServiceTest, GetTaskAllowedOriginsTracksProvenanceAndPrecedence) {
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
@@ -2037,6 +2758,90 @@ TEST_F(AgentServiceTest, GetTaskAllowedOriginsTracksProvenanceAndPrecedence) {
   allowed = service->GetTaskAllowedOrigins(id, "c1");
   ASSERT_TRUE(allowed.has_value());
   EXPECT_EQ(OriginPermissionSource::kUser, (*allowed)[0].granted_by);
+}
+
+TEST_F(AgentServiceTest, GetTaskAllowedOriginsSnapshotsOnStopTask) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  PrefService* pref_service = profile_.GetPrefs();
+  ASSERT_NE(nullptr, pref_service);
+  const extensions::ExtensionId id =
+      LoadAgentWithConversations(service, {"c1", "c2"});
+
+  // Conversations that have never run a task have no allowed-origins snapshot.
+  EXPECT_EQ(std::nullopt, service->GetTaskAllowedOrigins(id, "c1"));
+  EXPECT_EQ(std::nullopt, service->GetTaskAllowedOrigins(id, "c2"));
+
+  const url::Origin kUserOrigin =
+      url::Origin::Create(GURL("https://a-user.example"));
+  const url::Origin kAgentOrigin =
+      url::Origin::Create(GURL("https://b-agent.example"));
+  const url::Origin kSettingsOrigin =
+      url::Origin::Create(GURL("https://c-settings.example"));
+  const url::Origin kLaterSettingsOrigin =
+      url::Origin::Create(GURL("https://d-later.example"));
+
+  ASSERT_TRUE(prefs::AddAlwaysAllowedOrigin(pref_service, kSettingsOrigin));
+  Agent::Conversation::Task task;
+  task.permissions.allowed_origins = {kUserOrigin};
+  ASSERT_TRUE(service->StartTask(id, "c1", task));
+  ASSERT_TRUE(service->GrantTaskOriginPermission(
+      id, "c1", kAgentOrigin, OriginPermissionSource::kAgent));
+
+  // Stopping the task snapshots the effective allowed origins and sources.
+  ASSERT_TRUE(service->StopTask(id, "c1"));
+
+  // Subsequent changes to settings do not mutate the finished-task snapshot.
+  prefs::RemoveAlwaysAllowedOrigin(pref_service, kSettingsOrigin);
+  ASSERT_TRUE(
+      prefs::AddAlwaysAllowedOrigin(pref_service, kLaterSettingsOrigin));
+  ASSERT_TRUE(prefs::AddAlwaysDisallowedOrigin(pref_service, kUserOrigin));
+
+  std::optional<std::vector<AllowedOriginEntry>> snapshot =
+      service->GetTaskAllowedOrigins(id, "c1");
+  ASSERT_TRUE(snapshot.has_value());
+  EXPECT_THAT(
+      *snapshot,
+      testing::ElementsAre(
+          AllowedOriginEntry{kUserOrigin, OriginPermissionSource::kUser},
+          AllowedOriginEntry{kAgentOrigin, OriginPermissionSource::kAgent},
+          AllowedOriginEntry{kSettingsOrigin, OriginPermissionSource::kUser}));
+
+  // Mirroring conversation metadata via SetConversations preserves the
+  // snapshot on finished conversations.
+  Agent::Conversation updated_c1;
+  updated_c1.id = "c1";
+  updated_c1.title = u"Finished";
+  updated_c1.status = Agent::Conversation::Status::kFinished;
+  Agent::Conversation updated_c2;
+  updated_c2.id = "c2";
+  updated_c2.title = u"Second";
+  ASSERT_TRUE(service->SetConversations(id, {updated_c1, updated_c2}));
+  snapshot = service->GetTaskAllowedOrigins(id, "c1");
+  ASSERT_TRUE(snapshot.has_value());
+  EXPECT_EQ(3u, snapshot->size());
+
+  // Stopping a task with zero allowed origins snapshots an empty list rather
+  // than std::nullopt.
+  prefs::RemoveAlwaysAllowedOrigin(pref_service, kLaterSettingsOrigin);
+  ASSERT_TRUE(service->StartTask(id, "c2", Agent::Conversation::Task()));
+  ASSERT_TRUE(service->StopTask(id, "c2"));
+  std::optional<std::vector<AllowedOriginEntry>> empty_snapshot =
+      service->GetTaskAllowedOrigins(id, "c2");
+  ASSERT_TRUE(empty_snapshot.has_value());
+  EXPECT_THAT(*empty_snapshot, testing::IsEmpty());
+
+  // Starting a new task in `c1` replaces the finished-task snapshot with live
+  // origins for the new task.
+  prefs::RemoveAlwaysDisallowedOrigin(pref_service, kUserOrigin);
+  Agent::Conversation::Task next_task;
+  next_task.permissions.allowed_origins = {kLaterSettingsOrigin};
+  ASSERT_TRUE(service->StartTask(id, "c1", next_task));
+  std::optional<std::vector<AllowedOriginEntry>> live =
+      service->GetTaskAllowedOrigins(id, "c1");
+  ASSERT_TRUE(live.has_value());
+  EXPECT_THAT(*live, testing::ElementsAre(AllowedOriginEntry{
+                         kLaterSettingsOrigin, OriginPermissionSource::kUser}));
 }
 
 TEST_F(AgentServiceTest, SetTabStatesValidationAndAtomicity) {
@@ -2462,168 +3267,8 @@ TEST_F(AgentServiceTest, DoneTabsClearOnLiveTabActivateOrDelete) {
   EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(handle));
 }
 
-TEST_F(AgentServiceTest, GetAgentForTabGroup) {
-  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
-  ASSERT_NE(nullptr, service);
-
-  const tabs::TabCollectionHandle group_a(101);
-  const tabs::TabCollectionHandle group_b(202);
-  const tabs::TabCollectionHandle unknown_group(303);
-
-  EXPECT_EQ(nullptr,
-            service->GetAgentForTabGroup(tabs::TabCollectionHandle::Null()));
-  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(group_a));
-
-  const extensions::ExtensionId id_a =
-      LoadAgentWithConversations(service, {"c1", "c2"}, "Agent A");
-  const extensions::ExtensionId id_b =
-      LoadAgentWithConversations(service, {"c3"}, "Agent B");
-
-  Agent::Conversation c1;
-  c1.id = "c1";
-  c1.tab_group_handle = group_a;
-  Agent::Conversation c2;
-  c2.id = "c2";
-  ASSERT_TRUE(service->SetConversations(id_a, {c1, c2}));
-
-  Agent::Conversation c3;
-  c3.id = "c3";
-  c3.tab_group_handle = group_b;
-  ASSERT_TRUE(service->SetConversations(id_b, {c3}));
-
-  EXPECT_EQ(nullptr,
-            service->GetAgentForTabGroup(tabs::TabCollectionHandle::Null()));
-  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(unknown_group));
-  EXPECT_EQ(service->GetAgent(id_a), service->GetAgentForTabGroup(group_a));
-  EXPECT_EQ(service->GetAgent(id_b), service->GetAgentForTabGroup(group_b));
-
-  // Dropping the conversation disassociates the tab group.
-  ASSERT_TRUE(service->SetConversations(id_a, {c2}));
-  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(group_a));
-  EXPECT_EQ(service->GetAgent(id_b), service->GetAgentForTabGroup(group_b));
-
-  // Unloading the extension disassociates its tab groups.
-  scoped_refptr<const extensions::Extension> extension_b =
-      extensions::ExtensionRegistry::Get(&profile_)
-          ->enabled_extensions()
-          .GetByID(id_b);
-  ASSERT_TRUE(extension_b);
-  UnloadExtension(extension_b);
-  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(group_b));
-}
-
-TEST_F(AgentServiceTest, ConversationTabGroupAndStandaloneTabLifecycle) {
-  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
-  ASSERT_NE(nullptr, service);
-  const extensions::ExtensionId id =
-      LoadAgentWithConversations(service, {"c1"});
-
-  const tabs::TabCollectionHandle group(77);
-  const tabs::TabHandle tab1(10);
-  const tabs::TabHandle tab2(20);
-  const tabs::TabHandle unpermitted_tab(30);
-
-  // Incoming standalone tabs without an active task are cleared while
-  // `tab_group_handle` is preserved across metadata updates.
-  Agent::Conversation without_task;
-  without_task.id = "c1";
-  without_task.title = u"Title";
-  without_task.tab_group_handle = group;
-  without_task.standalone_tabs = {tab1};
-  ASSERT_TRUE(service->SetConversations(id, {without_task}));
-  const Agent* agent = service->GetAgent(id);
-  ASSERT_NE(nullptr, agent);
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-  EXPECT_TRUE(agent->conversations[0].standalone_tabs.empty());
-
-  Agent::Conversation metadata_only;
-  metadata_only.id = "c1";
-  metadata_only.title = u"Title";
-  ASSERT_TRUE(service->SetConversations(id, {metadata_only}));
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-
-  // Incoming standalone tabs are pruned to the active task's write set, and
-  // null handles are always rejected. On desktop, syncing an active task also
-  // clears a synthetic (non-existent) `tab_group_handle`.
-  Agent::Conversation with_task;
-  with_task.id = "c1";
-  with_task.title = u"Title";
-  with_task.tab_group_handle = group;
-  with_task.active_task = MakeTask({tab1, tab2, tabs::TabHandle::Null()});
-  with_task.standalone_tabs = {tab1, tab2, unpermitted_tab,
-                               tabs::TabHandle::Null()};
-  ASSERT_TRUE(service->SetConversations(id, {with_task}));
-#if BUILDFLAG(IS_ANDROID)
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-#else
-  EXPECT_EQ(tabs::TabCollectionHandle::Null(),
-            agent->conversations[0].tab_group_handle);
-#endif  // BUILDFLAG(IS_ANDROID)
-  EXPECT_THAT(agent->conversations[0].standalone_tabs,
-              testing::UnorderedElementsAre(tab1, tab2));
-
-  TestObserver observer;
-  base::ScopedObservation<AgentService, AgentService::Observer> observation(
-      &observer);
-  observation.Observe(service);
-
-  // SetConversations with unset handles preserves standalone_tabs (and
-  // tab_group_handle on Android; desktop live-handle preservation is covered by
-  // StartUpdateAndStopTaskCoordinateDefaultTabGroup) without notifying when
-  // nothing changed.
-  Agent::Conversation unchanged_metadata;
-  unchanged_metadata.id = "c1";
-  unchanged_metadata.title = u"Title";
-  ASSERT_TRUE(service->SetConversations(id, {unchanged_metadata}));
-  EXPECT_EQ(0, observer.change_count());
-#if BUILDFLAG(IS_ANDROID)
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-#endif  // BUILDFLAG(IS_ANDROID)
-  EXPECT_THAT(agent->conversations[0].standalone_tabs,
-              testing::UnorderedElementsAre(tab1, tab2));
-
-  // Replacing active_task in SetConversations does not carry over the previous
-  // task's standalone_tabs.
-  Agent::Conversation replaced_task;
-  replaced_task.id = "c1";
-  replaced_task.title = u"Title";
-  replaced_task.active_task = MakeTask({tab1, tab2});
-  ASSERT_TRUE(service->SetConversations(id, {replaced_task}));
-#if BUILDFLAG(IS_ANDROID)
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-#endif  // BUILDFLAG(IS_ANDROID)
-  EXPECT_TRUE(agent->conversations[0].standalone_tabs.empty());
-
-  // Re-attach standalone_tabs for the UpdateTaskPermissions / StopTask checks.
-  ASSERT_TRUE(service->SetConversations(id, {with_task}));
-  EXPECT_THAT(agent->conversations[0].standalone_tabs,
-              testing::UnorderedElementsAre(tab1, tab2));
-  const int changes_before_update = observer.change_count();
-
-  // UpdateTaskPermissions prunes standalone tabs removed from write access.
-  Agent::Conversation::Permissions updated_permissions;
-  updated_permissions.allowed_read_tabs = {tab1};
-  updated_permissions.allowed_write_tabs = {tab2};
-  ASSERT_TRUE(service->UpdateTaskPermissions(id, "c1", updated_permissions));
-  EXPECT_EQ(changes_before_update + 1, observer.change_count());
-#if BUILDFLAG(IS_ANDROID)
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-#endif  // BUILDFLAG(IS_ANDROID)
-  EXPECT_THAT(agent->conversations[0].standalone_tabs,
-              testing::UnorderedElementsAre(tab2));
-
-  // StopTask clears standalone_tabs while preserving tab_group_handle so the
-  // conversation remains linked to its tab group.
-  ASSERT_TRUE(service->StopTask(id, "c1"));
-  EXPECT_EQ(changes_before_update + 2, observer.change_count());
-#if BUILDFLAG(IS_ANDROID)
-  EXPECT_EQ(group, agent->conversations[0].tab_group_handle);
-#endif  // BUILDFLAG(IS_ANDROID)
-  EXPECT_TRUE(agent->conversations[0].standalone_tabs.empty());
-}
-
 #if !BUILDFLAG(IS_ANDROID)
-TEST_F(AgentServiceTest, StartUpdateAndStopTaskCoordinateDefaultTabGroup) {
+TEST_F(AgentServiceTest, RegisterAndGetAgentForTabGroup) {
   content::RenderViewHostTestEnabler rvh_test_enabler;
   const tabs::TabModel::PreventFeatureInitializationForTesting prevent;
 
@@ -2641,118 +3286,130 @@ TEST_F(AgentServiceTest, StartUpdateAndStopTaskCoordinateDefaultTabGroup) {
       .WillByDefault(testing::Return(&tab_strip));
   delegate.SetBrowserWindowInterface(&browser);
 
-  auto append_tab = [&]() -> tabs::TabInterface* {
+  auto append_grouped_tab = [&]() -> tabs::TabCollectionHandle {
     auto tab = std::make_unique<tabs::TabModel>(
         content::WebContents::Create(
             content::WebContents::CreateParams(&profile_)),
         &tab_strip);
-    tabs::TabInterface* raw_tab = tab.get();
+    const int index = tab_strip.count();
     tab_strip.AppendTab(std::move(tab), /*foreground=*/true);
-    return raw_tab;
+    const tab_groups::TabGroupId group_id = tab_strip.AddToNewGroup({index});
+    return tab_strip.group_model()
+        ->GetTabGroup(group_id)
+        ->GetCollectionHandle();
   };
 
-  tabs::TabInterface* tab1 = append_tab();
-  tabs::TabInterface* tab2 = append_tab();
-  tabs::TabInterface* pinned_tab = append_tab();
-  tab_strip.SetTabPinned(tab_strip.GetIndexOfTab(pinned_tab), true);
+  const tabs::TabCollectionHandle group_a = append_grouped_tab();
+  const tabs::TabCollectionHandle group_b = append_grouped_tab();
+  const tabs::TabCollectionHandle unknown_group = append_grouped_tab();
+  const tabs::TabCollectionHandle dead_group(999);
+  ASSERT_EQ(nullptr, dead_group.Get());
+
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+
+  EXPECT_EQ(nullptr,
+            service->GetAgentForTabGroup(tabs::TabCollectionHandle::Null()));
+  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(group_a));
+  EXPECT_FALSE(service->RegisterTabGroup("unknown-agent", group_a));
+
+  const extensions::ExtensionId id_a =
+      LoadAgentWithConversations(service, {"c1", "c2"}, "Agent A");
+  const extensions::ExtensionId id_b =
+      LoadAgentWithConversations(service, {"c3"}, "Agent B");
+
+  TestObserver observer;
+  base::ScopedObservation<AgentService, AgentService::Observer> observation(
+      &observer);
+  observation.Observe(service);
+
+  EXPECT_FALSE(
+      service->RegisterTabGroup(id_a, tabs::TabCollectionHandle::Null()));
+  EXPECT_FALSE(service->RegisterTabGroup(id_a, dead_group));
+  EXPECT_EQ(0, observer.change_count());
+
+  EXPECT_TRUE(service->RegisterTabGroup(id_a, group_a));
+  EXPECT_EQ(1, observer.change_count());
+  // Re-registering the same group handle is a no-op and does not notify.
+  EXPECT_TRUE(service->RegisterTabGroup(id_a, group_a));
+  EXPECT_EQ(1, observer.change_count());
+
+  EXPECT_TRUE(service->RegisterTabGroup(id_b, group_b));
+  EXPECT_EQ(2, observer.change_count());
+
+  EXPECT_EQ(nullptr,
+            service->GetAgentForTabGroup(tabs::TabCollectionHandle::Null()));
+  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(unknown_group));
+  EXPECT_EQ(service->GetAgent(id_a), service->GetAgentForTabGroup(group_a));
+  EXPECT_EQ(service->GetAgent(id_b), service->GetAgentForTabGroup(group_b));
+
+  // Updating or dropping conversations preserves registered tab groups.
+  ASSERT_TRUE(service->SetConversations(id_a, {}));
+  EXPECT_EQ(service->GetAgent(id_a), service->GetAgentForTabGroup(group_a));
+  EXPECT_EQ(service->GetAgent(id_b), service->GetAgentForTabGroup(group_b));
+
+  // Unloading the extension disassociates its tab groups.
+  scoped_refptr<const extensions::Extension> extension_b =
+      extensions::ExtensionRegistry::Get(&profile_)
+          ->enabled_extensions()
+          .GetByID(id_b);
+  ASSERT_TRUE(extension_b);
+  UnloadExtension(extension_b);
+  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(group_b));
+  EXPECT_EQ(service->GetAgent(id_a), service->GetAgentForTabGroup(group_a));
+
+  tab_strip.CloseAllTabs();
+}
+
+TEST_F(AgentServiceTest, RegisterTabGroupPrunesStaleHandles) {
+  content::RenderViewHostTestEnabler rvh_test_enabler;
+  const tabs::TabModel::PreventFeatureInitializationForTesting prevent;
+
+  testing::NiceMock<MockBrowserWindowInterface> browser;
+  TestTabStripModelDelegate delegate;
+  TabStripModel tab_strip(&delegate, &profile_);
+  ON_CALL(browser, GetProfile()).WillByDefault(testing::Return(&profile_));
+  ON_CALL(std::as_const(browser), GetProfile())
+      .WillByDefault(testing::Return(&profile_));
+  ON_CALL(browser, GetType())
+      .WillByDefault(testing::Return(BrowserWindowInterface::TYPE_NORMAL));
+  ON_CALL(browser, GetTabStripModel())
+      .WillByDefault(testing::Return(&tab_strip));
+  ON_CALL(std::as_const(browser), GetTabStripModel())
+      .WillByDefault(testing::Return(&tab_strip));
+  delegate.SetBrowserWindowInterface(&browser);
+
+  auto append_grouped_tab = [&]() -> tabs::TabCollectionHandle {
+    auto tab = std::make_unique<tabs::TabModel>(
+        content::WebContents::Create(
+            content::WebContents::CreateParams(&profile_)),
+        &tab_strip);
+    const int index = tab_strip.count();
+    tab_strip.AppendTab(std::move(tab), /*foreground=*/true);
+    const tab_groups::TabGroupId group_id = tab_strip.AddToNewGroup({index});
+    return tab_strip.group_model()
+        ->GetTabGroup(group_id)
+        ->GetCollectionHandle();
+  };
+
+  const tabs::TabCollectionHandle group1_handle = append_grouped_tab();
+  const tabs::TabCollectionHandle group2_handle = append_grouped_tab();
 
   AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
   ASSERT_NE(nullptr, service);
   const extensions::ExtensionId id =
-      LoadAgentWithConversations(service, {"c1"}, "Travel Agent");
-  Agent::Conversation c1;
-  c1.id = "c1";
-  c1.title = u"Tokyo Trip";
-  ASSERT_TRUE(service->SetConversations(id, {c1}));
+      LoadAgentWithConversations(service, {}, "Travel Agent");
 
-  // Starting a task groups eligible write tabs and links the handle on the
-  // conversation.
-  ASSERT_TRUE(service->StartTask(id, "c1", MakeTask({tab1->GetHandle()})));
-  const Agent* agent = service->GetAgent(id);
-  ASSERT_NE(nullptr, agent);
-  const tabs::TabCollectionHandle group_handle =
-      agent->conversations[0].tab_group_handle;
-  EXPECT_NE(tabs::TabCollectionHandle::Null(), group_handle);
-  EXPECT_EQ(agent, service->GetAgentForTabGroup(group_handle));
-  EXPECT_TRUE(agent->conversations[0].standalone_tabs.empty());
-  ASSERT_TRUE(tab1->GetGroup().has_value());
-  TabGroup* group = tab_strip.group_model()->GetTabGroup(*tab1->GetGroup());
-  ASSERT_NE(nullptr, group);
-  EXPECT_EQ(u"Tokyo Trip", group->visual_data()->title());
+  ASSERT_TRUE(service->RegisterTabGroup(id, group1_handle));
+  EXPECT_EQ(service->GetAgent(id), service->GetAgentForTabGroup(group1_handle));
 
-  // Expanding permissions pulls eligible tabs into the same group and records
-  // ineligible tabs (pinned) in `standalone_tabs`.
-  Agent::Conversation::Permissions expanded;
-  expanded.allowed_write_tabs = {tab1->GetHandle(), tab2->GetHandle(),
-                                 pinned_tab->GetHandle()};
-  ASSERT_TRUE(service->UpdateTaskPermissions(id, "c1", expanded));
-  EXPECT_EQ(group_handle, agent->conversations[0].tab_group_handle);
-  EXPECT_EQ(tab1->GetGroup(), tab2->GetGroup());
-  EXPECT_FALSE(pinned_tab->GetGroup().has_value());
-  EXPECT_THAT(agent->conversations[0].standalone_tabs,
-              testing::UnorderedElementsAre(pinned_tab->GetHandle()));
+  tab_strip.RemoveFromGroup({0});
+  EXPECT_EQ(nullptr, group1_handle.Get());
+  EXPECT_FALSE(service->RegisterTabGroup(id, group1_handle));
 
-  // Replacing conversation metadata via `SetConversations()` preserves the
-  // live `tab_group_handle` and `standalone_tabs`.
-  Agent::Conversation renamed = c1;
-  renamed.title = u"Tokyo Trip Updated";
-  ASSERT_TRUE(service->SetConversations(id, {renamed}));
-  EXPECT_EQ(group_handle, agent->conversations[0].tab_group_handle);
-  EXPECT_THAT(agent->conversations[0].standalone_tabs,
-              testing::UnorderedElementsAre(pinned_tab->GetHandle()));
-
-  // Stopping the task clears `standalone_tabs` and resets coordinator tracking
-  // while keeping the group handle linked for the conversation. Unpinning
-  // `pinned_tab` and starting a follow-up task re-evaluates it and pulls it
-  // into the existing group.
-  ASSERT_TRUE(service->StopTask(id, "c1"));
-  EXPECT_EQ(group_handle, agent->conversations[0].tab_group_handle);
-  EXPECT_EQ(agent, service->GetAgentForTabGroup(group_handle));
-  EXPECT_TRUE(agent->conversations[0].standalone_tabs.empty());
-
-  tab_strip.SetTabPinned(tab_strip.GetIndexOfTab(pinned_tab), false);
-  tabs::TabInterface* tab3 = append_tab();
-  ASSERT_TRUE(service->StartTask(
-      id, "c1", MakeTask({pinned_tab->GetHandle(), tab3->GetHandle()})));
-  EXPECT_EQ(group_handle, agent->conversations[0].tab_group_handle);
-  EXPECT_EQ(tab1->GetGroup(), pinned_tab->GetGroup());
-  EXPECT_EQ(tab1->GetGroup(), tab3->GetGroup());
-
-  // Replacing `active_task` via `SetConversations()` resets coordinator state
-  // so a manually ungrouped tab from the old task joins the group under the
-  // replacement task.
-  tab_strip.RemoveFromGroup({tab_strip.GetIndexOfTab(tab3)});
-  ASSERT_FALSE(tab3->GetGroup().has_value());
-  Agent::Conversation replaced = c1;
-  replaced.active_task = MakeTask({tab3->GetHandle()});
-  replaced.active_task->title = u"Replacement Task";
-  ASSERT_TRUE(service->SetConversations(id, {replaced}));
-  EXPECT_EQ(tab1->GetGroup(), tab3->GetGroup());
-
-  // Default group title falls back to `active_task->title` when
-  // `conversation->title` is empty, and to `agent->title` when both are empty.
-  tabs::TabInterface* tab4 = append_tab();
-  tabs::TabInterface* tab5 = append_tab();
-  Agent::Conversation task_titled;
-  task_titled.id = "c2";
-  task_titled.active_task = MakeTask({tab4->GetHandle()});
-  task_titled.active_task->title = u"Task Fallback Title";
-  Agent::Conversation agent_titled;
-  agent_titled.id = "c3";
-  agent_titled.active_task = MakeTask({tab5->GetHandle()});
-  agent_titled.active_task->title.clear();
-  ASSERT_TRUE(
-      service->SetConversations(id, {replaced, task_titled, agent_titled}));
-  ASSERT_TRUE(tab4->GetGroup().has_value());
-  ASSERT_TRUE(tab5->GetGroup().has_value());
-  EXPECT_EQ(u"Task Fallback Title", tab_strip.group_model()
-                                        ->GetTabGroup(*tab4->GetGroup())
-                                        ->visual_data()
-                                        ->title());
-  EXPECT_EQ(u"Travel Agent", tab_strip.group_model()
-                                 ->GetTabGroup(*tab5->GetGroup())
-                                 ->visual_data()
-                                 ->title());
+  ASSERT_TRUE(service->RegisterTabGroup(id, group2_handle));
+  EXPECT_EQ(nullptr, service->GetAgentForTabGroup(group1_handle));
+  EXPECT_EQ(service->GetAgent(id), service->GetAgentForTabGroup(group2_handle));
 
   tab_strip.CloseAllTabs();
 }
@@ -3120,6 +3777,433 @@ TEST_F(AgentServiceTest, StartAndStopTaskSyncPaneCaptureProtection) {
   ASSERT_TRUE(pane_manager->ClosePane(id, pane->pane_id).has_value());
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+TEST(AgentServicePersistedPermissionsTest, LruEvictionAndSlidingTtl) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kAgents, extensions_features::kApiAgent}, {});
+  extensions::ScopedCurrentChannel current_channel(
+      version_info::Channel::STABLE);
+  content::BrowserTaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  TestingProfile profile;
+
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile);
+  ASSERT_NE(nullptr, service);
+  scoped_refptr<const extensions::Extension> extension =
+      extensions::ExtensionBuilder("Cache Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  auto* registry = extensions::ExtensionRegistry::Get(&profile);
+  registry->AddEnabled(extension);
+  registry->TriggerOnLoaded(extension.get());
+  const extensions::ExtensionId& id = extension->id();
+
+  // Fill the origin cache to capacity, then touch origin 0 so origin 1 becomes
+  // the least-recently-used entry and gets evicted when one more is inserted.
+  const auto make_origin = [](size_t i) {
+    return url::Origin::Create(
+        GURL("https://site" + base::NumberToString(i) + ".example"));
+  };
+  for (size_t i = 0; i < AgentService::kMaxPersistedOriginsPerAgent; ++i) {
+    Agent::Conversation::Permissions perms;
+    perms.allowed_origins.insert(make_origin(i));
+    service->RecordGrantedPermissions(id, perms);
+  }
+  // Read-only lookup does not touch LRU recency, while a refreshing lookup
+  // moves origin 0 to most-recently-used so origin 1 is evicted on overflow.
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, make_origin(1),
+                                                    /*refresh_ttl=*/false));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, make_origin(0),
+                                                    /*refresh_ttl=*/true));
+
+  Agent::Conversation::Permissions overflow;
+  overflow.allowed_origins.insert(
+      make_origin(AgentService::kMaxPersistedOriginsPerAgent));
+  service->RecordGrantedPermissions(id, overflow);
+
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, make_origin(0)));
+  EXPECT_FALSE(service->HasPersistedOriginPermission(id, make_origin(1)));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(
+      id, make_origin(AgentService::kMaxPersistedOriginsPerAgent)));
+
+  // Sliding TTL: a read-only lookup (as used by queryTaskPermissions()) does
+  // not extend origin 2's lifetime, whereas a refreshing lookup (on task
+  // commit) extends origin 0's lifetime.
+  task_environment.FastForwardBy(AgentService::kPersistedPermissionLifetime -
+                                 base::Minutes(1));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, make_origin(2),
+                                                    /*refresh_ttl=*/false));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, make_origin(0),
+                                                    /*refresh_ttl=*/true));
+
+  task_environment.FastForwardBy(base::Minutes(2));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, make_origin(0)));
+  EXPECT_FALSE(service->HasPersistedOriginPermission(id, make_origin(2)));
+
+  // After another full lifetime without rechecks, origin 0 also expires.
+  task_environment.FastForwardBy(AgentService::kPersistedPermissionLifetime);
+  EXPECT_FALSE(service->HasPersistedOriginPermission(id, make_origin(0)));
+
+  // Always-disallowed origins are eagerly evicted when the pref changes (even
+  // with no intervening lookup) and are not recorded while disallowed.
+  const url::Origin disallowed_origin =
+      url::Origin::Create(GURL("https://blocked.example"));
+  {
+    Agent::Conversation::Permissions perms;
+    perms.allowed_origins.insert(disallowed_origin);
+    service->RecordGrantedPermissions(id, perms);
+  }
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, disallowed_origin));
+  ASSERT_TRUE(
+      prefs::AddAlwaysDisallowedOrigin(profile.GetPrefs(), disallowed_origin));
+  // Recording while disallowed is ignored.
+  {
+    Agent::Conversation::Permissions perms;
+    perms.allowed_origins.insert(disallowed_origin);
+    service->RecordGrantedPermissions(id, perms);
+  }
+  prefs::RemoveAlwaysDisallowedOrigin(profile.GetPrefs(), disallowed_origin);
+  EXPECT_FALSE(service->HasPersistedOriginPermission(id, disallowed_origin));
+}
+
+TEST(AgentServicePersistedPermissionsTest, TabPrecedenceRevokeAndUnload) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kAgents, extensions_features::kApiAgent}, {});
+  extensions::ScopedCurrentChannel current_channel(
+      version_info::Channel::STABLE);
+  content::BrowserTaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  TestingProfile profile;
+
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile);
+  ASSERT_NE(nullptr, service);
+  scoped_refptr<const extensions::Extension> extension =
+      extensions::ExtensionBuilder("Tab Cache Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  auto* registry = extensions::ExtensionRegistry::Get(&profile);
+  registry->AddEnabled(extension);
+  registry->TriggerOnLoaded(extension.get());
+  const extensions::ExtensionId& id = extension->id();
+
+  tabs::MockTabInterface read_tab;
+  tabs::MockTabInterface write_tab;
+  ON_CALL(read_tab, RegisterWillDetach(testing::_))
+      .WillByDefault([](tabs::TabInterface::WillDetach) {
+        return base::CallbackListSubscription();
+      });
+  ON_CALL(write_tab, RegisterWillDetach(testing::_))
+      .WillByDefault([](tabs::TabInterface::WillDetach) {
+        return base::CallbackListSubscription();
+      });
+  const tabs::TabHandle read_handle = read_tab.GetHandle();
+  const tabs::TabHandle write_handle = write_tab.GetHandle();
+  const url::Origin origin = url::Origin::Create(GURL("https://a.example"));
+
+  // Read grant satisfies read only; write grant satisfies both read and write.
+  {
+    Agent::Conversation::Permissions perms;
+    perms.allowed_read_tabs.insert(read_handle);
+    perms.allowed_write_tabs.insert(write_handle);
+    perms.allowed_origins.insert(origin);
+    service->RecordGrantedPermissions(id, perms);
+  }
+  EXPECT_TRUE(service->HasPersistedTabPermission(id, read_handle,
+                                                 /*require_write=*/false));
+  EXPECT_FALSE(service->HasPersistedTabPermission(id, read_handle,
+                                                  /*require_write=*/true));
+  EXPECT_TRUE(service->HasPersistedTabPermission(id, write_handle,
+                                                 /*require_write=*/false));
+  EXPECT_TRUE(service->HasPersistedTabPermission(id, write_handle,
+                                                 /*require_write=*/true));
+
+  // A new read grant does not downgrade an unexpired write grant.
+  {
+    Agent::Conversation::Permissions perms;
+    perms.allowed_read_tabs.insert(write_handle);
+    service->RecordGrantedPermissions(id, perms);
+  }
+  EXPECT_TRUE(service->HasPersistedTabPermission(id, write_handle,
+                                                 /*require_write=*/true));
+
+  // RevokePersistedTabPermission() clears only the revoked tab.
+  service->RevokePersistedTabPermission(id, write_handle);
+  EXPECT_FALSE(service->HasPersistedTabPermission(id, write_handle,
+                                                  /*require_write=*/false));
+  EXPECT_TRUE(service->HasPersistedTabPermission(id, read_handle,
+                                                 /*require_write=*/false));
+  EXPECT_TRUE(service->HasPersistedOriginPermission(id, origin));
+
+  // Unloading the extension clears all remaining persisted grants.
+  registry->RemoveEnabled(id);
+  registry->TriggerOnUnloaded(extension.get(),
+                              extensions::UnloadedExtensionReason::DISABLE);
+  EXPECT_FALSE(service->HasPersistedTabPermission(id, read_handle,
+                                                  /*require_write=*/false));
+  EXPECT_FALSE(service->HasPersistedOriginPermission(id, origin));
+}
+
+TEST_F(AgentServiceTest,
+       SetTabInputLockedControlsScrimAndRespectsUserPauseAndLifecycle) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+
+  const extensions::ExtensionId agent_a =
+      LoadAgentWithConversations(service, {"c1"}, "Agent A");
+  const extensions::ExtensionId agent_b =
+      LoadAgentWithConversations(service, {"c2"}, "Agent B");
+  const tabs::TabHandle kReadTab(10);
+  const tabs::TabHandle kWriteTab(20);
+
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+  EXPECT_FALSE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, false));
+
+  Agent::Conversation::Task task_a;
+  task_a.title = u"Task A";
+  task_a.permissions.allowed_read_tabs = {kReadTab};
+  task_a.permissions.allowed_write_tabs = {kWriteTab};
+  ASSERT_TRUE(service->StartTask(agent_a, "c1", task_a));
+
+  // Normal writeable tabs start locked; read-only tabs cannot be toggled.
+  EXPECT_TRUE(service->IsTabInputLocked(kWriteTab));
+  EXPECT_FALSE(service->IsTabInputLocked(kReadTab));
+  EXPECT_FALSE(service->SetTabInputLocked(agent_a, "c1", kReadTab, false));
+  EXPECT_FALSE(service->SetTabInputLocked(agent_a, "c1",
+                                          tabs::TabHandle::Null(), false));
+
+  // Unlocking and re-locking notifies observers only on actual transitions.
+  TestObserver observer;
+  service->AddObserver(&observer);
+  EXPECT_TRUE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, false));
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+  EXPECT_EQ(1, observer.change_count());
+  EXPECT_TRUE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, false));
+  EXPECT_EQ(1, observer.change_count());
+  EXPECT_TRUE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, true));
+  EXPECT_TRUE(service->IsTabInputLocked(kWriteTab));
+  EXPECT_EQ(2, observer.change_count());
+  service->RemoveObserver(&observer);
+
+  // User pause clears unlocked state, rejects agent attempts to toggle while
+  // paused, and defaults back to locked when the user resumes actuation.
+  ASSERT_TRUE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, false));
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+  ASSERT_TRUE(service->PauseTabActuation(kWriteTab));
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+  EXPECT_FALSE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, true));
+  EXPECT_FALSE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, false));
+  ASSERT_TRUE(service->ResumeTabActuation(kWriteTab));
+  EXPECT_TRUE(service->IsTabInputLocked(kWriteTab));
+
+  // When two tasks share write access, input stays locked if any task keeps it
+  // locked, and unlocks once all write-holding tasks unlock.
+  Agent::Conversation::Task task_b;
+  task_b.title = u"Task B";
+  task_b.permissions.allowed_write_tabs = {kWriteTab};
+  ASSERT_TRUE(service->StartTask(agent_b, "c2", task_b));
+  ASSERT_TRUE(service->SetTabInputLocked(agent_a, "c1", kWriteTab, false));
+  EXPECT_TRUE(service->IsTabInputLocked(kWriteTab));
+  ASSERT_TRUE(service->SetTabInputLocked(agent_b, "c2", kWriteTab, false));
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+  ASSERT_TRUE(service->StopTask(agent_b, "c2"));
+
+  // Revoking and re-granting write access resets the tab to locked (`true`).
+  Agent::Conversation::Permissions empty_perms;
+  ASSERT_TRUE(service->UpdateTaskPermissions(agent_a, "c1", empty_perms));
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+  ASSERT_TRUE(
+      service->UpdateTaskPermissions(agent_a, "c1", task_a.permissions));
+  EXPECT_TRUE(service->IsTabInputLocked(kWriteTab));
+
+  // Stopping the task clears the lock state.
+  ASSERT_TRUE(service->StopTask(agent_a, "c1"));
+  EXPECT_FALSE(service->IsTabInputLocked(kWriteTab));
+}
+
+TEST_F(AgentServiceTest, UninstallClearsUnpinnedPrefEntry) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  auto* registry = extensions::ExtensionRegistry::Get(&profile_);
+  scoped_refptr<const extensions::Extension> agent =
+      extensions::ExtensionBuilder("Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  LoadExtension(agent);
+
+  prefs::SetAgentPinned(profile_.GetPrefs(), agent->id(), false);
+  EXPECT_FALSE(prefs::IsAgentPinned(profile_.GetPrefs(), agent->id()));
+
+  // Unloading an extension for disable or update preserves its unpinned state.
+  registry->RemoveEnabled(agent->id());
+  registry->TriggerOnUnloaded(agent.get(),
+                              extensions::UnloadedExtensionReason::DISABLE);
+  EXPECT_FALSE(prefs::IsAgentPinned(profile_.GetPrefs(), agent->id()));
+
+  LoadExtension(agent);
+  registry->RemoveEnabled(agent->id());
+  registry->TriggerOnUnloaded(agent.get(),
+                              extensions::UnloadedExtensionReason::UPDATE);
+  EXPECT_FALSE(prefs::IsAgentPinned(profile_.GetPrefs(), agent->id()));
+
+  // Uninstalling clears the unpinned pref entry so a reinstall starts pinned.
+  registry->TriggerOnUninstalled(agent.get(),
+                                 extensions::UNINSTALL_REASON_USER_INITIATED);
+  EXPECT_TRUE(prefs::IsAgentPinned(profile_.GetPrefs(), agent->id()));
+}
+
+TEST_F(AgentServiceTest, ExtensionSystemReadyPrunesStaleUnpinnedPrefEntries) {
+  auto* registry = extensions::ExtensionRegistry::Get(&profile_);
+  scoped_refptr<const extensions::Extension> enabled_agent =
+      extensions::ExtensionBuilder("Enabled Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  scoped_refptr<const extensions::Extension> disabled_agent =
+      extensions::ExtensionBuilder("Disabled Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  scoped_refptr<const extensions::Extension> prefs_only_agent =
+      extensions::ExtensionBuilder("Prefs Only Agent")
+          .SetManifestKey("agent", base::DictValue())
+          .Build();
+  registry->AddEnabled(enabled_agent);
+  registry->AddDisabled(disabled_agent);
+  // Persisted install absent from ExtensionRegistry (e.g.
+  // `--disable-extensions`).
+  extensions::ExtensionPrefs::Get(&profile_)->OnExtensionInstalled(
+      prefs_only_agent.get(), /*disable_reasons=*/{}, syncer::StringOrdinal(),
+      /*install_parameter=*/"");
+
+  constexpr char kStaleExtensionId[] = "cccccccccccccccccccccccccccccccc";
+  prefs::SetAgentPinned(profile_.GetPrefs(), enabled_agent->id(), false);
+  prefs::SetAgentPinned(profile_.GetPrefs(), disabled_agent->id(), false);
+  prefs::SetAgentPinned(profile_.GetPrefs(), prefs_only_agent->id(), false);
+  prefs::SetAgentPinned(profile_.GetPrefs(), kStaleExtensionId, false);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  auto* extension_system = static_cast<extensions::TestExtensionSystem*>(
+      extensions::ExtensionSystem::Get(&profile_));
+  ASSERT_NE(nullptr, extension_system);
+  extension_system->SetReady();
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return prefs::IsAgentPinned(profile_.GetPrefs(), kStaleExtensionId);
+  }));
+  EXPECT_FALSE(prefs::IsAgentPinned(profile_.GetPrefs(), enabled_agent->id()));
+  EXPECT_FALSE(prefs::IsAgentPinned(profile_.GetPrefs(), disabled_agent->id()));
+  EXPECT_FALSE(
+      prefs::IsAgentPinned(profile_.GetPrefs(), prefs_only_agent->id()));
+}
+
+TEST_F(AgentServiceTest, FlyoutUrlBadgeAndEntryPointAction) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+  const extensions::ExtensionId agent_id =
+      LoadAgentWithConversations(service, {"c1"}, "Action Agent");
+
+  // SetFlyoutUrl accepts valid same-extension chrome-extension:// URLs and
+  // empty GURL, and rejects non-extension or cross-extension URLs.
+  EXPECT_FALSE(
+      service->SetFlyoutUrl(agent_id, GURL("https://evil.example/flyout")));
+  const std::string other_extension_id = agent_id == std::string(32, 'b')
+                                             ? std::string(32, 'c')
+                                             : std::string(32, 'b');
+  EXPECT_FALSE(service->SetFlyoutUrl(
+      agent_id,
+      GURL("chrome-extension://" + other_extension_id + "/flyout.html")));
+  EXPECT_FALSE(service->SetFlyoutUrl("unknown-agent", GURL()));
+  const GURL flyout_url("chrome-extension://" + agent_id + "/flyout.html");
+  EXPECT_TRUE(service->SetFlyoutUrl(agent_id, flyout_url));
+  EXPECT_EQ(flyout_url, service->GetAgent(agent_id)->flyout_url);
+  EXPECT_TRUE(service->SetFlyoutUrl(agent_id, GURL()));
+  EXPECT_TRUE(service->GetAgent(agent_id)->flyout_url.is_empty());
+
+  // Clear initial conversation so badge drives idle agent status.
+  ASSERT_TRUE(service->SetConversations(agent_id, {}));
+
+  // SetBadge rejects non-positive counts and ignores count for kWorking.
+  Agent::Badge invalid_badge;
+  invalid_badge.type = Agent::Badge::Type::kDone;
+  invalid_badge.count = 0;
+  EXPECT_FALSE(service->SetBadge(agent_id, invalid_badge));
+
+  Agent::Badge working_badge;
+  working_badge.type = Agent::Badge::Type::kWorking;
+  working_badge.count = 3;
+  working_badge.tooltip = u"Running";
+  EXPECT_TRUE(service->SetBadge(agent_id, working_badge));
+  ASSERT_TRUE(service->GetAgent(agent_id)->badge.has_value());
+  EXPECT_FALSE(service->GetAgent(agent_id)->badge->count.has_value());
+  EXPECT_EQ(Agent::Status::kOngoing, service->GetAgent(agent_id)->GetStatus());
+  EXPECT_EQ(u"Running",
+            service->GetAgent(agent_id)->GetEffectiveBadgeTooltip());
+
+  Agent::Badge error_badge;
+  error_badge.type = Agent::Badge::Type::kError;
+  error_badge.count = 2;
+  EXPECT_TRUE(service->SetBadge(agent_id, error_badge));
+  EXPECT_EQ(2, service->GetAgent(agent_id)->badge->count);
+  EXPECT_EQ(Agent::Status::kFailed, service->GetAgent(agent_id)->GetStatus());
+
+  // Chrome's active-actuation indicator takes precedence over ClearBadge() and
+  // lower-priority badges.
+  Agent::Conversation conv;
+  conv.id = "c1";
+  conv.title = u"Work";
+  conv.status = Agent::Conversation::Status::kFinished;
+  conv.unseen = false;
+  ASSERT_TRUE(service->SetConversations(agent_id, {conv}));
+  ASSERT_TRUE(service->MarkConversationsSeen(agent_id));
+  Agent::Conversation::Task task;
+  task.title = u"Actuate";
+  task.permissions.allowed_write_tabs = {tabs::TabHandle(1)};
+  ASSERT_TRUE(service->StartTask(agent_id, "c1", task));
+  // Even if the agent sets a badge with a custom tooltip while actuating,
+  // Chrome's active-actuation status takes precedence and suppresses the
+  // partner tooltip.
+  Agent::Badge spoof_badge;
+  spoof_badge.type = Agent::Badge::Type::kDone;
+  spoof_badge.tooltip = u"Idle";
+  ASSERT_TRUE(service->SetBadge(agent_id, spoof_badge));
+  EXPECT_EQ(Agent::Status::kOngoing, service->GetAgent(agent_id)->GetStatus());
+  EXPECT_TRUE(service->GetAgent(agent_id)->GetEffectiveBadgeTooltip().empty());
+  ASSERT_TRUE(service->ClearBadge(agent_id));
+  EXPECT_EQ(Agent::Status::kOngoing, service->GetAgent(agent_id)->GetStatus());
+  ASSERT_TRUE(service->StopTask(agent_id, "c1"));
+  EXPECT_EQ(Agent::Status::kIdle, service->GetAgent(agent_id)->GetStatus());
+
+  // NotifyEntryPointAction validates window_id and tab_id constraints.
+  EXPECT_FALSE(service->NotifyEntryPointAction(
+      agent_id,
+      {.type = AgentService::EntryPointAction::Type::kClick, .window_id = -1}));
+  EXPECT_FALSE(service->NotifyEntryPointAction(
+      agent_id, {.type = AgentService::EntryPointAction::Type::kClick,
+                 .window_id = 1,
+                 .tab_id = 42}));
+  EXPECT_TRUE(service->NotifyEntryPointAction(
+      agent_id, {.type = AgentService::EntryPointAction::Type::kChatAboutTab,
+                 .window_id = 1,
+                 .tab_id = 42}));
+}
+
+TEST_F(AgentServiceTest, DefaultFlyoutUrlSeededFromManifest) {
+  AgentService* service = AgentServiceFactory::GetForProfile(&profile_);
+  ASSERT_NE(nullptr, service);
+
+  base::DictValue agent_manifest;
+  agent_manifest.Set("default_flyout", "panel/flyout.html");
+  scoped_refptr<const extensions::Extension> extension =
+      extensions::ExtensionBuilder("Flyout Agent")
+          .SetManifestKey("agent", std::move(agent_manifest))
+          .Build();
+  LoadExtension(extension);
+
+  const Agent* agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_EQ(extension->GetResourceURL("panel/flyout.html"), agent->flyout_url);
+}
 
 }  // namespace
 }  // namespace agents

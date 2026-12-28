@@ -11,6 +11,8 @@ export enum UmaName {
       'Accessibility.ReadAnything.DistilledPageStructure.HeadingToParagraphRatio',
   HIGHLIGHT_GRANULARITY =
       'Accessibility.ReadAnything.ReadAloud.HighlightGranularity',
+  IMMERSIVE_PRINT_INITIATED =
+      'Accessibility.ReadAnything.ImmersivePrintInitiated',
   LANGUAGE = 'Accessibility.ReadAnything.ReadAloud.Language',
   LINE_FOCUS_TOGGLE = 'Accessibility.ReadAnything.LineFocusKeyboardToggle',
   NEW_PAGE = 'Accessibility.ReadAnything.NewPage',
@@ -26,6 +28,14 @@ export enum UmaName {
   SPEECH_SETTINGS_CHANGE =
       'Accessibility.ReadAnything.ReadAloud.SettingsChange',
   SETTINGS_ACTION = 'Accessibility.ReadAnything.SettingsAction',
+  SMART_SPACING_BREAK_COUNT =
+      'Accessibility.ReadAnything.SmartSpacing.BreakCount',
+  SMART_SPACING_BREAK_SCORE =
+      'Accessibility.ReadAnything.SmartSpacing.BreakScore',
+  SMART_SPACING_CHUNK_SENTENCE_COUNT =
+      'Accessibility.ReadAnything.SmartSpacing.ChunkSentenceCount',
+  SMART_SPACING_CHUNK_WORD_COUNT =
+      'Accessibility.ReadAnything.SmartSpacing.ChunkWordCount',
   SMART_SPACING_LONG_NON_PARAGRAPH_BLOCK_COUNT =
       'Accessibility.ReadAnything.SmartSpacing.LongNonParagraphBlockCount',
   SMART_SPACING_LONG_PARAGRAPH_COUNT =
@@ -34,6 +44,8 @@ export enum UmaName {
       'Accessibility.ReadAnything.SmartSpacing.LongParagraphOutcome',
   SMART_SPACING_NO_SIGNAL_PARAGRAPH_PERCENT =
       'Accessibility.ReadAnything.SmartSpacing.NoSignalParagraphPercent',
+  SMART_SPACING_OVERSIZED_CHUNK_COUNT =
+      'Accessibility.ReadAnything.SmartSpacing.OversizedChunkCount',
   TEXT_SETTINGS_CHANGE = 'Accessibility.ReadAnything.SettingsChange',
   TOTAL_HEADER_COUNT =
       'Accessibility.ReadAnything.DistilledPageStructure.TotalHeaderCount',
@@ -91,9 +103,13 @@ export enum ReadAnythingSmartSpacingParagraphOutcome {
   SINGLE_SENTENCE = 0,
   // Has 2 to 4 sentences, which is too few to have a choice of where to break.
   TOO_FEW_SENTENCES = 1,
+  // Got at least one break.
+  SPLIT = 2,
+  // Has enough sentences, but no boundary scored high enough to break.
+  NO_STRONG_BREAK = 3,
 
   // Must be last.
-  COUNT = 2,
+  COUNT = 4,
 }
 // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingSmartSpacingParagraphOutcome)
 
@@ -244,6 +260,8 @@ export interface MetricsBrowserProxy {
   recordVoiceLanguageChange(): void;
   recordExtensionState(): void;
   recordCount(umaName: string, count: number): void;
+  recordMediumCount(umaName: string, count: number): void;
+  recordSmallCount(umaName: string, count: number): void;
   recordBoolean(umaName: string, value: boolean): void;
   recordPercentage(umaName: string, percent: number): void;
   recordMathMlDistillationStatus(status: ReadAnythingMathMlDistillationStatus):
@@ -384,6 +402,14 @@ export class MetricsBrowserProxyImpl implements MetricsBrowserProxy {
 
   recordCount(umaName: string, count: number) {
     chrome.metricsPrivate.recordCount(umaName, count);
+  }
+
+  recordMediumCount(umaName: string, count: number) {
+    chrome.metricsPrivate.recordMediumCount(umaName, count);
+  }
+
+  recordSmallCount(umaName: string, count: number) {
+    chrome.metricsPrivate.recordSmallCount(umaName, count);
   }
 
   recordBoolean(umaName: string, value: boolean) {

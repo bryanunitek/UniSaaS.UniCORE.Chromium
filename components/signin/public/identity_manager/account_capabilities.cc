@@ -368,13 +368,12 @@ bool AccountCapabilities::operator==(const AccountCapabilities& other) const {
 // static
 AccountCapabilities AccountCapabilities::ConvertFromJavaAccountCapabilities(
     JNIEnv* env,
-    jni_zero::JavaRef<jobject> account_capabilities) {
+    jni_zero::JavaRef<JAccountCapabilities> account_capabilities) {
   AccountCapabilities capabilities;
   for (std::string_view name : GetSupportedAccountCapabilityNames()) {
-    signin::Tribool capability_state = static_cast<signin::Tribool>(
-        signin::Java_AccountCapabilities_getCapabilityByName(
-            env, account_capabilities,
-            base::android::ConvertUTF8ToJavaString(env, name)));
+    signin::Tribool capability_state =
+        static_cast<signin::Tribool>(account_capabilities->getCapabilityByName(
+            env, base::android::ConvertUTF8ToJavaString(env, name)));
     if (capability_state != signin::Tribool::kUnknown) {
       capabilities.capabilities_map_[std::string(name)] =
           capability_state == signin::Tribool::kTrue;
@@ -383,7 +382,7 @@ AccountCapabilities AccountCapabilities::ConvertFromJavaAccountCapabilities(
   return capabilities;
 }
 
-jni_zero::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<JAccountCapabilities>
 AccountCapabilities::ConvertToJavaAccountCapabilities(JNIEnv* env) const {
   const size_t num_caps = capabilities_map_.size();
   std::vector<std::string> capability_names;
@@ -395,7 +394,7 @@ AccountCapabilities::ConvertToJavaAccountCapabilities(JNIEnv* env) const {
     capability_values[value_iterator] = value;
     value_iterator++;
   }
-  return signin::Java_AccountCapabilities_Constructor(
+  return AccountCapabilitiesJni::New(
       env, base::android::ToJavaArrayOfStrings(env, capability_names),
       base::android::ToJavaBooleanArray(env, capability_values));
 }

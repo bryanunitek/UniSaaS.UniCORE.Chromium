@@ -10,6 +10,7 @@
 
 #include "base/base64url.h"
 #include "base/containers/flat_set.h"
+#include "base/i18n/language_tag.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/escape.h"
@@ -390,11 +391,8 @@ bool ShouldOpenSearchURLInNewTab(const GURL& url, bool is_aim_feature_enabled) {
   std::string param_value;
   net::GetValueForKeyInQuery(url, kModeParameterKey, &param_value);
   const bool is_shopping_mode = param_value == kShoppingModeParameterValue;
-  const bool is_aim_in_side_panel_enabled =
-      is_aim_feature_enabled && lens::features::ShouldShowAimInSidePanel();
   return IsValidSearchResultsUrl(url) &&
-         (is_shopping_mode ||
-          (IsAimQuery(url) && !is_aim_in_side_panel_enabled));
+         (is_shopping_mode || (IsAimQuery(url) && !is_aim_feature_enabled));
 }
 
 GURL GetSearchResultsUrlFromRedirectUrl(const GURL& url) {
@@ -455,13 +453,12 @@ GURL GetSidePanelNewTabUrl(const GURL& side_panel_url, std::string vsrid) {
                                             kRequestIdParameterKey, vsrid);
 }
 
-GURL BuildTranslateLanguagesURL(std::string_view country,
-                                std::string_view language) {
+GURL BuildTranslateLanguagesURL(const base::i18n::LanguageTag& locale) {
   GURL url = GURL(lens::features::GetLensOverlayTranslateEndpointURL());
-  url =
-      net::AppendOrReplaceQueryParameter(url, kCountryQueryParameter, country);
+  url = net::AppendOrReplaceQueryParameter(url, kCountryQueryParameter,
+                                           locale.region_subtag());
   url = net::AppendOrReplaceQueryParameter(url, kDisplayLanguageQueryParameter,
-                                           language);
+                                           locale.language_subtag());
   url = net::AppendOrReplaceQueryParameter(url, kClientIdQueryParameter,
                                            kClientIdQueryParameterValue);
   return url;
@@ -470,7 +467,6 @@ GURL BuildTranslateLanguagesURL(std::string_view country,
 bool IsLensTextSelectionType(
     lens::LensOverlaySelectionType lens_selection_type) {
   return lens_selection_type == lens::SELECT_TEXT_HIGHLIGHT ||
-         lens_selection_type == lens::SELECT_TRANSLATED_TEXT ||
          lens_selection_type == lens::TRANSLATE_CHIP ||
          lens_selection_type == lens::SYMBOLIC_MATH_OBJECT;
 }

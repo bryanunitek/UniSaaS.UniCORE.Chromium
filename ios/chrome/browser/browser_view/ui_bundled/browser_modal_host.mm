@@ -431,7 +431,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   if (IsDownloadListEnabled()) {
     [self hideDownloadList];
   }
-  [self hideDriveFilePicker];
+  [self hideDriveFilePickerAnimated:NO];
   [self hideEnhancedCalendarBottomSheet];
   [self dismissEnterpriseWarningDialog];
   [self hideEnterprisePrompt];
@@ -554,7 +554,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 }
 
 // Stops quick delete and opens the password settings after all the view
-// controllers on top of BrowserViewController have been dismissed.
+// controllers on top of the active base view controller have been dismissed.
 - (void)stopQuickDeleteAndOpenPasswordSettingsPageAfterVCDismissed {
   [self stopQuickDelete];
   [HandlerForProtocol(self.dispatcher, SettingsCommands)
@@ -1014,7 +1014,8 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 }
 
 - (void)showScanCardSaveAndFillBottomSheet:
-    (const autofill::FormActivityParams&)params {
+            (const autofill::FormActivityParams&)params
+                                suggestion:(FormSuggestion*)suggestion {
   if (_paymentsScanCoordinator) {
     return;
   }
@@ -1022,7 +1023,8 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
       [[PaymentsScanSaveAndFillOfferBottomSheetCoordinator alloc]
           initWithBaseViewController:_baseViewController
                              browser:_browser
-                              params:params];
+                              params:params
+                          suggestion:suggestion];
   [_paymentsScanCoordinator start];
 }
 
@@ -1608,7 +1610,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 
 - (void)showDriveFilePicker {
   // If there is a coordinator, stop it before showing it again.
-  [self hideDriveFilePicker];
+  [self hideDriveFilePickerAnimated:NO];
   // Return early if the current WebState is not choosing files.
   web::WebState* activeWebState = self.activeWebState;
   if (!activeWebState || activeWebState->IsBeingDestroyed()) {
@@ -1644,8 +1646,8 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   [_driveFilePickerCoordinator start];
 }
 
-- (void)hideDriveFilePicker {
-  [_driveFilePickerCoordinator stop];
+- (void)hideDriveFilePickerAnimated:(BOOL)animated {
+  [_driveFilePickerCoordinator stopAnimated:animated];
   _driveFilePickerCoordinator = nil;
 }
 
@@ -1672,7 +1674,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   CHECK(authenticationService->HasPrimaryIdentity());
 
   // If there is a coordinator, stop it before showing it again.
-  [self hideDriveFilePicker];
+  [self hideDriveFilePickerAnimated:NO];
   // Sign-in can be disabled by policy/settings before the asynchronous sign-out
   // completes while UI is presented, so `HasPrimaryIdentity()` may still be
   // true even though `SigninEnabled()` is already false.
@@ -2314,33 +2316,6 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   [_defaultBrowserGenericPromoCoordinator start];
 }
 
-- (void)showDefaultBrowserPromoAfterRemindMeLater {
-  if (_defaultBrowserGenericPromoCoordinator) {
-    // Stop the existing default browser promo coordinator before starting a
-    // new one to ensure the promo is displayed with the correct configuration.
-    [_defaultBrowserGenericPromoCoordinator stop];
-    _defaultBrowserGenericPromoCoordinator = nil;
-  }
-
-  // The reminder was scheduled when Chrome was not the default browser. If the
-  // user has set it since, skip the promo, and tell the promo manager that it
-  // is done so that it does not keep blocking other promos.
-  if (IsChromeLikelyDefaultBrowser()) {
-    [self reportPromoDismissed:promos_manager::Promo::
-                                   DefaultBrowserRemindMeLater];
-    return;
-  }
-
-  _defaultBrowserGenericPromoCoordinator =
-      [[DefaultBrowserGenericPromoCoordinator alloc]
-          initWithBaseViewController:_baseViewController
-                             browser:_browser];
-  // TODO(crbug.com/557067296): Do not pass self as handler here.
-  _defaultBrowserGenericPromoCoordinator.handler = self;
-  _defaultBrowserGenericPromoCoordinator.promoWasFromRemindMeLater = YES;
-  [_defaultBrowserGenericPromoCoordinator start];
-}
-
 - (void)showFullscreenSigninPromo {
   __weak __typeof(self) weakSelf = self;
   [HandlerForProtocol(self.dispatcher, SceneSignInCommands)
@@ -2420,8 +2395,12 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   ProceduralBlock dismissalCompletion = ^{
     [weakSelf stopQuickDeleteAndOpenPasswordSettingsPageAfterVCDismissed];
   };
-  [_baseViewController dismissViewControllerAnimated:YES
-                                          completion:dismissalCompletion];
+  // Dismiss from `activeBaseViewController` rather than `_baseViewController`
+  // because Quick Delete can be opened from the Tab Grid, where
+  // `BrowserViewController` is detached from the view hierarchy.
+  [[self activeBaseViewController]
+      dismissViewControllerAnimated:YES
+                         completion:dismissalCompletion];
 }
 
 - (void)stopQuickDeleteForAnimationWithCompletion:(ProceduralBlock)completion {

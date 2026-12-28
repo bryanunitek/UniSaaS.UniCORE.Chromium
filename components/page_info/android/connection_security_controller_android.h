@@ -5,10 +5,10 @@
 #ifndef COMPONENTS_PAGE_INFO_ANDROID_CONNECTION_SECURITY_CONTROLLER_ANDROID_H_
 #define COMPONENTS_PAGE_INFO_ANDROID_CONNECTION_SECURITY_CONTROLLER_ANDROID_H_
 
-#include <jni.h>
-
 #include <memory>
 
+#include "components/page_info/android/jni_headers/PageInfoConnectionSecurityController_shared_jni.h"
+#include "components/page_info/page_info.h"
 #include "components/page_info/page_info_ui.h"
 #include "page_info_client.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -25,9 +25,10 @@ class WebContents;
 // handled in C++).
 class ConnectionSecurityControllerAndroid : public PageInfoUI {
  public:
-  ConnectionSecurityControllerAndroid(JNIEnv* env,
-                                      jni_zero::JavaRef<jobject> java_page_info,
-                                      content::WebContents* web_contents);
+  ConnectionSecurityControllerAndroid(
+      jni_zero::JavaRef<JPageInfoConnectionSecurityController> java_page_info,
+      content::WebContents* web_contents,
+      PageInfo::Surface surface = PageInfo::Surface::kDefault);
   ConnectionSecurityControllerAndroid(
       const ConnectionSecurityControllerAndroid&) = delete;
   ConnectionSecurityControllerAndroid& operator=(
@@ -37,14 +38,15 @@ class ConnectionSecurityControllerAndroid : public PageInfoUI {
   // PageInfoUI implementation
   void SetIdentityInfo(const IdentityInfo& identity_info) override;
 
-  void LoadIdentityInfo(JNIEnv* env);
+  void LoadIdentityInfo();
 
-  void ResetCertDecisions(JNIEnv* env);
+  void ResetCertDecisions();
 
  private:
   std::unique_ptr<PageInfo> presenter_;
   raw_ptr<page_info::PageInfoClient> page_info_client_;
-  jni_zero::ScopedJavaGlobalRef<jobject> controller_jobject_;
+  jni_zero::ScopedJavaGlobalRef<JPageInfoConnectionSecurityController>
+      controller_jobject_;
 };
 
 #endif  // COMPONENTS_PAGE_INFO_ANDROID_CONNECTION_SECURITY_CONTROLLER_ANDROID_H_

@@ -125,7 +125,6 @@
 #include "components/password_manager/core/browser/password_store/password_store_util.h"
 #include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/password_sync_util.h"
-#include "components/password_manager/core/common/password_manager_features.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/policy/core/browser/url_list/url_blocklist_manager.h"
 #include "components/prefs/pref_service.h"
@@ -381,8 +380,7 @@ void ChromePasswordManagerClient::BindPasswordGenerationDriver(
 ChromePasswordManagerClient::~ChromePasswordManagerClient() = default;
 
 bool ChromePasswordManagerClient::IsSavingAndFillingEnabled(
-    const url::Origin& origin,
-    base::optional_ref<const GURL> url) const {
+    const url::Origin& origin) const {
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kEnableAutomation)) {
     // Disable the password saving UI for automated tests. It obscures the
@@ -394,15 +392,12 @@ bool ChromePasswordManagerClient::IsSavingAndFillingEnabled(
   return settings_service &&
          settings_service->IsSettingEnabled(
              PasswordManagerSetting::kOfferToSavePasswords) &&
-         !IsOffTheRecord() && IsFillingEnabled(origin, url);
+         !IsOffTheRecord() && IsFillingEnabled(origin);
 }
 
 bool ChromePasswordManagerClient::IsFillingEnabled(
-    const url::Origin& origin,
-    base::optional_ref<const GURL> url) const {
-  if (origin.opaque() &&
-      base::FeatureList::IsEnabled(
-          password_manager::features::kPasswordBlockOpaqueOrigins)) {
+    const url::Origin& origin) const {
+  if (origin.opaque()) {
     return false;
   }
 
@@ -432,11 +427,6 @@ bool ChromePasswordManagerClient::IsFillingEnabled(
     logger.LogBoolean(Logger::STRING_SSL_ERRORS_PRESENT, ssl_errors);
   }
 
-  if (url && !base::FeatureList::IsEnabled(
-                 password_manager::features::kPasswordBlockOpaqueOrigins)) {
-    return !ssl_errors && !ran_unsafe_content &&
-           IsPasswordManagementEnabledForCurrentPage(*url);
-  }
   return !ssl_errors && !ran_unsafe_content &&
          IsPasswordManagementEnabledForCurrentPage(origin.GetURL());
 }
@@ -693,9 +683,7 @@ ChromePasswordManagerClient::GetPasskeyDelayCallback(
               base::SplitOnceCallback(std::move(continue_closure));
 
           client->wait_for_passkeys_timer_.Start(
-              FROM_HERE,
-              base::Milliseconds(password_manager::features::
-                                     kDelaySuggestionsOnAutofocusTimeout.Get()),
+              FROM_HERE, password_manager::kDelaySuggestionsOnAutofocusTimeout,
               std::move(split_closures.first));
 
           // If passkeys become available before the timer expires, this
@@ -738,12 +726,9 @@ void ChromePasswordManagerClient::ShowKeyboardReplacingSurface(
   }
 
   password_manager::CredManController::PasskeyDelayCallback delay_callback;
-  if (base::FeatureList::IsEnabled(
-          password_manager::features::
-              kDelaySuggestionsOnAutofocusWaitingForPasskeys) &&
-      request.field.trigger_source ==
-          autofill::AutofillSuggestionTriggerSource::
-              kPasswordManagerProcessedFocusedField) {
+  if (request.field.trigger_source ==
+      autofill::AutofillSuggestionTriggerSource::
+          kPasswordManagerProcessedFocusedField) {
     // A null PasskeyDelayCallback is bound to `continue_closure` to prevent
     // it from delaying again, even if the passkey list has not yet arrived.
     auto continue_closure = base::BindOnce(

@@ -8,8 +8,20 @@ assert(enable_extensions_core)
 
 source_set("agent") {
   sources = [
+    "agent_action_api.cc",
+    "agent_action_api.h",
     "agent_api.cc",
     "agent_api.h",
+    "agent_api_utils.cc",
+    "agent_api_utils.h",
+    "agent_headless_tabs_api.cc",
+    "agent_headless_tabs_api.h",
+    "agent_notifications_api.cc",
+    "agent_notifications_api.h",
+    "agent_panes_api.cc",
+    "agent_panes_api.h",
+    "agent_tasks_api.cc",
+    "agent_tasks_api.h",
   ]
 
   public_deps = [
@@ -17,8 +29,10 @@ source_set("agent") {
     "//chrome/browser/agents",
     "//chrome/browser/profiles:profile",
     "//components/keyed_service/core",
+    "//components/tabs:public",
     "//extensions/browser",
     "//extensions/common",
+    "//url",
   ]
 
   deps = [
@@ -30,9 +44,7 @@ source_set("agent") {
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
     "//chrome/common/extensions/api",
-    "//components/tabs:public",
     "//content/public/browser",
-    "//url",
   ]
 
   if (!is_android) {

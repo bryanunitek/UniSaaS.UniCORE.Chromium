@@ -4,6 +4,7 @@
 #include "third_party/blink/renderer/core/inspector/inspector_web_mcp_agent.h"
 
 #include "base/functional/callback_helpers.h"
+#include "base/types/pass_key.h"
 #include "base/unguessable_token.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -75,10 +76,33 @@ std::unique_ptr<protocol::WebMCP::Annotation> BuildAnnotations(
   auto builder = protocol::WebMCP::Annotation::create();
   bool has_annotations = false;
   if (annotations) {
-    builder.setReadOnly(annotations->read_only);
-    builder.setUntrustedContent(annotations->untrusted_content);
-    builder.setConsequential(annotations->consequential);
-    builder.setDebugging(annotations->debugging);
+    // TODO(crbug.com/600177617): Expose the annotation enums in the protocol
+    // instead of converting them to booleans. Until then, an "unknown" value
+    // leaves the corresponding booleans unset.
+    switch (annotations->effect) {
+      case mojom::blink::ToolEffect::kUnknown:
+        break;
+      case mojom::blink::ToolEffect::kNone:
+        builder.setReadOnly(true);
+        builder.setConsequential(false);
+        break;
+      case mojom::blink::ToolEffect::kModifies:
+        builder.setReadOnly(false);
+        builder.setConsequential(false);
+        break;
+      case mojom::blink::ToolEffect::kConsequential:
+        builder.setReadOnly(false);
+        builder.setConsequential(true);
+        break;
+    }
+    if (annotations->output_trust != mojom::blink::ToolOutputTrust::kUnknown) {
+      builder.setUntrustedContent(annotations->output_trust ==
+                                  mojom::blink::ToolOutputTrust::kUntrusted);
+    }
+    if (annotations->audience != mojom::blink::ToolAudience::kUnknown) {
+      builder.setDebugging(annotations->audience ==
+                           mojom::blink::ToolAudience::kDeveloper);
+    }
     has_annotations = true;
   }
   if (element && element->FastHasAttribute(html_names::kToolautosubmitAttr)) {
@@ -137,9 +161,10 @@ protocol::Response InspectorWebMCPAgent::enable() {
   auto tools = std::make_unique<protocol::Array<protocol::WebMCP::Tool>>();
   if (auto* frame = inspected_frames_->Root()) {
     if (auto* model_context = GetModelContext(frame)) {
-      model_context->ForEachNaturalLanguageTool([&](const ToolData& tool) {
-        tools->push_back(BuildProtocolTool(frame, tool));
-      });
+      model_context->ForEachNaturalLanguageTool(
+          base::PassKey<InspectorWebMCPAgent>(), [&](const ToolData& tool) {
+            tools->push_back(BuildProtocolTool(frame, tool));
+          });
     }
   }
   if (!tools->empty()) {

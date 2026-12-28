@@ -36,6 +36,7 @@
 #include "components/embedder_support/switches.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/service_worker_context.h"
 #include "content/public/browser/storage_partition.h"
@@ -44,6 +45,7 @@
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/test_utils.h"
 #include "extensions/browser/api/test/test_api.h"
 #include "extensions/browser/browsertest_util.h"
@@ -66,6 +68,7 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -169,6 +172,38 @@ class MessagingApiTest : public ExtensionApiTest {
     ExtensionApiTest::SetUpOnMainThread();
     host_resolver()->AddRule("*", "127.0.0.1");
     ASSERT_TRUE(StartEmbeddedTestServer());
+  }
+
+  // Loads `test_dir`, navigates to either `page_url` or `extension_path`, waits
+  // for the sender's `"ready"` message, and triggers a browser mouse click so
+  // user activation is browser-verified before waiting for
+  // `chrome.test.notifyPass()`.
+  void RunClickExtensionTest(const TestExtensionDir& test_dir,
+                             const GURL& page_url,
+                             const char* extension_path = nullptr) {
+    ExtensionTestMessageListener ready_listener("ready");
+    const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+    ASSERT_TRUE(extension);
+
+    GURL target_url =
+        extension_path ? extension->GetResourceURL(extension_path) : page_url;
+    content::WebContents* web_contents = GetActiveWebContents();
+    ASSERT_TRUE(NavigateToURL(web_contents, target_url));
+    ASSERT_TRUE(ready_listener.WaitUntilSatisfied());
+
+    ResultCatcher catcher;
+    content::RenderFrameHost* main_frame = web_contents->GetPrimaryMainFrame();
+    // Wait for hit-test data and a post-ready main-thread frame commit so
+    // neither Viz hit-testing nor renderer-side paint-holding (deferred
+    // commits before FCP on HTTP pages) drops the simulated click.
+    content::WaitForHitTestData(main_frame);
+    content::MainThreadFrameObserver frame_observer(
+        main_frame->GetRenderWidgetHost());
+    frame_observer.Wait();
+    content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(web_contents);
+    content::SimulateMouseClick(web_contents, 0,
+                                blink::WebMouseEvent::Button::kLeft);
+    ASSERT_TRUE(catcher.GetNextResult()) << catcher.message();
   }
 
  private:
@@ -377,15 +412,26 @@ IN_PROC_BROWSER_TEST_F(MessagingApiTest, MessagingUserGesture) {
       ExecuteScriptInBackgroundPage(
           sender->id(),
           base::StringPrintf(
-              "chrome.test.runWithUserGesture(function() {\n"
-              "  chrome.runtime.sendMessage('%s', {}, function(response)  {\n"
+              "if (!chrome.test.isProcessingUserGesture()) {\n"
+              "  chrome.test.sendScriptResult("
+              "      'Error: expected user gesture');\n"
+              "} else {\n"
+              "  chrome.runtime.sendMessage('%s', {}, function(response) {\n"
               "    chrome.test.sendScriptResult('' + response.result);\n"
               "  });\n"
-              "});",
-              receiver->id().c_str())));
+              "}",
+              receiver->id().c_str()),
+          extensions::browsertest_util::ScriptUserActivation::kActivate));
 }
 
-IN_PROC_BROWSER_TEST_F(MessagingApiTest, UserGestureFromContentScript) {
+// TODO(crbug.com/600131262): Re-enable when fixed on Android.
+#if BUILDFLAG(IS_ANDROID)
+#define MAYBE_UserGestureFromContentScript \
+  DISABLED_UserGestureFromContentScript
+#else
+#define MAYBE_UserGestureFromContentScript UserGestureFromContentScript
+#endif
+IN_PROC_BROWSER_TEST_F(MessagingApiTest, MAYBE_UserGestureFromContentScript) {
   static constexpr char kBackground[] = R"(
     chrome.runtime.onMessage.addListener(function() {
       chrome.test.assertTrue(chrome.test.isProcessingUserGesture());
@@ -394,9 +440,10 @@ IN_PROC_BROWSER_TEST_F(MessagingApiTest, UserGestureFromContentScript) {
   )";
 
   static constexpr char kContentScript[] = R"(
-    chrome.test.runWithUserGesture(function() {
+    document.addEventListener('click', function() {
       chrome.runtime.sendMessage('');
     });
+    chrome.test.sendMessage('ready');
   )";
 
   static constexpr char kManifest[] = R"(
@@ -420,9 +467,7 @@ IN_PROC_BROWSER_TEST_F(MessagingApiTest, UserGestureFromContentScript) {
   test_dir.WriteManifest(kManifest);
 
   GURL url = embedded_test_server()->GetURL("example.com", "/simple.html");
-  ASSERT_TRUE(RunExtensionTest(test_dir.UnpackedPath(),
-                               {.page_url = url.spec().c_str()}, {}))
-      << message_;
+  RunClickExtensionTest(test_dir, url);
 }
 
 IN_PROC_BROWSER_TEST_F(MessagingApiTest, UserGestureFromExtensionPage) {
@@ -438,9 +483,10 @@ IN_PROC_BROWSER_TEST_F(MessagingApiTest, UserGestureFromExtensionPage) {
   )";
 
   static constexpr char kScript[] = R"(
-    chrome.test.runWithUserGesture(function() {
+    document.addEventListener('click', function() {
       chrome.runtime.sendMessage('');
     });
+    chrome.test.sendMessage('ready');
   )";
 
   static constexpr char kManifest[] = R"(
@@ -460,9 +506,7 @@ IN_PROC_BROWSER_TEST_F(MessagingApiTest, UserGestureFromExtensionPage) {
   test_dir.WriteFile(FILE_PATH_LITERAL("page.js"), kScript);
   test_dir.WriteManifest(kManifest);
 
-  ASSERT_TRUE(RunExtensionTest(test_dir.UnpackedPath(),
-                               {.extension_url = "page.html"}, {}))
-      << message_;
+  RunClickExtensionTest(test_dir, GURL(), "page.html");
 }
 
 IN_PROC_BROWSER_TEST_F(MessagingApiTest,

@@ -142,8 +142,6 @@ source_set("impl") {
     "actor_task_holder.h",
     "apc_node_resolver.cc",
     "apc_node_resolver.h",
-    "audio_ducking_controller.cc",
-    "audio_ducking_controller.h",
     "click_link_policy.cc",
     "click_link_policy.h",
     "eval_audio_controller.cc",
@@ -272,6 +270,10 @@ source_set("impl") {
     deps += [ "//extensions/common" ]
   }
   if (enable_extensions) {
+    sources += [
+      "agent_provider_controller.cc",
+      "agent_provider_controller.h",
+    ]
     deps += [ "//chrome/browser/agent_provider" ]
   }
   if (enable_speech_service) {
@@ -309,6 +311,8 @@ source_set("impl") {
     ]
   } else {
     sources += [
+      "audio_ducking_controller.cc",
+      "audio_ducking_controller.h",
       "entrypoint_controller.cc",
       "hold_to_speak_controller.cc",
       "hold_to_speak_controller.h",
@@ -342,6 +346,7 @@ source_set("impl") {
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/interaction",
       "//chrome/browser/ui/views/toolbar",
+      "//chrome/browser/voice:features",
       "//components/prefs",
       "//components/signin/public/base",
       "//components/signin/public/identity_manager",
@@ -419,8 +424,12 @@ source_set("test_support") {
   deps = [
     ":impl",
     "//base/test:test_support",
+    "//chrome/browser/actor",
+    "//components/actor/core",
+    "//components/optimization_guide/content/browser",
     "//components/optimization_guide/content/browser:page_context_eligibility",
     "//components/optimization_guide/content/browser:page_context_eligibility_api",
+    "//content/public/browser",
   ]
 }
 
@@ -547,10 +556,12 @@ source_set("unit_tests") {
     deps += [
       ":prefs",
       "//chrome/browser/ui/toasts/api:toasts",
+      "//chrome/browser/voice:features",
       "//chrome/browser/voice/hotkeys:test_support",
       "//components/prefs",
       "//ui/base",
       "//ui/events",
+      "//ui/events:dom_keycode_converter",
     ]
     if (is_mac || is_win || is_linux) {
       sources += [ "async_output_volume_monitor_unittest.cc" ]
@@ -599,6 +610,7 @@ source_set("browser_test_support") {
     "//chrome/browser/tab_list",
     "//chrome/services/speech/buildflags",
     "//chrome/test/base:chrome_test_utils",
+    "//components/actor/core",
     "//components/keyed_service/core",
     "//components/tabs:public",
     "//content/public/common",
@@ -719,6 +731,7 @@ source_set("browser_tests") {
     deps += [ "//extensions/common" ]
   }
   if (enable_extensions) {
+    sources += [ "agent_provider_controller_browsertest.cc" ]
     deps += [
       "//chrome/browser/extensions:test_support",
       "//extensions:test_support",

@@ -49,6 +49,7 @@ source_set("search") {
   deps = [
     "//chrome/app:branded_strings",
     "//chrome/app:generated_resources",
+    "//chrome/browser:browser_process",
     "//chrome/browser/autofill",
     "//chrome/browser/commerce",
     "//chrome/browser/content_settings:content_settings_factory",
@@ -71,13 +72,12 @@ source_set("search") {
     "//components/commerce/core:shopping_service",
     "//components/live_caption:utils",
     "//components/metrics",
-    "//components/prefs",
     "//components/regional_capabilities",
     "//components/search",
-    "//components/signin/core/browser",
     "//components/signin/public/base",
     "//components/spellcheck/browser",
     "//components/strings",
+    "//components/subscription_eligibility",
     "//components/sync/base",
     "//components/sync/service",
     "//content/public/common",
@@ -100,8 +100,6 @@ source_set("search") {
     ]
     deps += [
       "//chrome/browser:browser_features",
-      "//chrome/browser:browser_process",
-      "//chrome/browser/enterprise",
       "//chrome/browser/net",
     ]
   }
@@ -124,6 +122,7 @@ source_set("search") {
     "//chrome/browser/ui/webui/settings/search/mojom",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/common",
+    "//components/prefs",
     "//components/search_engines",
     "//components/signin/public/identity_manager",
     "//mojo/public/cpp/bindings",
@@ -163,6 +162,7 @@ source_set("unit_tests") {
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/contextual_cueing",
     "//chrome/browser/dictation",
+    "//chrome/browser/enterprise",
     "//chrome/browser/enterprise/browser_management:management_identity",
     "//chrome/browser/glic",
     "//chrome/browser/glic/gemini_enterprise:guest_url",
@@ -202,6 +202,7 @@ source_set("unit_tests") {
     "//components/permissions",
     "//components/personal_context/core",
     "//components/personal_context/core:test_support",
+    "//components/policy/core/common:test_support",
     "//components/prefs",
     "//components/search",
     "//components/search_engines",

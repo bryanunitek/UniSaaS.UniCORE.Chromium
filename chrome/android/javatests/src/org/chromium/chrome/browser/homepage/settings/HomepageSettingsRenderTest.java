@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.homepage.settings;
 
+import static org.mockito.ArgumentMatchers.any;
+
 import android.app.Activity;
 import android.graphics.Color;
 import android.view.View;
@@ -34,6 +36,7 @@ import org.chromium.chrome.browser.homepage.HomepagePolicyManager;
 import org.chromium.chrome.browser.homepage.HomepageTestRule;
 import org.chromium.chrome.browser.partnercustomizations.PartnerBrowserCustomizations;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.test.ChromeJUnit4RunnerDelegate;
 import org.chromium.components.browser_ui.settings.BlankUiTestActivitySettingsTestRule;
 import org.chromium.ui.test.util.NightModeTestUtils;
@@ -93,6 +96,8 @@ public class HomepageSettingsRenderTest {
     @Before
     public void setUp() {
         // Mock necessary singletons.
+        Mockito.when(mProfile.getOriginalProfile()).thenReturn(mProfile);
+        Mockito.when(mProfile.getBaseName()).thenReturn(ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         HomepagePolicyManager.setInstanceForTests(mMockHomepagePolicyManager);
         PartnerBrowserCustomizations.setInstanceForTesting(mMockPartnerBrowserCustomizations);
 
@@ -182,7 +187,7 @@ public class HomepageSettingsRenderTest {
     private void setupPartnerHomepage(GURL url) {
         Mockito.doReturn(true)
                 .when(mMockPartnerBrowserCustomizations)
-                .isHomepageProviderAvailableAndEnabled();
+                .isHomepageProviderAvailableAndEnabled(any());
         Mockito.doReturn(url).when(mMockPartnerBrowserCustomizations).getHomePageUrl();
     }
 

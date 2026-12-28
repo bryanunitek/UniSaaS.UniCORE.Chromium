@@ -4,6 +4,8 @@
 
 #include "ui/android/window_android.h"
 
+#include <stdint.h>
+
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -74,10 +76,10 @@ WindowAndroid::ScopedWindowAndroidForTesting::~ScopedWindowAndroidForTesting() {
 }
 
 void WindowAndroid::ScopedWindowAndroidForTesting::SetModalDialogManager(
-    ScopedJavaLocalRef<jobject> modal_dialog_manager) {
+    ScopedJavaLocalRef<JModalDialogManager> modal_dialog_manager) {
   JNIEnv* env = AttachCurrentThread();
-  Java_WindowAndroid_setModalDialogManagerForTesting(  // IN-TEST
-      env, window_->GetJavaObject(), modal_dialog_manager);
+  window_->java_window_->setModalDialogManagerForTesting(  // IN-TEST
+      env, modal_dialog_manager);
 }
 
 void WindowAndroid::ScopedWindowAndroidForTesting::SetSoftKeyboardVisible(
@@ -97,12 +99,12 @@ WindowAndroid::AdaptiveRefreshRateInfo::operator=(
 
 // static
 WindowAndroid* WindowAndroid::FromJavaWindowAndroid(
-    JavaRef<jobject> jwindow_android) {
+    JavaRef<JWindowAndroid> jwindow_android) {
   if (jwindow_android.is_null())
     return nullptr;
 
-  return reinterpret_cast<WindowAndroid*>(Java_WindowAndroid_getNativePointer(
-      AttachCurrentThread(), jwindow_android));
+  return reinterpret_cast<WindowAndroid*>(
+      jwindow_android->getNativePointer(AttachCurrentThread()));
 }
 
 WindowAndroid::WindowAndroid(JNIEnv* env,
@@ -120,7 +122,7 @@ WindowAndroid::WindowAndroid(JNIEnv* env,
   native_theme_observation_.Observe(ui::NativeTheme::GetInstanceForWeb());
 }
 
-void WindowAndroid::Destroy(JNIEnv* env) {
+void WindowAndroid::Destroy() {
   delete this;
 }
 
@@ -191,7 +193,7 @@ std::vector<float> WindowAndroid::GetSupportedRefreshRates() {
     return test_hooks_->GetSupportedRates();
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jfloatArray> j_supported_refresh_rates =
+  ScopedJavaLocalRef<JArray<float>> j_supported_refresh_rates =
       java_window_->getSupportedRefreshRates(env);
   std::vector<float> supported_refresh_rates;
   if (j_supported_refresh_rates) {
@@ -220,38 +222,38 @@ void WindowAndroid::Animate(base::TimeTicks begin_frame_time) {
   observer_list_.Notify(&WindowAndroidObserver::OnAnimate, begin_frame_time);
 }
 
-void WindowAndroid::OnVisibilityChanged(JNIEnv* env, bool visible) {
+void WindowAndroid::OnVisibilityChanged(bool visible) {
   observer_list_.Notify(&WindowAndroidObserver::OnRootWindowVisibilityChanged,
                         visible);
 }
 
-void WindowAndroid::OnOcclusionChanged(JNIEnv* env, bool occluded) {
+void WindowAndroid::OnOcclusionChanged(bool occluded) {
   TRACE_EVENT("ui", "WindowAndroid::OnOcclusionChanged", "occluded", occluded);
   if (compositor_) {
     compositor_->SetWindowOccluded(occluded);
   }
 }
 
-void WindowAndroid::OnActivityStopped(JNIEnv* env) {
+void WindowAndroid::OnActivityStopped() {
   observer_list_.Notify(&WindowAndroidObserver::OnActivityStopped);
 }
 
-void WindowAndroid::OnActivityStarted(JNIEnv* env) {
+void WindowAndroid::OnActivityStarted() {
   observer_list_.Notify(&WindowAndroidObserver::OnActivityStarted);
 }
 
-void WindowAndroid::OnUpdateRefreshRate(JNIEnv* env, float refresh_rate) {
+void WindowAndroid::OnUpdateRefreshRate(float refresh_rate) {
   if (compositor_)
     compositor_->OnUpdateRefreshRate(refresh_rate);
 }
 
-void WindowAndroid::OnUpdateDisplayId(JNIEnv* env, int display_id) {
+void WindowAndroid::OnUpdateDisplayId(int display_id) {
   display_id_ = display_id;
 }
 
 void WindowAndroid::OnSupportedRefreshRatesUpdated(
     JNIEnv* env,
-    JavaRef<jfloatArray> j_supported_refresh_rates) {
+    JavaRef<JArray<float>> j_supported_refresh_rates) {
   std::vector<float> supported_refresh_rates;
   if (j_supported_refresh_rates) {
     base::android::JavaFloatArrayToFloatVector(env, j_supported_refresh_rates,
@@ -262,7 +264,6 @@ void WindowAndroid::OnSupportedRefreshRatesUpdated(
 }
 
 void WindowAndroid::OnAdaptiveRefreshRateInfoChanged(
-    JNIEnv* env,
     bool supports_adaptive_refresh_rate,
     float suggested_frame_rate_high,
     const std::vector<float> frame_per_second,
@@ -282,13 +283,12 @@ void WindowAndroid::OnAdaptiveRefreshRateInfoChanged(
           frame_per_second, dp_per_second));
 }
 
-void WindowAndroid::OnOverlayTransformUpdated(JNIEnv* env) {
+void WindowAndroid::OnOverlayTransformUpdated() {
   if (compositor_)
     compositor_->OnUpdateOverlayTransform();
 }
 
-void WindowAndroid::SendUnfoldLatencyBeginTimestamp(JNIEnv* env,
-                                                    int64_t begin_time) {
+void WindowAndroid::SendUnfoldLatencyBeginTimestamp(int64_t begin_time) {
   base::TimeTicks begin_timestamp =
       base::TimeTicks::FromUptimeMillis(begin_time);
   observer_list_.Notify(&WindowAndroidObserver::OnUnfoldStarted,
@@ -321,10 +321,10 @@ ModalDialogManagerBridge* WindowAndroid::GetModalDialogManagerBridge() {
 }
 
 void WindowAndroid::SetModalDialogManagerForTesting(
-    ScopedJavaLocalRef<jobject> java_modal_dialog_manager) {
+    ScopedJavaLocalRef<JModalDialogManager> java_modal_dialog_manager) {
   JNIEnv* env = AttachCurrentThread();
-  ui::Java_WindowAndroid_setModalDialogManagerForTesting(
-      env, GetJavaObject(), java_modal_dialog_manager);
+  java_window_->setModalDialogManagerForTesting(  // IN-TEST
+      env, java_modal_dialog_manager);
 }
 
 bool WindowAndroid::SendKeyEventsForTesting(KeyboardCode key,
@@ -333,12 +333,9 @@ bool WindowAndroid::SendKeyEventsForTesting(KeyboardCode key,
                                             bool control,
                                             bool alt,
                                             bool command) {
-  return Java_WindowAndroid_sendKeyEventsForTesting(
-             AttachCurrentThread(), GetJavaObject(),
-             AndroidKeyCodeFromKeyboardCode(key), key_event_types,
-             (shift ? JNI_TRUE : JNI_FALSE), (control ? JNI_TRUE : JNI_FALSE),
-             (alt ? JNI_TRUE : JNI_FALSE),
-             /*meta=*/(command ? JNI_TRUE : JNI_FALSE)) == JNI_TRUE;
+  return java_window_->sendKeyEventsForTesting(  // IN-TEST
+      AttachCurrentThread(), AndroidKeyCodeFromKeyboardCode(key),
+      key_event_types, shift, control, alt, /*meta=*/command);
 }
 
 void WindowAndroid::ShowToast(const std::string text) {
@@ -389,8 +386,8 @@ bool WindowAndroid::RequestPointerLock(ViewAndroid& view_android) {
   CHECK(pointer_locking_view_ == nullptr, base::NotFatalUntil::M163);
 
   JNIEnv* env = AttachCurrentThread();
-  bool has_lock = Java_WindowAndroid_requestPointerLock(
-      env, GetJavaObject(), view_android.GetContainerView());
+  bool has_lock =
+      java_window_->requestPointerLock(env, view_android.GetContainerView());
 
   if (has_lock) {
     pointer_locking_view_ = &view_android;
@@ -408,16 +405,15 @@ void WindowAndroid::ReleasePointerLock(ViewAndroid& view_android) {
   pointer_locking_view_ = nullptr;
 
   JNIEnv* env = AttachCurrentThread();
-  return Java_WindowAndroid_releasePointerLock(env, GetJavaObject(),
-                                               view_android.GetContainerView());
+  java_window_->releasePointerLock(env, view_android.GetContainerView());
 }
 
-void WindowAndroid::OnWindowPointerLockRelease(JNIEnv* env) {
+void WindowAndroid::OnWindowPointerLockRelease() {
   CHECK(pointer_locking_view_);
   std::exchange(pointer_locking_view_, nullptr)->OnPointerLockRelease();
 }
 
-void WindowAndroid::OnWindowPositionChanged(JNIEnv* env) {
+void WindowAndroid::OnWindowPositionChanged() {
   DispatchWindowPositionChange();
 }
 
@@ -428,12 +424,12 @@ bool WindowAndroid::SetHasKeyboardCapture(bool keyboard_capture) {
 
 bool WindowAndroid::IsSoftKeyboardVisible(ViewAndroid& view_android) const {
   DCHECK_EQ(view_android.GetWindowAndroid(), this);
-  ScopedJavaLocalRef<jobject> container_view = view_android.GetContainerView();
+  ScopedJavaLocalRef<JView> container_view = view_android.GetContainerView();
   if (!container_view) {
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
-  return java_window_->isSoftKeyboardVisible(env, container_view.As<JView>());
+  return java_window_->isSoftKeyboardVisible(env, container_view);
 }
 
 std::optional<gfx::Rect> WindowAndroid::GetBoundsInScreenCoordinates() {
@@ -441,7 +437,7 @@ std::optional<gfx::Rect> WindowAndroid::GetBoundsInScreenCoordinates() {
   const base::TimeTicks start_time = base::TimeTicks::Now();
 
   JNIEnv* env = AttachCurrentThread();
-  ScopedJavaLocalRef<jintArray> j_bounds_array =
+  ScopedJavaLocalRef<JArray<int32_t>> j_bounds_array =
       java_window_->getBoundsInScreenCoordinates(env);
   if (!j_bounds_array) {
     return std::nullopt;
@@ -511,12 +507,12 @@ void WindowAndroid::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
   NotifyColorProviderChanged();
 }
 
-ScopedJavaLocalRef<jobject> WindowAndroid::GetContext() const {
+ScopedJavaLocalRef<JContext> WindowAndroid::GetContext() const {
   if (java_window_.is_null()) {
     return nullptr;
   }
   JNIEnv* env = AttachCurrentThread();
-  return Java_WindowAndroid_getContextForNative(env, java_window_);
+  return java_window_->getContextForNative(env);
 }
 
 // ----------------------------------------------------------------------------

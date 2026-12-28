@@ -52,6 +52,7 @@
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_fre_store.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
@@ -335,7 +336,7 @@ tabs::TabInterface* GlicInstanceImpl::GetTabFromEmbedderKey(
       key);
 }
 
-void GlicInstanceImpl::NotifyVisibilityChange() {
+void GlicInstanceImpl::NotifyVisibilityChange(bool notify_panel_newly_shown) {
   instance_metrics_.OnVisibilityChanged(HasActiveEmbedder());
   if (IsShowing()) {
     // OnAllEmbeddersInactive calls SetDebouncedVisibility(false).
@@ -348,6 +349,9 @@ void GlicInstanceImpl::NotifyVisibilityChange() {
     }
   }
   if (coordinator_delegate_) {
+    if (notify_panel_newly_shown) {
+      coordinator_delegate_->OnPanelNewlyShown();
+    }
     coordinator_delegate_->OnInstanceVisibilityChanged(this, IsShowing());
   }
 }
@@ -555,14 +559,15 @@ Target GlicInstanceImpl::GetInvokeTarget(Target::Surface fallback_surface) {
     return target;
   }
 
-  target.surface = std::visit(
-      absl::Overload{[](const SidePanelEmbedderKey& sp_key) {
-                       return Target::Surface(sp_key.tab->GetHandle());
-                     },
-                     [](const FloatingEmbedderKey&) {
-                       return Target::Surface(Floating());
-                     }},
-      active_embedder_key_.value());
+  target.surface =
+      std::visit(absl::Overload{[](const SidePanelEmbedderKey& sp_key) {
+                                  return Target::Surface(
+                                      ExistingTab{sp_key.tab->GetHandle()});
+                                },
+                                [](const FloatingEmbedderKey&) {
+                                  return Target::Surface(Floating());
+                                }},
+                 active_embedder_key_.value());
 
   return target;
 }
@@ -649,6 +654,18 @@ GlicInstanceImpl::ShowResult GlicInstanceImpl::ShowWithResult(
 
   EmbedderKey new_key = GetEmbedderKey(options);
 
+  // Report an activation that was suppressed (see suppress_activation_report_),
+  // now that a show which isn't suppressed reaches the embedder.
+  // MaybeActivateForegroundEmbedder() or OnBrowserActivated() can activate a
+  // tab just before the reshow for the user's switch to it arrives.
+  if (IsActiveEmbedder(new_key) && !suppress_activation_report_ &&
+      !active_embedder_activation_reported_) {
+    active_embedder_activation_reported_ = true;
+    if (coordinator_delegate_) {
+      coordinator_delegate_->OnPanelNewlyShown();
+    }
+  }
+
   if (IsActiveEmbedder(new_key) && !options.reinitialize_if_already_active) {
     if (native_fre_controller_.OnShowAlreadyActive(options)) {
       return {};
@@ -718,7 +735,7 @@ GlicInstanceImpl::ShowResult GlicInstanceImpl::ShowWithResult(
     }
     service_->OnInstanceInvoked(options.invocation_source,
                                 GetUkmSourceIdForTab(tab));
-    if (coordinator_delegate_) {
+    if (coordinator_delegate_ && !suppress_activation_report_) {
       coordinator_delegate_->OnInvoked(options.invocation_source);
     }
   } else {
@@ -1502,14 +1519,14 @@ std::vector<raw_ptr<tabs::TabInterface>> GlicInstanceImpl::GetBoundTabs()
 
 std::optional<Target::Surface> GlicInstanceImpl::GetLastActiveSurface() const {
   auto key_to_surface = [](const EmbedderKey& key) {
-    return std::visit(
-        absl::Overload{[](const SidePanelEmbedderKey& sp_key) {
-                         return Target::Surface(sp_key.tab->GetHandle());
-                       },
-                       [](const FloatingEmbedderKey&) {
-                         return Target::Surface(Floating());
-                       }},
-        key);
+    return std::visit(absl::Overload{[](const SidePanelEmbedderKey& sp_key) {
+                                       return Target::Surface(ExistingTab{
+                                           sp_key.tab->GetHandle()});
+                                     },
+                                     [](const FloatingEmbedderKey&) {
+                                       return Target::Surface(Floating());
+                                     }},
+                      key);
   };
   if (active_embedder_key_.has_value()) {
     return key_to_surface(*active_embedder_key_);
@@ -1522,7 +1539,7 @@ std::optional<Target::Surface> GlicInstanceImpl::GetLastActiveSurface() const {
     if (experimental_triggering_manager_) {
       if (tabs::TabInterface* tab =
               experimental_triggering_manager_->GetLastDeferredUnpinTab()) {
-        return Target::Surface(tab->GetHandle());
+        return Target::Surface(ExistingTab{tab->GetHandle()});
       }
     }
     return std::nullopt;
@@ -1588,6 +1605,8 @@ void GlicInstanceImpl::OnBrowserActivated(BrowserWindowInterface* browser) {
       ShowOptions show_options{side_panel_options};
       show_options.invocation_source = mojom::InvocationSource::kReshowInactive;
       show_options.propagate_to_group = false;
+      // Focusing a window isn't the user showing Glic.
+      base::AutoReset<bool> suppress_report(&suppress_activation_report_, true);
       Show(show_options);
     }
   }
@@ -1698,6 +1717,12 @@ void GlicInstanceImpl::SetActiveEmbedderAndNotifyVisibilityChange(
     std::optional<EmbedderKey> new_key) {
   maybe_activate_foreground_embedder_timer_.Stop();
 
+  bool notify_panel_newly_shown = false;
+  if (new_key != active_embedder_key_) {
+    notify_panel_newly_shown =
+        new_key.has_value() && !suppress_activation_report_;
+    active_embedder_activation_reported_ = notify_panel_newly_shown;
+  }
   active_embedder_key_ = new_key;
   if (active_embedder_key_.has_value()) {
     UpdateLastActiveTime(active_embedder_key_.value());
@@ -1705,7 +1730,7 @@ void GlicInstanceImpl::SetActiveEmbedderAndNotifyVisibilityChange(
   UpdatePanelState();
   sharing_manager_coordinator_.UpdateState(GetPanelState()->kind,
                                            interaction_mode_);
-  NotifyVisibilityChange();
+  NotifyVisibilityChange(notify_panel_newly_shown);
   if (active_embedder_key_.has_value()) {
     host_.OnPanelSizeChanged();
   }
@@ -1721,6 +1746,7 @@ void GlicInstanceImpl::UpdateLastActiveTime(EmbedderKey key) {
 void GlicInstanceImpl::ClearActiveEmbedderAndNotifyVisibilityChange() {
   if (active_embedder_key_.has_value()) {
     active_embedder_key_.reset();
+    active_embedder_activation_reported_ = false;
     embedder_has_focus_ = false;
     UpdatePanelState();
     NotifyVisibilityChange();
@@ -2269,6 +2295,12 @@ void GlicInstanceImpl::MaybeActivateForegroundEmbedder() {
     ShowOptions show_options{side_panel_options};
     show_options.invocation_source = mojom::InvocationSource::kReshowInactive;
     show_options.propagate_to_group = false;
+    // Automatically reactivating a panel that was already visible in another
+    // window's active tab (after the active embedder was deactivated, e.g. on
+    // panel close or tab switch, or its bound tab was destroyed) isn't the user
+    // showing Glic. If this fires just before a tab-switch reshow arrives,
+    // Show() reports the activation once that unsuppressed show runs.
+    base::AutoReset<bool> suppress_report(&suppress_activation_report_, true);
     Show(show_options);
     return;
   }
@@ -2481,6 +2513,7 @@ void GlicInstanceImpl::Hibernate(GlicHibernationReason reason) {
   if (was_awake) {
     instance_metrics_.OnHibernated(reason);
   }
+  offscreen_rendering_controller_.Stop();
   host_.Hibernate();
   if (was_awake) {
     instance_metrics_.OnWebClientCleared();
@@ -2522,6 +2555,7 @@ void GlicInstanceImpl::Shutdown() {
   }
   SetAwaitingResponse(false);
   has_input_submitted_in_current_web_client_ = false;
+  offscreen_rendering_controller_.Stop();
   host_.Hibernate();
 }
 
@@ -2684,7 +2718,8 @@ void GlicInstanceImpl::OnTabAddedToTask(
     return;
   }
 
-  if (!base::FeatureList::IsEnabled(features::kGlicActivityHub)) {
+  if (!GetGlicProviderSpec(profile_).SupportsFeature(
+          GlicFeature::kActivityHub)) {
     if (auto* activity_manager = LegacyGlicActivityManager::Get(profile_)) {
       activity_manager->OnTabAddedToTask(task_id);
     }

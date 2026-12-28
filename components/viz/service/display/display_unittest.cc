@@ -10,11 +10,13 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -33,6 +35,7 @@
 #include "components/viz/common/frame_sinks/begin_frame_source.h"
 #include "components/viz/common/frame_sinks/copy_output_request.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "components/viz/common/gpu/context_provider.h"
 #include "components/viz/common/quads/aggregated_render_pass.h"
 #include "components/viz/common/quads/aggregated_render_pass_draw_quad.h"
 #include "components/viz/common/quads/compositor_frame.h"
@@ -51,6 +54,8 @@
 #include "components/viz/service/display/direct_renderer.h"
 #include "components/viz/service/display/display_client.h"
 #include "components/viz/service/display/display_scheduler.h"
+#include "components/viz/service/display/overlay_candidate.h"
+#include "components/viz/service/display/overlay_processor_interface.h"
 #include "components/viz/service/display/overlay_processor_stub.h"
 #include "components/viz/service/frame_sinks/compositor_frame_sink_support.h"
 #include "components/viz/service/frame_sinks/frame_sink_manager_impl.h"
@@ -58,6 +63,7 @@
 #include "components/viz/service/surfaces/surface_manager.h"
 #include "components/viz/test/compositor_frame_helpers.h"
 #include "components/viz/test/delegated_ink_point_renderer_skia_for_test.h"
+#include "components/viz/test/fake_compositor_frame_sink_client.h"
 #include "components/viz/test/fake_output_surface.h"
 #include "components/viz/test/fake_skia_output_surface.h"
 #include "components/viz/test/mock_compositor_frame_sink_client.h"
@@ -65,19 +71,26 @@
 #include "components/viz/test/test_surface_id_allocator.h"
 #include "components/viz/test/viz_test_suite.h"
 #include "gpu/GLES2/gl2extchromium.h"
+#include "gpu/command_buffer/client/client_shared_image.h"
+#include "gpu/command_buffer/common/mailbox.h"
 #include "gpu/command_buffer/common/swap_buffers_complete_params.h"
+#include "gpu/command_buffer/common/sync_token.h"
 #include "gpu/command_buffer/service/scheduler.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_manager.h"
 #include "gpu/command_buffer/service/sync_point_manager.h"
+#include "gpu/config/gpu_finch_features.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkM44.h"
 #include "third_party/skia/include/core/SkRect.h"
+#include "ui/gfx/ca_layer_result.h"
 #include "ui/gfx/delegated_ink_metadata.h"
 #include "ui/gfx/delegated_ink_point.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/gfx/mojom/delegated_ink_point_renderer.mojom.h"
 #include "ui/gfx/overlay_transform.h"
+#include "ui/gfx/video_types.h"
 
 using testing::_;
 using testing::AnyNumber;
@@ -113,6 +126,17 @@ class TestDisplayScheduler : public DisplayScheduler {
   }
 
   void DidSwapBuffers() override { swapped_ = true; }
+
+  void DidReceiveSwapBuffersAck() override {
+    DisplayScheduler::DidReceiveSwapBuffersAck();
+    if (swap_ack_closure_) {
+      std::move(swap_ack_closure_).Run();
+    }
+  }
+
+  void SetSwapAckClosure(base::OnceClosure closure) {
+    swap_ack_closure_ = std::move(closure);
+  }
 
   void ReportFrameTime(
       base::TimeDelta frame_time,
@@ -155,6 +179,7 @@ class TestDisplayScheduler : public DisplayScheduler {
   base::flat_set<base::PlatformThreadId>
       last_excluded_renderer_main_thread_ids_;
   base::OnceClosure report_frame_time_closure_;
+  base::OnceClosure swap_ack_closure_;
 };
 
 class StubDisplayClient : public DisplayClient {
@@ -198,13 +223,15 @@ class FinishedFrameRecorder : public DisplayObserver {
 
 class DisplayTest : public testing::Test {
  public:
-  DisplayTest()
+  explicit DisplayTest(std::unique_ptr<mojom::CompositorFrameSinkClient>
+                           frame_sink_client = nullptr)
       : manager_(FrameSinkManagerImpl::InitParams()),
-        support_(
-            std::make_unique<CompositorFrameSinkSupport>(nullptr,
-                                                         &manager_,
-                                                         kArbitraryFrameSinkId,
-                                                         true /* is_root */)),
+        frame_sink_client_(std::move(frame_sink_client)),
+        support_(std::make_unique<CompositorFrameSinkSupport>(
+            frame_sink_client_.get(),
+            &manager_,
+            kArbitraryFrameSinkId,
+            true /* is_root */)),
         task_runner_(new base::NullTaskRunner),
         client_(std::make_unique<StubDisplayClient>()) {}
 
@@ -237,13 +264,15 @@ class DisplayTest : public testing::Test {
   void CreateDisplaySchedulerAndDisplay(
       const RendererSettings& settings,
       const FrameSinkId& frame_sink_id,
-      std::unique_ptr<OutputSurface> output_surface) {
+      std::unique_ptr<OutputSurface> output_surface,
+      std::unique_ptr<OverlayProcessorInterface> overlay_processor = nullptr) {
     begin_frame_source_ = std::make_unique<StubBeginFrameSource>();
     auto scheduler = std::make_unique<TestDisplayScheduler>(
         begin_frame_source_.get(), task_runner_.get());
     scheduler_ = scheduler.get();
-    display_ = CreateDisplay(settings, kArbitraryFrameSinkId,
-                             std::move(scheduler), std::move(output_surface));
+    display_ =
+        CreateDisplay(settings, kArbitraryFrameSinkId, std::move(scheduler),
+                      std::move(output_surface), std::move(overlay_processor));
     manager_.RegisterBeginFrameSource(begin_frame_source_.get(),
                                       kArbitraryFrameSinkId);
   }
@@ -252,8 +281,11 @@ class DisplayTest : public testing::Test {
       const RendererSettings& settings,
       const FrameSinkId& frame_sink_id,
       std::unique_ptr<DisplayScheduler> scheduler,
-      std::unique_ptr<OutputSurface> output_surface) {
-    auto overlay_processor = std::make_unique<OverlayProcessorStub>();
+      std::unique_ptr<OutputSurface> output_surface,
+      std::unique_ptr<OverlayProcessorInterface> overlay_processor = nullptr) {
+    if (!overlay_processor) {
+      overlay_processor = std::make_unique<OverlayProcessorStub>();
+    }
     // Normally display will need to take ownership of a
     // DisplayCompositorMemoryAndTaskController in order to keep it alive to
     // share between the output surface and the overlay processor. In this case
@@ -299,6 +331,17 @@ class DisplayTest : public testing::Test {
     support_->SubmitCompositorFrame(local_surface_id, std::move(frame));
   }
 
+  // Submits a frame with a small damage rect to the display's frame sink.
+  void SubmitSmallDamageFrame() {
+    CompositorRenderPassList pass_list;
+    auto pass = CompositorRenderPass::Create();
+    pass->output_rect = gfx::Rect(0, 0, 100, 100);
+    pass->damage_rect = gfx::Rect(10, 10, 1, 1);
+    pass->id = CompositorRenderPassId{1u};
+    pass_list.push_back(std::move(pass));
+    SubmitCompositorFrame(&pass_list, id_allocator_.GetCurrentLocalSurfaceId());
+  }
+
   void ResetDamageForTest() { scheduler_->ResetDamageForTest(); }
 
   void RunUntilIdle() { VizTestSuite::RunUntilIdle(); }
@@ -322,6 +365,7 @@ class DisplayTest : public testing::Test {
   std::unique_ptr<gpu::Scheduler> gpu_scheduler_ =
       gpu::Scheduler::Create(&sync_point_manager_);
   FrameSinkManagerImpl manager_;
+  std::unique_ptr<mojom::CompositorFrameSinkClient> frame_sink_client_;
   std::unique_ptr<CompositorFrameSinkSupport> support_;
   ParentLocalSurfaceIdAllocator id_allocator_;
   scoped_refptr<base::NullTaskRunner> task_runner_;
@@ -1068,6 +1112,55 @@ TEST_F(DisplayTest, BeginFrameThrottling) {
   // the begin-frame.
   frame_time += base::Seconds(1.1);
   EXPECT_TRUE(ShouldSendBeginFrame(support_.get(), frame_time));
+}
+
+// The browser can ask viz not to throttle a frame sink for undrawn frames,
+// whatever the client's frames say. See https://crbug.com/593046033.
+TEST_F(DisplayTest, NoBeginFrameThrottlingWhenBrowserDisablesIt) {
+  id_allocator_.GenerateId();
+  SetUpGpuDisplay(RendererSettings());
+  display_->Initialize(client_.get(), manager_.surface_manager());
+  display_->SetLocalSurfaceId(id_allocator_.GetCurrentLocalSurfaceId(), 1.f);
+  support_->SetNeedsBeginFrame(true);
+
+  // The request is made for an ancestor of the frame sink that submits.
+  const FrameSinkId parent_id(kArbitraryFrameSinkId.client_id() + 1, 1);
+  manager_.RegisterFrameSinkId(parent_id, /*report_activation=*/true);
+  manager_.RegisterFrameSinkHierarchy(parent_id, support_->frame_sink_id());
+  manager_.SetUndrawnFrameThrottleDisabled(parent_id, true);
+
+  // Submit many more frames than kUndrawnFrameLimit without ever drawing.
+  base::TimeTicks frame_time;
+  for (uint32_t i = 0; i < 2 * CompositorFrameSinkSupport::kUndrawnFrameLimit;
+       ++i) {
+    frame_time = base::TimeTicks::Now();
+    EXPECT_TRUE(ShouldSendBeginFrame(support_.get(), frame_time));
+    UpdateBeginFrameTime(support_.get(), frame_time);
+    SubmitSmallDamageFrame();
+    UpdateBeginFrameTime(support_.get(), frame_time);
+  }
+
+  // Once the browser allows throttling again, the same backlog throttles. The
+  // time is synthetic: a throttled client still gets a BeginFrame once a
+  // second, which a slow bot could reach with real time.
+  manager_.SetUndrawnFrameThrottleDisabled(parent_id, false);
+  SubmitSmallDamageFrame();
+  frame_time += base::Milliseconds(10);
+  EXPECT_FALSE(ShouldSendBeginFrame(support_.get(), frame_time));
+
+  // The request only applies while the frame sink is a descendant.
+  manager_.SetUndrawnFrameThrottleDisabled(parent_id, true);
+  EXPECT_TRUE(ShouldSendBeginFrame(support_.get(), frame_time));
+  manager_.UnregisterFrameSinkHierarchy(parent_id, support_->frame_sink_id());
+  EXPECT_FALSE(ShouldSendBeginFrame(support_.get(), frame_time));
+  manager_.RegisterFrameSinkHierarchy(parent_id, support_->frame_sink_id());
+  EXPECT_TRUE(ShouldSendBeginFrame(support_.get(), frame_time));
+
+  // Viz drops the request when the frame sink it was made for is invalidated.
+  manager_.InvalidateFrameSinkId(parent_id, base::DoNothing());
+  EXPECT_FALSE(ShouldSendBeginFrame(support_.get(), frame_time));
+
+  manager_.UnregisterFrameSinkHierarchy(parent_id, support_->frame_sink_id());
 }
 
 TEST_F(DisplayTest, BeginFrameThrottlingMultipleSurfaces) {
@@ -2789,5 +2882,343 @@ TEST_F(DisplayTest,
   AdpfScrollNoRendererMainTest(/*unless_scrolls_on_main=*/true,
                                /*restore_on_wake_up=*/true);
 }
+
+class DisplayResourceTest : public DisplayTest {
+ public:
+  DisplayResourceTest()
+      : DisplayTest(std::make_unique<FakeCompositorFrameSinkClient>()) {}
+
+  void SetUp() override {
+    DisplayTest::SetUp();
+    SetUpGpuDisplay(RendererSettings());
+    display_->Initialize(client_.get(), manager_.surface_manager());
+    display_->Resize(kSize);
+  }
+
+ protected:
+  static constexpr gfx::Size kSize{100, 100};
+
+  FakeCompositorFrameSinkClient& frame_sink_client() {
+    return *static_cast<FakeCompositorFrameSinkClient*>(
+        frame_sink_client_.get());
+  }
+
+  void SubmitEmptyFrame(const LocalSurfaceId& local_surface_id) {
+    support_->SubmitCompositorFrame(
+        local_surface_id, CompositorFrameBuilder()
+                              .AddRenderPass(gfx::Rect(kSize), gfx::Rect(kSize))
+                              .Build());
+  }
+
+  void SubmitFrameWithResource(const LocalSurfaceId& local_surface_id,
+                               gpu::ClientSharedImage& owner_si,
+                               ResourceId resource_id) {
+    auto imported_si = gpu::ClientSharedImage::ImportUnowned(owner_si.Export());
+    TransferableResource resource = TransferableResource::Make(
+        std::move(imported_si), TransferableResource::ResourceSource::kTest,
+        gpu::SyncToken());
+    resource.id = resource_id;
+    support_->SubmitCompositorFrame(
+        local_surface_id,
+        CompositorFrameBuilder()
+            .AddRenderPass(RenderPassBuilder(kSize).AddTextureQuad(
+                gfx::Rect(kSize), resource_id))
+            .AddTransferableResource(std::move(resource))
+            .Build());
+  }
+
+  void DrawAndSwap() {
+    DrawAndSwapParams params;
+    params.expected_display_time = base::TimeTicks::Now();
+    EXPECT_TRUE(display_->DrawAndSwap(params));
+  }
+
+  base::test::ScopedFeatureList scoped_feature_list_{
+      features::kUseAutomaticSyncTokenManagement};
+};
+
+// When a client resubmits the same ResourceId across a LocalSurfaceId change
+// (producing distinct imported ClientSharedImage instances),
+// SurfaceResourceHolder retains the first instance while
+// DisplayResourceProviderSkia imports and releases the second instance. Verify
+// the newer display release SyncToken is returned to the client under
+// UseAutomaticSyncTokenManagement.
+TEST_F(DisplayResourceTest,
+       AutomaticSyncTokenPreservedAcrossLocalSurfaceIdChange) {
+  constexpr ResourceId kResourceId(1);
+  auto owner_si = gpu::ClientSharedImage::CreateForTesting();
+
+  // Draw Frame 1 on `lsi_1`. SurfaceResourceHolder retains `lsi_1`'s
+  // ClientSharedImage while DisplayResourceProviderSkia imports and draws it.
+  id_allocator_.GenerateId();
+  const LocalSurfaceId lsi_1 = id_allocator_.GetCurrentLocalSurfaceId();
+  display_->SetLocalSurfaceId(lsi_1, 1.0f);
+  SubmitFrameWithResource(lsi_1, *owner_si, kResourceId);
+  DrawAndSwap();
+  EXPECT_TRUE(frame_sink_client().returned_resources().empty());
+
+  // Draw Frame 2 on `lsi_2` with the same ResourceId and a fresh imported
+  // ClientSharedImage. SurfaceAggregator switches to `lsi_2`, causing
+  // DisplayResourceProviderSkia to drop `lsi_1` and import `lsi_2`.
+  id_allocator_.GenerateId();
+  const LocalSurfaceId lsi_2 = id_allocator_.GetCurrentLocalSurfaceId();
+  display_->SetLocalSurfaceId(lsi_2, 1.0f);
+  SubmitFrameWithResource(lsi_2, *owner_si, kResourceId);
+  DrawAndSwap();
+  const gpu::SyncToken surface_1_release_token =
+      skia_output_surface_->last_release_sync_token();
+  EXPECT_TRUE(surface_1_release_token.HasData());
+  EXPECT_TRUE(frame_sink_client().returned_resources().empty());
+
+  // Drop the resource on `lsi_2` and draw again. DisplayResourceProviderSkia
+  // releases `lsi_2`'s ClientSharedImage with a newer release SyncToken, which
+  // must be returned to the client rather than `surface_1_release_token`.
+  SubmitEmptyFrame(lsi_2);
+  DrawAndSwap();
+  const gpu::SyncToken surface_2_release_token =
+      skia_output_surface_->last_release_sync_token();
+  EXPECT_TRUE(surface_2_release_token.HasData());
+  EXPECT_NE(surface_1_release_token, surface_2_release_token);
+
+  const auto& returned = frame_sink_client().returned_resources();
+  ASSERT_EQ(1u, returned.size());
+  EXPECT_EQ(kResourceId, returned[0].id);
+  EXPECT_EQ(2, returned[0].count);
+  EXPECT_TRUE(returned[0].shared_image_export_result.IsEqualForTesting(
+      surface_2_release_token));
+}
+
+// When Frame 1 is superseded by Frame 2 on the same LocalSurfaceId before
+// aggregation, SurfaceResourceHolder retains Frame 1's ClientSharedImage while
+// DisplayResourceProviderSkia imports and releases Frame 2's instance.
+TEST_F(DisplayResourceTest,
+       AutomaticSyncTokenPreservedWhenFrameSupersededBeforeAggregation) {
+  constexpr ResourceId kResourceId(1);
+  auto owner_si = gpu::ClientSharedImage::CreateForTesting();
+
+  id_allocator_.GenerateId();
+  const LocalSurfaceId lsi = id_allocator_.GetCurrentLocalSurfaceId();
+  display_->SetLocalSurfaceId(lsi, 1.0f);
+
+  // Frame 1 registers the initial ClientSharedImage in SurfaceResourceHolder;
+  // Frame 2 supersedes it before aggregation with a distinct instance.
+  SubmitFrameWithResource(lsi, *owner_si, kResourceId);
+  SubmitFrameWithResource(lsi, *owner_si, kResourceId);
+  DrawAndSwap();
+  EXPECT_TRUE(frame_sink_client().returned_resources().empty());
+
+  // Drop the resource and draw so DisplayResourceProviderSkia releases Frame
+  // 2's ClientSharedImage.
+  SubmitEmptyFrame(lsi);
+  DrawAndSwap();
+  const gpu::SyncToken release_token =
+      skia_output_surface_->last_release_sync_token();
+  EXPECT_TRUE(release_token.HasData());
+
+  const auto& returned = frame_sink_client().returned_resources();
+  ASSERT_EQ(1u, returned.size());
+  EXPECT_EQ(kResourceId, returned[0].id);
+  EXPECT_EQ(2, returned[0].count);
+  EXPECT_TRUE(
+      returned[0].shared_image_export_result.IsEqualForTesting(release_token));
+}
+
+#if !BUILDFLAG(IS_WIN)
+TEST_F(DisplayTest, RecreatesRootBuffersWhenSoftwareProtectionDrops) {
+  class FakePrimaryPlaneOverlayProcessor : public OverlayProcessorInterface {
+   public:
+    bool IsOverlaySupported() const override { return true; }
+    gfx::Rect GetAndResetOverlayDamage() override { return gfx::Rect(); }
+    bool NeedsSurfaceDamageRectList() const override { return false; }
+    void SetDisplayTransformHint(gfx::OverlayTransform) override {}
+    void SetViewportSize(const gfx::Size&) override {}
+    gfx::CALayerResult GetCALayerErrorCode() const override {
+      return gfx::kCALayerSuccess;
+    }
+
+    void ProcessForOverlays(DisplayResourceProvider*,
+                            AggregatedRenderPassList*,
+                            const SkM44&,
+                            SurfaceDamageRectList,
+                            const PrimaryPlaneParams&,
+                            CandidateList* candidates,
+                            gfx::Rect* damage_rect) override {
+      if (has_primary_plane) {
+        OverlayCandidate primary;
+        primary.is_root_render_pass = true;
+        primary.protected_video_type = protected_video_type;
+        candidates->push_back(primary);
+      }
+      if (clear_damage) {
+        *damage_rect = gfx::Rect();
+      }
+    }
+
+    gfx::ProtectedVideoType protected_video_type =
+        gfx::ProtectedVideoType::kClear;
+    bool has_primary_plane = true;
+    bool clear_damage = false;
+  };
+
+  class PartialSwapFakeSkiaOutputSurface : public FakeSkiaOutputSurface {
+   public:
+    explicit PartialSwapFakeSkiaOutputSurface(
+        scoped_refptr<ContextProvider> context_provider)
+        : FakeSkiaOutputSurface(std::move(context_provider)) {
+      capabilities_.supports_post_sub_buffer = true;
+      SetRendererAllocatesImagesForTesting(true);
+    }
+
+    void ScheduleOverlays(OverlayList overlays,
+                          std::vector<gpu::SyncToken> sync_tokens) override {
+      last_scheduled_primary_plane_mailbox_ = gpu::Mailbox();
+      for (const auto& overlay : overlays) {
+        if (overlay.is_root_render_pass) {
+          last_scheduled_primary_plane_mailbox_ = overlay.mailbox;
+        }
+      }
+    }
+
+    const gpu::Mailbox& last_scheduled_primary_plane_mailbox() const {
+      return last_scheduled_primary_plane_mailbox_;
+    }
+
+   private:
+    gpu::Mailbox last_scheduled_primary_plane_mailbox_;
+  };
+
+  auto overlay_processor = std::make_unique<FakePrimaryPlaneOverlayProcessor>();
+  auto* overlay_processor_ptr = overlay_processor.get();
+
+  scoped_refptr<TestContextProvider> provider =
+      TestContextProvider::CreateGLES();
+  provider->BindToCurrentSequence();
+  auto output_surface =
+      std::make_unique<PartialSwapFakeSkiaOutputSurface>(std::move(provider));
+  auto* output_surface_ptr = output_surface.get();
+  skia_output_surface_ = output_surface_ptr;
+
+  RendererSettings settings;
+  settings.partial_swap_enabled = true;
+  CreateDisplaySchedulerAndDisplay(settings, kArbitraryFrameSinkId,
+                                   std::move(output_surface),
+                                   std::move(overlay_processor));
+  display_->Initialize(client_.get(), manager_.surface_manager());
+
+  constexpr gfx::Size kSize(100, 100);
+  constexpr gfx::Rect kSmallDamage(10, 10);
+  display_->Resize(kSize);
+
+  ParentLocalSurfaceIdAllocator allocator;
+  allocator.GenerateId();
+  LocalSurfaceId local_surface_id = allocator.GetCurrentLocalSurfaceId();
+  display_->SetLocalSurfaceId(local_surface_id, 1.0f);
+
+  auto submit_and_draw = [&](const gfx::Rect& damage_rect,
+                             bool transparent_bg = false) {
+    CompositorRenderPassList pass_list;
+    auto pass = CompositorRenderPass::Create();
+    pass->SetNew(CompositorRenderPassId{1}, gfx::Rect(kSize), damage_rect,
+                 gfx::Transform());
+    pass->has_transparent_background = transparent_bg;
+    pass_list.push_back(std::move(pass));
+    SubmitCompositorFrame(&pass_list, local_surface_id);
+
+    base::RunLoop run_loop;
+    scheduler_->SetSwapAckClosure(run_loop.QuitClosure());
+    DrawAndSwapParams params;
+    params.expected_display_time = base::TimeTicks::Now();
+    EXPECT_TRUE(display_->DrawAndSwap(params));
+    run_loop.Run();
+  };
+
+  // Frame 1+: Primary plane carries software-protected video. Draw enough
+  // frames to warm all BufferQueue buffers so partial damage is distinct from
+  // a forced full-frame redraw.
+  overlay_processor_ptr->protected_video_type =
+      gfx::ProtectedVideoType::kSoftwareProtected;
+  submit_and_draw(gfx::Rect(kSize));
+  EXPECT_TRUE(skia_output_surface_->destroyed_mailboxes().empty());
+  const size_t allocated_buffers =
+      display_->renderer_for_testing()->GetCurrentAllocatedBuffers();
+  ASSERT_GT(allocated_buffers, 0u);
+  for (size_t i = 0; i < allocated_buffers; ++i) {
+    submit_and_draw(kSmallDamage);
+  }
+  ASSERT_EQ(
+      display_->renderer_for_testing()->GetLastRootScissorRectForTesting(),
+      kSmallDamage);
+
+  // Protection drops with empty root damage (for example SingleOnTop
+  // promotion) and no Reshape; all prior buffers are destroyed and the root
+  // pass is fully redrawn.
+  overlay_processor_ptr->protected_video_type = gfx::ProtectedVideoType::kClear;
+  overlay_processor_ptr->clear_damage = true;
+  submit_and_draw(kSmallDamage);
+  EXPECT_EQ(skia_output_surface_->destroyed_mailboxes().size(),
+            BUILDFLAG(IS_CHROMEOS) ? 0u : allocated_buffers);
+  EXPECT_EQ(
+      display_->renderer_for_testing()->GetLastRootScissorRectForTesting(),
+      gfx::Rect(kSize));
+
+  // Steady-state kClear does not recreate buffers again.
+  skia_output_surface_->clear_destroyed_mailboxes();
+  overlay_processor_ptr->clear_damage = false;
+  submit_and_draw(kSmallDamage);
+  EXPECT_TRUE(skia_output_surface_->destroyed_mailboxes().empty());
+
+  // Dropping protection alongside an alpha_type Reshape only recreates buffers
+  // once (no double reallocation).
+  overlay_processor_ptr->protected_video_type =
+      gfx::ProtectedVideoType::kSoftwareProtected;
+  submit_and_draw(kSmallDamage);
+  EXPECT_TRUE(skia_output_surface_->destroyed_mailboxes().empty());
+
+  overlay_processor_ptr->protected_video_type = gfx::ProtectedVideoType::kClear;
+  submit_and_draw(kSmallDamage, /*transparent_bg=*/true);
+  EXPECT_EQ(skia_output_surface_->destroyed_mailboxes().size(),
+            BUILDFLAG(IS_CHROMEOS) ? 0u : allocated_buffers);
+
+  // Dropping protection while the primary plane is omitted (for example
+  // Fullscreen overlay promotion) destroys old buffers immediately, and
+  // returning to a primary plane with empty root damage forces a full redraw
+  // so ScheduleOverlays() cannot schedule a destroyed mailbox.
+  skia_output_surface_->clear_destroyed_mailboxes();
+  overlay_processor_ptr->protected_video_type =
+      gfx::ProtectedVideoType::kSoftwareProtected;
+  for (size_t i = 0; i <= allocated_buffers; ++i) {
+    submit_and_draw(kSmallDamage, /*transparent_bg=*/true);
+  }
+  ASSERT_EQ(
+      display_->renderer_for_testing()->GetLastRootScissorRectForTesting(),
+      kSmallDamage);
+  EXPECT_TRUE(skia_output_surface_->destroyed_mailboxes().empty());
+
+  overlay_processor_ptr->has_primary_plane = false;
+  overlay_processor_ptr->protected_video_type = gfx::ProtectedVideoType::kClear;
+  overlay_processor_ptr->clear_damage = true;
+  submit_and_draw(kSmallDamage, /*transparent_bg=*/true);
+  const std::vector<gpu::Mailbox> destroyed_on_fullscreen =
+      skia_output_surface_->destroyed_mailboxes();
+  EXPECT_EQ(destroyed_on_fullscreen.size(),
+            BUILDFLAG(IS_CHROMEOS) ? 0u : allocated_buffers);
+  EXPECT_EQ(
+      display_->renderer_for_testing()->GetLastRootScissorRectForTesting(),
+      kSmallDamage);
+
+  skia_output_surface_->clear_destroyed_mailboxes();
+  overlay_processor_ptr->has_primary_plane = true;
+  submit_and_draw(kSmallDamage, /*transparent_bg=*/true);
+  EXPECT_TRUE(skia_output_surface_->destroyed_mailboxes().empty());
+  EXPECT_EQ(
+      display_->renderer_for_testing()->GetLastRootScissorRectForTesting(),
+      gfx::Rect(kSize));
+  EXPECT_FALSE(
+      output_surface_ptr->last_scheduled_primary_plane_mailbox().IsZero());
+  EXPECT_THAT(destroyed_on_fullscreen,
+              testing::Not(testing::Contains(
+                  output_surface_ptr->last_scheduled_primary_plane_mailbox())));
+}
+#endif  // !BUILDFLAG(IS_WIN)
 
 }  // namespace viz

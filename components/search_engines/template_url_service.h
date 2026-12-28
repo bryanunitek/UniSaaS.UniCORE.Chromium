@@ -40,6 +40,7 @@
 #include "components/sync/model/syncable_service.h"
 #include "components/webdata/common/web_data_service_consumer.h"
 #if BUILDFLAG(IS_ANDROID)
+#include "components/search_engines/android/jni_headers/TemplateUrlService_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif
 
@@ -181,7 +182,7 @@ class TemplateURLService final : public WebDataServiceConsumer,
   static void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
 #if BUILDFLAG(IS_ANDROID)
-  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<JTemplateUrlService> GetJavaObject();
 #endif
 
   // Returns true if there is no TemplateURL that conflicts with the
@@ -276,6 +277,9 @@ class TemplateURLService final : public WebDataServiceConsumer,
 
   // Removes the keyword from the model. This deletes the supplied TemplateURL.
   // This fails if the supplied template_url is the default search provider.
+  // If `template_url` is an overridable site search engine created by policy,
+  // its keyword is recorded as overridden by the user so subsequent policy
+  // updates do not re-add it.
   void Remove(const TemplateURL* template_url);
 
   // Removes any TemplateURL of the specified |type| associated with
@@ -392,8 +396,9 @@ class TemplateURLService final : public WebDataServiceConsumer,
   bool ResetPlayAPISearchEngine(const TemplateURLData& new_play_api_turl_data);
 #endif  // BUILDFLAG(IS_ANDROID)
 
-  // Updates any search providers matching |potential_search_url| with the new
-  // favicon location |favicon_url|.
+  // Updates any search providers matching `potential_search_url` with the new
+  // favicon location `favicon_url`. Does nothing if `favicon_url` does not have
+  // an HTTP or HTTPS scheme.
   void UpdateProviderFavicons(const GURL& potential_search_url,
                               const GURL& favicon_url);
 
@@ -796,6 +801,12 @@ class TemplateURLService final : public WebDataServiceConsumer,
   // loaded state.
   void ApplyEnterpriseSearchChanges(
       OwnedTemplateURLVector&& policy_search_engines);
+
+  // Same as `Remove()`, but records the user override only if
+  // `record_user_override` is true. Pass false for removals that are not user
+  // actions.
+  void RemoveInternal(const TemplateURL* template_url,
+                      bool record_user_override);
 
   // Returns false if there is a TemplateURL that has a search url with the
   // specified host and that TemplateURL has been manually modified.

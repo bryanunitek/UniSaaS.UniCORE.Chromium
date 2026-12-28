@@ -12,6 +12,7 @@
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
 #include "components/autofill/core/browser/payments/autofill_error_dialog_context.h"
 #include "components/autofill/core/browser/payments/iban_manager.h"
@@ -24,7 +25,6 @@
 #include "content/public/browser/web_contents_observer.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/touch_to_fill/autofill/android/touch_to_fill_payment_method_controller.h"
 #include "components/autofill/core/browser/ui/payments/card_expiration_date_fix_flow_controller_impl.h"
 #include "components/autofill/core/browser/ui/payments/card_name_fix_flow_controller_impl.h"
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -55,7 +55,6 @@ class CreditCardCvcAuthenticator;
 class CreditCardOtpAuthenticator;
 class ContentAutofillClient;
 class CreditCardRiskBasedAuthenticator;
-struct FilledCardInformationBubbleOptions;
 class IbanAccessManager;
 class MerchantPromoCodeManager;
 class OfferNotificationHandler;
@@ -65,7 +64,6 @@ enum class OtpUnmaskResult;
 class PaymentsDataManager;
 class SaveAndFillDialogControllerImpl;
 class SaveAndFillManager;
-class TouchToFillPaymentMethodDelegate;
 struct VirtualCardEnrollmentFields;
 class VirtualCardEnrollmentManager;
 
@@ -146,8 +144,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
       base::OnceClosure accept_virtual_card_callback,
       base::OnceClosure decline_virtual_card_callback) override;
   void VirtualCardEnrollCompleted(PaymentsRpcResult result) override;
-  void OnCardDataAvailable(const FilledCardInformationBubbleOptions& options,
-                           const url::Origin& origin) override;
   void ConfirmSaveIbanLocally(const Iban& iban,
                               bool should_show_prompt,
                               SaveIbanPromptCallback callback) override;
@@ -203,19 +199,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
       const AutofillOfferData& offer,
       const OfferNotificationOptions& options) override;
   void DismissOfferNotification() override;
-  bool ShowTouchToFillCreditCard(
-      base::WeakPtr<TouchToFillPaymentMethodDelegate> delegate,
-      base::span<const Suggestion> suggestions) override;
-  bool ShowTouchToFillIban(
-      base::WeakPtr<TouchToFillPaymentMethodDelegate> delegate,
-      base::span<const Iban> ibans_to_suggest) override;
-  bool ShowTouchToFillAffiliatedLoyaltyCard(
-      base::WeakPtr<TouchToFillPaymentMethodDelegate> delegate,
-      std::vector<LoyaltyCard> loyalty_cards_to_suggest) override;
-  bool ShowTouchToFillForAllLoyaltyCards(
-      base::WeakPtr<TouchToFillPaymentMethodDelegate> delegate,
-      std::vector<LoyaltyCard> loyalty_cards_to_suggest) override;
-  void HideTouchToFillPaymentMethod() override;
   PaymentsDataManager& GetPaymentsDataManager() final;
   std::unique_ptr<webauthn::InternalAuthenticator>
   CreateCreditCardInternalAuthenticator(AutofillDriver* driver) override;
@@ -256,8 +239,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
   // The AutofillMessageController is used to show a message notification
   // on Android.
   AutofillMessageController& GetAutofillMessageController();
-
-  TouchToFillPaymentMethodController* GetTouchToFillPaymentMethodController();
 #endif
 
   AutofillProgressDialogControllerImpl*
@@ -280,10 +261,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
 
   void SetAutofillMessageControllerForTesting(
       std::unique_ptr<AutofillMessageController> autofill_message_controller);
-
-  void SetTouchToFillPaymentMethodControllerForTesting(
-      std::unique_ptr<TouchToFillPaymentMethodController>
-          touch_to_fill_payment_method_controller);
 #endif
 
  protected:
@@ -312,9 +289,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
 
   CardExpirationDateFixFlowControllerImpl
       card_expiration_date_fix_flow_controller_;
-
-  std::unique_ptr<TouchToFillPaymentMethodController>
-      touch_to_fill_payment_method_controller_;
 #endif
 
   std::unique_ptr<PaymentsNetworkInterface> payments_network_interface_;
@@ -390,6 +364,8 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
   // uploading and filling) should be disabled for the given WebContents `this`
   // is owned by.
   bool autofill_payment_methods_supported_ = true;
+
+  base::WeakPtrFactory<ChromePaymentsAutofillClient> weak_ptr_factory_{this};
 };
 
 }  // namespace payments
